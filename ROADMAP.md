@@ -86,9 +86,11 @@ Without these a game built on the base data cannot be played whole.
   started by hand, as `test-world/README.md` describes; a script, or containers, would do it.
 - **A sound converter.** `soundFallback` lets a game serve its sounds in a second format for browsers without
   Ogg Vorbis, but the conversion is left to the game.
-- **A shorter smoke test.** It takes about 11 minutes on a small machine, a third of it waiting out the login
-  server's one login every 5 s; steps grouped by area, and waits tied to what the server really asks, would let
-  a change be tested in two.
+- **A shorter smoke test.** It takes about 8 and a half minutes on a small machine, and a group of steps
+  (`--group`) one or two. What is left: the password change and the lost connections wait out times of the
+  client's own (some 100 s), and with a tab in the game every question to the browser waits for a frame of it
+  (15 to 50 ms each: some 6000 of them, 140 s in all), so asking once for what a step now asks in several questions
+  would shorten it further.
 - **Measures on real phones.** The memory the map chunks take, the sound fallback's decoding and the keys a
   browser keeps for itself were measured only in a headless Chromium.
 

@@ -83,8 +83,11 @@ next, and it is the only address the bridge will then be asked for.
 docker run -d -p 127.0.0.1:9333:9222 --shm-size=1g chromedp/headless-shell:158.0.8127.18 \
   --disable-gpu --window-size=390,844
 
-test-world/smoke.sh                    # every step; several minutes
-test-world/smoke.sh --only chat        # the page and login steps, and that one
+test-world/smoke.sh                    # every step: about 8 and a half minutes on a Raspberry Pi 5
+test-world/smoke.sh --list             # the steps, their groups and what each needs; starts nothing
+test-world/smoke.sh --group chat       # the steps of a group, and those they need
+test-world/smoke.sh --only whisper     # one step, and those it needs
+test-world/smoke.sh --log FILE         # also written to a file
 ```
 
 The first run creates the accounts `bot1`, `bot2` and `bot3` (their password is made up and kept outside the
@@ -94,7 +97,8 @@ character: the test creates and deletes its characters on every run. A browser i
 file server by an address of the machine, not `127.0.0.1`: start the file server with `--host` set to that
 address and give the address in `SMOKE_URL`.
 
-A step that needs something this world does not have says SKIP and why.
+A step that needs something this world does not have says SKIP and why. Only one run at a time plays against
+a browser or a world: a second one is refused at once ([Testing](../docs/testing.md#one-run-at-a-time)).
 
 ## Changing it
 
