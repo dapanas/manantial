@@ -1,0 +1,97 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     Copyright © 2026 Daniel Pérez and contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Particle gallery</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 12px 16px 24px; background: #1c2027; color: #f6f7f9; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 0 0 10px; color: #cbd2db; max-width: 60ch; }
+  #scene { display: block; width: 100%; max-width: 640px; aspect-ratio: 4 / 3; border-radius: 12px; image-rendering: pixelated; background: #1d2a1f; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; max-width: 640px; }
+  button, select { font: inherit; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 2px solid #8d98a8; background: #2a303a; color: inherit; }
+  select { flex: 1 1 220px; min-width: 0; }
+  #count { color: #cbd2db; font-variant-numeric: tabular-nums; }
+  #backgrounds button[aria-pressed="true"] { border-color: #6fa3e6; }
+</style>
+</head>
+<body>
+<h1>Particle gallery</h1>
+<p>The effects in the game's base data, moved by the client's particle engine. Pick one; it repeats on its own.</p>
+<canvas id="scene" width="320" height="240"></canvas>
+<div class="row">
+  <button id="previous" type="button" aria-label="Previous effect">←</button>
+  <select id="list" aria-label="Effect"></select>
+  <button id="next" type="button" aria-label="Next effect">→</button>
+</div>
+<div class="row" id="backgrounds">
+  <button type="button" data-background="#1d2a1f" aria-pressed="true">Dark grass</button>
+  <button type="button" data-background="#3f8f3a" aria-pressed="false">Grass</button>
+  <button type="button" data-background="#c9a86a" aria-pressed="false">Dirt</button>
+  <button type="button" data-background="#101014" aria-pressed="false">Night</button>
+  <span id="count"></span>
+</div>
+<script type="module">
+// Gallery for exploring the particle effects of the base data (see docs/features.md, the Particles item).
+import { Resources } from './js/resources.js';
+import { Particles } from './js/particles.js';
+
+const resources = new Resources('data/');
+const engine = new Particles(resources);
+const canvas = document.getElementById('scene');
+const ctx = canvas.getContext('2d');
+const list = document.getElementById('list');
+let background = '#1d2a1f';
+let current = null;         // root particles of the effect being shown
+let request = 0;
+
+const names = await (await fetch('index/particles.json')).json();
+for (const name of names) list.append(new Option(name.replace(/\.particle\.xml$|\.xml$/, ''), name));
+
+async function show() {
+  const turn = ++request;
+  engine.clear();
+  current = null;
+  const roots = await engine.addEffect(`graphics/particles/${list.value}`, canvas.width / 2, canvas.height * 0.7);
+  if (turn === request) current = roots;
+  try { history.replaceState(null, '', `#${list.value}`); } catch { /* no history */ }
+}
+
+list.addEventListener('change', show);
+document.getElementById('previous').addEventListener('click', () => { list.selectedIndex = (list.selectedIndex + names.length - 1) % names.length; show(); });
+document.getElementById('next').addEventListener('click', () => { list.selectedIndex = (list.selectedIndex + 1) % names.length; show(); });
+for (const button of document.querySelectorAll('#backgrounds button')) {
+  button.addEventListener('click', () => {
+    background = button.dataset.background;
+    for (const other of document.querySelectorAll('#backgrounds button')) other.setAttribute('aria-pressed', String(other === button));
+  });
+}
+
+let before = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  engine.update(Math.min(100, now - before));
+  before = now;
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // A mark where the effect is born: a character's feet would be there.
+  ctx.strokeStyle = 'rgb(255 255 255 / 25%)';
+  ctx.beginPath();
+  ctx.ellipse(canvas.width / 2, canvas.height * 0.7, 12, 5, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  engine.draw(ctx);
+  document.getElementById('count').textContent = `${engine.particleCount} particles`;
+  // An effect that ends (a flash) is started again, so it can be watched.
+  if (current && engine.particles.length === 0) { current = null; setTimeout(show, 600); }
+}
+requestAnimationFrame(frame);
+
+const initial = decodeURIComponent(location.hash.slice(1));
+list.value = names.includes(initial) ? initial : (names.find((n) => n.startsWith('levelup')) || names[0]);
+show();
+</script>
+</body>
+</html>

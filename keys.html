@@ -1,0 +1,192 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     Copyright © 2026 Daniel Pérez and contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Key probe</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 16px auto; max-width: 760px; padding: 0 16px;
+    background: #1c2027; color: #f6f7f9; }
+  h1 { font-size: 20px; }
+  #ask { margin: 20px 0; padding: 20px; border: 2px solid #f6f7f9; border-radius: 10px; text-align: center; }
+  #ask b { display: block; font: 700 40px/1.3 ui-monospace, Menlo, Consolas, monospace; }
+  #ask small { display: block; color: #cbd2db; min-height: 1.5em; }
+  button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid #f6f7f9; background: none;
+    color: inherit; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td { padding: 3px 10px 3px 0; border-bottom: 1px solid #465061; }
+  td:first-child { font-family: ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; }
+  .ok { color: #8fd18f; }
+  .bad { color: #ff958a; }
+  .warn { color: #f0c674; }
+</style>
+</head>
+<body>
+<h1>Key probe</h1>
+<p>Finds out which keys this browser hands to a page. Press the key shown in the box. If the page gets it, the
+probe moves on by itself. If the browser does something else instead (opens a tab, a menu, a search box…) or
+nothing happens, come back to this page and click <b>It did not arrive</b>. If the page reloads, it carries on
+where it was. Every answer is sent to the server; there is nothing to copy.</p>
+<div id="ask"><b id="key"></b><small id="hint"></small></div>
+<p><button id="skip" type="button">It did not arrive</button> <button id="again" type="button">Start over</button></p>
+<table><tbody id="results"></tbody></table>
+<script type="module">
+// Key probe: asks for the keys the game wants one by one and records, in the file of serve.py --log, which of them
+// reach the page and which make the browser react anyway (see docs/testing.md, "Key probe").
+import { log, enable } from './js/diagnostics.js';
+
+const config = await (await fetch('config.json', { cache: 'no-store' })).json();
+enable(config.log);
+
+// One step per key or chord. `code` is KeyboardEvent.code, `key` is KeyboardEvent.key (for characters whose
+// physical key depends on the layout). The chords a browser may answer by closing or leaving the page go last.
+const fKeys = Array.from({ length: 12 }, (_, i) => ({ name: `F${i + 1}`, code: `F${i + 1}` }));
+const STEPS = [
+  ...fKeys,
+  { name: 'Ctrl', code: 'ControlLeft', hint: 'the left one, alone' },
+  { name: 'Ctrl + ←', code: 'ArrowLeft', ctrl: true },
+  { name: 'Ctrl + →', code: 'ArrowRight', ctrl: true },
+  { name: 'Ctrl + ↑', code: 'ArrowUp', ctrl: true },
+  { name: 'Ctrl + ↓', code: 'ArrowDown', ctrl: true },
+  { name: 'Ctrl + X', code: 'KeyX', ctrl: true },
+  { name: 'Ctrl + A', code: 'KeyA', ctrl: true },
+  { name: 'Ctrl + S', code: 'KeyS', ctrl: true },
+  { name: 'Ctrl + Z', code: 'KeyZ', ctrl: true },
+  { name: 'Ctrl + Q', code: 'KeyQ', ctrl: true, hint: 'on a Mac this is not Cmd + Q' },
+  { name: 'Ctrl + 1', code: 'Digit1', ctrl: true },
+  { name: 'Alt', code: 'AltLeft', hint: 'the left one, alone (Option on a Mac)' },
+  { name: 'Alt + 1', code: 'Digit1', alt: true },
+  { name: 'Alt + 2', code: 'Digit2', alt: true },
+  { name: 'Alt + 0', code: 'Digit0', alt: true },
+  { name: 'Alt + -', code: 'Minus', alt: true, hint: 'the key right of 0' },
+  { name: 'Alt + =', code: 'Equal', alt: true, hint: 'the key left of Backspace' },
+  { name: 'Alt + ←', code: 'ArrowLeft', alt: true, hint: 'a browser may go back: if the page comes back, that is the answer' },
+  { name: 'Alt + →', code: 'ArrowRight', alt: true },
+  { name: 'Alt + ↑', code: 'ArrowUp', alt: true },
+  { name: 'Alt + ↓', code: 'ArrowDown', alt: true },
+  { name: 'Shift', code: 'ShiftLeft', hint: 'the left one, alone' },
+  { name: 'Tab', code: 'Tab' },
+  { name: 'Space', code: 'Space' },
+  { name: 'Esc', code: 'Escape' },
+  { name: '?', key: '?' },
+  { name: '-', code: 'Minus', hint: 'the key right of 0' },
+  { name: '=', code: 'Equal', hint: 'the key left of Backspace' },
+  { name: 'Ctrl + T', code: 'KeyT', ctrl: true, hint: 'may open a tab: come back and click the button' },
+  { name: 'Ctrl + N', code: 'KeyN', ctrl: true, hint: 'may open a window: close it and click the button' },
+  { name: 'Ctrl + W', code: 'KeyW', ctrl: true, hint: 'last one: if this tab closes, that is the answer' },
+];
+const REACTION_MS = 700;          // a blur, hide or resize this soon after a key counts as the browser reacting
+
+const ask = document.getElementById('key');
+const hint = document.getElementById('hint');
+const results = document.getElementById('results');
+const store = {
+  read() { try { return JSON.parse(sessionStorage.getItem('keyProbe')) || []; } catch { return []; } },
+  write(done) { try { sessionStorage.setItem('keyProbe', JSON.stringify(done)); } catch { /* private window */ } },
+};
+
+let done = store.read();          // one {name, arrived, reaction, seen} per answered step
+let lastKeyAt = 0;
+let reaction = '';
+let answering = false;        // a key matched and its answer is waiting for a possible reaction
+
+function row(answer) {
+  const tr = results.insertRow(0);
+  tr.insertCell().textContent = answer.name;
+  const cell = tr.insertCell();
+  if (!answer.arrived) {
+    cell.className = 'bad';
+    cell.textContent = answer.reloaded ? 'the page reloaded' : 'did not arrive';
+  } else if (answer.reaction) {
+    cell.className = 'warn';
+    cell.textContent = `arrived, but the browser reacted too (${answer.reaction})`;
+  } else {
+    cell.className = 'ok';
+    cell.textContent = 'arrived';
+  }
+  tr.insertCell().textContent = answer.seen || '';
+}
+
+function show() {
+  const step = STEPS[done.length];
+  ask.textContent = step ? step.name : 'Done';
+  hint.textContent = step ? (step.hint || '') : 'Thank you. The results are on the server.';
+  document.getElementById('skip').hidden = !step;
+  if (step) log(`keys ask ${step.name}`);
+  else log(`keys done: ${done.filter((a) => !a.arrived).map((a) => a.name).join(', ') || 'every key arrived'}`);
+}
+
+function answer(entry) {
+  done.push(entry);
+  store.write(done);
+  row(entry);
+  log(`keys ${entry.arrived ? 'got' : (entry.reloaded ? 'reloaded on' : 'missed')} ${entry.name}`
+    + `${entry.seen ? ` (${entry.seen})` : ''}${entry.reaction ? ` reaction: ${entry.reaction}` : ''}`);
+  show();
+}
+
+function matches(step, e) {
+  if (step.key ? e.key !== step.key : e.code !== step.code) return false;
+  return !!step.ctrl === (e.ctrlKey && !/^Control/.test(e.code)) && !!step.alt === (e.altKey && !/^Alt/.test(e.code));
+}
+
+function react(what) {
+  if (performance.now() - lastKeyAt > REACTION_MS) return;
+  reaction = reaction ? `${reaction}, ${what}` : what;
+  const last = done[done.length - 1];
+  if (!answering && last && last.arrived && !last.reaction) {       // the reaction came after the step was already answered
+    last.reaction = what;
+    store.write(done);
+    results.rows[0].remove();
+    row(last);
+    log(`keys reaction after ${last.name}: ${what}`);
+  }
+}
+
+window.addEventListener('keydown', (e) => {
+  e.preventDefault();
+  if (e.repeat) return;
+  const step = STEPS[done.length];
+  if (!step || answering) return;
+  lastKeyAt = performance.now();
+  reaction = '';
+  if (!matches(step, e)) return;      // a modifier on its way to a chord, or another key: wait
+  const seen = `code ${e.code}, key ${e.key}`;
+  // The answer waits a moment so that a reaction of the browser to this very key is recorded with it.
+  answering = true;
+  setTimeout(() => { answering = false; answer({ name: step.name, arrived: true, reaction, seen }); }, 150);
+}, { capture: true });
+window.addEventListener('keyup', (e) => e.preventDefault(), { capture: true });
+window.addEventListener('blur', () => react('lost focus'));
+document.addEventListener('visibilitychange', () => { if (document.hidden) react('page hidden'); });
+document.addEventListener('fullscreenchange', () => react('full screen'));
+window.addEventListener('resize', () => react('window resized'));
+window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+document.getElementById('skip').addEventListener('click', (e) => {
+  e.currentTarget.blur();           // otherwise Space or Enter on the next step would press the button
+  const step = STEPS[done.length];
+  if (step) answer({ name: step.name, arrived: false });
+});
+document.getElementById('again').addEventListener('click', (e) => {
+  e.currentTarget.blur();
+  done = [];
+  store.write(done);
+  results.textContent = '';
+  log('keys start over');
+  show();
+});
+
+// A page that comes back mid-probe was reloaded (or reopened) by the key it was asking for.
+const navigation = performance.getEntriesByType('navigation')[0];
+for (const entry of done) row(entry);
+if (done.length && done.length < STEPS.length && navigation && navigation.type === 'reload') {
+  answer({ name: STEPS[done.length].name, arrived: false, reloaded: true });
+} else {
+  show();
+}
+</script>
+</body>
+</html>

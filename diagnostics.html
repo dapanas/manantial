@@ -1,0 +1,102 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     Copyright © 2026 Daniel Pérez and contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connection diagnostics</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 16px; background: #1c2027; color: #f6f7f9; }
+  h1 { font-size: 20px; }
+  li { margin: 6px 0; }
+  .ok { color: #8fd18f; }
+  .bad { color: #ff958a; }
+  code { font-size: 13px; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>Connection diagnostics</h1>
+<p>This page tries several ways of connecting to the game and sends the result to the server. No need to touch anything.</p>
+<ol id="list"></ol>
+<p id="done"></p>
+<script type="module">
+// Diagnostics page for devices: tries each way of reaching the bridge and logs it to
+// the file of serve.py --log (see docs/testing.md, "When it fails on a device").
+import { log, enable } from './js/diagnostics.js';
+
+const config = await (await fetch('config.json', { cache: 'no-store' })).json();
+enable(config.log);
+const game = `${config.gameHost || location.hostname}/${config.gamePort || 6901}`;
+const list = document.getElementById('list');
+
+function show(name, address, ok, detail) {
+  const li = document.createElement('li');
+  li.className = ok ? 'ok' : 'bad';
+  li.innerHTML = `${ok ? 'Yes' : 'No'}: ${name}<br><code></code>`;
+  li.querySelector('code').textContent = `${address} → ${detail}`;
+  list.append(li);
+  log(`probe ${ok ? 'OK' : 'BAD'} ${name}: ${address} -> ${detail}`);
+}
+
+function tryWs(name, address) {
+  return new Promise((ready) => {
+    const t0 = performance.now();
+    const events = [];
+    let ws, opened = false;
+    let finished = false;
+    const finish = (extra) => {
+      if (finished) return;
+      finished = true;
+      if (extra) events.push(extra);
+      clearTimeout(clock);
+      show(name, address, opened, `${events.join(', ')} (${Math.round(performance.now() - t0)} ms)`);
+      try { ws.close(); } catch { /* nothing */ }
+      ready();
+    };
+    const clock = setTimeout(() => finish('no answer in 5 s'), 5000);
+    try {
+      ws = new WebSocket(address);
+    } catch (error) {
+      finish(`exception: ${error.name}: ${error.message}`);
+      return;
+    }
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => { opened = true; events.push('opened'); setTimeout(() => finish('still open after a second'), 1000); };
+    ws.onerror = () => events.push('error');
+    ws.onclose = (e) => { if (!events.includes('still open after a second')) finish(`close ${e.code}${e.reason ? ' ' + e.reason : ''} clean=${e.wasClean}`); };
+  });
+}
+
+async function tryFetch(name, address) {
+  const t0 = performance.now();
+  try {
+    const r = await fetch(address, { cache: 'no-store' });
+    show(name, address, true, `response ${r.status} (${Math.round(performance.now() - t0)} ms)`);
+  } catch (error) {
+    show(name, address, false, `${error.name}: ${error.message} (${Math.round(performance.now() - t0)} ms)`);
+  }
+}
+
+const here = location.host, machine = location.hostname, ip = config.gameHost || machine;
+const secure = location.protocol === 'https:';      // through a public name with https everything goes over wss
+const ws = secure ? 'wss' : 'ws';
+const base = `${ws}://${here}/bridge/probe/`;
+await tryWs('control: path with letters', `${ws}://${here}/bridge/game`);
+await tryWs('digits only', `${base}6901`);
+await tryWs('letter and digits', `${base}p6901`);
+await tryWs('IP alone', `${base}${ip}`);
+await tryWs('IP with dashes', `${base}${ip.replace(/\./g, '-')}/6901`);
+await tryWs('another IP', `${base}10.1.2.3/6901`);
+await tryWs('dots without digits', `${base}a.b.c.d/6901`);
+await tryWs('IP and port with a colon', `${base}${ip}:6901`);
+await tryWs('IP in the query', `${base}x?d=${ip}`);
+await tryWs('IP and port, as today', `${base}${ip}/6901`);
+if (!secure) {
+  await tryWs('bridge port, path with letters', `ws://${machine}:${config.bridgePort || 8092}/bridge/game`);
+}
+document.getElementById('done').textContent = 'Done. You can close this page now.';
+log('probe finished');
+</script>
+</body>
+</html>
