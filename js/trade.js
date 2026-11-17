@@ -50,9 +50,11 @@ const ADD_WAIT_MS = 3000;              // an item asked into the offer without a
 const CONFIRM_WAIT_MS = 3000;          // a confirmation without its echo lets the offer change again
 const CLEAN_WAIT_MS = 3000;            // how long the clearing of a left offer has to work
 const LEFT_CHECK_MS = 600;             // after a cancel, how long to wait to see whether the other player left
-// The server's flood limits (clif_parse_func_table rates): 2000 ms for a request, 100 ms for the rest. A margin.
+// The server's flood limits (clif_parse_func_table rates): 2000 ms for a request, 100 ms for the rest. A margin:
+// the server counts from when the packets arrive, and a first one held up on the way arrives closer to the next
+// (with 150 ms a second item was dropped now and then on a busy machine).
 const REQUEST_EVERY_MS = 2100;
-const SPACING_MS = 150;
+const SPACING_MS = 300;
 // What the server writes in the chat when an item cannot be traded (clif_parse_TradeAddItem), in English.
 const NOT_TRADABLE = "This item can't be traded.";
 // SMSG_TRADE_RESPONSE: 0 too far, 1 no such character, 2 busy (talking to an NPC), 3 accepted, 4 declined.
