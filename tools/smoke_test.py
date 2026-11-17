@@ -184,7 +184,7 @@ class Session:
     def wait(self, seconds):
         self.cdp.pump(seconds)
 
-    def until(self, what, condition, timeout=10.0, step=0.25):
+    def until(self, what, condition, timeout=10.0, step=0.1):
         """Polls condition() until it returns something truthy; fails with `what` if it never does."""
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -218,8 +218,23 @@ class Session:
         """Turns the tab into a computer's screen (1440 x 900, a mouse, no touch) or back into the phone."""
         self.cdp.call("Emulation.setTouchEmulationEnabled", enabled=not on, maxTouchPoints=5)
         self.cdp.call("Emulation.setEmitTouchEventsForMouse", enabled=False)
-        self.cdp.call("Emulation.setDeviceMetricsOverride", **(DESKTOP if on else PHONE))
-        self.wait(1.0)
+        shape = DESKTOP if on else PHONE
+        self.cdp.call("Emulation.setDeviceMetricsOverride", **shape)
+        # The page has the new screen once it has its width and knows its pointer; then two frames, for what is
+        # drawn to follow. A page that never says so (one without a pointer of that kind) gets the second this
+        # used to wait.
+        deadline = time.time() + 1.0
+        while time.time() < deadline and not self.js(
+                "innerWidth === %d && document.body.classList.contains('keyboard-first') === %s"
+                % (shape["width"], json.dumps(on))):
+            self.wait(0.05)
+        self.frames(2)
+
+    def frames(self, count, timeout=0.5):
+        """Waits for the page to draw `count` frames (or for `timeout` seconds, in a tab that draws none)."""
+        self.js("Promise.race([new Promise((done) => { let left = %d; const next = () => (left-- > 0 "
+                "? requestAnimationFrame(next) : done(true)); next(); }), "
+                "new Promise((done) => setTimeout(done, %d))])" % (count, int(timeout * 1000)))
 
     def key(self, key, down, modifiers=0):
         """Presses (down) or releases a key, as the keyboard would: `key` is a letter, a digit or a name of
@@ -298,6 +313,19 @@ def position(session):
     return player["x"], player["y"]
 
 
+def walk_ends(session, start, begins=0.8, ends=4.0):
+    """After a tap on the ground: waits for the player to leave the tile `start`, then to stand still. Returns
+    False when the player never left it within `begins` seconds (the tap landed on something that is not
+    ground, or on its own tile)."""
+    try:
+        session.until("the player to start walking", lambda: (lambda p: p["moving"] or (p["x"], p["y"]) != start)(
+            session.read("player()")), begins, step=0.05)
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], ends, step=0.05)
+    except Failure:
+        pass
+    return position(session) != start
+
+
 def walk_next_to(session, target, reach=3, taps=30):
     """Walks by tapping the ground until the player is within `reach` tiles of a being or of a tile."""
     for _ in range(taps):
@@ -320,11 +348,14 @@ def walk_next_to(session, target, reach=3, taps=30):
         goal = next(((goal[0] + ox, goal[1] + oy) for ox, oy in ring
                      if not covered(goal[0] + ox, goal[1] + oy) and nearer(goal[0] + ox, goal[1] + oy)), goal)
         session.tap(session.read("tilePoint(%d, %d)" % goal))
-        session.wait(1.6)
+        walk_ends(session, (x, y))
     raise Failure("could not walk next to %s" % target.get("name", "(%d, %d)" % (target["x"], target["y"])))
 
 
 PLAYER_MENU_DEAF_S = 0.6           # a little more than the moment the player menu ignores taps after opening
+# The server takes one click on an NPC every 500 ms from a player and drops the rest without a word
+# (clif_check_packet_flood, rate 500 of 0x0090): the test leaves that much between two taps on a being.
+BEING_TAP_EVERY = 0.6
 
 
 def tap_being(session, being_id, opened, what):
@@ -332,8 +363,9 @@ def tap_being(session, being_id, opened, what):
     walking can miss) and waits for `opened()`; taps again if the first one missed."""
     for _ in range(3):
         session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
-        session.wait(0.3)
+        session.wait(max(0.3, BEING_TAP_EVERY - (time.time() - getattr(session, "last_being_tap", 0))))
         session.tap(session.read("beingPoint(%d)" % being_id))
+        session.last_being_tap = time.time()
         try:
             shown = session.until(what, opened, 4)
         except Failure:
@@ -350,7 +382,10 @@ def clear_windows(session):
     windows = session.read("windows()")
     if windows["shop"]:
         session.tap_control("closeShop")
-        session.wait(0.5)
+        try:
+            session.until("the shop to close", lambda: not session.read("windows()")["shop"], 2, step=0.05)
+        except Failure:
+            pass
     if windows["dialog"]:
         close_dialog(session)
 
@@ -367,15 +402,20 @@ def find_being(session, spec):
     return being(session, name) or found
 
 
-def close_dialog(session, limit=12):
-    """Presses the first dialog button until the dialog goes away."""
-    for _ in range(limit):
+def close_dialog(session, limit=10.0):
+    """Presses the first dialog button until the dialog goes away. After each press it waits for the dialog to
+    change (the button pressed goes at once; the server's next lines or its close come a moment later)."""
+    deadline = time.time() + limit
+    while time.time() < deadline:
         dialog = session.read("dialog()")
         if not dialog["open"]:
             return
         if dialog["buttons"]:
             session.tap_control("dialogButton:0")
-        session.wait(0.8)
+        try:
+            session.until("the dialog to go on", lambda: session.read("dialog()") != dialog, 0.8, step=0.05)
+        except Failure:
+            pass
     raise Failure("the dialog never closed")
 
 
@@ -383,7 +423,9 @@ def close_dialog(session, limit=12):
 
 def step_page(session, args):
     session.until("the page and its test API", lambda: session.js("typeof window.webClient === 'object'"), 15)
-    session.wait(1.0)
+    # The login screen shows once the game file has said its language and name (or was given up).
+    session.until("the game file to be read", lambda: session.js("!document.body.classList.contains('loading')"), 15)
+    session.wait(0.2)
     leftover = session.read("untranslated()")
     if leftover:
         raise Failure("untranslated text on the login page: %s" % ", ".join(leftover[:5]))
@@ -413,8 +455,37 @@ def creation_refused(session):
     return status["error"] and not status["busy"]
 
 
+# The login server takes one login every 5 s from an address and answers "busy" to the others (recent_ips in
+# tmwa's login.cpp, emptied every conn_limit_interval); the client then waits 6 s and tries again by itself. So
+# the test leaves 6 s between the logins it knows of: the ones it asks for, the ones it makes itself through
+# the login server, and those the client makes on its own (a reconnection, a change of character), noted when
+# the test sees them done. Only what is left of those 6 s is waited.
+LOGIN_EVERY = 6.0
+last_login = [0.0]
+
+
+def login_made():
+    """Notes that a login from this machine reached the login server just now, or may have."""
+    last_login[0] = time.time()
+
+
+def login_slot(session):
+    """Waits until the login server takes another login from this address."""
+    left = LOGIN_EVERY - (time.time() - last_login[0])
+    if left > 0:
+        session.wait(left)
+
+
+def in_view(session, timeout=10):
+    """Waits for the game just entered to be drawn: its map known and a few frames of it."""
+    session.until("the map of the game just entered", lambda: (lambda s: s["connected"] and s["map"])(
+        session.read("state()")), timeout)
+    session.frames(5, 1.0)
+
+
 def submit_login(session, call, user, password):
     """webClient.login or webClient.createAccount, with the password handed to the page as a secret."""
+    login_made()
     session.hand_secret("login", password)
     session.js("window.webClient.%s(%s, %s)" % (call, json.dumps(user), secret("login")))
 
@@ -430,7 +501,7 @@ def log_in(session, user, password, character=None):
     if not in_game(session) and not at_creation(session):
         if not character:
             raise Failure("login did not reach the game: %r" % session.read("loginStatus()")["text"])
-        session.wait(6.0)          # the server takes one login every few seconds from the same address
+        login_slot(session)
         submit_login(session, "createAccount", user, password)
         session.until("the new account to be taken", done, 60)
         if not in_game(session) and not at_creation(session):
@@ -465,8 +536,7 @@ def step_touch_walk(session, args):
     start = position(session)
     for dx, dy in ((3, 0), (0, 3), (-3, 0), (0, -3)):
         session.tap(session.read("tilePoint(%d, %d)" % (start[0] + dx, start[1] + dy)))
-        session.wait(2.5)
-        if position(session) != start:
+        if walk_ends(session, start, begins=2.5):
             return "walked from %s to %s by tapping the ground" % (start, position(session))
     raise Failure("tapping the ground did not move the player from %s" % (start,))
 
@@ -475,7 +545,11 @@ def step_keyboard_walk(session, args):
     for key in ("ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"):
         start = position(session)
         session.key(key, True)
-        session.wait(1.5)
+        try:                       # held until the player has walked a few tiles, 1.5 s at most
+            session.until("the key to walk the player", lambda: (lambda at: max(
+                abs(at[0] - start[0]), abs(at[1] - start[1])) >= 3)(position(session)), 1.5, step=0.05)
+        except Failure:
+            pass
         session.key(key, False)
         session.wait(1.0)
         moved = position(session)
@@ -922,7 +996,7 @@ def open_chat(session):
     if not session.read("chat()")["open"]:
         session.tap_control("chat")
         session.until("the chat window", lambda: session.read("chat()")["open"], 4)
-    session.wait(0.3)
+        session.wait(0.3)
 
 
 def close_chat(session):
@@ -931,16 +1005,25 @@ def close_chat(session):
         session.until("the chat window to close", lambda: not session.read("chat()")["open"], 4)
 
 
+CHAT_EVERY = 0.5
+
+
 def send_chat(session, text):
     """Writes a line in the chat field and sends it, by touch and by keyboard: opens the chat if needed, taps
     the field, types, taps Send."""
     open_chat(session)
     session.tap_control("chatInput")
-    session.wait(0.2)
+    session.until("the focus in the chat field", lambda: session.read("chat()")["typing"], 3, step=0.05)
     session.type(text)
-    session.until("the typed text in the chat field", lambda: session.read("chat()")["input"] == text, 3)
+    session.until("the typed text in the chat field", lambda: session.read("chat()")["input"] == text, 3, step=0.05)
+    # The server takes one line of chat every 300 ms from a player (clif_check_packet_flood, rate 300 of 0x008c
+    # and of 0x0096) and drops the rest without a word.
+    since = time.time() - getattr(session, "last_chat", 0)
+    if since < CHAT_EVERY:
+        session.wait(CHAT_EVERY - since)
     session.tap_control("chatSend")
-    session.until("the chat field to empty", lambda: session.read("chat()")["input"] == "", 3)
+    session.last_chat = time.time()
+    session.until("the chat field to empty", lambda: session.read("chat()")["input"] == "", 3, step=0.05)
 
 
 def quoted(name):
@@ -962,10 +1045,10 @@ def step_second_player(session, args):
     other = Session(args.cdp_port, args.url)
     args.second_session = other          # closed at the end even if this step fails
     step_page(other, args)
-    session.wait(5.0)                    # the server takes one login every few seconds from the same address
+    login_slot(session)
     created = log_in(other, args.second_user, os.environ["SMOKE_SECOND_PASSWORD"],
                      args.second_character or args.second_user)
-    other.wait(2.0)
+    in_view(other)
     here, there = session.read("state()"), other.read("state()")
     if here["map"] != there["map"]:
         raise Failure("the players are on different maps (%s and %s)" % (here["map"], there["map"]))
@@ -1403,8 +1486,10 @@ def ask_and_accept(asker, asked, how):
         menu = asker.read("playerMenu()")
         if menu["name"] != them:
             raise Failure("the player menu opened for %r, not for %r" % (menu["name"], them))
+        pace(asker)
         asker.tap_control("playerMenuTrade")
     else:
+        pace(asker)
         send_chat(asker, "/trade %s" % quoted(them))
     asker.until("the request to be waiting for an answer", lambda: trade_state(asker) == "requested", 6, step=0.1)
     me = asker.read("player()")["name"]
@@ -1482,6 +1567,7 @@ def step_trade(session, args):
     tap_being(session, seen["id"], lambda: session.read("windows()")["playerMenu"], "the player menu")
     if args.screenshots:
         session.screenshot(args.screenshots / "phone-player-menu.png")
+    pace(session)
     session.tap_control("playerMenuTrade")
     session.until("the request to be waiting", lambda: trade_state(session) == "requested", 6, step=0.1)
     other.until("the request to show", lambda: trade_state(other) == "asked", 6, step=0.1)
@@ -1491,7 +1577,6 @@ def step_trade(session, args):
     results.append("a request declined")
 
     # 2. A full trade, asked with /trade: one item and coins from the first player to the second.
-    session.wait(1.0)
     ask_and_accept(session, other, "command")
     offer_item(session, item, 1)
     other.until("the item in the other's offer as the second player sees it",
@@ -1531,7 +1616,6 @@ def step_trade(session, args):
     results.append("1 × item %d and %d coins changed hands (the change after a confirmation was shown)" % (item, coins + 1))
 
     # 3. Cancelled halfway: the second player asks through the player menu, offers it all back, the first cancels.
-    session.wait(1.0)
     ask_and_accept(other, session, "menu")
     offer_item(other, item, 1)
     offer_coins(other, coins + 1)
@@ -1545,7 +1629,6 @@ def step_trade(session, args):
     results.append("a trade cancelled halfway gave the item back")
 
     # 4. Everything back, from the second player to the first, both confirming before agreeing.
-    session.wait(1.0)
     ask_and_accept(other, session, "command")
     offer_item(other, item, 1)
     offer_coins(other, coins + 1)
@@ -1562,7 +1645,8 @@ def step_trade(session, args):
 
 
 # The server takes one trade request every 2 s from a player and drops the rest without a word
-# (clif_check_packet_flood, rate 2000 of 0x00e4): the test leaves that much between a player's requests.
+# (clif_check_packet_flood, rate 2000 of 0x00e4): the test leaves that much between a player's requests,
+# whichever way they are asked (the player menu or /trade).
 REQUEST_EVERY = 2.3
 
 
@@ -1814,6 +1898,7 @@ def delete_characters_now(url, user, password, only=None):
         config = json.load(answer)
     for _ in range(5):
         with socket.create_connection((config["gameHost"], config.get("gamePort", 6901)), timeout=10) as login:
+            login_made()
             login.sendall(struct.pack("<HI24s24sB", 0x64, 8, user.encode(), password.encode(), 0))
             while True:
                 packet, = struct.unpack("<H", read_exactly(login, 2))
@@ -1893,7 +1978,7 @@ def step_character_creation(session, args):
 
 def create_a_character(session, other, args, user, password, name, existed):
     step_page(other, args)
-    session.wait(6.0)                        # the server takes one login every few seconds from the same address
+    login_slot(session)
     main = session.read("player()")
     other.cdp.call("Page.bringToFront")      # a tab left behind does not load the images of the preview
     start = "login" if existed else "createAccount"
@@ -2016,6 +2101,7 @@ def create_here(session, name):
                   or creation_refused(session), 60)
     if not in_game(session) or session.read("player()")["name"] != name:
         raise Failure("%r was not created: %r" % (name, creation(session)["status"]["text"]))
+    login_made()
 
 
 def change_character(session):
@@ -2026,6 +2112,7 @@ def change_character(session):
     session.tap_control("changeCharacter")
     session.until("the character selection with the characters", lambda: at_selection(session)
                   and not selection(session)["status"]["busy"] and selection(session)["characters"], 30)
+    login_made()
     session.until("every preview drawn", lambda: all(c["preview"]["ready"] for c in selection(session)["characters"]), 20)
 
 
@@ -2038,6 +2125,7 @@ def enter_with(session, name):
     session.tap_control("selectionEnter")
     session.until("%r in the game" % name, lambda: in_game(session) and not at_selection(session)
                   and session.read("player()")["name"] == name, 60)
+    login_made()
 
 
 def step_characters(session, args):
@@ -2067,7 +2155,7 @@ def step_characters(session, args):
     try:
         step_page(other, args)
         other.cdp.call("Page.bringToFront")
-        session.wait(6.0)                    # the server takes one login every few seconds from the same address
+        login_slot(session)
         submit_login(other, "login", user, password)
         created.append(first)
         create_here(other, first)
@@ -2090,6 +2178,7 @@ def step_characters(session, args):
             seen_selection.append(at_selection(other))
             return other.read("connection()")["status"] == "connected"
         other.until("the reconnection", back, 60, step=0.25)
+        login_made()
         if any(seen_selection) or other.read("player()")["name"] != second:
             raise Failure("the reconnection came back as %r (selection shown: %r)" % (
                 other.read("player()")["name"], any(seen_selection)))
@@ -2707,10 +2796,14 @@ def step_shortcuts(session, args):
     left = start - 1
     if left:
         trade(session, keeper, "sell", food["item"], left)
+        try:                             # the notices of the sale show once the shop has closed
+            session.until("the notices of the sale", lambda: session.read("notices()"), 1, step=0.05)
+        except Failure:
+            pass
     session.until("the shortcut to show amount 0", lambda: shortcut_of(session, food["item"])
                   and shortcut_of(session, food["item"])["amount"] == 0, 6)
     check_bar_placement(session, (0, 1))
-    session.wait(3.0)                    # the notices of the sale leave the screen
+    session.until("the notices of the sale to leave the screen", lambda: not session.read("notices()"), 9)
     requests = sent_by_shortcuts(session)
 
     # A long touch is no gesture of its own: it removes nothing. Here, on a shortcut with nothing to use.
@@ -2765,7 +2858,7 @@ def step_shortcuts(session, args):
         raise Failure("the empty first place is not drawn where the shortcut was: %r" % session.read("controlBox('shortcut:0')"))
     if args.screenshots:
         session.screenshot(args.screenshots / "shortcut-bar-gap.png")
-    session.wait(3.0)                    # the notice of the removal leaves the screen
+    session.until("the notice of the removal to leave the screen", lambda: not session.read("notices()"), 9)
     notices = session.read("notices()")
     session.tap_control("shortcut:0")
     press_key(session, "1")
@@ -2781,10 +2874,11 @@ def step_shortcuts(session, args):
     errors = session.read("errors()")
     if errors:
         raise Failure("JavaScript errors during the session: %s" % "; ".join(errors[:3]))
+    session.js("window.smokeBeforeReload = true")      # gone with the page: tells the new one from the old
     session.cdp.call("Page.reload")
-    session.wait(1.0)
-    session.until("the page again", lambda: session.js("typeof window.webClient === 'object' && !window.webClient.ready()"), 15)
-    session.wait(6.0)                    # the server takes one login every few seconds from the same address
+    session.until("the page again", lambda: session.js(
+        "!window.smokeBeforeReload && typeof window.webClient === 'object' && !window.webClient.ready()"), 15)
+    login_slot(session)
     log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
     session.until("the shortcut bar as it was before loading the page again", lambda: shortcuts(session) == before, 10)
     if check_bar_placement(session, (1,))[1] != full[1]:
@@ -3272,9 +3366,9 @@ def step_leaving_mid_effect(session, args):
     session.until("the login screen", lambda: session.read("windows()")["login"], 5)
     session.wait(1.0)
     errors = session.read("errors()")[before:]
-    session.wait(6.0)                  # the server takes one login every few seconds from the same address
+    login_slot(session)
     log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
-    session.wait(1.0)
+    in_view(session)
     if errors:
         raise Failure("logging out while a status effect's particle loaded threw: %s" % "; ".join(errors[:3]))
     return "logged out while a status effect's particle loaded: no error; logged in again"
@@ -4122,6 +4216,7 @@ def step_pvp_channel(session, args):
         for player in (session, other):
             send_chat(player, "@pvp")
             joined.append(player)
+            typed = time.time()
             close_chat(player)
         session.until("the server to tell both channels", lambda: channel() == 1 and mine() == 1, 6)
         sign = session.until("the PvP sign on the player card", lambda: session.read("state()")["pvpSign"], 3)
@@ -4145,7 +4240,7 @@ def step_pvp_channel(session, args):
         if session.read("playerMenu()")["open"]:
             session.tap_control("closePlayerMenu")
         if joined:
-            session.wait(5.5)                  # the server refuses @pvp again for 5 s (player_pvp_time)
+            session.wait(max(0.0, 5.5 - (time.time() - typed)))   # the server refuses @pvp again for 5 s (player_pvp_time)
             for player in joined:
                 send_chat(player, "@pvp")
                 close_chat(player)
@@ -4438,7 +4533,7 @@ def step_administrator_name(session, args):
             drawn = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_PLAYER and b.get("nameColor")
                                   and b.get("gm") == green and b["nameBox"]), None)
             session.until("the name of the player with gm bits %d to be drawn" % gm, drawn, 3)
-            session.wait(0.3)              # the color is the one of the last frame drawn: let one come after
+            session.frames(2)              # the color is the one of the last frame drawn: let one come after
             seen[gm] = drawn()["nameColor"]
     finally:
         remove_fakes(session)
@@ -4757,6 +4852,7 @@ def change_password_now(url, user, current, new):
         config = json.load(answer)
     for _ in range(5):
         with socket.create_connection((config["gameHost"], config.get("gamePort", 6901)), timeout=10) as login:
+            login_made()
             login.sendall(struct.pack("<HI24s24sB", 0x64, 8, user.encode(), current.encode(), 0))
             while True:
                 packet, = struct.unpack("<H", read_exactly(login, 2))
@@ -4833,7 +4929,10 @@ def ask_password_change(session, current, new, repeat, typed=False):
         if box["open"]:                # still open: what it says (a refusal)
             return box["status"] if box["status"]["text"] else None
         return screen["status"] if screen["status"]["text"] else None     # done: the screen's status line
-    return session.until("the password change to answer", answered, 45)
+    try:
+        return session.until("the password change to answer", answered, 45)
+    finally:
+        login_made()                   # the client logs in by itself to find out what a lost answer left
 
 
 # For step_cancelled_login: every WebSocket the page opens is listed (window.smokeSockets), and while
@@ -4881,7 +4980,7 @@ def step_cancelled_login(session, args):
     other = Session(args.cdp_port, args.url, WATCH_LOGINS)
     try:
         step_page(other, args)
-        session.wait(6.0)                # the server takes one login every few seconds from the same address
+        login_slot(session)
         log_in(other, args.second_user, password, args.second_character or args.second_user)
         name = other.read("player()")["name"]
         clear_windows(other)
@@ -4904,6 +5003,7 @@ def step_cancelled_login(session, args):
         if not other.read("windows()")["login"] or other.read("loginStatus()")["busy"]:
             raise Failure("going back to the login screen did not free it at once: %r" % other.read("loginStatus()"))
         other.wait(8.0)                  # longer than the 6 s the login waited
+        login_made()
         later = other.js("window.smokeSockets.length") - opened
         if later:
             raise Failure("after going back to the login screen the cancelled login still opened %d connection(s)"
@@ -5011,6 +5111,7 @@ def step_password_change(session, args):
         session.js("window.webClient.dropConnection()")
         session.until("the reconnection with the new password", lambda: connection(session)["status"] == "connected"
                       and connection(session)["comebacks"] > comebacks and in_game(session), 75)
+        login_made()
         result.append("lost the connection and came back with the new password")
         to_selection()
         # The request is lost: the client must find out that nothing changed, and say so with the box open.
@@ -5100,6 +5201,7 @@ def step_password_change(session, args):
             return connection(session)["status"] == "connected" and connection(session)["comebacks"] > comebacks \
                 and in_game(session) and told
         session.until("the reconnection to fall back on the previous password and say so", back_and_told, 90)
+        login_made()
         result.append("reconnected with the previous password, kept as untested, and told: %r" % previous)
         to_selection()
         restored = ask_password_change(session, temporary, original, original)
@@ -5148,6 +5250,7 @@ def back_in_game(session, what, timeout=75):
         state = connection(session)
         attempt = max(attempt, state["attempt"])
         if state["status"] == "connected":
+            login_made()
             return attempt
         if state["error"] or state["status"] in ("given up", "kicked"):
             raise Failure("%s: the client shows %r / %r (%s)" % (what, state["text"], state["detail"], state["status"]))
@@ -5168,8 +5271,7 @@ def plays_again(session, what):
     start = position(session)
     for dx, dy in ((3, 0), (0, 3), (-3, 0), (0, -3)):
         session.tap(session.read("tilePoint(%d, %d)" % (start[0] + dx, start[1] + dy)))
-        session.wait(2.0)
-        if position(session) != start:
+        if walk_ends(session, start, begins=2.0):
             return
     raise Failure("%s: back, but tapping the ground does not move the player from %s" % (what, start))
 
