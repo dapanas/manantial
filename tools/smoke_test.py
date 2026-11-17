@@ -2908,8 +2908,14 @@ def step_shortcuts(session, args):
         raise Failure("JavaScript errors during the session: %s" % "; ".join(errors[:3]))
     session.js("window.smokeBeforeReload = true")      # gone with the page: tells the new one from the old
     session.cdp.call("Page.reload")
-    session.until("the page again", lambda: session.js(
-        "!window.smokeBeforeReload && typeof window.webClient === 'object' && !window.webClient.ready()"), 15)
+
+    def page_again():
+        try:
+            return session.js("!window.smokeBeforeReload && typeof window.webClient === 'object' "
+                              "&& !window.webClient.ready()")
+        except (Failure, SystemExit):      # asked while the old page was going away
+            return False
+    session.until("the page again", page_again, 15)
     login_slot(session)
     log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
     session.until("the shortcut bar as it was before loading the page again", lambda: shortcuts(session) == before, 10)
