@@ -1,0 +1,30 @@
+{
+  "comment": "The test world: everything generate.py, install.sh and smoke.sh need to know about it. Tiles are x,y from the top left corner of the map.",
+  "maps": {
+    "test-1": {"name": "Test field", "width": 64, "height": 64},
+    "test-2": {"name": "Test room", "width": 24, "height": 24}
+  },
+  "start": {"map": "test-1", "x": 17, "y": 34},
+  "npcs": {
+    "greeter": {"name": "Greeter", "map": "test-1", "x": 21, "y": 34, "class": 200},
+    "layered": {"name": "Layers", "map": "test-1", "x": 28, "y": 14, "class": 106, "sprites": 5, "color": "4470e0"},
+    "asker": {"name": "Asker", "map": "test-1", "x": 32, "y": 20, "class": 200, "shop": ["CactusDrink", "Cake"]},
+    "shopkeeper": {"name": "Shopkeeper", "map": "test-1", "x": 34, "y": 22, "class": 200,
+                   "shop": ["CactusDrink", "InsectSlime", "CottonShirt", "Cake"]},
+    "summoner": {"name": "Summoner", "map": "test-1", "x": 36, "y": 22, "class": 200},
+    "crier": {"name": "Crier", "map": "test-1", "x": 26, "y": 20, "class": 200}
+  },
+  "monsters": {"map": "test-1", "name": "Maggot", "id": 1002, "x": 40, "y": 33, "width": 18, "height": 18,
+               "count": 5, "respawnMs": 30000},
+  "portals": [
+    {"name": "To the test room", "map": "test-1", "x": 12, "y": 31, "to": {"map": "test-2", "x": 12, "y": 16}},
+    {"name": "To the test field", "map": "test-2", "x": 12, "y": 18, "to": {"map": "test-1", "x": 12, "y": 33}}
+  ],
+  "supplies": {"level": 20, "coinsBelow": 2000, "coins": 5000, "items": {"CottonShirt": 1, "InsectSlime": 5}},
+  "accounts": {
+    "prefix": "bot",
+    "first": {"user": "bot1", "character": "Bot One"},
+    "second": {"user": "bot2", "character": "Bot Two"},
+    "creation": {"user": "bot3", "character": "Bot Three"}
+  }
+}

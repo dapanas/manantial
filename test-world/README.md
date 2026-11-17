@@ -1,0 +1,110 @@
+# Test world
+
+A small world for a tmwAthena server that exists only to test the client. It is not a game and carries no art
+or data of its own: its two maps name tilesets of The Mana World's client data, its NPCs use classes of that
+data, and its monsters and items are rows of The Mana World's server data.
+
+| File | What it is |
+|---|---|
+| `world.json` | The only place where the world is described: maps, starting tile, NPCs, monsters, portals, what every character is given, the test accounts |
+| `generate.py` | Writes `client/` and `server/` from `world.json`; `--check` fails if they are stale |
+| `client/maps/` | The two maps as the client draws them (`.tmx`) |
+| `server/world/map/` | The same maps as the server reads them (`.wlk`), the list of scripts and the NPC scripts |
+| `game/` | An example of a game folder for `serve.py --game`: `game.json` and a small theme sheet |
+| `install.sh` | Assembles a server folder: The Mana World's configuration and tables, this world's maps and scripts |
+| `smoke.sh` | Runs `tools/smoke_test.py` with the accounts, NPCs and portals of `world.json` |
+
+## What is in it
+
+`test-1`, the test field (64 x 64 tiles of grass inside a wall), where every character starts, and `test-2`,
+the test room (24 x 24), joined by a portal each way. On the field:
+
+| NPC | Smoke test option | What it does |
+|---|---|---|
+| Greeter | `--npc` | A dialog of two messages |
+| Layers | `--layered-npc` | A figure made of five sprites (class 106 of the client data) |
+| Asker | `--prompt-npc` | Asks for a number and a text, then offers a menu whose first option opens a shop |
+| Shopkeeper | `--shopkeeper` | A plain shop: something usable and cheap, something plain, a piece of equipment |
+| Summoner | `--summoner` | Puts a Maggot on the tile of whoever talks to it |
+| Crier | `--announcer` | Makes the server send an announcement, signed or unsigned, to whoever asks |
+
+Five Maggots live in a corner of the field. A hidden NPC gives every character that logs in what the test
+needs to carry: coins, a shirt and five of an item that is neither used nor worn (`supplies` in `world.json`).
+
+There is no quest: the quest log window is only opened by the test.
+
+## What you need
+
+- A built **tmwAthena** (`tmwa-login`, `tmwa-char`, `tmwa-map`): https://git.themanaworld.org/tmw/tmwa
+- Clones of The Mana World's **server data** and **client data**:
+  https://git.themanaworld.org/tmw/serverdata and https://git.themanaworld.org/tmw/clientdata.
+  The world was tested with server data `4ef04c2f` and client data `fcab1dac`.
+- The **WebSocket bridge** `ws-tcp-proxy` (Rust), from the branch `ws-tcp-proxy` of the Mana client's
+  repository, https://git.themanaworld.org/mana/mana (tested at `ac69c1fb`): a browser can only open
+  WebSockets, and the game servers speak plain TCP.
+- **bash 4 or later and the GNU tools** (`cp -t`, `realpath -m`) for `install.sh` and `smoke.sh`: any current
+  Linux; on macOS, a newer bash and coreutils than the system's.
+- **Python 3** for the file server and the tools, and for the smoke test a **headless Chromium** that listens
+  for the DevTools protocol.
+
+## Running it
+
+Everything on one machine, with tmwAthena's default ports. `SERVERDATA`, `CLIENTDATA` and `WORLD` are folders
+of yours; `WORLD` is created. `install.sh` refuses a target that is not a folder of its own: it must be new,
+empty, or one it assembled before (it leaves a `.test-world` file there), and outside the server data and
+this repository, because it rebuilds the folder's configuration, tables, maps and scripts.
+
+```sh
+test-world/install.sh --serverdata SERVERDATA --target WORLD
+
+# The three servers, each from its folder of the world (in three terminals, or in the background):
+(cd WORLD/login && tmwa-login)
+(cd WORLD/world && tmwa-char)
+(cd WORLD/world/map && tmwa-map conf/test-map.conf)
+
+# The bridge: only the three game ports may be reached through it.
+ws-tcp-proxy --listen 127.0.0.1:8092 --allow 127.0.0.1:6901 --allow 127.0.0.1:6122 --allow 127.0.0.1:5122
+
+# The client: this world's maps before the client data, and this world's game folder.
+tools/serve.py --data test-world/client --data CLIENTDATA --game test-world/game \
+  --game-host 127.0.0.1 --bridge 127.0.0.1:8092
+```
+
+Open http://127.0.0.1:8093/ and make an account from the login screen.
+
+The file server listens on the machine itself. To play from another device, start it with `--host 0.0.0.0`
+(anyone on the network then reaches the page and the login), give `install.sh` the machine's address on that
+network with `--ip ADDRESS`, and use that address in the three `--allow` and in `--game-host`: the servers tell the client where to connect
+next, and it is the only address the bridge will then be asked for.
+
+## Testing the client against it
+
+```sh
+docker run -d -p 127.0.0.1:9333:9222 --shm-size=1g chromedp/headless-shell:158.0.8127.18 \
+  --disable-gpu --window-size=390,844
+
+test-world/smoke.sh                    # every step; several minutes
+test-world/smoke.sh --only chat        # the page and login steps, and that one
+```
+
+The first run creates the accounts `bot1`, `bot2` and `bot3` (their password is made up and kept outside the
+repository, in `~/.local/state/manantial/smoke-password` or under `XDG_STATE_HOME`, or taken from
+`SMOKE_PASSWORD`) and their characters. `bot3` is kept without a
+character: the test creates and deletes its characters on every run. A browser in a container must reach the
+file server by an address of the machine, not `127.0.0.1`: start the file server with `--host` set to that
+address and give the address in `SMOKE_URL`.
+
+A step that needs something this world does not have says SKIP and why.
+
+## Changing it
+
+Edit `world.json`, run `test-world/generate.py`, install again and restart the map server. An item the world
+gives or sells must be one whose script calls no function the world does not load: The Mana World's item
+scripts call functions defined in its NPC scripts, which this world leaves out, and using such an item stops
+the map server.
+
+## Licenses
+
+The scripts and the map layouts of this folder are under the client's license (AGPL-3.0-or-later). The
+tilesets, sprites, sounds and tables they refer to belong to The Mana World and keep their own licenses
+(GPLv2 for both repositories; per graphic, the client data's `license.md`). See `CREDITS.md`.

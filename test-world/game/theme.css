@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+   Copyright © 2026 Daniel Pérez and contributors */
+/* The test world's theme: an example of a game's theme sheet. It only gives values to some of the client's
+   theme variables (docs/theme.md); the ones left out keep the client's defaults. Loaded through "style" in
+   game.json; tools/validate.py --theme checks that it redefines nothing else. */
+:root {
+  --page-background: #20303a;
+  --screen-background: linear-gradient(#2c4250, var(--page-background));
+  --surface: #eef3f5;
+  --border: #b7c7cf;
+  --text: #17232a;
+  --accent: #1f6f8b;
+  --accent-strong: #15506a;
+  --highlight: #f0b429;
+}
