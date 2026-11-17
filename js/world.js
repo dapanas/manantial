@@ -1,0 +1,1862 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright © 2026 Daniel Pérez and contributors
+// The client's game state: the map, the beings in view, the floor items, the inventory, and what the player asked
+// to do. Turns the map server's packets into changes to that state, and the player's actions into packets.
+import { buildPos1 } from './net.js';
+import { TILE } from './map.js';
+import { loadSprite, Sprite } from './sprites.js';
+import { t } from './texts.js';
+import { isCharacterName } from './session.js';
+import { Trade } from './trade.js';
+
+const DEFAULT_WALK_SPEED = 150;  // ms per tile (tmwa/src/mmo/consts.hpp, DEFAULT_WALK_SPEED)
+const ANIMATION_MAX_MS = 100;    // the most a sprite's animation moves on in one update
+const MAX_PATH_LEG = 40;       // the server accepts paths of up to 48 steps (MAX_WALKPATH)
+// After asking the map server to go back to the character selection (CMSG_PLAYER_REBOOT 1), how long to wait for
+// its yes (SMSG_CHAR_SWITCH_RESPONSE) or no (SMSG_MAP_QUIT_RESPONSE: the player acted a moment ago).
+const SWITCH_WAIT_MS = 5000;
+// The shopkeeper's answers when it could not be done (tmwa/src/map/npc.cpp, npc_buylist and npc_selllist): the
+// code is part of the text key ('shop.error.1' to '.4' when buying, 'shop.sellError.2' and '.3' when selling).
+const BUY_FAILURES = [1, 2, 3, 4];
+const SELL_FAILURES = [2, 3];
+// Why the server could not put a floor item in the bag (tmwa/src/mmo/clif.t.hpp, PickupFail; the Mana client's
+// LocalPlayer::pickedUp): 1 the item is gone, 2 too heavy, 3 too far (this server never sends it), 4 the bag is
+// full, 5 the stack would be too big, 6 it is still another player's loot. The code is part of the text key
+// ('notice.pickUp.1' to '.6'); any other gets 'notice.cannotPickUp'.
+const PICKUP_FAILURES = [1, 2, 3, 4, 5, 6];
+const PICKUP_ANSWER_WAIT = 5000;     // ms after which a pick-up asked is taken as one the server will not answer
+// SMSG_PLAYER_ARROW_MESSAGE (tmwa/src/map/clif.cpp, clif_arrow_fail): 0 a bow attacked with no arrows equipped
+// (battle.cpp; the blow does nothing, and the server keeps trying at every attack), 3 arrows were equipped
+// (pc.cpp, pc_equipitem). The code is part of the text key ('notice.arrows.0', '.3'). The Mana client tells only 0.
+const ARROW_NO_ARROWS = 0;
+const ARROW_MESSAGES = [0, 3];
+
+/** A record of two 16-bit numbers, like the ones in the buy and sell lists. */
+function uint16Pair(a, b) {
+  const bytes = new Uint8Array(4);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(0, a, true);
+  view.setUint16(2, b, true);
+  return bytes;
+}
+const CONTINUOUS_ATTACK = 7;   // tmwa/src/mmo/clif.t.hpp, DamageType::CONTINUOUS
+const CRITICAL = 10;           // DamageType::CRITICAL
+const DODGE = 11;              // DamageType::FLEE2: the struck player's lucky dodge (battle.cpp), always 0 damage
+// The floating text of a blow tells its kind by its color, as the Mana client does (being.cpp, takeDamage; colors
+// from resources/userpalette.cpp): the colors are the theme's (--damage-*, read by js/theme.js), where a
+// critical and a dodge are "rainbow", which cycles through the hues while it shows, as Mana's critical does.
+// Stat types: the character values the server reports (tmwa/src/mmo/clif.t.hpp, enum SP).
+const SP = { SPEED: 0, EXPERIENCE: 1, HP: 5, MAX_HP: 6, MANA: 7, MAX_MANA: 8, STAT_POINTS: 9, LEVEL: 11,
+  COINS: 20, NEXT_EXPERIENCE: 22, WEIGHT: 24, MAX_WEIGHT: 25, ATTACK: 41, DEFENSE: 45, ACCURACY: 49,
+  EVASION: 50, CRITICAL: 52 };
+// The six stats, in the server's order: their number (13 to 18) and the number of their cost (32 to 37).
+export const STATS = ['strength', 'agility', 'vitality', 'intelligence', 'dexterity', 'luck'];
+const SP_STAT = 13;
+const SP_STAT_COST = 32;
+const EFFECT_LEVEL_UP = 0;     // numbers in effects.xml: level up, hit and critical hit (the ones the Mana
+const EFFECT_HIT = 26;         // client uses when the weapon does not bring its own)
+const EFFECT_CRITICAL = 28;
+const SIT = 2;                 // actions of CMSG_PLAYER_CHANGE_ACT and types of SMSG_BEING_ACTION
+const STAND = 3;
+const BUTTON_REACH = 12;       // tiles within which "attack the nearest" and "pick up what is near" look
+// Speech over a being's head: the Mana client keeps it 5 s (src/being.h, setSpeech) and never more than 10 s
+// (SPEECH_MAX_TIME). Here a long text earns extra time up to that maximum, and is cut with an ellipsis.
+const SPEECH_TIME = 5000;
+const SPEECH_MAX_TIME = 10000;
+const SPEECH_TIME_PER_LETTER = 60;   // ms added for each letter beyond SPEECH_QUICK_READ
+const SPEECH_QUICK_READ = 30;
+const SPEECH_MAX_LENGTH = 120;       // letters
+const CHAT_HISTORY = 256;      // chat lines kept (the Mana client's default chatLogLength)
+const MAX_NAME_BYTES = 23;     // a character name travels in 24 bytes, the last one a null
+// The server's answer to a whisper (tmwa/src/map/clif.cpp, clif_wis_end): 0 delivered, 1 the recipient is not
+// online (or does not exist), 2 the recipient ignores the sender. A failure's code is part of the text key
+// ('chat.whisper.1', '.2'). This server never sends 2: it kept the code but no longer has ignore lists.
+const WHISPER_ANSWERS = [1, 2];
+const WHISPER_ANSWER_WAIT = 10000;   // ms after which a whisper is taken as one the server dropped unanswered
+const SERVER_NAME = 'Server';  // who the server's own whispers come from (tmwa/src/char/globals.cpp)
+// First letters of the orders other clients hide in chat (ManaPlus); the Mana client drops those lines too.
+const HIDDEN_ORDER = '\u0082';
+// Keeping an eye on the connection. The server answers every CMSG_MAP_PING at once (clif_parse_TickSend), so a
+// connection that brings nothing for a while is asked, and one that does not answer that either is lost. A page
+// that comes back from the background asks at once (probe()). The browser alone can take minutes to notice a
+// network that is gone.
+const PING_EVERY = 10000;      // ms between pings
+const SILENCE_MS = 25000;      // ms without a byte after which the connection is asked whether it is there
+const PROBE_MS = 5000;         // ms the server has to answer that question
+// SMSG_CONNECTION_PROBLEM during play: another session took the account (2: someone entered with it; 8: a
+// duplicated login). Coming back by itself would throw that other session out in turn, and so on.
+const TAKEN_OVER = [2, 8];
+// Emotes: the server takes one a second from each player (its flood rate for CMSG_PLAYER_EMOTE, clif.cpp) and
+// drops the rest; the client sends no more than that. The emote travels as its id + 1 (0 is no emote), as the
+// Mana client sends it (net/tmwa/playerhandler.cpp, emote). The Mana client shows it for the life of its
+// effect's particle (150 steps of 10 ms in the base's graphics/emotes/*.xml).
+const EMOTE_EVERY_MS = 1100;
+// The status effect the server starts while a player carries half of its maximum weight or more
+// (tmwa/src/mmo/skill.t.hpp, SC_WEIGHT50; pc.cpp, pc_checkweighticon).
+const SC_WEIGHT50 = 35;
+const ATTACKED_TOLD_EVERY_MS = 10000;   // how often another player's blows on the local player are told, per attacker
+export const EMOTE_MS = 1500;
+
+/** Text without the classic client's color codes (##0 to ##9, ##B…) and with item links @@id|name@@ as names. */
+export function cleanText(text) {
+  return text.replace(/##[0-9a-zA-Z]/g, '').replace(/@@\d+\|([^@]*)@@/g, '$1');
+}
+
+function direction(dx, dy, current) {
+  if (dy > 0 && dx === 0) return 'down';
+  if (dy < 0 && dx === 0) return 'up';
+  if (dx < 0) return 'left';
+  if (dx > 0) return 'right';
+  return current;
+}
+
+/**
+ * Whether a player packet (SMSG_PLAYER_UPDATE_1/2, SMSG_PLAYER_MOVE) describes an administrator. tmwAthena fills
+ * "gm bits" with the GM level a player may show (GmLevel::get_public_word: 1, 99 or a multiple of 10; 0 for a
+ * player) for a client of version 8 or more, as this one, and for an older one with 0x80 when that level is 60
+ * or 99 and above, else 0 (tmwa/src/map/clif.cpp, clif_set0078_main_1d8). The Mana client tests only 0x80
+ * (net/tmwa/beinghandler.cpp), which no public level has: the server's own rule for old clients counts here, so
+ * every other level the server shows (1, and the multiples of 10 below 99 but 60) is not an administrator.
+ */
+function isAdministrator(p) {
+  const level = p.n('gm bits');
+  return level === 60 || level >= 99;     // 0x80 from a server that takes this client for an old one, too
+}
+
+/** The kind of a blow's floating text (a name of js/theme.js's damage colors), in the Mana client's order of precedence. */
+function damageKind(type, damage, byLocalPlayer, onMonster) {
+  if (type === DODGE) return 'dodge';
+  if (type === CRITICAL) return 'critical';
+  if (damage <= 0) return byLocalPlayer ? 'missByLocalPlayer' : 'miss';
+  if (onMonster) return byLocalPlayer ? 'hitByLocalPlayer' : 'hitByOther';
+  return 'hitOnPlayer';
+}
+
+const DIRECTIONS = ['down', 'down', 'left', 'up', 'up', 'up', 'right', 'down'];  // protocol direction (0-7)
+// Directions as bits, in CMSG_PLAYER_CHANGE_DIR and SMSG_BEING_CHANGE_DIRECTION ("client dir": 1 down, 2 left,
+// 4 up, 8 right; a diagonal sets two, tmwa/src/map/clif.cpp clif_parse_ChangeDir). A diagonal is drawn facing up
+// or down, as with DIRECTIONS.
+const DIRECTION_BITS = { down: 1, left: 2, up: 4, right: 8 };
+function directionOfBits(bits) {
+  if (bits & DIRECTION_BITS.down) return 'down';
+  if (bits & DIRECTION_BITS.up) return 'up';
+  if (bits & DIRECTION_BITS.left) return 'left';
+  if (bits & DIRECTION_BITS.right) return 'right';
+  return null;
+}
+
+// What a player wears, in the order it is drawn over the body (the Mana client's: src/being.h, the SPRITE_*
+// enum). 'head' is not an item: it is the hair style, which in this data carries the head.
+const EQUIPMENT_SLOTS = ['shoes', 'legs', 'torso', 'misc1', 'misc2', 'head', 'hat', 'cape', 'gloves', 'weapon',
+  'shield'];
+// Where an item is worn (tmwa/src/mmo/enums.hpp, enum EPOS): bit -> equipment slot.
+const EQUIP_POSITIONS = [[0x0001, 'legs'], [0x0002, 'weapon'], [0x0004, 'gloves'], [0x0008, 'cape'],
+  [0x0010, 'misc1'], [0x0020, 'shield'], [0x0040, 'shoes'], [0x0080, 'misc2'], [0x0100, 'hat'], [0x0200, 'torso']];
+const AMMO_POSITION = 0x8000;
+// Look change the server reports (tmwa/src/mmo/clif.t.hpp, enum LOOK): type -> equipment slot.
+const LOOK_SLOTS = { 3: 'legs', 4: 'hat', 5: 'torso', 8: 'shield', 9: 'shoes', 10: 'gloves', 11: 'cape',
+  12: 'misc1', 13: 'misc2' };
+const LOOK_HAIR_STYLE = 1, LOOK_WEAPON = 2, LOOK_HAIR_COLOR = 6;
+const ITEM_TYPE_USE = 0;       // tmwa/src/mmo/clif.t.hpp, ItemType::USE
+
+export class Being {
+  constructor(id, type, species, x, y) {
+    this.id = id;
+    this.type = type;          // 'player' | 'npc' | 'monster'
+    this.species = species;
+    this.name = '';
+    this.speed = DEFAULT_WALK_SPEED;
+    this.dir = 'down';
+    this.sprite = null;        // the body: it rules the action, direction and size
+    this.extras = [];          // sprites drawn on top with the same action (clothes, head, weapon)
+    this.look = {};            // equipment slot -> id of the item worn (players only)
+    this.dead = false;
+    this.sitting = false;
+    this.hp = 0;               // of a monster: the last the server reported, minus the hits seen
+    this.maxHp = 0;
+    this.level = 0;            // of another player, as its packets say (0 when the server hides it)
+    this.party = '';           // of a player in a party, when the server tells it (SMSG_PLAYER_GUILD_PARTY_INFO)
+    this.statusEffects = new Set();   // ids of the status effects it has now (status-effects.xml)
+    this.removeAt = 0;
+    this.speech = null;        // what it is saying: {text, since, duration}
+    this.emote = null;         // the emote it shows: {id, since}
+    this.path = [];
+    this.step = null;
+    this.placeAt(x, y);
+  }
+
+  /** Puts a text over the being's head for a while (the Mana client's Being::setSpeech). */
+  say(text) {
+    const letters = Array.from(text);
+    const shown = letters.length > SPEECH_MAX_LENGTH
+      ? `${letters.slice(0, SPEECH_MAX_LENGTH - 1).join('').trimEnd()}…` : text;
+    const extra = Math.max(0, letters.length - SPEECH_QUICK_READ) * SPEECH_TIME_PER_LETTER;
+    this.speech = { text: shown, since: performance.now(), duration: Math.min(SPEECH_MAX_TIME, SPEECH_TIME + extra) };
+  }
+
+  /** The speech still showing, or null. */
+  currentSpeech(now = performance.now()) {
+    return this.speech && now - this.speech.since < this.speech.duration ? this.speech : null;
+  }
+
+  placeAt(x, y) {
+    this.x = x;
+    this.y = y;
+    this.px = x * TILE + TILE / 2;
+    this.py = (y + 1) * TILE;
+    this.path = [];
+    this.step = null;
+  }
+
+  /** Tile where the being will be when it finishes the step it is taking. */
+  tile() { return this.step ? this.step.to : { x: this.x, y: this.y }; }
+
+  isMoving() { return this.step !== null; }
+
+  follow(path) {
+    this.path = path;
+    if (!this.step) this._nextStep(0);
+  }
+
+  _nextStep(leftover) {
+    const to = this.path.shift();
+    if (!to) { this.step = null; return; }
+    const dx = to.x - this.x, dy = to.y - this.y;
+    // The server charges diagonals at 14/10 of a straight step (tmwa/src/map/pc.cpp, calc_next_walk_step).
+    this.step = { from: { x: this.x, y: this.y }, to, t: leftover, duration: this.speed * (dx && dy ? 1.4 : 1) };
+    this.dir = direction(dx, dy, this.dir);
+  }
+
+  /** ms: the time since the last update, all of it, also after a stall: the walk catches up with it. */
+  update(ms) {
+    if (this.step) {
+      this.step.t += ms;
+      while (this.step && this.step.t >= this.step.duration) {
+        const leftover = this.step.t - this.step.duration;
+        this.x = this.step.to.x;
+        this.y = this.step.to.y;
+        this._nextStep(leftover);
+      }
+      if (this.step) {
+        const f = this.step.t / this.step.duration;
+        this.px = (this.step.from.x + (this.step.to.x - this.step.from.x) * f) * TILE + TILE / 2;
+        this.py = (this.step.from.y + (this.step.to.y - this.step.from.y) * f + 1) * TILE;
+      } else {
+        this.px = this.x * TILE + TILE / 2;
+        this.py = (this.y + 1) * TILE;
+      }
+    }
+    if (this.sprite) {
+      const attacking = this.sprite.action.startsWith('attack') && !this.sprite.finished;
+      if (this.dead) this.sprite.play('dead', this.dir);
+      else if (this.step) this.sprite.play('walk', this.dir);
+      else if (this.sitting) this.sprite.play('sit', this.dir);
+      else if (!attacking) this.sprite.play('stand', this.dir);
+      // An animation does not need to catch up with a stall: it goes on from where it was.
+      const shown = Math.min(ms, ANIMATION_MAX_MS);
+      this.sprite.update(shown);
+      for (const layer of this.extras) {
+        layer.play(this.sprite.action, this.sprite.dir);
+        layer.update(shown);
+      }
+    }
+  }
+
+  /** action: the worn weapon's attack animation ('attack_bow', 'attack_chop'…); without a weapon, 'attack'. */
+  playAttack(action = 'attack') {
+    if (!this.sprite) return;
+    this.sprite.restart(action, this.dir);
+    for (const layer of this.extras) layer.restart(action, this.dir);
+  }
+
+  draw(ctx) {
+    this.sprite.draw(ctx, this.px, this.py);
+    for (const layer of this.extras) layer.draw(ctx, this.px, this.py);
+  }
+}
+
+/**
+ * What each equipment slot of a player shows, by slot: an item id, a hair style as its negative (-N, as the Mana
+ * client numbers hair), or 0 for nothing. A worn piece can hide or change another (the <replace> of its item,
+ * which may hold for one direction only, or for the dead): the Mana client's Being::updatePlayerSprites, in its
+ * order. Each worn piece applies its replacements, in the order of the slots, to what the others left; within
+ * one, every {from, to} in turn (no from: any piece). The body is not an item here, and replacements that face a
+ * diagonal never apply, since beings face four ways.
+ *
+ * The Mana client also applies the replacements of the hair and of the race (body) as wearers. No hair item of
+ * the base data (items/hairsprite) carries a <replace>; the only race one that does is -106, Undead
+ * (items/racesprite), and this client draws every player with the body -100 and no race. So neither is a
+ * wearer here; a game whose hair items carry replacements, or a client that draws races, needs them added.
+ */
+export function shownLook(being, data) {
+  const shown = {};
+  for (const slot of EQUIPMENT_SLOTS) {
+    shown[slot] = slot === 'head' ? (being.hairStyle ? -being.hairStyle : 0) : being.look[slot] || 0;
+  }
+  const facing = being.dead ? 'dead' : being.dir;
+  for (const slot of EQUIPMENT_SLOTS) {
+    const worn = slot === 'head' ? 0 : being.look[slot];
+    if (!worn) continue;
+    for (const replacement of data.item(worn).replacements || []) {
+      if (replacement.direction !== 'all' && replacement.direction !== facing) continue;
+      for (const target of replacement.slot === 'all' ? EQUIPMENT_SLOTS : [replacement.slot]) {
+        if (!replacement.items.length) { shown[target] = 0; continue; }
+        for (const { from, to } of replacement.items) if (!from || shown[target] === from) shown[target] = to;
+      }
+    }
+  }
+  return shown;
+}
+
+/**
+ * What decides how a being looks; if it changes, the being has to be dressed again. World.update asks it for every
+ * player at every frame: shownLook runs again only when what it depends on (direction, dead, gender, hair, what
+ * is worn) changed.
+ */
+function lookSignature(being, data) {
+  if (being.type !== 'player') return '';
+  const inputs = [being.dir, being.dead, being.gender, being.hairColor, being.hairStyle,
+    ...EQUIPMENT_SLOTS.map((slot) => being.look[slot] || 0)].join();
+  if (being.signatureInputs !== inputs) {
+    const shown = shownLook(being, data);
+    being.signatureInputs = inputs;
+    being.signature = [being.gender, being.hairColor, ...EQUIPMENT_SLOTS.map((slot) => shown[slot])].join();
+  }
+  return being.signature;
+}
+
+/**
+ * Gives a being its sprites. A player: the body, the head with its hair style and what it wears. An NPC or a
+ * monster: every sprite its class has in the client data, in that order, each with its own dye and variant;
+ * the first one is its body. Used for the beings of the map and for the preview of a look that no character
+ * wears yet.
+ */
+export async function dressBeing(being, data, resources) {
+  let listed;      // [{reference, variant}…]: the body first
+  if (being.type === 'player') listed = [{ reference: data.playerSprite(being.gender) }];
+  else if (being.type === 'npc') listed = await data.npcSprites(being.species);
+  else listed = data.monster(being.species)?.sprites || [];
+  const reference = listed[0]?.reference;
+  if (!reference) return;
+  const signature = lookSignature(being, data);
+  being.dressedAs = signature;
+  const load = async (ref, variant = 0) => {
+    if (!ref) return null;
+    try {
+      return new Sprite(await loadSprite(resources, ref, variant));
+    } catch (e) {
+      console.warn(`no sprite ${ref}: ${e.message}`);
+      return null;
+    }
+  };
+  // The body is kept while only the clothes change; another gender is another body.
+  const body = being.sprite && being.bodyReference === reference
+    ? being.sprite : await load(reference, listed[0].variant);
+  let extras;
+  if (being.type === 'player') {
+    const shown = shownLook(being, data);
+    extras = await Promise.all(EQUIPMENT_SLOTS.map(async (slot) => load(
+      await data.pieceSprite(shown[slot], being.hairColor, being.gender))));
+  } else {
+    extras = await Promise.all(listed.slice(1).map((sprite) => load(sprite.reference, sprite.variant)));
+  }
+  if (being.dressedAs !== signature) return;   // while it loaded, the being changed clothes again
+  being.sprite = body;
+  being.bodyReference = reference;
+  being.extras = extras.filter(Boolean);
+  // The new sprites join the body's current animation frame.
+  if (body) for (const layer of being.extras) layer.syncWith(body);
+}
+
+export class World {
+  /**
+   * session: what login() returns. events: functions that tell the interface:
+   *   dialog({type: 'text' | 'next' | 'choice' | 'close', speaker, text, options}), change(), notice(text),
+   *   chat(line) for a new line of the chat history (null when the history changed in another way),
+   *   announcement(line) for an announcement (also given to chat()),
+   *   online(players), died(), mapChange(name, x, y), disconnected({takenOver, code}) when the connection is
+   *   lost (takenOver: the server said another session took the account; code: the server's, if it gave one),
+   *   trade() when the trade or its request changed (world.trade.current)
+   */
+  constructor({ resources, data, map, session, events, trading = true }) {
+    this.resources = resources;
+    this.data = data;
+    this.map = map;
+    this.connection = session.connection;
+    this.events = events;
+    this.account = session.account;  // what the login server answered: to go back to the character selection
+    this.characterId = session.character.id;
+    this.trade = new Trade(this, trading);   // the trade with another player, or its request (trade.js)
+    this.beings = new Map();
+    this.floorItems = new Map();   // id -> {item, x, y, amount, icon}
+    this.inventory = new Map();    // inventory slot -> {item, amount, isEquipment, type, positions, equipped}
+    this.quests = new Map();
+    this.floatingTexts = [];       // rising texts: {x, y, text, kind, age}
+    this.status = {
+      name: session.character.name, hp: session.character.hp, maxHp: session.character.maxHp,
+      coins: session.character.coins, level: session.character.level, experience: session.character.experience,
+      nextExperience: 0, mana: 0, maxMana: 0, weight: 0, maxWeight: 0,
+      statPoints: 0,                               // stat points not yet spent
+      stats: Object.fromEntries(STATS.map((s) => [s, { base: 0, bonus: 0, cost: 0 }])),
+      attack: 0, defense: 0, accuracy: 0, evasion: 0, critical: 0,
+    };
+    this.overweight = false;       // the weight is half of the maximum or more: no natural regeneration
+    this._crossedHalf = false;     // the last weight told crossed that line upwards
+    // The server refused the attack for want of arrows (arrow message 0): a held key must not attack again by
+    // itself until arrows are equipped (arrow message 3), the equipment changes or the key is pressed anew.
+    this.attackRefused = false;
+    this.localPlayer = new Being(session.accountId, 'player', 0, session.x, session.y);
+    this.localPlayer.name = session.character.name;
+    this.localPlayer.gender = session.gender;
+    this.localPlayer.hairStyle = session.character.hairStyle;
+    this.localPlayer.hairColor = session.character.hairColor;
+    this.beings.set(this.localPlayer.id, this.localPlayer);
+    this._dress(this.localPlayer);
+    this.pendingAction = null;     // {type: 'talk' | 'attack' | 'pickUp', id}
+    // The pick-ups asked and not yet answered, oldest first: {id (the floor item's), item, at}. The server answers
+    // them in order, or not at all (an item gone or too far: clif_parse_TakeItem).
+    this.pickUpsAsked = [];
+    this.finalDestination = null;  // tile to reach when the path goes in legs
+    this.target = null;            // id of the target: the monster attacked, or a being picked with a key
+    this.attacking = false;        // the local player is attacking its target
+    this.activeNpc = null;         // id of the NPC whose dialog is open
+    // Open shop: {npc, mode: 'choose' | 'buy' | 'sell', offer: [{item, price}],
+    // prices: Map(inventory slot -> what the shopkeeper pays per unit)}
+    this.shop = null;
+    this.attackRange = 1;          // tiles from which the weapon worn reaches (the server reports it)
+    // Fighting between players (tmwa/src/map/battle.cpp, battle_check_target; pc.cpp, pc_iskiller). pvpMap: the
+    // server said this map is a PvP map (SMSG_PVP_MAP_MODE, sent only on entering one, so every map change starts
+    // without it). pvpChannels: player id -> its PvP channel (SMSG_PVP_SET, of every player in sight and of the
+    // local player; a script's setpvpchannel does not send it, so a change by script shows only when the server
+    // announces the player again).
+    this.pvpMap = false;
+    this.pvpChannels = new Map();
+    this._attackedBy = new Map();  // another player's id -> when its blow on the local player was last told
+    // Chat history, oldest first: {time, kind, speaker, to, text, status}. kind: 'local' (the local player),
+    // 'player', 'npc' (any other being that talks), 'whisper' (received), 'whisperSent', 'announcement' (to
+    // every player; speaker: the administrator, if any), 'messageOfTheDay', 'server' (the server to this player),
+    // 'script' (a script's message), 'info' (the client itself).
+    // status, of a whisper sent: 'sent', 'delivered' or 'failed'.
+    this.chatHistory = [];
+    this.sentWhispers = [];        // whispers sent whose answer has not come, oldest first: {line, sentAt}
+    this.online = null;            // who is online, as last answered: [{name, level, gm}]
+    this.clock = 0;
+    this.offline = false;          // the connection was lost: nothing is sent and no action is taken
+    this.problem = null;           // the code of the SMSG_CONNECTION_PROBLEM that came during play
+    this._probe = null;            // timer of the question "are you there?" asked of the connection
+    this._serverSpoke = false;     // the server already sent this connection a line of its own
+    this._daysMessages = new Set(); // the messages of the day already in the history in this session
+    // What the server sent after a map change (SMSG_PLAYER_WARP) while the new map loads: it belongs to that map
+    // (its mask, the death of a player moved while dead), so it waits and is handled once the map is in place, as
+    // in the Mana client, which changes map within that packet's handler. null when no map change is pending.
+    this._held = null;
+    this.viewing = false;          // the test API's viewMap draws another map: a drawing test, no game action
+  }
+
+  /** A packet from the server: handled now, or kept while a map change is pending. */
+  _receive(p) {
+    if (this._held) this._held.push(p);
+    else this._handle(p);
+  }
+
+  /** Starts listening to the server. Called once the interface can take the events. */
+  start() {
+    this.connection.onPacket = (p) => this._receive(p);
+    this.connection.onClose = () => this._lost();
+    this._serverSpoke = false;
+    // What the server sent between the login and this moment was kept in the connection.
+    for (const p of this.connection.queue.splice(0)) this._receive(p);
+    if (this.offline) return;          // what was queued already ended the session (SMSG_CONNECTION_PROBLEM)
+    this.connection.send('CMSG_MAP_LOADED');
+    clearInterval(this._heartbeat);
+    this._heartbeat = setInterval(() => {
+      this._ping();
+      if (performance.now() - this.connection.lastReceived > SILENCE_MS) this.probe();
+    }, PING_EVERY);
+  }
+
+  _ping() { this.connection.send('CMSG_MAP_PING', { 'client tick': Date.now() >>> 0 }); }
+
+  /** Asks the connection whether it is still there (coming back to the page, a long silence): the server
+   *  answers a ping at once; with no answer within PROBE_MS, the connection is lost. */
+  probe() {
+    if (this.offline || this._probe) return;
+    const asked = performance.now();
+    this._ping();
+    this._probe = setTimeout(() => {
+      this._probe = null;
+      if (!this.offline && this.connection.lastReceived < asked) this._lost();
+    }, PROBE_MS);
+  }
+
+  _stopWatching() {
+    clearInterval(this._heartbeat);
+    clearTimeout(this._probe);
+    this._probe = null;
+    this.connection.onClose = null;
+    this.connection.onPacket = null;
+  }
+
+  /** The connection is lost: nothing more is sent, what depended on the server (dialog, shop, attack, a walk
+   *  under way) is dropped, and the interface is told. */
+  _lost() {
+    if (this.offline) return;
+    this.offline = true;
+    this._stopWatching();
+    this.connection.close();
+    this._dropDialog();
+    this.pendingAction = null;
+    this.finalDestination = null;
+    this.awaitingArrival = false;
+    this.attacking = false;
+    this.target = null;
+    this.trade.drop();
+    this.events.disconnected({ takenOver: TAKEN_OVER.includes(this.problem), code: this.problem });
+  }
+
+  /**
+   * After a reconnection: goes on with the new connection, where the server puts the character now. The chat
+   * history and what the client keeps for itself stay; what the server knows comes again (inventory, stats,
+   * quests) and the beings around are announced again.
+   */
+  reattach(session, map) {
+    this.connection = session.connection;
+    this.offline = false;
+    this.problem = null;
+    this.account = session.account;
+    const c = session.character;
+    Object.assign(this.status, { hp: c.hp, maxHp: c.maxHp, coins: c.coins, level: c.level, experience: c.experience });
+    this.localPlayer.dead = false;
+    this.localPlayer.sitting = false;
+    this.localPlayer.speech = null;
+    // A new connection is a new session on the server: its status effects come again as they start.
+    this.localPlayer.statusEffects.clear();
+    this.events.statusEffectsCleared(this.localPlayer);
+    this.map = map;
+    this._held = null;           // a map change the lost connection left pending no longer applies
+    this.viewing = false;
+    map.setMask(1);              // a new session: the server sends the map's mask again if it has one
+    this._clearAround(session.x, session.y);
+    // The server sends no inventory or equipment list when it would be empty (clif_itemlist, clif_equiplist):
+    // what the bag held before must not stay.
+    this.inventory.clear();
+    this._inventoryChanged();
+    this.start();
+    this.events.change();
+  }
+
+  close() {
+    this._stopWatching();
+    this.offline = true;
+    this.connection.close();
+  }
+
+  // --- beings --------------------------------------------------------------------------------------------
+
+  _dress(being) { return dressBeing(being, this.data, this.resources); }
+
+  /** Dresses the being again if what it wears is no longer what is being drawn. */
+  _redress(being) {
+    if (being.dressedAs !== undefined && being.dressedAs !== lookSignature(being, this.data)) this._dress(being);
+  }
+
+  /** From the packet that describes another player, what it wears and shows. */
+  _lookOf(p) {
+    return { weapon: p.n('weapon'), shield: p.n('shield'), legs: p.n('head bottom'), hat: p.n('head top'),
+      torso: p.n('head mid') };
+  }
+
+  _being(id, type, species, x, y, extra = {}) {
+    let being = this.beings.get(id);
+    if (being && being !== this.localPlayer && being.species !== species) { this.beings.delete(id); being = null; }
+    const { look, ...rest } = extra;
+    if (!being) {
+      being = new Being(id, type, species, x, y);
+      Object.assign(being, rest);
+      Object.assign(being.look, look);
+      this.beings.set(id, being);
+      this._dress(being);
+      if (type === 'monster') being.name = this.data.monster(species)?.name || '';
+      else this.connection.send('CMSG_NAME_REQUEST', { 'block id': id });
+    } else {
+      Object.assign(being, rest);
+      Object.assign(being.look, look);
+      this._redress(being);
+    }
+    return being;
+  }
+
+  /** A monster's HP, as its announcement carries it (the server does not send it with every hit). */
+  _readHp(being, p) {
+    const max = p.n('max hp');
+    if (max > 0) { being.maxHp = max; being.hp = Math.min(max, p.n('hp')); }
+  }
+
+  /** The server says a being goes from (x0, y0) to (x1, y1). */
+  _move(being, x0, y0, x1, y1) {
+    const here = being.tile();
+    let from = here;
+    if (Math.max(Math.abs(here.x - x0), Math.abs(here.y - y0)) > 3) {
+      being.placeAt(x0, y0);          // the client had fallen behind: it is corrected in one jump
+      from = { x: x0, y: y0 };
+    }
+    const path = this.map.findPath(from, { x: x1, y: y1 });
+    if (path === null) { being.placeAt(x1, y1); return; }
+    if (being.step) being.path = path; else being.follow(path);
+  }
+
+  /**
+   * A being's status effect starts or ends: told to the interface only when that changes (the Mana client's
+   * Being::setStatusEffect). An id the data does not know is kept, and the interface draws nothing for it.
+   */
+  _setStatusEffect(being, id, active) {
+    if (being.statusEffects.has(id) === active) return;
+    if (active) being.statusEffects.add(id); else being.statusEffects.delete(id);
+    this.events.statusEffect(being, id, active);
+  }
+
+  /**
+   * The option flags of a packet, as the effects they stand for (the Mana client's applyStatusEffects): each flag
+   * of option, opt2 and opt3 the data names turns its effect on or off; opt1 holds one value at a time.
+   * withOpt3: the packet carries opt3.
+   */
+  _applyOptions(being, p, withOpt3) {
+    const maps = this.data.statusOptions;
+    if (!maps) return;
+    const bits = (map, value) => { for (const [flag, id] of map) this._setStatusEffect(being, id, (value & flag) !== 0); };
+    bits(maps.option, p.n('option'));
+    for (const [value, id] of maps.opt1) this._setStatusEffect(being, id, p.n('opt1') === value);
+    bits(maps.opt2, p.n('opt2'));
+    if (withOpt3) bits(maps.opt3, p.n('opt3'));
+  }
+
+  /** What a being's blow carries: {missile, hitEffect, criticalHitEffect}; a player's from the weapon it wears,
+   *  a monster's from its attack in the data (being.cpp, handleAttack and takeDamage). */
+  _attackOf(attacker) {
+    if (attacker && attacker.type === 'player' && attacker.look.weapon) return this.data.item(attacker.look.weapon);
+    if (attacker && attacker.type === 'monster') return this.data.monster(attacker.species)?.attack || {};
+    return {};
+  }
+
+  _typeOfSpecies(species) {
+    // Classes 46 to 1000 are NPCs and the higher ones monsters (the same rule as the Mana client).
+    if (species === 45 || species === 32767) return null;  // invisible warp; invisible NPC (shop behind a dialog)
+    if (species >= 46 && species <= 1000) return 'npc';
+    if (species > 1000) return 'monster';
+    return 'player';
+  }
+
+  // --- what comes from the server ------------------------------------------------------------------------
+
+  _handle(p) {
+    if (p.name.startsWith('SMSG_TRADE_') && this.trade.handle(p)) return;
+    switch (p.name) {
+      case 'SMSG_BEING_VISIBLE':
+      case 'SMSG_BEING_SPAWN': {
+        const species = p.n('species');
+        const type = this._typeOfSpecies(species);
+        if (!type) break;
+        const pos = p.pos1('pos');
+        const being = this._being(p.n('block id'), type, species, pos.x, pos.y,
+          { speed: p.n('speed') || DEFAULT_WALK_SPEED });
+        if (type === 'monster' && p.name === 'SMSG_BEING_VISIBLE') this._readHp(being, p);
+        this._applyOptions(being, p, p.name === 'SMSG_BEING_VISIBLE');
+        if (!being.isMoving()) { being.placeAt(pos.x, pos.y); being.dir = DIRECTIONS[pos.dir & 7]; }
+        break;
+      }
+      case 'SMSG_BEING_MOVE': {
+        const species = p.n('mob class');
+        const type = this._typeOfSpecies(species);
+        if (!type) break;
+        const r = p.pos2('pos2');
+        const being = this._being(p.n('block id'), type, species, r.x0, r.y0,
+          { speed: p.n('speed') || DEFAULT_WALK_SPEED });
+        if (type === 'monster') this._readHp(being, p);
+        this._applyOptions(being, p, true);
+        this._move(being, r.x0, r.y0, r.x1, r.y1);
+        break;
+      }
+      case 'SMSG_PLAYER_UPDATE_1':
+      case 'SMSG_PLAYER_UPDATE_2': {
+        const id = p.n('block id');
+        if (id === this.localPlayer.id) break;
+        const pos = p.pos1('pos');
+        const being = this._being(id, 'player', p.n('species'), pos.x, pos.y,
+          { gender: p.n('sex'), speed: p.n('speed') || DEFAULT_WALK_SPEED, dead: p.n('dead sit') === 1,
+            sitting: p.n('dead sit') === 2, gm: isAdministrator(p), level: p.n('base level'),
+            hairStyle: p.n('hair style'), hairColor: p.n('hair color'), look: this._lookOf(p) });
+        this._applyOptions(being, p, true);
+        if (!being.isMoving()) { being.placeAt(pos.x, pos.y); being.dir = DIRECTIONS[pos.dir & 7]; }
+        break;
+      }
+      case 'SMSG_PLAYER_MOVE': {
+        const id = p.n('block id');
+        if (id === this.localPlayer.id) break;
+        const r = p.pos2('pos2');
+        const being = this._being(id, 'player', p.n('species'), r.x0, r.y0,
+          { gender: p.n('sex'), speed: p.n('speed') || DEFAULT_WALK_SPEED, gm: isAdministrator(p),
+            level: p.n('base level'), hairStyle: p.n('hair style'), hairColor: p.n('hair color'),
+            look: this._lookOf(p) });
+        this._applyOptions(being, p, true);
+        this._move(being, r.x0, r.y0, r.x1, r.y1);
+        break;
+      }
+      case 'SMSG_WALK_RESPONSE': {
+        const r = p.pos2('pos2');
+        this._move(this.localPlayer, r.x0, r.y0, r.x1, r.y1);
+        this._walking = true;
+        break;
+      }
+      case 'SMSG_PLAYER_STOP': {
+        const being = this.beings.get(p.n('block id'));
+        if (!being) break;
+        const x = p.n('x'), y = p.n('y');
+        const cut = being.path.findIndex((c) => c.x === x && c.y === y);
+        if (cut >= 0) being.path.length = cut + 1;
+        else if (!(being.step && being.step.to.x === x && being.step.to.y === y)) being.placeAt(x, y);
+        else being.path = [];
+        break;
+      }
+      case 'SMSG_BEING_REMOVE': {
+        const id = p.n('block id');
+        const died = p.n('type') === 1;
+        if (id === this.localPlayer.id) {
+          if (died) {
+            this.localPlayer.dead = true;
+            this.target = null;
+            this.attacking = false;
+            this.pendingAction = null;
+            this._dropDialog();
+            this.events.died();
+          }
+          break;
+        }
+        const being = this.beings.get(id);
+        if (!being) break;
+        if (died) {
+          // A dead monster is removed after a while; a dead player stays there until the server says otherwise.
+          being.dead = true;
+          being.removeAt = being.type === 'monster' ? this.clock + 1200 : 0;
+          this.events.beingDied(being);
+          being.path = [];
+          being.step = null;
+        }
+        else {
+          this.beings.delete(id);
+          // Its PvP channel too: the id may come back as someone else, and the server tells the channel again
+          // whenever a player comes into sight (clif_getareachar_pc).
+          this.pvpChannels.delete(id);
+        }
+        if (this.target === id) { this.target = null; this.attacking = false; }
+        break;
+      }
+      case 'SMSG_BEING_CHANGE_LOOKS2': {
+        const being = this.beings.get(p.n('block id'));
+        if (!being || being.type !== 'player') break;
+        const type = p.n('look type');
+        const value = p.n('weapon or name id or value');
+        if (type === LOOK_HAIR_STYLE) being.hairStyle = value;
+        else if (type === LOOK_HAIR_COLOR) being.hairColor = value;
+        else if (being === this.localPlayer) break;  // my clothes come from my inventory, which knows what I wear
+        else if (type === LOOK_WEAPON) { being.look.weapon = value; being.look.shield = p.n('shield'); }
+        else if (LOOK_SLOTS[type]) being.look[LOOK_SLOTS[type]] = value;
+        this._redress(being);
+        break;
+      }
+      case 'SMSG_BEING_CHANGE_DIRECTION': {
+        // Another being turned without walking (the server sends it to those around, not to the one who turned).
+        const being = this.beings.get(p.n('block id'));
+        const facing = directionOfBits(p.n('client dir'));
+        if (being && being !== this.localPlayer && facing) being.dir = facing;
+        break;
+      }
+      case 'SMSG_BEING_STATUS_CHANGE': {
+        // A status effect of a being starts (flag 1) or ends (0): the server's own (clif_status_change: poison,
+        // the overweight states, a potion's sc_start, a GM's invisibility), sent to every player around.
+        const being = this.beings.get(p.n('block id'));
+        if (being) this._setStatusEffect(being, p.n('sc type'), p.n('flag') !== 0);
+        break;
+      }
+      case 'SMSG_PLAYER_STATUS_CHANGE': {
+        // The option flags of a being changed (clif_changeoption; any being, despite the name): poison, a
+        // potion's glow, a GM hiding. No opt3 here, as in the Mana client.
+        const being = this.beings.get(p.n('block id'));
+        if (being) this._applyOptions(being, p, false);
+        break;
+      }
+      case 'SMSG_BEING_RESURRECT': {
+        const being = this.beings.get(p.n('block id'));
+        if (being) { being.dead = false; being.removeAt = 0; }
+        break;
+      }
+      case 'SMSG_BEING_ACTION': {
+        const type = p.n('damage type');
+        if (type === SIT || type === STAND) {
+          const who = this.beings.get(p.n('src id'));
+          if (who) who.sitting = type === SIT;
+          if (who === this.localPlayer) this.events.change();
+          break;
+        }
+        if (type === 1) {                                       // pick up: the server's yes to a pick-up
+          if (p.n('src id') === this.localPlayer.id) this._pickUpAnswered(p.n('dst id'));
+          break;
+        }
+        const attacker = this.beings.get(p.n('src id'));
+        const struck = this.beings.get(p.n('dst id'));
+        if (attacker && struck && attacker.sprite) {
+          attacker.dir = direction(struck.x - attacker.x, struck.y - attacker.y, attacker.dir);
+          attacker.playAttack(this.data.item(attacker.look.weapon).attackAction || 'attack');
+        }
+        // A ranged attack's missile, on a hit or a miss alike (being.cpp, handleAttack): a player's from its weapon,
+        // a monster's from its attack in the data.
+        if (attacker && struck) {
+          const missile = this._attackOf(attacker).missile;
+          if (missile) this.events.missile(attacker, struck, missile);
+        }
+        if (struck) {
+          const damage = p.n('damage');
+          const toMe = struck === this.localPlayer;
+          if (toMe && attacker && attacker.type === 'player' && attacker !== this.localPlayer) this._toldAttack(attacker);
+          if (struck.sitting) {                                 // a hit gets whoever was sitting back up
+            struck.sitting = false;
+            if (toMe) this.events.change();
+          }
+          if (damage > 0 && struck.maxHp) struck.hp = Math.max(0, struck.hp - damage);
+          // The hit effect plays as the blow lands, as the Mana client times it (takeDamage, at the blow), also
+          // when a missile is still on its way: the attacker's weapon's or attack's, or else 26 and 28.
+          if (damage > 0) {
+            const attack = this._attackOf(attacker);
+            this.events.effect(struck, type === CRITICAL ? attack.criticalHitEffect ?? EFFECT_CRITICAL
+              : attack.hitEffect ?? EFFECT_HIT, true);
+          }
+          this.events.blow(attacker || null, struck, damage);
+          const kind = damageKind(type, damage, attacker === this.localPlayer, struck.type === 'monster');
+          this.floatingTexts.push({
+            x: struck.px, y: struck.py - 40, age: 0, kind,
+            text: damage > 0 ? String(damage) : t(type === DODGE ? 'combat.dodge' : 'combat.miss'),
+          });
+        }
+        break;
+      }
+      case 'SMSG_ITEM_VISIBLE':
+      case 'SMSG_ITEM_DROPPED': {
+        const item = p.n('name id');
+        const entry = { item, x: p.n('x'), y: p.n('y'), amount: p.n('amount'), icon: null };
+        this.floorItems.set(p.n('block id'), entry);
+        this.data.icon(item).then((img) => { entry.icon = img; });
+        break;
+      }
+      case 'SMSG_ITEM_REMOVE':
+        this.floorItems.delete(p.n('block id'));
+        // A pick-up of it still unanswered never will be: the server finds no such item any more.
+        this.pickUpsAsked = this.pickUpsAsked.filter((asked) => asked.id !== p.n('block id'));
+        break;
+      case 'SMSG_PLAYER_INVENTORY':
+      case 'SMSG_PLAYER_EQUIPMENT': {
+        // Two lists arrive: what stacks (amount) and what is worn (one entry per piece).
+        const isEquipment = p.name === 'SMSG_PLAYER_EQUIPMENT';
+        for (const [slot, entry] of this.inventory) {
+          if (entry.isEquipment === isEquipment) this.inventory.delete(slot);
+        }
+        for (const r of p.records()) {
+          this.inventory.set(r.n('ioff2'), {
+            item: r.n('name id'), amount: isEquipment ? 1 : r.n('amount'), isEquipment, type: r.n('item type'),
+            positions: r.n(isEquipment ? 'epos pc' : 'epos'), equipped: isEquipment ? r.n('epos inv') : 0,
+          });
+        }
+        this._inventoryChanged();
+        break;
+      }
+      case 'SMSG_PLAYER_INVENTORY_ADD': {
+        const failure = p.n('pickup fail');
+        if (failure !== 0) {
+          const reason = t(PICKUP_FAILURES.includes(failure) ? `notice.pickUp.${failure}` : 'notice.cannotPickUp');
+          const item = this._pickUpRefused();
+          this.events.notice(item !== null ? t('notice.pickUpWhat', { reason, item: this.data.item(item).name }) : reason);
+          break;
+        }
+        const slot = p.n('ioff2');
+        const amount = p.n('amount');
+        const item = p.n('name id');
+        const positions = p.n('epos');
+        // What a trade brings or gives back is told when the trade ends; an item of an offer the server kept after
+        // a broken trade comes back to a bag view that already has it (trade.js).
+        const arrival = this.trade.arrival(slot, item, amount);
+        if (arrival === 'ignore') break;
+        const existing = this.inventory.get(slot);
+        if (existing) existing.amount += amount;
+        else {
+          this.inventory.set(slot, { item, amount, type: p.n('item type'), positions, equipped: 0,
+            isEquipment: positions !== 0 && positions !== AMMO_POSITION });
+        }
+        if (!arrival) this.events.notice(`+${amount} ${this.data.item(item).name}`);
+        this._inventoryChanged();
+        break;
+      }
+      case 'SMSG_PLAYER_EQUIP':
+      case 'SMSG_PLAYER_UNEQUIP': {
+        const entry = this.inventory.get(p.n('ioff2'));
+        if (p.n('ok') === 0) { this.events.notice(t('notice.notNow')); break; }
+        // "Equip arrows first" was about the weapon before: with other equipment a held key may attack again.
+        this.attackRefused = false;
+        if (!entry) break;
+        entry.equipped = p.name === 'SMSG_PLAYER_EQUIP' ? p.n('epos') : 0;
+        this._inventoryChanged();
+        break;
+      }
+      case 'SMSG_PLAYER_ARROW_EQUIP': {
+        const slot = p.n('ioff2');
+        for (const [i, entry] of this.inventory) {
+          if (entry.positions === AMMO_POSITION) entry.equipped = i === slot ? AMMO_POSITION : 0;
+        }
+        this._inventoryChanged();
+        break;
+      }
+      case 'SMSG_PLAYER_ARROW_MESSAGE': {
+        const code = p.n('type');
+        if (!ARROW_MESSAGES.includes(code)) break;
+        this.events.notice(t(`notice.arrows.${code}`));
+        // Without arrows the server answers every blow with this again: the attack is dropped instead.
+        if (code === ARROW_NO_ARROWS) this.stopAttack();
+        this.attackRefused = code === ARROW_NO_ARROWS;
+        break;
+      }
+      case 'SMSG_ITEM_USE_RESPONSE':
+      case 'SMSG_PLAYER_INVENTORY_USE': {
+        // The server answers with the second one (it also carries who used it); the first is the old form.
+        const slot = p.n('ioff2');
+        const entry = this.inventory.get(slot);
+        if (p.n('ok') === 0) { this.events.notice(t('notice.cannotUse')); break; }
+        if (!entry) break;
+        entry.amount = p.n('amount');
+        if (entry.amount <= 0) this.inventory.delete(slot);
+        this._inventoryChanged();
+        break;
+      }
+      case 'SMSG_PLAYER_INVENTORY_REMOVE': {
+        const slot = p.n('ioff2');
+        const existing = this.inventory.get(slot);
+        if (existing) {
+          const amount = p.n('amount');
+          existing.amount -= amount;
+          if (existing.amount <= 0) this.inventory.delete(slot);
+          this.events.notice(`−${amount} ${this.data.item(existing.item).name}`);
+        }
+        this._inventoryChanged();
+        break;
+      }
+      case 'SMSG_PLAYER_STAT_UPDATE_1':
+      case 'SMSG_PLAYER_STAT_UPDATE_2': {
+        const value = p.n('value');
+        switch (p.n('sp type')) {
+          case SP.SPEED: this.localPlayer.speed = value || DEFAULT_WALK_SPEED; break;
+          case SP.HP: this.status.hp = value; break;
+          case SP.MAX_HP: this.status.maxHp = value; break;
+          case SP.MANA: this.status.mana = value; break;
+          case SP.MAX_MANA: this.status.maxMana = value; break;
+          case SP.STAT_POINTS: this.status.statPoints = value; break;
+          case SP.NEXT_EXPERIENCE: this.status.nextExperience = value; break;
+          case SP.WEIGHT: this.status.weight = value; this._checkWeight(); break;
+          case SP.MAX_WEIGHT: this.status.maxWeight = value; this._checkWeight(); break;
+          case SP.ATTACK: this.status.attack = value; break;
+          case SP.DEFENSE: this.status.defense = value; break;
+          case SP.ACCURACY: this.status.accuracy = value; break;
+          case SP.EVASION: this.status.evasion = value; break;
+          case SP.CRITICAL: this.status.critical = value; break;
+          case SP.LEVEL:
+            if (value > this.status.level) {
+              this.events.notice(t('notice.levelUp', { level: value }));
+              this.events.effect(this.localPlayer, EFFECT_LEVEL_UP);
+              this._leveledUpAt = performance.now();
+            }
+            this.status.level = value;
+            break;
+          case SP.EXPERIENCE: {
+            // The value is the experience within the level: on a level up it starts over, and the difference no
+            // longer says how much was gained. There the level notice is enough.
+            const before = this.status.experience;
+            this.status.experience = value;
+            const justLeveledUp = performance.now() - (this._leveledUpAt || -1e9) < 1000;
+            if (value > before && !justLeveledUp) {
+              this.events.notice(t('notice.experience', { n: value - before }));
+            }
+            break;
+          }
+          case SP.COINS: {
+            const before = this.status.coins;
+            this.status.coins = value;
+            if (value > before && !this.trade.quietCoins) this.events.notice(t('notice.coins', { n: value - before }));
+            break;
+          }
+          default: return;
+        }
+        this.events.change();
+        break;
+      }
+      case 'SMSG_PLAYER_STAT_UPDATE_3': {
+        const stat = this.status.stats[STATS[p.n('sp type') - SP_STAT]];
+        if (stat) { stat.base = p.n('value status'); stat.bonus = p.n('value b e'); }
+        this.events.change();
+        break;
+      }
+      case 'SMSG_PLAYER_STAT_UPDATE_4':
+        if (!p.n('ok')) this.events.notice(t('notice.notEnoughStatPoints'));
+        break;
+      case 'SMSG_PLAYER_STAT_UPDATE_5': {
+        const s = this.status;
+        s.statPoints = p.n('status point');
+        for (const [name, short] of [['strength', 'str'], ['agility', 'agi'], ['vitality', 'vit'],
+          ['intelligence', 'int'], ['dexterity', 'dex'], ['luck', 'luk']]) {
+          s.stats[name].base = p.n(`${short} attr`);
+          s.stats[name].cost = p.n(`${short} upd`);
+        }
+        s.attack = p.n('atk sum'); s.defense = p.n('def'); s.accuracy = p.n('hit');
+        s.evasion = p.n('flee'); s.critical = p.n('critical');
+        this.events.change();
+        break;
+      }
+      case 'SMSG_PLAYER_STAT_UPDATE_6': {
+        const stat = this.status.stats[STATS[p.n('sp type') - SP_STAT_COST]];
+        if (stat) stat.cost = p.n('value');
+        this.events.change();
+        break;
+      }
+      case 'SMSG_QUEST_SET_VAR':
+        {
+          const before = this.quests.get(p.n('variable')) || 0;
+          this.quests.set(p.n('variable'), p.n('value'));
+          this.events.quest(p.n('variable'), p.n('value'), before);
+        }
+        break;
+      case 'SMSG_QUEST_PLAYER_VARS':
+        for (const r of p.records()) this.quests.set(r.n('variable'), r.n('value'));
+        this.events.quest(null, 0, 0);
+        break;
+      case 'SMSG_BEING_NAME_RESPONSE': {
+        const being = this.beings.get(p.n('block id'));
+        if (being) being.name = p.text('char name');
+        break;
+      }
+      case 'SMSG_PLAYER_GUILD_PARTY_INFO': {
+        // The party of a player, sent after its name when it is in one (clif_parse_GetCharNameRequest; the
+        // guild fields always go empty on this server).
+        const being = this.beings.get(p.n('block id'));
+        if (being) being.party = cleanText(p.text('party name')).trim();
+        break;
+      }
+      case 'SMSG_NPC_MESSAGE':
+        this.activeNpc = p.n('block id');
+        this.events.dialog({ type: 'text', text: p.tail() });
+        break;
+      case 'SMSG_NPC_NEXT':
+        this.activeNpc = p.n('block id');
+        this.events.dialog({ type: 'next' });
+        break;
+      case 'SMSG_NPC_CLOSE':
+        this.activeNpc = p.n('block id');
+        this.events.dialog({ type: 'close' });
+        break;
+      case 'SMSG_NPC_CHOICE':
+        this.activeNpc = p.n('block id');
+        this.events.dialog({ type: 'choice', options: p.tail().split(':').filter((o) => o) });
+        break;
+      case 'SMSG_BEING_SELFEFFECT': {
+        // An effect on a being, asked for by a script (misceffect) or by the server itself.
+        const id = p.n('block id');
+        const being = id === this.localPlayer.id ? this.localPlayer : this.beings.get(id);
+        if (being) this.events.effect(being, p.n('type'));
+        break;
+      }
+      case 'SMSG_NPC_INT_INPUT':
+        this.activeNpc = p.n('block id');
+        this.events.dialog({ type: 'numberPrompt' });
+        break;
+      case 'SMSG_NPC_STR_INPUT':
+        this.activeNpc = p.n('block id');
+        this.events.dialog({ type: 'textPrompt' });
+        break;
+      case 'SMSG_NPC_COMMAND': {
+        // Orders from the script to the window (protocol.h of the Mana client): 5 close, 9 clear what was written.
+        const command = p.n('command');
+        if (command === 5) {
+          // With close2 the script waits for the client to confirm the close before going on (for example, to
+          // open a shop): the answer is the same as if the player had pressed "Close".
+          this.activeNpc = p.n('npc id');
+          this.dialogClose();
+          this.events.dialog({ type: 'end' });
+        } else if (command === 9) this.events.dialog({ type: 'clear' });
+        break;
+      }
+      case 'SMSG_SCRIPT_MESSAGE':
+        // A loose message from a script (the smsg command): it goes to the chat, with no name.
+        this._chatLine('script', p.tail());
+        break;
+      case 'SMSG_PVP_MAP_MODE':
+      case 'SMSG_PVP_SET': {
+        if (p.name === 'SMSG_PVP_MAP_MODE') this.pvpMap = p.n('status') !== 0;
+        else this.pvpChannels.set(p.n('block id'), p.n('channel'));
+        // A player attacked, or on the way to be, where it is no longer allowed: the server would refuse every
+        // blow without a word.
+        this._stopForbiddenAttack();
+        this.events.pvp();
+        break;
+      }
+      case 'SMSG_PLAYER_ATTACK_RANGE':
+        this.attackRange = Math.max(1, p.n('attack range'));
+        break;
+      case 'SMSG_NPC_BUY_SELL_CHOICE':
+        // A script can open the shop (the "shop" command): the server closes the dialog and sends the shop.
+        if (this.activeNpc !== null) {
+          this.dialogClose();
+          this.events.dialog({ type: 'end' });
+        }
+        this.shop = { npc: p.n('block id'), mode: 'choose', offer: [], prices: new Map() };
+        this.events.shop();
+        break;
+      case 'SMSG_NPC_BUY':
+        if (!this.shop) break;
+        this.shop.mode = 'buy';
+        this.shop.offer = p.records().map((r) => ({ item: r.n('name id'), price: r.n('actual price') }));
+        this.events.shop();
+        break;
+      case 'SMSG_NPC_SELL':
+        if (!this.shop) break;
+        this.shop.mode = 'sell';
+        this.shop.prices = new Map(p.records().map((r) => [r.n('ioff2'), r.n('actual price')]));
+        this.events.shop();
+        break;
+      case 'SMSG_NPC_BUY_RESPONSE':
+        if (p.n('fail') !== 0) this.events.notice(t(BUY_FAILURES.includes(p.n('fail')) ? `shop.error.${p.n('fail')}` : 'shop.error.buy'));
+        this.events.shop();
+        break;
+      case 'SMSG_NPC_SELL_RESPONSE':
+        if (p.n('fail') !== 0) this.events.notice(t(SELL_FAILURES.includes(p.n('fail')) ? `shop.sellError.${p.n('fail')}` : 'shop.error.sell'));
+        // The inventory changed: the shopkeeper is asked for the list again, with what is left to sell.
+        else if (this.shop && this.shop.mode === 'sell') this.shopRequest('sell');
+        break;
+      case 'SMSG_PLAYER_WARP':
+        // From here on what comes waits for relocate() (which may run within this call, for the same map).
+        this._held = [];
+        this.events.mapChange(p.text('map name').replace(/\.gat$/, ''), p.n('x'), p.n('y'));
+        break;
+      case 'SMSG_MAP_MASK':
+        // A script's mapmask: which layers of the map show (the server sends the map's own after a map change,
+        // when the map keeps one; it waited for the new map in _held).
+        this.map.setMask(p.n('mask'));
+        break;
+      case 'SMSG_BEING_CHAT': {
+        // What a being says for those nearby, the local player included (clif_parse_GlobalMessage sends it to
+        // the whole area; npctalk goes through clif_message). The server writes "name : " in front when the
+        // name has 4 letters or more (clif_message_sub).
+        const text = p.tail();
+        if (text.startsWith(HIDDEN_ORDER)) break;
+        const being = this.beings.get(p.n('block id'));
+        const known = being && being.type !== 'monster' ? being.name : '';
+        const cut = known && known.length < 4 ? -1 : text.indexOf(' : ');
+        const kind = being === this.localPlayer ? 'local' : !being || being.type === 'player' ? 'player' : 'npc';
+        const speaker = known || (cut > 0 ? text.slice(0, cut) : (being && being.name) || '');
+        if (kind === 'player' && this.events.ignores(speaker)) break;    // an ignored player: neither line nor bubble
+        const line = this._chatLine(kind, cut > 0 ? text.slice(cut + 3) : text,
+          { speaker: known || (cut > 0 ? text.slice(0, cut) : (being && being.name) || '') });
+        if (line && being) being.say(line.text);
+        break;
+      }
+      case 'SMSG_PLAYER_CHAT': {
+        // The server speaking to this player alone (clif_displaymessage): what a command answers, a warning.
+        // The first of a connection, signed by the server, is its message of the day (pc_show_motd, sent once
+        // on entering): kept once per session, since a reconnection brings it again.
+        const text = p.tail();
+        if (this.trade.takesServerLine(text)) break;
+        const first = !this._serverSpoke;
+        this._serverSpoke = true;
+        const signed = `${SERVER_NAME} : `;
+        if (first && text.startsWith(signed)) {
+          const said = cleanText(text.slice(signed.length)).trim();
+          if (this._daysMessages.has(said)) break;
+          this._daysMessages.add(said);
+          this._chatLine('messageOfTheDay', said, { speaker: SERVER_NAME });
+        } else this._chatLine('server', text);
+        break;
+      }
+      case 'SMSG_GM_CHAT': {
+        // An announcement to every player (an administrator's @broadcast or @localbroadcast, a script's
+        // announce). An administrator's comes as "name : text" (atcommand_broadcast); a script's, bare. The
+        // packet does not tell them apart: what comes before " : " is taken as who announced only when it
+        // can be a character's name (4 to 23 of the letters the server allows), so "Gran feria del día : …"
+        // stays the script's text. A script text whose start looks like a name ("Feria : …") still reads as
+        // announced by "Feria".
+        const text = p.tail();
+        const cut = text.indexOf(' : ');
+        const from = cut > 0 && isCharacterName(text.slice(0, cut)) ? text.slice(0, cut) : '';
+        const line = this._chatLine('announcement', from ? text.slice(cut + 3) : text, { speaker: from });
+        if (line) this.events.announcement(line);
+        break;
+      }
+      case 'SMSG_BEING_EMOTION': {
+        // An emote, of any being in sight, the local player's included: the server sends it back to the whole
+        // area. The Mana client drops those of a player it ignores (beinghandler.cpp, PlayerPermissions::EMOTE).
+        const being = this.beings.get(p.n('block id'));
+        if (!being || p.n('type') < 1) break;
+        if (being.type === 'player' && being !== this.localPlayer && this.events.ignores(being.name)) break;
+        being.emote = { id: p.n('type') - 1, since: performance.now() };
+        this.events.emote(being, being.emote.id);
+        break;
+      }
+      case 'SMSG_WHISPER': {
+        const name = p.text('char name');
+        const text = p.tail();
+        if (text.startsWith(HIDDEN_ORDER)) break;
+        if (name === SERVER_NAME) this._chatLine('server', text);
+        else if (!this.events.ignores(name)) this._chatLine('whisper', text, { speaker: name });
+        break;
+      }
+      case 'SMSG_WHISPER_RESPONSE': {
+        // Answers come in the order the whispers went out. A whisper the server refuses (too long, muted,
+        // spam) gets no answer at all, so one that waited too long is no longer expected.
+        const flag = p.n('flag');
+        const now = performance.now();
+        while (this.sentWhispers.length && now - this.sentWhispers[0].sentAt > WHISPER_ANSWER_WAIT) {
+          this.sentWhispers.shift();
+        }
+        const sent = this.sentWhispers.shift();
+        if (!sent) {
+          if (flag !== 0) this.events.notice(t('chat.whisper.failed'));
+          break;
+        }
+        sent.line.status = flag === 0 ? 'delivered' : 'failed';
+        // Only a failure is told, as in the Mana client: a whisper that arrived needs no notice.
+        if (flag !== 0) {
+          this.events.notice(t(WHISPER_ANSWERS.includes(flag) ? `chat.whisper.${flag}` : 'chat.whisper.failed',
+            { name: sent.line.to }));
+        }
+        this.events.chat(null);
+        break;
+      }
+      case 'SMSG_CONNECTION_PROBLEM':
+        // The server ends the session and says why (tmwa/src/map/clif.cpp, clif_authfail_fd); it closes the
+        // connection right after.
+        this.problem = p.n('error code');
+        this._lost();
+        break;
+      case 'SMSG_ONLINE_LIST':
+        // Everyone on the server, hidden GMs left out (clif_send_online_list).
+        this.online = p.records().map((r) => (
+          { name: r.text('char name'), level: r.n('level'), gm: r.n('gm level') > 0 }));
+        this.events.online(this.online);
+        break;
+      default:
+        break;
+    }
+  }
+
+  // --- what the player asks for --------------------------------------------------------------------------
+
+  /** Called on entering a new map (or on respawning): the server already moved the character. */
+  /** The server lets go of the NPC without saying so when the player dies or changes map. */
+  _dropDialog() {
+    if (this.shop) this.shopClose();
+    if (this.activeNpc === null) return;
+    this.activeNpc = null;
+    this.events.dialog({ type: 'end' });
+  }
+
+  /**
+   * For the test API: draws `map` with the local player on (x, y) without telling the server, or, with viewing
+   * false, the map played again. While another map is viewed the client takes no game action (canAct), and what
+   * it was doing (a walk, an attack, an action on its way) is dropped, since its coordinates were of the map
+   * played.
+   */
+  view(map, x, y, viewing = true) {
+    this.viewing = viewing;
+    this.map = map;
+    this.pendingAction = null;
+    this.finalDestination = null;
+    this.awaitingArrival = false;
+    if (viewing) this.attacking = false;
+    this.localPlayer.placeAt(x, y);
+  }
+
+  relocate(map, x, y) {
+    this.map = map;
+    this.viewing = false;
+    // Every map change, also within the same map, starts at mask 1, as the Mana client, which reads the map again on
+    // each one; the server sends the mask straight after it when the map keeps one, and it comes below with what
+    // waited.
+    map.setMask(1);
+    this._clearAround(x, y);
+    this.localPlayer.dead = false;
+    this.connection.send('CMSG_MAP_LOADED');
+    // What came after the map change, in order; another map change among it waits again for its own map, with what
+    // follows.
+    const held = this._held || [];
+    this._held = null;
+    while (held.length && !this._held) this._handle(held.shift());
+    if (this._held) this._held.unshift(...held);
+  }
+
+  /** Forgets what was around the character and what it was doing, and puts it on (x, y). */
+  _clearAround(x, y) {
+    this._dropDialog();
+    for (const id of [...this.beings.keys()]) if (id !== this.localPlayer.id) this.beings.delete(id);
+    this.floorItems.clear();
+    this.localPlayer.placeAt(x, y);
+    this.pendingAction = null;
+    this.finalDestination = null;
+    this.awaitingArrival = false;
+    this.target = null;
+    this.attacking = false;
+    this.pvpMap = false;
+    this.pvpChannels.clear();     // the server tells the local player's channel again on entering (clif_spawnpc)
+    this.pickUpsAsked = [];
+    this.events.pvp();
+  }
+
+  _walkTo(destination, range = 0) {
+    if (this.localPlayer.sitting) {  // walking stands you up: the server does it on its own, without saying so
+      this.localPlayer.sitting = false;
+      this.events.change();
+    }
+    const path = this.map.findPath(this.localPlayer.tile(), destination, range);
+    if (path === null) return false;
+    if (path.length === 0) { this._onArrival(); return true; }
+    const leg = path.slice(0, MAX_PATH_LEG);
+    this.finalDestination = path.length > leg.length ? { destination, range } : null;
+    const goal = leg[leg.length - 1];
+    this.connection.send('CMSG_PLAYER_CHANGE_DEST', { pos: new Uint8Array(buildPos1(goal.x, goal.y)) });
+    this.awaitingArrival = true;
+    this._walking = false;       // becomes true when the server accepts the leg
+    this._waited = 0;
+    return true;
+  }
+
+  _onArrival() {
+    this.awaitingArrival = false;
+    if (this.finalDestination) {
+      const { destination, range } = this.finalDestination;
+      this.finalDestination = null;
+      this._walkTo(destination, range);
+      return;
+    }
+    const a = this.pendingAction;
+    if (!a) return;
+    this.pendingAction = null;
+    if (a.type === 'talk') {
+      this.trade.withdrawPending();      // talking to an NPC goes first: the server refuses requests meanwhile
+      this.connection.send('CMSG_NPC_TALK', { 'block id': a.id, unused: 0 });
+    } else if (a.type === 'attack') {
+      const being = this.beings.get(a.id);
+      if (being && !this._attackForbidden(being)) {
+        this.target = a.id;
+        this.attacking = true;
+        this.connection.send('CMSG_PLAYER_CHANGE_ACT', { 'target id': a.id, action: CONTINUOUS_ATTACK });
+      }
+    } else if (a.type === 'pickUp') {
+      const entry = this.floorItems.get(a.id);
+      if (entry) {
+        this.pickUpsAsked.push({ id: a.id, item: entry.item, at: performance.now() });
+        this.connection.send('CMSG_ITEM_PICKUP', { 'object id': a.id });
+      }
+    } else if (a.type === 'trade') {
+      const being = this.beings.get(a.id);
+      if (being && !being.dead) this.trade.send(being);
+    }
+  }
+
+  /** The server granted the pick-up of that floor item (the local player's pick-up action on it). */
+  _pickUpAnswered(id) {
+    const i = this.pickUpsAsked.findIndex((asked) => asked.id === id);
+    if (i >= 0) this.pickUpsAsked.splice(i, 1);
+  }
+
+  /**
+   * A refusal to put something in the bag came. The server sends the same one for what is no pick-up (a script's
+   * getitem, a monster's drop given straight to the player, storage) and never says which item (clif_additem):
+   * it answers the oldest pick-up asked, if any is waiting. Returns the item to name, or null when the refusal
+   * cannot be tied to one with confidence: no pick-up waiting, or several waiting for different floor items (one
+   * of them may get no answer at all).
+   */
+  _pickUpRefused() {
+    const now = performance.now();
+    this.pickUpsAsked = this.pickUpsAsked.filter((asked) => now - asked.at < PICKUP_ANSWER_WAIT);
+    const oldest = this.pickUpsAsked.shift();
+    if (!oldest) return null;
+    return this.pickUpsAsked.every((asked) => asked.id === oldest.id) ? oldest.item : null;
+  }
+
+  /** Walks within reach tiles of a player, then asks it for a trade. */
+  walkThenTrade(being, reach) {
+    this._stopAttack();
+    this.pendingAction = { type: 'trade', id: being.id };
+    this._walkTo(being.tile(), reach);
+  }
+
+  /** Ends an attack and drops its target. A target picked with a key and not attacked stays. */
+  _stopAttack() {
+    if (this.attacking) {
+      this.attacking = false;
+      this.target = null;
+      this.connection.send('CMSG_PLAYER_STOP_ATTACK');
+    }
+  }
+
+  /** Left Shift, as in the Mana client (localplayer.cpp, stopAttack): stops attacking, also on the way to a
+   *  monster, and drops the target. */
+  stopAttack() {
+    this._stopAttack();
+    this.target = null;
+    if (this.pendingAction && this.pendingAction.type === 'attack') this.pendingAction = null;
+  }
+
+  /** Whether the local player is attacking or on its way to attack. */
+  attackUnderWay() { return this.attacking || (this.pendingAction !== null && this.pendingAction.type === 'attack'); }
+
+  canAct() {
+    return !this.offline && !this.viewing && !this.localPlayer.dead && this.activeNpc === null && this.shop === null && !this.trade.windowOpen;
+  }
+
+  goTo(x, y) {
+    if (!this.canAct()) return false;
+    const destination = this.map.nearestWalkable({ x, y });
+    if (!destination) return false;
+    this._stopAttack();
+    this.pendingAction = null;
+    return this._walkTo(destination) ? destination : false;
+  }
+
+  /** Stops the character on the tile where its current step ends (when the movement keys are released). */
+  stop() {
+    if (this.viewing || !this.localPlayer.isMoving()) return;
+    const c = this.localPlayer.tile();
+    this.finalDestination = null;
+    this.pendingAction = null;
+    this.connection.send('CMSG_PLAYER_CHANGE_DEST', { pos: new Uint8Array(buildPos1(c.x, c.y)) });
+  }
+
+  tapBeing(being) {
+    if (!this.canAct() || being === this.localPlayer || being.dead) return;
+    if (being.type === 'npc') {
+      this._stopAttack();
+      this.pendingAction = { type: 'talk', id: being.id };
+      this._walkTo(being.tile(), 2);
+    } else if (being.type === 'monster') {
+      this.pendingAction = { type: 'attack', id: being.id };
+      this._walkTo(being.tile(), this.attackRange);  // with a bow there is no need to get next to the monster
+    }
+  }
+
+  tapFloorItem(id) {
+    const entry = this.floorItems.get(id);
+    if (!this.canAct() || !entry) return;
+    this._stopAttack();
+    this.pendingAction = { type: 'pickUp', id };
+    this._walkTo({ x: entry.x, y: entry.y }, 1);
+  }
+
+  /** The being of that type (or the floor item) nearest to the character, up to BUTTON_REACH tiles. */
+  _nearest(candidates, position) {
+    let best = null;
+    let distance = BUTTON_REACH + 1;
+    for (const candidate of candidates) {
+      const { x, y } = position(candidate);
+      const d = Math.max(Math.abs(x - this.localPlayer.x), Math.abs(y - this.localPlayer.y));
+      if (d < distance) { best = candidate; distance = d; }
+    }
+    return best;
+  }
+
+  /** The living being of a type ('monster', 'npc', 'player') nearest to the character, up to BUTTON_REACH tiles. */
+  nearestBeing(type) {
+    return this._nearest([...this.beings.values()].filter((b) => b.type === type && !b.dead && b !== this.localPlayer),
+      (b) => b.tile());
+  }
+
+  nearestMonster() { return this.nearestBeing('monster'); }
+
+  /** The keys A, N and Q: the nearest being of a type becomes the target, without attacking it. */
+  targetNearest(type) {
+    if (!this.canAct()) return null;
+    const being = this.nearestBeing(type);
+    if (being && being.id !== this.target) {
+      this._stopAttack();
+      this.target = being.id;
+    }
+    return being;
+  }
+
+  /** The key T: talks to the NPC that is the target or, if the target is no NPC, to the nearest one. */
+  talkToTarget() {
+    const current = this.beings.get(this.target);
+    const npc = current && current.type === 'npc' ? current : this.nearestBeing('npc');
+    if (npc) this.tapBeing(npc);
+    return !!npc;
+  }
+
+  nearestFloorItem() {
+    const near = this._nearest([...this.floorItems.entries()], ([, entry]) => entry);
+    return near ? near[0] : null;
+  }
+
+  /**
+   * Whether the server lets the local player attack another player (battle_check_target, pc_iskiller): on a PvP
+   * map, or when both are in the same PvP channel. Channel 1 also needs a map without the "nopvp" flag, which the
+   * server does not tell: there it refuses the attack without a word, and the client cannot know.
+   */
+  canAttackPlayer(being) {
+    if (!being || being.type !== 'player' || being === this.localPlayer || being.dead) return false;
+    if (this.pvpMap) return true;
+    const mine = this.pvpChannels.get(this.localPlayer.id) || 0;
+    return mine >= 1 && mine === (this.pvpChannels.get(being.id) || 0);
+  }
+
+  /** Whether the server would refuse an attack on that being, a player where PvP does not allow it: then it says
+   *  why (unless the player is dead) and returns true. */
+  _attackForbidden(being) {
+    if (being.type !== 'player' || this.canAttackPlayer(being)) return false;
+    if (!being.dead) {
+      const name = being.name || t('combat.someone');
+      const mine = this.pvpChannels.get(this.localPlayer.id) || 0;
+      this.events.notice(t(mine >= 1 ? 'combat.pvpOtherChannel' : 'combat.pvpOff', { name }));
+    }
+    return true;
+  }
+
+  /** Stops an attack on a player, under way or on its way, that PvP no longer allows, saying why. */
+  _stopForbiddenAttack() {
+    const id = this.attacking ? this.target : this.pendingAction?.type === 'attack' ? this.pendingAction.id : null;
+    const being = this.beings.get(id);
+    if (being && this._attackForbidden(being)) this.stopAttack();
+  }
+
+  /** Goes for another player and attacks it, where the server allows it (the player menu's "Attack", or a key
+   *  with that player as the target: never a plain tap). Returns whether it did. */
+  attackPlayer(being) {
+    if (!this.canAct() || !this.canAttackPlayer(being)) return false;
+    this.pendingAction = { type: 'attack', id: being.id };
+    this._walkTo(being.tile(), this.attackRange);
+    return true;
+  }
+
+  /** Another player hit or missed the local player: said by name, once in a while per attacker. */
+  _toldAttack(attacker) {
+    const now = performance.now();
+    if (now - (this._attackedBy.get(attacker.id) ?? -Infinity) < ATTACKED_TOLD_EVERY_MS) return;
+    this._attackedBy.set(attacker.id, now);
+    this.events.notice(t('combat.attackedBy', { name: attacker.name || t('combat.someone') }));
+  }
+
+  /**
+   * "Attack" button and Ctrl key: goes for the monster that is the target, if it is still alive, or else for the
+   * nearest monster. playerTarget (the keys): a player that is the target is attacked too, where the server
+   * allows it; the button never attacks a player.
+   */
+  attackNearest(playerTarget = false) {
+    const current = this.beings.get(this.target);
+    if (playerTarget && current && current.type === 'player' && this.canAttackPlayer(current)) return this.attackPlayer(current);
+    const being = current && current.type === 'monster' && !current.dead ? current : this.nearestMonster();
+    if (being) this.tapBeing(being);
+    return !!being;
+  }
+
+  /** "Pick up" button: goes for the nearest thing on the floor. */
+  pickUpNearest() {
+    const id = this.nearestFloorItem();
+    if (id !== null) this.tapFloorItem(id);
+    return id !== null;
+  }
+
+  /**
+   * Faces the local player another way without walking ('down', 'left', 'up', 'right'), as the Mana client's
+   * Alt + an arrow: CMSG_PLAYER_CHANGE_DIR, and the server tells the players around. Not while walking (the walk
+   * decides where it faces). Returns whether it turned.
+   */
+  turn(facing) {
+    const me = this.localPlayer;
+    if (!this.canAct() || me.isMoving() || me.dir === facing || !DIRECTION_BITS[facing]) return false;
+    me.dir = facing;
+    this.connection.send('CMSG_PLAYER_CHANGE_DIR', { unused: 0, 'client dir': DIRECTION_BITS[facing] });
+    return true;
+  }
+
+  /** Sit down or stand up. Sitting recovers HP at twice the speed; it can only be done standing still. */
+  toggleSit() {
+    if (!this.canAct() || this.localPlayer.isMoving()) return;
+    this._stopAttack();
+    const action = this.localPlayer.sitting ? STAND : SIT;
+    this.connection.send('CMSG_PLAYER_CHANGE_ACT', { 'target id': 0, action });
+  }
+
+  /** Spends points on a stat ('strength', 'agility'…); the server answers with the new value and cost. */
+  raiseStat(name) {
+    const index = STATS.indexOf(name);
+    if (index < 0) return;
+    this.connection.send('CMSG_STAT_UPDATE_REQUEST', { asp: SP_STAT + index, unused: 1 });
+  }
+
+  inventoryChanged() { this._inventoryChanged(); }
+
+  /**
+   * Carrying half of the maximum weight or more stops the natural regeneration of HP and mana: the server heals
+   * only while weight * 100 / max weight < natural_heal_weight_rate, 50 (tmwa/src/map/pc.cpp, pc_natural_heal).
+   * Told once when the weight crosses that line, as the Mana client does (net/tmwa/playerhandler.cpp; its test,
+   * weight >= max / 2, rounds an odd maximum the other way from the server's).
+   */
+  _checkWeight() {
+    const { weight, maxWeight } = this.status;
+    const overweight = maxWeight > 0 && weight * 2 >= maxWeight;
+    // The server also starts its status effect SC_WEIGHT50 then (right after the weight, pc_checkweighticon),
+    // whose start message, when the data gives it one, says this already: then only that one is said.
+    const saidByEffect = !!this.data.statusEffects?.get(SC_WEIGHT50)?.start.message;
+    this._crossedHalf = overweight && !this.overweight;
+    if (this._crossedHalf && !saidByEffect) this.events.notice(t('notice.overweight'));
+    this.overweight = overweight;
+  }
+
+  /**
+   * Whether a status effect's start or end message is to be said. The server starts SC_WEIGHT50 again on coming
+   * down from nine tenths of the maximum weight (pc_checkweighticon), with the player overweight all along: its
+   * start message is said only when the weight just crossed half of the maximum (once: not again when the server
+   * puts the effect back after a death, pc_setpos).
+   */
+  statusMessageWanted(id, active) {
+    if (!active || id !== SC_WEIGHT50) return true;
+    const crossed = this._crossedHalf;
+    this._crossedHalf = false;
+    return crossed;
+  }
+
+  /** The inventory changed: my visible clothes are what the inventory says I am wearing. */
+  _inventoryChanged() {
+    const look = {};
+    for (const entry of this.inventory.values()) {
+      if (!entry.isEquipment || !entry.equipped) continue;
+      // A two-handed weapon also takes the shield's place: it is drawn only once, as the weapon.
+      const slots = EQUIP_POSITIONS.filter(([bit]) => entry.equipped & bit).map(([, slot]) => slot);
+      look[slots.includes('weapon') ? 'weapon' : slots[0]] = entry.item;
+    }
+    this.localPlayer.look = look;
+    this._redress(this.localPlayer);
+    this.events.change();
+  }
+
+  /** What can be done with what is in an inventory slot: {use, equip, unequip}. */
+  itemOptions(slot) {
+    const entry = this.inventory.get(slot);
+    if (!entry) return {};
+    const ammo = entry.positions === AMMO_POSITION;
+    return {
+      use: !entry.isEquipment && !ammo
+        && (entry.type === ITEM_TYPE_USE || this.data.item(entry.item).type === 'usable'),
+      equip: (entry.isEquipment || ammo) && !entry.equipped,
+      unequip: entry.isEquipment && !!entry.equipped,
+    };
+  }
+
+  useItem(slot) {
+    if (this.localPlayer.dead) return;
+    this.connection.send('CMSG_PLAYER_INVENTORY_USE', { ioff2: slot, 'unused id': this.localPlayer.id });
+  }
+
+  equipItem(slot) { this.connection.send('CMSG_PLAYER_EQUIP', { ioff2: slot }); }
+
+  unequipItem(slot) { this.connection.send('CMSG_PLAYER_UNEQUIP', { ioff2: slot }); }
+
+  dropItem(slot, amount = 1) {
+    if (this.localPlayer.dead) return;
+    this.connection.send('CMSG_PLAYER_INVENTORY_DROP', { ioff2: slot, amount });
+  }
+
+  dialogNext() { this.connection.send('CMSG_NPC_NEXT_REQUEST', { 'npc id': this.activeNpc }); }
+
+  dialogChoose(index) {
+    this.connection.send('CMSG_NPC_LIST_CHOICE', { 'npc id': this.activeNpc, 'menu entry': index + 1 });
+  }
+
+  /** Leave a choice without choosing: the server ends the script (option 255) and answers nothing more. */
+  dialogCancel() {
+    if (this.activeNpc === null) return;
+    this.connection.send('CMSG_NPC_LIST_CHOICE', { 'npc id': this.activeNpc, 'menu entry': 255 });
+    this._dropDialog();
+  }
+
+  dialogNumber(number) {
+    const value = Math.max(-2147483648, Math.min(2147483647, Math.trunc(Number(number)) || 0));
+    this.connection.send('CMSG_NPC_INT_RESPONSE', { 'block id': this.activeNpc, 'input int value': value });
+  }
+
+  dialogText(text) {
+    let clean = String(text).trim().slice(0, 100);
+    while (new TextEncoder().encode(clean).length > 200) clean = clean.slice(0, -1);
+    this.connection.send('CMSG_NPC_STR_RESPONSE', { 'block id': this.activeNpc }, `${clean}\0`);
+  }
+
+  dialogClose() {
+    if (this.activeNpc !== null) this.connection.send('CMSG_NPC_CLOSE', { 'block id': this.activeNpc });
+    this.activeNpc = null;
+  }
+
+  // --- shop ------------------------------------------------------------------------------------------
+  // The server keeps no shop "session" that has to be closed: it is enough to stop asking it for things.
+
+  /** Asks for the list of what the shopkeeper sells ('buy') or of what it buys from my inventory ('sell'). */
+  shopRequest(mode) {
+    if (!this.shop) return;
+    const type = mode === 'sell' ? 1 : 0;
+    this.connection.send('CMSG_NPC_BUY_SELL_REQUEST', { 'block id': this.shop.npc, type });
+  }
+
+  shopBuy(item, amount) {
+    if (!this.shop || amount < 1) return;
+    this.trade.withdrawPending();        // the server refuses to sell to a player with a trade request pending
+    this.connection.send('CMSG_NPC_BUY_REQUEST', {}, uint16Pair(amount, item));
+  }
+
+  shopSell(slot, amount) {
+    if (!this.shop || amount < 1) return;
+    this.trade.withdrawPending();
+    this.connection.send('CMSG_NPC_SELL_REQUEST', {}, uint16Pair(slot, amount));
+  }
+
+  shopClose() {
+    this.shop = null;
+    this.events.shop();
+  }
+
+  // --- chat ------------------------------------------------------------------------------------------
+
+  /** Adds a line to the chat history and tells the interface. Returns the line, or null if it had no text. */
+  _chatLine(kind, text, { speaker = '', to = '', status = '' } = {}) {
+    const line = { time: Date.now(), kind, speaker: cleanText(speaker).replace(/#.*$/, '').trim(), to,
+      text: cleanText(text).trim(), status };
+    if (!line.text) return null;
+    this.chatHistory.push(line);
+    while (this.chatHistory.length > CHAT_HISTORY) this.chatHistory.shift();
+    this.events.chat(line);
+    return line;
+  }
+
+  /** Takes the speech bubble off the players of that name (one just ignored). */
+  forgetSpeechOf(name) {
+    for (const being of this.beings.values()) {
+      if (being.type === 'player' && being.name.toLowerCase() === name.toLowerCase()) being.speech = null;
+    }
+  }
+
+  /** A line the client itself writes in the chat history (help, what a command answers). */
+  chatInfo(text) { return this._chatLine('info', text); }
+
+  clearChat() {
+    this.chatHistory = [];
+    this.events.chat(null);
+  }
+
+  /** The server drops long messages and warns the administrators: it is cut by bytes, not by letters. */
+  _chatText(text) {
+    let clean = text.trim().slice(0, 200);
+    while (new TextEncoder().encode(clean).length > 400) clean = clean.slice(0, -1);
+    return clean;
+  }
+
+  say(text) {
+    const clean = this._chatText(text);
+    // Only the text: with this protocol version the server puts the character's name in front.
+    if (clean) this.connection.send('CMSG_CHAT_MESSAGE', {}, `${clean}\0`);
+  }
+
+  /** Sends a whisper. The line goes into the history at once; the server's answer says whether it arrived. */
+  whisper(name, text) {
+    const to = name.trim();
+    const clean = this._chatText(text);
+    if (!to || !clean) return false;
+    if (new TextEncoder().encode(to).length > MAX_NAME_BYTES) {
+      this.events.notice(t('chat.whisper.1', { name: to }));
+      return false;
+    }
+    // The server answers a whisper to oneself in English, or as "not online": it is said here instead.
+    if (to.toLowerCase() === this.status.name.toLowerCase()) {
+      this.events.notice(t('chat.whisperSelf'));
+      return false;
+    }
+    this.connection.send('CMSG_CHAT_WHISPER', { 'target name': to }, clean);
+    const line = this._chatLine('whisperSent', clean, { speaker: this.status.name, to, status: 'sent' });
+    if (line) this.sentWhispers.push({ line, sentAt: performance.now() });
+    return true;
+  }
+
+  /** Shows an emote (its id in emotes.xml) over the local player, through the server, which sends it to everyone
+   *  near. One a second at most: a press that comes sooner is dropped. Returns whether it was sent. */
+  sendEmote(id) {
+    const now = performance.now();
+    if (this.offline || this.viewing || this.localPlayer.dead || now < (this._nextEmote || 0)) return false;
+    this._nextEmote = now + EMOTE_EVERY_MS;
+    this.connection.send('CMSG_PLAYER_EMOTE', { emote: id + 1 });
+    return true;
+  }
+
+  /** Asks who is online; the answer arrives through events.online(). */
+  requestOnlineList() { this.connection.send('CMSG_ONLINE_LIST'); }
+
+  respawn() { this.connection.send('CMSG_PLAYER_REBOOT', { flag: 0 }); }
+
+  /**
+   * The change of character, as the Mana client does it: the map server is asked to let the character go back
+   * to the character selection (it tells the char server to take this session's login again) and the
+   * connection closes. Throws, with notNow, when the server says no: with prevent_logout on (battle_athena.conf;
+   * off on some servers), tmwAthena lets nobody leave within 10 s of entering the map or of taking a hit
+   * (canlog_tick; clif_parse_Restart). Returns whether the server said yes; without an answer the connection
+   * closes all the same, and the caller logs in again.
+   */
+  async leaveForCharacterSelection() {
+    if (this.offline) throw Object.assign(new Error(t('characters.notNow')), { notNow: true });
+    this.connection.send('CMSG_PLAYER_REBOOT', { flag: 1 });
+    let answer = null;
+    try {
+      answer = await this.connection.waitFor(['SMSG_CHAR_SWITCH_RESPONSE', 'SMSG_MAP_QUIT_RESPONSE'], SWITCH_WAIT_MS);
+    } catch { /* no answer, or the connection closed: closing it is enough */ }
+    if (answer && answer.name === 'SMSG_MAP_QUIT_RESPONSE' && answer.n('okay') !== 0) {
+      throw Object.assign(new Error(t('characters.notNow')), { notNow: true });
+    }
+    this.trade.drop();
+    this.close();
+    return !!answer && answer.name === 'SMSG_CHAR_SWITCH_RESPONSE';
+  }
+
+  // --- every frame ---------------------------------------------------------------------------------------
+
+  update(ms) {
+    this.clock += ms;
+    for (const being of this.beings.values()) {
+      being.update(ms);
+      if (being.removeAt && this.clock >= being.removeAt) this.beings.delete(being.id);
+      // A piece that hides or changes another only facing one way (or dead) changes the drawing as it turns.
+      else if (being.type === 'player') this._redress(being);
+    }
+    if (this.awaitingArrival) {
+      if (this._walking) {
+        if (!this.localPlayer.isMoving()) this._onArrival();
+      } else {
+        // The server did not accept the leg (something got in the way): what is pending goes on from where it is.
+        this._waited += Math.min(ms, ANIMATION_MAX_MS);   // a stall is no answer from the server
+        if (this._waited > 800) this._onArrival();
+      }
+    }
+
+    // A target that died or left is dropped; the monster being attacked moved: follow it.
+    if (this.target !== null) {
+      const targetBeing = this.beings.get(this.target);
+      if (!targetBeing || targetBeing.dead) { this.target = null; this.attacking = false; }
+    }
+    if (this.attacking && !this.localPlayer.isMoving() && !this.awaitingArrival) {
+      // A player followed where PvP no longer allows it: the attack stops instead (the server would refuse it).
+      const targetBeing = this.beings.get(this.target);
+      const c = targetBeing.tile();
+      if (this._attackForbidden(targetBeing)) this.stopAttack();
+      else if (Math.max(Math.abs(c.x - this.localPlayer.x), Math.abs(c.y - this.localPlayer.y)) > 1) {
+        this.pendingAction = { type: 'attack', id: this.target };
+        this._walkTo(c, 1);
+      }
+    }
+    const shown = Math.min(ms, ANIMATION_MAX_MS);     // a rising text rises as it is seen
+    for (const f of this.floatingTexts) { f.age += shown; f.y -= shown * 0.03; }
+    this.floatingTexts = this.floatingTexts.filter((f) => f.age < 1100);
+  }
+}
