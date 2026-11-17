@@ -203,6 +203,7 @@ export default {
   'settings.effects': 'Sound effects',
   'settings.names': 'Names over the map',
   'settings.bubbles': 'Speech bubbles',
+  'settings.smoothCamera': 'Smooth camera',
   'settings.help': 'Kept in this browser, for whoever plays on it.',
   'settings.soundUnsupported': 'This browser cannot play the game\'s sound.',
   'settings.volume': '{n} %',

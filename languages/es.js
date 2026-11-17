@@ -204,6 +204,7 @@ export default {
   'settings.effects': 'Efectos de sonido',
   'settings.names': 'Nombres sobre el mapa',
   'settings.bubbles': 'Globos de diálogo',
+  'settings.smoothCamera': 'Cámara suave',
   'settings.help': 'Se guardan en este navegador, para quien juegue en él.',
   'settings.soundUnsupported': 'Este navegador no puede reproducir el sonido del juego.',
   'settings.volume': '{n} %',

@@ -36,7 +36,7 @@ const attachedEffects = [];
 let canvas = null;
 let ctx = null;
 let zoom = 2;                    // real pixels per art pixel
-let camera = { x: 0, y: 0 };
+let camera = { x: 0, y: 0 };     // the camera drawn: the map pixel at the top left of the screen (updateCamera)
 let walkMarker = null;           // "heading there" sign: {x, y, age}
 let selectedSlot = null;         // bag slot being looked at (inventory index)
 let shortcutBar = null;          // the items of the shortcut bar, for the character being played
@@ -800,6 +800,7 @@ async function comeBack(onProgress) {
     releaseMaps(map);
     viewedMap = null;             // a map the test API was drawing is forgotten: the game goes on where the server says
     playing.reattach(result, map);
+    jumpCamera();
     clearOldMapParticles();       // the beings around are announced anew, maybe on another map
     sound.playMusic(map.music);
   } catch (error) {
@@ -846,6 +847,8 @@ function leaveGame() {
   if (world) world.close();
   world = null;
   viewedMap = null;
+  cameraPlace = null;
+  cameraFor = {};
   startMapEffects(null);
   sound.playMusic(null);
   closeChat();
@@ -1238,6 +1241,7 @@ async function onMapChange(name, x, y) {
     // Before relocate: what waited for the new map (a death sent with the map change) may show the overlay again.
     $('overlay').hidden = true;
     playing.relocate(map, x, y);
+    jumpCamera();
     clearOldMapParticles();
     sound.playMusic(map.music);
   } catch (error) {
@@ -1283,6 +1287,7 @@ function frame(now) {
     followKeys(now);
     world.update(elapsed);
     world.map.update(ms);
+    updateCamera(elapsed);
     const particlesStart = performance.now();
     updateMapEffects();
     updateEffects(ms);
@@ -1331,16 +1336,95 @@ function placeNames(names, dpr) {
   return placed;
 }
 
+// --- camera ----------------------------------------------------------------------------------------------
+// The camera follows the local player and never leaves the map (a map smaller than the screen is centred). The
+// smooth camera (a setting) catches up with the player with a soft delay, as the Mana client's (viewport.cpp,
+// Viewport::draw): every 10 ms it covers 1/16 of what is left (its scrollLaziness of 16, with no dead zone: its
+// scrollRadius of 0), whatever the frames last. It jumps instead where a glide would show the wrong place for a
+// while: a new world or map, a map change, a reconnection, a screen or a zoom that changed, and a player farther
+// from the middle of the screen than half of it (the Mana client's "auto center"). With the setting off the
+// camera is on the player in every frame.
+
+const CAMERA_LAZINESS = 16;      // the Mana client's default scrollLaziness
+const CAMERA_TICK_MS = 10;       // the Mana client's tick: what the laziness and the shake's decay are per
+// The camera shake on the local player's death (the Mana client's shakeScreen(100), playerhandler.cpp): a swing
+// of sin(age in ticks) along a direction picked at random, which loses 5 % every tick and ends below 1 %, some
+// 900 ms later. The Mana client swings 100 px on a window at least 800 px wide; here the screen shows about 11
+// tiles along its short side, so a tile and a half is that much of it.
+const SHAKE_PIXELS = 48;
+const SHAKE_DECAY = 0.95;
+const SHAKE_ENDS_AT = 0.01;
+
+let cameraPlace = null;          // where the camera is before rounding and shaking: {x, y}; null: not placed yet
+let cameraFor = {};              // what cameraPlace was computed for: {world, map, width, height, zoom}
+let cameraJumps = false;         // the next frame puts the camera on the player at once
+let cameraShake = null;          // while the camera shakes: {x, y: the swing's size in map pixels, age: in ticks}
+let cameraSawDead = false;       // whether the local player was dead in the last frame: a shake starts once per death
+let cameraShown = null;          // for the test API: the camera of the last frame and where it was heading
+
+/** Has the next frame put the camera on the local player at once: the player was moved, not walking. */
+function jumpCamera() {
+  cameraJumps = true;
+}
+
+/** Called every frame, after the beings moved: where the camera is for this frame. elapsed: ms since the last. */
+function updateCamera(elapsed) {
+  const map = world.map, me = world.localPlayer;
+  const width = canvas.width / zoom, height = canvas.height / zoom;
+  const within = (v, total, view) => (
+    total <= view ? (total - view) / 2 : Math.max(0, Math.min(total - view, v)));
+  // On a whole pixel of the screen: tiles drawn between two of them shimmer and show seams. The place kept is
+  // the precise one, or a slow glide would never get anywhere.
+  const onPixel = (v) => Math.round(v * zoom) / zoom;
+  const centre = { x: me.px, y: me.py - TILE / 2 };
+  const goal = { x: within(centre.x - width / 2, map.width * TILE, width), y: within(centre.y - height / 2, map.height * TILE, height) };
+  const smooth = settings.get('smoothCamera');
+  const moved = cameraJumps || !cameraPlace || cameraFor.world !== world || cameraFor.map !== map;
+  const jump = !smooth || moved || cameraFor.width !== width || cameraFor.height !== height || cameraFor.zoom !== zoom
+    || Math.abs(centre.x - (cameraPlace.x + width / 2)) > width / 2 || Math.abs(centre.y - (cameraPlace.y + height / 2)) > height / 2;
+  if (jump) {
+    cameraPlace = { ...goal };
+  } else {
+    // The whole time since the last frame, also after a stall: the camera catches up as the beings do.
+    const part = 1 - (1 - 1 / CAMERA_LAZINESS) ** (elapsed / CAMERA_TICK_MS);
+    for (const axis of ['x', 'y']) {
+      cameraPlace[axis] += (goal[axis] - cameraPlace[axis]) * part;
+      // What is left would not show: the camera ends exactly on the player, as without the delay.
+      if (Math.abs(goal[axis] - cameraPlace[axis]) * zoom < 0.5) cameraPlace[axis] = goal[axis];
+    }
+  }
+  cameraFor = { world, map, width, height, zoom };
+  cameraJumps = false;
+
+  // A death seen in a world just entered, or after the player was moved, is not one that happened before the
+  // person's eyes: only a player that was alive in the last frame of this place shakes the camera.
+  const died = me.dead && !cameraSawDead && !moved;
+  cameraSawDead = me.dead;
+  if (!smooth || moved) cameraShake = null;
+  if (died && smooth) {
+    const direction = Math.random() * 2 * Math.PI;
+    cameraShake = { x: Math.sin(direction) * SHAKE_PIXELS, y: Math.cos(direction) * SHAKE_PIXELS, age: 0 };
+  }
+  let swing = 0;
+  if (cameraShake) {
+    cameraShake.age += elapsed / CAMERA_TICK_MS;
+    const strength = SHAKE_DECAY ** cameraShake.age;
+    if (strength < SHAKE_ENDS_AT) cameraShake = null;
+    else swing = strength * Math.sin(cameraShake.age);
+  }
+  // The shake stops at the map's edges too: nothing outside the map ever shows.
+  const shaken = (axis, total, view) => (
+    cameraShake ? within(cameraPlace[axis] + swing * cameraShake[axis], total, view) : cameraPlace[axis]);
+  camera.x = onPixel(shaken('x', map.width * TILE, width));
+  camera.y = onPixel(shaken('y', map.height * TILE, height));
+  cameraShown = { x: camera.x, y: camera.y, width, height, goal: { x: onPixel(goal.x), y: onPixel(goal.y) }, smooth,
+    shaking: !!cameraShake, mapWidth: map.width * TILE, mapHeight: map.height * TILE, frame: frameCount };
+}
+
 function draw(ms) {
   const map = world.map;
   const viewWidth = canvas.width / zoom;
   const viewHeight = canvas.height / zoom;
-  // The camera follows the character and does not leave the map (if the map is smaller than the view, it is
-  // centred).
-  const clamp = (v, total, view) => (
-    total <= view ? (total - view) / 2 : Math.max(0, Math.min(total - view, v)));
-  camera.x = Math.round(clamp(world.localPlayer.px - viewWidth / 2, map.width * TILE, viewWidth) * zoom) / zoom;
-  camera.y = Math.round(clamp(world.localPlayer.py - TILE / 2 - viewHeight / 2, map.height * TILE, viewHeight) * zoom) / zoom;
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = theme.mapBackground;
@@ -2309,11 +2393,11 @@ function setUpStatus() {
 }
 
 // --- settings --------------------------------------------------------------------------------------------
-// The settings of this device: sound, the two volumes, and the names and speech bubbles over the map. Each
-// control takes effect at once and is kept (settings.js).
+// The settings of this device: sound, the two volumes, the names and speech bubbles over the map, and the smooth
+// camera. Each control takes effect at once and is kept (settings.js).
 
 const SETTING_INPUTS = { sound: 'setting-sound-input', music: 'setting-music-input', effects: 'setting-effects-input',
-  names: 'setting-names-input', bubbles: 'setting-bubbles-input' };
+  names: 'setting-names-input', bubbles: 'setting-bubbles-input', smoothCamera: 'setting-camera-input' };
 
 function drawSettings() {
   for (const [name, id] of Object.entries(SETTING_INPUTS)) {
@@ -3792,7 +3876,7 @@ const TEST_CONTROLS = {
   shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', overlayButton: 'overlay-button',
   settings: 'open-settings', closeSettings: 'close-settings', settingSound: 'setting-sound',
   settingMusic: 'setting-music-input', settingEffects: 'setting-effects-input', settingNames: 'setting-names',
-  settingBubbles: 'setting-bubbles', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatToEveryone: 'chat-to-everyone',
+  settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatToEveryone: 'chat-to-everyone',
   chatToPlayer: 'chat-to-player', chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
   creationName: 'creation-name', creationPreviousStyle: 'creation-previous-style', creationNextStyle: 'creation-next-style',
   creationCreate: 'creation-create', creationBack: 'creation-back', bagShortcut: 'bag-shortcut',
@@ -4251,18 +4335,21 @@ window.webClient = {
       if (viewedMap) {
         world.map.release(viewedMap.map);
         world.view(viewedMap.map, viewedMap.x, viewedMap.y, false);
+        jumpCamera();
         viewedMap = null;
       }
       return world.map.name;
     }
     if (viewedMap && name === world.map.name) {       // the same map viewed again: only the place changes
       world.view(world.map, x, y);
+      jumpCamera();
       return name;
     }
     const map = await GameMap.load(resources, name);
     if (viewedMap) world.map.release(map);            // the map viewed before goes; the one played stays
     else viewedMap = { map: world.map, x: world.localPlayer.x, y: world.localPlayer.y };
     world.view(map, x, y);
+    jumpCamera();
     return map.name;
   },
   /** The files of the client data read and kept for the page (texts, XML and images, dyed ones apart), by path. */
@@ -4320,8 +4407,17 @@ window.webClient = {
   /** Plays the sound FILE of the data's sfx folder at full volume, as an effect's sound: what it played is in
    *  sound().played. Works on the login screen too, once the page was touched. */
   playSound: (file) => sound.play(file),
-  /** The settings of this device: {sound, music, effects, names, bubbles}. */
+  /** The settings of this device: {sound, music, effects, names, bubbles, smoothCamera}. */
   settings: () => settings.all(),
+  /** Forgets that a setting which follows the device was chosen (smoothCamera): it is again what the device
+   *  asks for, as for a person who never touched its switch. */
+  forgetSetting: (name) => { settings.forget(name); drawSettings(); },
+  /** The camera of the last frame drawn, in map pixels: the map pixel at the top left of the screen (`x`, `y`),
+   *  how much of the map the screen shows (`width`, `height`), where the camera is heading (`goal`: where it is
+   *  once at rest, the local player in the middle unless the map ends first), whether the camera is `smooth`,
+   *  whether it is `shaking`, the map's size (`mapWidth`, `mapHeight`) and the `frame` it was drawn in (as
+   *  state().frames counts them). */
+  camera: () => (cameraShown ? { ...cameraShown, goal: { ...cameraShown.goal } } : null),
   /** Changes a setting as moving its control would (a volume from 0 to 100, or a switch). */
   setSetting: (name, value) => {
     const input = $(SETTING_INPUTS[name]);
