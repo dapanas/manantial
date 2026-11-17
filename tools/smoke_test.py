@@ -4,7 +4,7 @@
 """Smoke test for the web client: drives a real game session in headless Chromium and gives a verdict.
 
 It plays through the main things a player does (log in, create a character, walk by touch and by keyboard,
-play with the keys of a computer, open the windows, chat, talk to an NPC that asks for input, buy in a shop opened from a dialog, use the shortcut
+watch the camera follow, play with the keys of a computer, open the windows, chat, talk to an NPC that asks for input, buy in a shop opened from a dialog, use the shortcut
 bar, fight a monster and pick up loot, lose the connection and come back, hear the fight and the effects, use the
 settings window) against a running game server, reading the game only through the client's test API (window.webClient, see
 js/main.js) and acting with real touches and key presses. Because it does not depend on internal names,
@@ -86,7 +86,7 @@ Usage:
 
 One run at a time: a run locks the browser (its DevTools port) and the world (its login server) through two
 files in the system's temporary folder, and a second run against either says so and ends at once (status 2).
-The locks go with the process, however it ends. A full run against the test world takes about 8 and a half
+The locks go with the process, however it ends. A full run against the test world takes about 9
 minutes on a Raspberry Pi 5; each line says how many seconds its step took.
 
 The waits: a step waits for what it can observe (a window open, the player standing still, the server's answer)
@@ -390,10 +390,12 @@ BEING_TAP_EVERY = 0.6
 
 
 def tap_being(session, being_id, opened, what):
-    """Taps a being once the player stands still (the camera follows the player, so a tap computed while
-    walking can miss) and waits for `opened()`; taps again if the first one missed."""
+    """Taps a being once the player stands still and the camera is at rest (the camera follows the player, and
+    goes on for a moment after it stops, so a tap computed before can miss) and waits for `opened()`; taps again
+    if the first one missed."""
     for _ in range(3):
         session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+        camera_at_rest(session)
         session.wait(max(0.3, BEING_TAP_EVERY - (time.time() - getattr(session, "last_being_tap", 0))))
         session.tap(session.read("beingPoint(%d)" % being_id))
         session.last_being_tap = time.time()
@@ -880,6 +882,338 @@ def step_stall(session, args):
         return "a %d ms stall in the middle of a %d-tile walk: the player was at its end %s right after" % (
             stall_ms, steps, end)
     raise Failure("found no direction to walk 4 tiles or more")
+
+
+
+# --- camera -----------------------------------------------------------------------------------------------
+
+def camera(session):
+    return session.read("camera()")
+
+
+def camera_at_rest(session, timeout=3.0):
+    """Waits for the camera to be where it is heading, and not shaking: the smooth camera goes on for a moment
+    after the player stops, and what is on screen moves with it. Returns the camera."""
+    return session.until("the camera to come to rest", lambda: (lambda c: not c["shaking"] and on_goal(c) and c)(
+        camera(session)), timeout, step=0.05)
+
+
+def on_goal(shot):
+    return (shot["x"], shot["y"]) == (shot["goal"]["x"], shot["goal"]["y"])
+
+
+def record_camera(session, ms, first=""):
+    """The camera of every frame drawn in the next `ms` milliseconds, each with `at`, the page's clock; `first` is
+    JavaScript run in the page as the recording starts."""
+    return json.loads(session.js(
+        "new Promise((done) => { const seen = []; const end = performance.now() + %d; const next = () => { "
+        "const shot = window.webClient.camera(); "
+        "if (!seen.length || seen[seen.length - 1].frame !== shot.frame) seen.push({ ...shot, at: performance.now() }); "
+        "if (performance.now() < end) requestAnimationFrame(next); else done(JSON.stringify(seen)); }; "
+        "next(); %s })" % (ms, first)))
+
+
+def outside_map(shots):
+    """The first camera of `shots` that shows something outside the map, or None (a map smaller than the screen
+    is centred, which the camera's goal says)."""
+    for shot in shots:
+        for axis, size, total in (("x", "width", "mapWidth"), ("y", "height", "mapHeight")):
+            if shot[total] <= shot[size]:
+                if shot[axis] != shot["goal"][axis]:
+                    return shot
+            elif shot[axis] < 0 or shot[axis] + shot[size] > shot[total]:
+                return shot
+    return None
+
+
+def fed_map_change(name, x, y):
+    return "window.webClient.receivePacket('SMSG_PLAYER_WARP', {'map name': %s, x: %d, y: %d});" % (
+        json.dumps(name + ".gat"), x, y)
+
+
+def recorded_walk(session, first=None, tiles=6):
+    """Walks `tiles` in a straight line where the camera is free to follow, by a tap, and returns (axis, way,
+    shots): the camera of every frame from the tap until well after the walk. first: the (axis, way) to try
+    before the others."""
+    ways = [("x", 1), ("x", -1), ("y", 1), ("y", -1)]
+    for axis, way in sorted(ways, key=lambda a: a != first):
+        session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+        start_camera = camera_at_rest(session)
+        start = position(session)
+        goal = (start[0] + way * tiles, start[1]) if axis == "x" else (start[0], start[1] + way * tiles)
+        if not all(session.read("walkable(%d, %d)" % ((start[0] + way * n, start[1]) if axis == "x" else (start[0], start[1] + way * n)))
+                   for n in range(1, tiles + 1)):
+            continue
+        # A tap near a being would talk to it, open its shop or attack it, not walk: such a way is skipped.
+        if any(max(abs(b["x"] - goal[0]), abs(b["y"] - goal[1])) <= 2 for b in session.read("beings()")):
+            continue
+        session.tap(session.read("tilePoint(%d, %d)" % goal))
+        shots = record_camera(session, 3500)
+        if position(session) != goal:
+            continue
+        # The camera must have been free all the way: at an edge of the map it stays put, and tells nothing.
+        if abs(shots[-1]["goal"][axis] - start_camera["goal"][axis]) != tiles * 32:
+            continue
+        return axis, way, shots
+    raise Failure("found no straight walk of %d tiles on which the camera is free to follow" % tiles)
+
+
+def smooth_switch(session, on):
+    """Sets the smooth camera with its switch of the settings window, by touch."""
+    session.tap_control("settings")
+    session.until("the settings window", lambda: window_open(session, "settings"), 4)
+    if settings(session)["smoothCamera"] != on:
+        session.tap_control("settingCamera")
+        session.until("the smooth camera switch to turn %s" % ("on" if on else "off"),
+                      lambda: settings(session)["smoothCamera"] == on, 3)
+    session.tap_control("closeSettings")
+    session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
+
+
+def reduced_motion(session, on):
+    """Has the browser say, or no longer say, that the device asks for reduced motion."""
+    session.cdp.call("Emulation.setEmulatedMedia",
+                     features=[{"name": "prefers-reduced-motion", "value": "reduce" if on else ""}])
+
+
+def load_page_again(session):
+    """Loads the page again and waits for its login screen. The game entered afterwards has everything around
+    announced anew by the server, which a map change fed to the client took away."""
+    errors = session.read("errors()")
+    if errors:
+        raise Failure("JavaScript errors during the session: %s" % "; ".join(errors[:3]))
+    session.js("window.smokeBeforeReload = true")      # gone with the page: tells the new one from the old
+    session.cdp.call("Page.reload")
+
+    def page_again():
+        try:
+            return session.js("!window.smokeBeforeReload && typeof window.webClient === 'object' "
+                              "&& !window.webClient.ready()")
+        except (Failure, SystemExit):      # asked while the old page was going away
+            return False
+    session.until("the page again", page_again, 15)
+
+
+def step_smooth_camera(session, args):
+    """The smooth camera. While the player walks the camera trails it, never ahead of it, and after the player
+    stops it ends centred on it within about a second; with the switch of the settings window off it is on the player
+    in every frame. A camera jump: a map change fed to a tile near by, and to the corners of the map, shows at
+    once, without a glide, and the camera never shows anything outside the map. The switch is kept: after loading
+    the page again it is still off, and the game starts with the camera on the player. Never chosen, it follows
+    the device: off where it asks for reduced motion."""
+    clear_windows(session)
+    close_chat(session)
+    camera(session)
+    if not settings(session).get("smoothCamera"):
+        raise Failure("the smooth camera is off on a device that does not ask for reduced motion: %r" % settings(session))
+    shot = camera_at_rest(session)
+    if not shot["smooth"]:
+        raise Failure("the settings say the smooth camera is on, the camera says it is not: %r" % shot)
+
+    # On: the camera trails the player and catches up with it once it stops.
+    axis, way, shots = recorded_walk(session)
+    out = outside_map(shots)
+    if out:
+        raise Failure("the camera showed outside the map during a walk: %r" % out)
+    behind = [(s["goal"][axis] - s[axis]) * way for s in shots]
+    if max(behind) < 8:
+        raise Failure("with the smooth camera on, the camera never trailed the walking player by more than %.1f px"
+                      % max(behind))
+    if max(behind) > 96:
+        raise Failure("the smooth camera fell %.1f px behind the walking player, more than 3 tiles" % max(behind))
+    if min(behind) < -0.5:
+        raise Failure("the smooth camera went %.1f px ahead of the player" % -min(behind))
+    other = "y" if axis == "x" else "x"
+    if any(s[other] != s["goal"][other] for s in shots):
+        raise Failure("the camera left the player's line across a straight walk")
+    last_goal = shots[-1]["goal"]
+    stopped = next(s["at"] for s in shots if s["goal"] == last_goal)
+    resting = next((s["at"] for i, s in enumerate(shots) if all(on_goal(later) for later in shots[i:])), None)
+    if resting is None or not on_goal(shots[-1]):
+        raise Failure("the camera never came to rest on the player: %r" % shots[-1])
+    if resting - stopped > 1300:
+        raise Failure("the camera took %d ms to end centred on the player after it stopped" % (resting - stopped))
+    if resting - stopped < 50:
+        raise Failure("the camera was on the player %d ms after it stopped: that is no soft delay" % (resting - stopped))
+    result = ["trailed a walk by up to %.0f px, never ahead, and ended centred %d ms after the player stopped"
+              % (max(behind), resting - stopped)]
+
+    # Camera jumps, with the smooth camera on: a map change within the map, fed, shows in the very frame that
+    # has the player there, near by (less than half the screen away) as well as far, and in the corners of the
+    # map the camera stops at its edges. They take away the beings around, which the server does not know it
+    # should announce again: the game entered after loading the page again, below, has them back.
+    here = session.read("state()")["map"]
+    at = session.read("player()")
+    size = session.read("mapDrawing()")
+    session.js("window.webClient.loseMapPackets(['CMSG_MAP_LOADED'])")
+    try:
+        places = (("near by", (at["x"] + 3, at["y"] + 2)), ("the top left corner", (1, 1)),
+                  ("the bottom right corner", (size["width"] - 2, size["height"] - 2)), ("back", (at["x"], at["y"])))
+        for what, (x, y) in places:
+            before = camera_at_rest(session)
+            shots = record_camera(session, 500, fed_map_change(here, x, y))
+            moved = [s for s in shots if s["goal"] != before["goal"]]
+            if not moved:
+                raise Failure("a map change fed to %s (%d, %d) did not move the camera's goal" % (what, x, y))
+            glide = next((s for s in moved if not on_goal(s)), None)
+            if glide:
+                raise Failure("after a map change to %s the camera glided instead of jumping: %r" % (what, glide))
+            if outside_map(shots):
+                raise Failure("after a map change to %s the camera showed outside the map: %r" % (what, outside_map(shots)))
+            shot = moved[-1]
+            if what == "the top left corner" and ((shot["x"] != 0 and shot["mapWidth"] > shot["width"])
+                                                  or (shot["y"] != 0 and shot["mapHeight"] > shot["height"])):
+                raise Failure("in the top left corner of the map the camera is at (%r, %r), not at its edge" % (shot["x"], shot["y"]))
+            if what == "the bottom right corner" and (
+                    (shot["x"] + shot["width"] != shot["mapWidth"] and shot["mapWidth"] > shot["width"])
+                    or (shot["y"] + shot["height"] != shot["mapHeight"] and shot["mapHeight"] > shot["height"])):
+                raise Failure("in the bottom right corner of the map the camera is at (%r, %r), not at its edge" % (shot["x"], shot["y"]))
+    finally:
+        session.js(fed_map_change(here, at["x"], at["y"]))
+        session.js("window.webClient.loseMapPackets()")
+    result.append("map changes fed near by and to two corners jumped, and the camera stopped at the map's edges")
+
+    # Off, by its switch: on the player in every frame.
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+        session.tap_control("settings")
+        session.until("the settings window", lambda: window_open(session, "settings"), 4)
+        session.screenshot(args.screenshots / "phone-settings-camera.png")
+        session.tap_control("closeSettings")
+        session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
+    smooth_switch(session, False)
+    try:
+        axis, way, shots = recorded_walk(session, first=(axis, -way))      # back to where the step began
+        late = next((s for s in shots if not on_goal(s) or s["smooth"] or s["shaking"]), None)
+        if late:
+            raise Failure("with the smooth camera off, a frame was drawn with the camera away from the player: %r" % late)
+        if outside_map(shots):
+            raise Failure("the camera showed outside the map during a walk: %r" % outside_map(shots))
+        result.append("off: on the player in each of %d frames of a walk" % len(shots))
+
+        # Kept in the browser: the page loaded again has it off, before and after logging in.
+        load_page_again(session)
+        if settings(session)["smoothCamera"]:
+            raise Failure("the smooth camera turned off was on again after loading the page again")
+        # Never chosen: as the device asks.
+        session.js("window.webClient.forgetSetting('smoothCamera')")
+        if not settings(session)["smoothCamera"]:
+            raise Failure("a smooth camera nobody chose is off on a device that does not ask for reduced motion")
+        reduced_motion(session, True)
+        try:
+            session.until("the smooth camera to be off by default where the device asks for reduced motion",
+                          lambda: not settings(session)["smoothCamera"], 3)
+            session.js("window.webClient.setSetting('smoothCamera', true)")
+            if not settings(session)["smoothCamera"]:
+                raise Failure("the smooth camera chosen on did not win over the device's reduced motion")
+            session.js("window.webClient.forgetSetting('smoothCamera')")
+            if settings(session)["smoothCamera"]:
+                raise Failure("a choice forgotten did not go back to the device's reduced motion")
+        finally:
+            reduced_motion(session, False)
+        session.until("the smooth camera to be on by default again", lambda: settings(session)["smoothCamera"], 3)
+        session.js("window.webClient.setSetting('smoothCamera', false)")
+        result.append("kept off after loading the page again; never chosen, off only where the device asks for reduced motion")
+        login_slot(session)
+        log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+        session.frames(2)
+        shot = camera(session)
+        if shot["smooth"] or not on_goal(shot):
+            raise Failure("after loading the page again with the smooth camera off, the camera is %r" % shot)
+    finally:
+        if session.read("ready()"):
+            smooth_switch(session, True)
+        else:
+            session.js("window.webClient.setSetting('smoothCamera', true)")
+    shot = camera_at_rest(session)
+    if not shot["smooth"]:
+        raise Failure("the switch turned on again, the camera says it is not smooth: %r" % shot)
+    return "; ".join(result)
+
+
+def step_camera_shake(session, args):
+    """The camera shake: the local player's death, fed, swings the smooth camera around its place for less than a
+    second and a half and leaves it where it was; a death told again while dead does not shake again; with the
+    smooth camera off nothing shakes. The deaths are ended by a map change fed to the same tile, without the
+    server hearing of either."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+    before = settings(session)
+    here = session.read("state()")["map"]
+    me = session.read("player()")
+    death = "window.webClient.receivePacket('SMSG_BEING_REMOVE', {'block id': %d, type: 1});" % me["id"]
+    alive = fed_map_change(here, me["x"], me["y"])
+    session.js("window.webClient.loseMapPackets(['CMSG_MAP_LOADED'])")
+    try:
+        if not before.get("smoothCamera"):
+            session.js("window.webClient.setSetting('smoothCamera', true)")
+        rest = camera_at_rest(session)
+        shots = record_camera(session, 2000, death)
+        if not session.read("windows()")["overlay"]:
+            raise Failure("the death fed did not show its overlay")
+        shaken = [s for s in shots if s["shaking"]]
+        if not shaken:
+            raise Failure("the local player's death did not shake the camera")
+        if outside_map(shots):
+            raise Failure("the camera shake showed outside the map: %r" % outside_map(shots))
+        if any(s["goal"] != rest["goal"] for s in shots):
+            raise Failure("the camera shake moved where the camera is heading")
+        away = [max(abs(s["x"] - s["goal"]["x"]), abs(s["y"] - s["goal"]["y"])) for s in shots]
+        if max(away) < 3:
+            raise Failure("the camera shake moved the camera by %.1f px at most: nobody would see it" % max(away))
+        if max(away) > 64:
+            raise Failure("the camera shake moved the camera by %.1f px, more than two tiles" % max(away))
+        # A swing: the camera goes to both sides of its place.
+        swings = [s[axis] - s["goal"][axis] for axis in ("x", "y") for s in shaken]
+        if not (min(swings) < 0 < max(swings)):
+            raise Failure("the camera shake only pushed the camera one way: %r" % swings[:10])
+        lasted = shaken[-1]["at"] - shaken[0]["at"]
+        if lasted > 1500 or shots[-1]["shaking"] or not on_goal(shots[-1]):
+            raise Failure("the camera shake was not over after %d ms: %r" % (lasted, shots[-1]))
+        if lasted < 200:
+            raise Failure("the camera shake lasted %d ms: too short to see" % lasted)
+        still = next((s for s in shots if s["at"] > shaken[-1]["at"] and not on_goal(s)), None)
+        if still:
+            raise Failure("the camera did not end where it was after the shake: %r" % still)
+        result = ["a death shook the camera for %d ms, up to %.0f px to both sides, and left it in place" % (lasted, max(away))]
+        again = record_camera(session, 600, death)
+        if any(s["shaking"] or not on_goal(s) for s in again):
+            raise Failure("a death told again while dead shook the camera again")
+        session.js(alive)
+        session.until("the death fed to end", lambda: not session.read("windows()")["overlay"]
+                      and session.read("state()")["canAct"], 4)
+        # A new death shakes again, once the player was drawn alive: one that comes with the map change is the
+        # death of a player moved while dead, which nobody saw happen.
+        session.frames(2)
+        if not any(s["shaking"] for s in record_camera(session, 300, death)):
+            raise Failure("a second death did not shake the camera")
+        session.js(alive)
+        camera_at_rest(session)
+        session.js("window.webClient.setSetting('smoothCamera', false)")
+        quiet = record_camera(session, 800, death)
+        if any(s["shaking"] or not on_goal(s) for s in quiet):
+            raise Failure("with the smooth camera off, a death shook the camera")
+        if not session.read("windows()")["overlay"]:
+            raise Failure("with the smooth camera off, the death fed did not show its overlay")
+        result.append("told again while dead it did not shake again, the next death did; with the smooth camera off nothing shook")
+    finally:
+        session.js(alive)
+        session.js("window.webClient.loseMapPackets()")
+        if settings(session).get("smoothCamera") != before.get("smoothCamera"):
+            session.js("window.webClient.setSetting('smoothCamera', %s)" % json.dumps(bool(before.get("smoothCamera"))))
+    session.until("the death fed to end", lambda: not session.read("windows()")["overlay"]
+                  and session.read("state()")["canAct"], 4)
+    # The map changes fed took away the beings around, which the server does not know it should announce again:
+    # the game entered after loading the page again has them back.
+    load_page_again(session)
+    login_slot(session)
+    log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+    now = session.read("player()")
+    if (now["x"], now["y"]) != (me["x"], me["y"]) or settings(session) != before:
+        raise Failure("after the deaths fed and the page loaded again the player is at (%d, %d), not at (%d, %d), with "
+                      "the settings %r" % (now["x"], now["y"], me["x"], me["y"], settings(session)))
+    return "; ".join(result)
 
 
 def name_heights(session):
@@ -5723,7 +6057,8 @@ def step_settings(session, args):
     leftover = session.read("untranslated()")
     if leftover:
         raise Failure("untranslated text in the settings window: %s" % ", ".join(leftover[:5]))
-    for control in ("settingSound", "settingMusic", "settingEffects", "settingNames", "settingBubbles", "closeSettings"):
+    for control in ("settingSound", "settingMusic", "settingEffects", "settingNames", "settingBubbles", "settingCamera",
+                    "closeSettings"):
         box = session.read("controlBox(%s)" % json.dumps(control))
         if not box or box["x"] < 0 or box["x"] + box["width"] > PHONE["width"] or box["y"] + box["height"] > PHONE["height"]:
             raise Failure("the control %s is not on a phone's screen: %r" % (control, box))
@@ -5996,12 +6331,12 @@ class Step:
 
 GROUPS = {
     "core": "the page, the login and the last look at the session: always run, whatever is chosen",
-    "walking": "walking by touch and by key, sitting, turning, a stall while walking",
+    "walking": "walking by touch and by key, sitting, turning, a stall while walking, the smooth camera",
     "keys": "everything played with the keys of a computer",
     "windows": "the windows and the screen: bag, status, quests, settings, license notice, hover card, screen changes",
     "notices": "what the client tells the player: notices of refusals, announcements, the message of the day",
     "effects": "particles: effects, status effects, floating text, missiles",
-    "map": "what a map shows and keeps: tiles, chunks, masks, map effects, ambient layers, a map change",
+    "map": "what a map shows and keeps: tiles, chunks, masks, map effects, ambient layers, a map change, the camera",
     "beings": "how beings are drawn: names, sprites, replacements, the hover card",
     "attacking": "attacking monsters and players: the fight, PvP, missiles, floating text",
     "players": "the second player: seeing each other, sitting, turning, PvP between the two",
@@ -6050,6 +6385,8 @@ STEPS = [
     Step("theme on canvas", step_theme_canvas, "theme beings"),
     Step("replacements", step_replacements, "beings"),
     Step("stall", step_stall, "walking"),
+    Step("smooth camera", step_smooth_camera, "walking map windows"),
+    Step("camera shake", step_camera_shake, "map effects"),
     Step("screen changes", step_screen_changes, "windows theme"),
     Step("second player", step_second_player, "players", wants=("second_user",)),
     Step("players meet", step_players_meet, "players", needs=SECOND),
