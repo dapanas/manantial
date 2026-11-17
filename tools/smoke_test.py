@@ -55,8 +55,10 @@ Usage:
                       another one of the run needs cannot be skipped, nor can page and login. The second
                       player's tab closes after the last step of the run that it takes part in.
 
-A full run against the test world takes about 8 and a half minutes on a Raspberry Pi 5; each line says how many
-seconds its step took.
+One run at a time: a run locks the browser (its DevTools port) and the world (its login server) through two
+files in the system's temporary folder, and a second run against either says so and ends at once (status 2).
+The locks go with the process, however it ends. A full run against the test world takes about 8 and a half
+minutes on a Raspberry Pi 5; each line says how many seconds its step took.
 
 The waits: a step waits for what it can observe (a window open, the player standing still, the server's answer)
 and polls it ten times a second. What is left as seconds is there for a reason: a pace the server enforces and
@@ -67,7 +69,7 @@ client itself takes (a notice read before it is tapped, the 6 s between two logi
 and the measures of what a frame costs.
 
 Exit status: 0 if every step passed, 1 if one failed, 2 if the run did not start (wrong options, steps that
-cannot be chosen so), 130 if it was interrupted. Standard library only (plus cdp.py next
+cannot be chosen so, another run in the way), 130 if it was interrupted. Standard library only (plus cdp.py next
 to this file).
 """
 import argparse
@@ -79,6 +81,7 @@ import re
 import socket
 import struct
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -6136,6 +6139,51 @@ def list_steps(args, given):
     return lines
 
 
+# --- one run at a time -----------------------------------------------------------------------------------
+
+def hold_locks(args):
+    """Two runs must not overlap on one browser (each would press keys in the other's tabs and take its
+    pictures) nor on one world (they share the test accounts, and the login server's pace). Each run locks a file
+    for the browser's port and one for the world's login server, in the system's temporary folder, for as long
+    as its process lives: the system lets go of the lock when the process ends, however it ends, so a run that
+    died never blocks the next one. Returns the open files, which the caller keeps until the run is over; raises
+    Refused when another run holds one."""
+    try:
+        import fcntl
+    except ImportError:            # a system without these locks (Windows): the run is not guarded
+        return []
+    address = urllib.parse.urlparse(args.url)
+    world = "served-at-%s-%s" % (address.hostname, address.port or 80)    # until the file server names the world
+    try:
+        with urllib.request.urlopen(urllib.parse.urljoin(args.url, "config.json"), timeout=5) as answer:
+            config = json.load(answer)
+        world = "%s-%s" % (config.get("gameHost") or address.hostname, config.get("gamePort", 6901))
+    except (OSError, ValueError):
+        pass
+    held = []
+    for what, key in (("browser", "browser-%d" % args.cdp_port), ("world", "world-%s" % world)):
+        path = Path(tempfile.gettempdir()) / ("manantial-smoke-%s.lock" % re.sub(r"[^A-Za-z0-9.-]", "_", key))
+        try:
+            file = open(path, "a+", encoding="utf-8")
+        except PermissionError:    # another account's file: it can still be locked, not written
+            file = open(path, "r", encoding="utf-8")
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            file.seek(0)
+            holder = file.read().strip()
+            file.close()
+            raise Refused("another smoke test is running against this %s (%s; lock %s): wait for it to end, or "
+                          "stop it" % (what, holder or "its process is not known", path))
+        if file.writable():
+            file.seek(0)
+            file.truncate()
+            file.write("process %d, started %s" % (os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S")))
+            file.flush()
+        held.append(file)
+    return held
+
+
 def say(line):
     print(line, flush=True)
 
@@ -6209,7 +6257,15 @@ def main():
     shared = [step.name for step in steps if step.name == SECOND[0] or SECOND[0] in step.needs]
     last_shared = shared[-1] if shared else None
 
-    return run(args, steps, notes, last_shared)
+    try:
+        held = hold_locks(args)          # kept until the run is over
+    except Refused as refusal:
+        print("FAIL: %s" % refusal)
+        return 2
+    try:
+        return run(args, steps, notes, last_shared)
+    finally:
+        del held
 
 
 def run(args, steps, notes, last_shared):
