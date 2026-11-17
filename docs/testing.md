@@ -1,0 +1,104 @@
+# Testing
+
+Everything here uses only the Python 3 standard library; the automated tests also need a headless Chromium that
+speaks the DevTools protocol.
+
+## Tools
+
+All in `tools/`:
+
+| Tool | What it does |
+|---|---|
+| `serve.py` | Development file server (`--no-trade` turns trading off in the client): what the page uses at run time (pages, style sheet, manifest, `js/` and `languages/`; not `tools/`, `docs/`, the `.md` files nor anything else of the folder), its `LICENSE` and `CREDITS.md` (the only documents it serves); the game's client data (`--data DIR`, one or more), the game's own files (`--game DIR`), the WebSocket pass-through to the bridge (`--bridge IP:PORT`), the item index (with each item's facts, its weapon sounds and its replacements) and the diagnostics log. Files are also served in parts (`Range`, one range of bytes: `206`, or `416` past the end; a range it cannot read gets the whole file), which Safari's media elements need to play music; sounds go out as `audio/ogg`, `audio/mp4` (`.m4a`) or `audio/mpeg`. Every rule looks at the request's path once normalised (percent-decoded, `.`, `..` and doubled slashes resolved); a target that is not an absolute path, or holds a NUL, a control character or a backslash, gets `400`. A connection silent, or stalled on one write of 64 KiB, for 60 s is dropped (about 1 KiB/s, below a phone on a poor 2G link). `validate.py` starts it on a free local port and checks these rules, `Range` and `Content-Length` with crafted values |
+| `packets.py [--check]` | Generates `js/packets.js` from the server's `tools/protocol.py` (variable `TMWA_PROTOCOL_PY`) |
+| `validate.py [--forbid WORD] [--forbid-file FILE] [--theme FILE]` | Module syntax, packet table up to date, complete languages, that no file of the repository names a game (each `--forbid` word, ignoring case, in pages, modules, languages, tools, documents, README, glossary and credits: a game that uses the client passes its own names), the theme's rules (see [Theme](theme.md)), the license header of every code file (see [Deploying](deploying.md#license)), and the file server (`serve.py`: started on a free local port, see its row) |
+| `smoke_test.py` | Automated test with a verdict: plays a real session in headless Chromium (log in, walk by finger and by keyboard, windows, sit, particles, chat, recalling typed lines, completing names, ignoring a player, emotes, character creation, the password of a new account, the keys of a computer, dialog, an NPC of several sprites, prompts, the dialog and the shop by keyboard, shop, what an item does, shortcut bar, fight, why a pick-up failed, arrows and overweight, the kinds of damage text, missiles (an arrow that flies, turns with its flight and lands, the cost of ten in flight, none started by blows that come while no frame runs, and the cap on what blows start), animated tiles (water of a base map drawn through `viewMap`, what a frame costs there, and the kept chunks matching its tiles painted one by one after animating), wide tiles (a base map's 64 px tile in a chunk's last column shown whole), map effects (the fires and portal marker of a base map near the player spawning, those far off idle, gone on going back, and what a frame costs), layer masks (a base map's carpet shown and taken away by a fed `SMSG_MAP_MASK`), a map only viewed (a copy of the map played drawn by `viewMap`: a tap and a key send no walk meanwhile, and a lost connection forgets it), the map's memory (the view walked over the whole map played one tile a frame: chunks kept within the budget, how many and their pixels, the worst frame, and the chunks painted again matching the tiles, also a base map's water), ambient layers (a base map's clouds sliding, and the overlays a script shows by mask: one shown, and what a frame costs with none, one and three, and nothing of those maps kept once back; these five steps say `SKIP` where the client data has no base map), fighting between players (fed: a PvP map and channels, the PvP sign and the other's channel in the player menu, an attack on its way stopped when PvP ends; with the second player, against the server, `@pvp`; `@pvp` then a lost connection takes the sign away), a real map change through a portal and back (`--portal X,Y` and `--portal-back X,Y`: no missile of the old map keeps flying, the new map's effects start, the PvP sign of `@pvp` comes back on each map; and, between the two, map changes fed in the same tick as a mask or a death, which land on the new map, one within a map starting at mask 1), status effects (icons, messages, sound, particles, and the overweight notice said once, also not again coming down from nine tenths), logging out while a status effect's particle loads (no error), an administrator's name, names of beings side by side stacked, the hover card on a computer (also put away by a window opened by key over the pointer and by a touch; and the player menu's facts, a second tap right after it opens pressing nothing, and a refused pick-up's item on a phone, named only when the refusal can be tied to it), the neutral look without the game's theme (`?theme=none`: defaults, none of the theme's colors, contrast) and a theme variable reaching the canvas, replacements between pieces, turning without walking, announcements and the message of the day, a stall, changes of the screen, losing the connection and coming back, sound, the sound fallback (a browser made to answer that it cannot play Ogg Vorbis, one whose Oggs fail to decode (one file asked for in the fallback with the session kept on Ogg, then a second that switches it), and one that plays neither: which file is asked for, how it is served and the settings window's note; skipped if the game names no `soundFallback`; the headless Chromium has no AAC decoder, so for `.m4a` it checks the request and not the decoding), the settings window, the license notice (also opened before the game file arrives, with the credits failing to load once), losing the connection while a login waits to try another password and going to the login screen (nothing more is sent), changing the password and back (with a refused change after an answered one: both untested passwords kept)), reading the game only through `window.webClient` (see [the test API](test-api.md)). `--account-prefix` is required: every account given must start with it, or the test refuses to start (it logs in with them, creates characters and deletes some). With `--second-user` a second account plays in a second tab (created from the login screen the first time): the two players must see each other, see each other sit, hear each other, whisper, ignore each other, see each other's emotes and trade (a request declined, an item and coins traded with a change after a confirmation, a trade cancelled halfway, and everything given back, so both bags and coins end as they began; then the odd cases: an answer that is not the asked player's, a request that replaces one's own, a trade the server ends half way and the trades after it, two items offered at once and a request too soon, and the offer frozen from the tap on "Confirm"); without it those steps say `SKIP`. With `--creation-user` an account that is kept without a character goes through the character creation screen in another tab (look, a name that is taken, entering the game); the test deletes its character through the char server before and after, so give it an account of its own. The `several characters` step uses the same account, which must be empty at its start: it creates two characters named for that run, changes character from the settings, loses the connection and comes back with the second, enters with each from the selection, deletes the second after typing its name, and at the end deletes only what it created. The shortcut bar step uses up one usable item of the shopkeeper's and buys it back, so every run costs the main account that item's price. `--only STEP` (repeatable) runs just that step after the page and the login. With `--announcer NPC@x,y` the announcements of the `server notices` step are sent by the server, through a test NPC whose script calls `announce` (first option signed with its name, second unsigned); while the server has not loaded that NPC the step feeds them as packets and says `SKIP`. Each PASS, FAIL and SKIP line says how many seconds its step took |
+| `phone_probe.py` | Keeps the page open in headless Chromium, as a touch phone, and takes orders: tap, capture, evaluate JavaScript |
+| `capture_page.py` | Captures any page at any requested screen size, in its own container |
+| `cdp.py` | Minimal client of Chromium's debugging protocol, used by the two tools above |
+
+## The checks that need no server
+
+```
+python3 tools/validate.py
+```
+
+It checks the modules' syntax, the languages, the theme rules, the license headers and the file server. With
+`TMWA_PROTOCOL_PY` pointing at tmwAthena's `tools/protocol.py` it also checks that `js/packets.js` is up to date;
+without it, it says so and goes on.
+
+## The smoke test and the test world
+
+`tools/smoke_test.py` plays a real session and gives a verdict per step. Everything it needs to know about the
+world it plays in comes as arguments (which account, where each test NPC stands, where a portal is), so the same
+test runs against any game that has NPCs of those kinds.
+
+The repository carries a world made for it, [`test-world/`](../test-world/README.md):
+two small maps drawn with the tilesets of The Mana World's client data, six test NPCs (one that talks, one drawn
+with several sprites, one that asks for a number and a text and opens a shop, a shopkeeper, one that summons a
+monster and one that announces), a corner with monsters, a portal between the two maps and a script that gives a
+new character the coins and items the steps use. It has no art nor XML of its own.
+
+- `test-world/world.json` is its single source: maps, starting tile, NPCs, portals.
+- `test-world/generate.py` writes the maps and the NPC scripts from it (`--check` only compares).
+- `test-world/install.sh --serverdata DIR --target DIR` puts the world together for a tmwAthena server from a
+  clone of the server data, without touching that clone.
+- `test-world/smoke.sh` runs the smoke test with the arguments of `world.json` and the accounts `bot1`, `bot2`
+  and `bot3`, which the first run creates.
+
+What it supposes, and the commands to start the three servers, the bridge and the file server, are in
+[`test-world/README.md`](../test-world/README.md).
+
+The full test takes about 11 minutes on a Raspberry Pi 5; `--only STEP` (repeatable) runs just those steps after
+the page and the login. Never run two at once against the same server: they share accounts, and the login server
+takes one login every 5 s per address.
+
+## Testing without a device
+
+`phone_probe.py` needs a headless Chromium listening on port 9333:
+
+```
+docker run -d --name web-client-browser -p 127.0.0.1:9333:9222 --shm-size=1g \
+  chromedp/headless-shell:158.0.8127.18 --disable-gpu --window-size=390,844
+python3 tools/phone_probe.py serve "http://<address>:8093/?user=<account>" &
+python3 tools/phone_probe.py js "window.webClientDebug.world.localPlayer.x"
+python3 tools/phone_probe.py screenshot /tmp/screen.png
+python3 tools/phone_probe.py quit; docker rm -f web-client-browser
+```
+
+The engine is Chrome's and there is no on-screen keyboard nor loudspeaker: it does not replace a test on a real
+phone. `--disable-gpu` matters on a small machine: the client draws on a 2D canvas only, which Chromium then
+paints on the CPU directly; with an emulated GPU (SwiftShader) each open tab's frames go through software OpenGL.
+On a Raspberry Pi 5 the browser then took three of the four cores, a screenshot took 7 to 35 s, and the smoke
+test took nearly four times as long.
+
+## When it fails on a device
+
+On a phone or a tablet there is no console in sight. The client sends the development file server what happens
+to it (browser errors, connection closes, and one heartbeat per second during the first ten seconds of the
+game) and it is recorded in the file given with `--log`, one line per event with the time, the address the page
+was requested through (`via=`), a session code and the browser. It also records each step of the login. It is
+active only when the server is started with `--log`. It does not record passwords.
+
+`diagnostics.html`, served beside the client, tries several ways of opening the game connection on its own
+(different paths, the page's port and the bridge's port) and sends the result to the same log. It helps to tell
+a browser or device problem from a game problem.
+
+Known case: Safari 26.3 on an iPad dropped almost every WebSocket connection to the server without sending a
+single packet (error 1006 in under 200 ms, with any path and on both ports), while ordinary pages loaded fine
+and other browsers on the same device worked; Safari 27.2 no longer did it. In a similar failure: run the diagnostics, try
+another browser on the same device and update the system.
+
+The page can be opened through any address of the machine that serves it and everything travels through the same
+port: the file server passes WebSocket connections on to the bridge (`bridgeHere` in `/config.json`). The
+destination requested from the bridge is always the IP that the game server announces (`gameHost`), which is the
+only one the bridge lets through. A connection that does not open within 12 seconds is given up as lost and the
+error appears on screen.
+
+### Key probe
+
+`keys.html`, served beside the client, finds out which keys a desktop browser hands to a page: the F keys, Ctrl
+and Alt alone and in chords, and the chords a browser keeps for itself (Ctrl + T, N, W). It asks for one key at
+a time, cancels the browser's own action, and records in the same log (`keys got`, `keys missed`, `keys
+reloaded on`, `keys reaction`) whether each key arrived and whether the browser reacted anyway. Run it once per
+browser and system before assigning a key to an action.

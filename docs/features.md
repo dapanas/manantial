@@ -1,0 +1,576 @@
+# What the client does
+
+Every feature of the client, with what it follows of the Mana client, what the server sends for it and what was
+measured. What is still missing is in the [roadmap](../ROADMAP.md); the comparison with the Mana client, feature
+by feature, in [mana-comparison.md](mana-comparison.md).
+
+Contents: [Losing the connection](#losing-the-connection), [What it does](#what-it-does), [Keys](#keys).
+
+## Losing the connection
+
+What the client has to deal with: a connection to the map server may close, and it may also go silent without
+closing (a phone that changed network, a proxy that stalled), which a browser takes minutes to notice. The
+server keeps that character in the game for up to 5 minutes (`STALL_TIMEOUT`) and refuses the account meanwhile.
+
+What the client does (`js/reconnection.js`, `World.probe()`, "lost connection and reconnection" in `js/main.js`):
+
+- **Noticing.** A close that the client did not ask for, an `SMSG_CONNECTION_PROBLEM` during play, or a
+  connection that does not answer: the client pings every 10 s, and after 25 s without a byte, or at once when
+  the page comes back (`visibilitychange`, `pageshow`, the browser's `online`), it pings and gives the server 5 s
+  to answer.
+- **Telling.** An overlay over the game says the connection was lost; the game takes no action (keys, touches,
+  chat) and the dialog, the shop, the attack and any walk under way are dropped, since the server forgot them.
+- **Coming back.** The client logs in again by itself with the account of the session, which it keeps only in
+  memory (never in the browser's storage nor in the address; forgotten on going to the login screen), and
+  enters with the same character where the server puts it. Going to the login screen also stops any login of
+  the session under way (this one, a change of character's, the character selection's, the login form's): its
+  waits end at once and nothing more is sent (`leaving` in `js/main.js`, `Cancelled` in `js/session.js`). Five attempts, after about 1, 3, 6, 12 and 24 s (about
+  45 s; each wait varies at random by up to 30 % either way, as the "server busy" wait of the login does, so
+  that after a server restart the clients do not all knock at once); the overlay counts them, says what each is doing and offers "Try now". When they run out it says why
+  and offers "Try again" (a new round) and "Go to login". Coming back to the page while it waits tries at once.
+  The chat history and the shortcut bar survive; the map, beings and inventory come again from the server
+  (the inventory is emptied first: the server sends no list when it would be empty). A character that was
+  dead comes back alive at its save point, as the server saves it on leaving (`pc_makesavestatus`).
+- **Earlier session.** If the server still holds the account in the game, it refuses the entry with
+  `SMSG_CONNECTION_PROBLEM` code 2 and lets go of the earlier session 5 s later; each entry before that starts
+  the 5 s over. The client waits 7 to 9 s and goes in again (up to 3 times per attempt), saying only that the earlier
+  session is closing. The first login from the login screen does the same.
+- **Refusal.** A login error of the account (wrong password, banned, expired; not "server full") stops the
+  attempts and goes to the login screen with the reason.
+- **Another session took the account** (code 2 or 8 during play: someone entered with it elsewhere): no attempt
+  by itself, or the two would keep throwing each other out; the overlay says so and offers "Enter again" and
+  "Go to login".
+
+The smoke test's `connection lost` step drops the first player's connection both ways (closed underneath, and
+silent with the page coming back from the background) and checks all of the above but the refusal and the
+other session, which need a second login of the same account.
+
+Why everything goes through the page's own port: a device that reaches the page through a VPN or a forwarded
+port may not reach a second port for the bridge at all (seen with a tablet whose connections to the bridge's port
+were lost on the way while the page loaded).
+
+## What it does
+
+- Login and creation of an account. The login form asks only for the user and the password; "I'm new" creates
+  the account, whose password needs 8 characters or more (`NEW_PASSWORD_MIN` in `js/session.js`; a shorter one is
+  refused on the screen before anything is sent). Logging in to an account that exists takes 4 or more, as the
+  server does: older accounts have short passwords. No password field cuts what is typed or filled in: one of
+  more than 23 bytes (the server's limit) is refused in words before anything is sent, with the new-password
+  rules for a new account and a password change, and with its own words at a login (a password manager may
+  fill one saved for another place).
+- Several characters per account, as in the Mana client (`gui/charselectdialog.cpp`): the server keeps up to 9
+  (`char_slots`). An account with exactly one character goes straight into the game with it; one with several
+  gets the character selection: a card per character with its name, level and look (a preview drawn by the same
+  code as the beings of the map, with what it wears), "Enter", "New character" (the character creation screen,
+  in the lowest free character number; its "Back" returns to the selection) and "Delete". Deleting asks for the
+  character's name, typed exactly as it is, before the button works. tmwAthena's `CMSG_CHAR_DELETE` carries an
+  e-mail that the server no longer reads (`tmwa/src/char/char.cpp`, case `0x68`: it deletes any character of the
+  account logged in and checks nothing else), so the client sends none and the typed name is the only
+  safeguard, the client's own. The arrows go through the cards and Enter enters. "Change character" in the
+  settings window brings the selection back, also with one character (to create another): the map server is
+  asked to let the character go (`CMSG_PLAYER_REBOOT` 1, as the Mana client does) and the char server lists the
+  characters again with the same login, without the password; if that fails, the client logs in again with
+  the password of the session, kept in memory. A server with `prevent_logout` on lets
+  nobody leave within 10 s of entering the map or of taking a hit (`canlog_tick`): a notice says so. Leaving
+  from the selection, like every way to the login screen, forgets the account: its password, the typed lines,
+  who it ignores. "Log out", beside it, goes back to the login screen. A reconnection comes
+  back with the character that was being played, never through the selection; if that character was deleted
+  meanwhile, it goes to the login screen and says so.
+- Changing the password, from the character selection ("Change password"), as in the Mana client, which has it
+  there too: tmwAthena takes `CMSG_CHAR_PASSWORD_CHANGE` only on a char server connection it let in (the screen
+  keeps one; the game does not), and the char server asks the login server, which checks the current password
+  (`tmwa/src/login/login.cpp`, `0x2740`). It asks for the current password and the new one twice; the new one
+  follows a new account's rules (`NEW_PASSWORD_MIN` to 23 plain characters), checked on the screen before
+  anything is sent, as are two new passwords that differ and a new one equal to the current. Each answer of the
+  server is told: done, the current password is wrong, the account was not found, the new one too short for the
+  server (which holds its own minimum). Once done, the session's password in memory is the new one: entering, a reconnection and a
+  change of character use it. An account with one character reaches it through "Change character" in the
+  settings. Escape closes it, from a field or from one of its buttons, and once it closes (also after a change)
+  the focus is back on "Change password". The passwords are never logged. When no answer comes for the request (none within 10 s, or the
+  connection closed), the server may or may not have changed it: the client closes that connection, so that a
+  late answer never meets a later request (an answer already waiting is dropped before each request too: the
+  char server sends it to the first connection of the account it finds, which may be another tab's), and
+  logs in to find out, with the new password and, if it is refused, 6 s later with the session's own (the login
+  server takes one login every 5 s from an address), and 6 s after that with the current one typed when it
+  differs from the session's (a mistyped current password then gets a definite "not changed"). The one that
+  works stays in memory and the words say whether the password was changed; if none can be checked (offline),
+  they say it may or may not have changed and to try the new one, then the current one, at the next login.
+- The other password of a change stays in memory as an **untested password** until a login shows which one
+  works (`authenticateForm` in `js/session.js`): the previous one after "done", the new one after a refusal, after
+  "not changed" (a request that arrives very late still heals) and after "not known". A later change adds its
+  own without dropping the earlier one, newest first, up to two (`MAX_UNTESTED`: an answered change and then a
+  refused one, either of whose answers may be another tab's; a third would need more doubtful answers in a row,
+  and each one costs a refused login 6 s more); a login that shows which password works forgets the rest. Any
+  later login of the session (an action on the character selection after the char server closed the
+  connection, a reconnection, a change of character that needs a login) that finds the session's password
+  refused waits 6 s and tries the untested ones in turn, 6 s apart, keeps the one that works, and says which it was, in words ("the new one", "the previous one",
+  never the value): on the character selection's status line, or in a notice in the game when the login was
+  the one that entered or came back. After "not known" it says so whichever of the two works. An answer that
+  belongs to another tab's change is a known limit (see [Known limits](deploying.md#known-limits)).
+- Character creation: an account that has no character (a new one, or one whose character was never created)
+  gets the character creation screen after the login: name, hair style (previous and next, going round) and
+  hair color (one swatch each, in the hair's own tone), with a preview that is a being like those of the map,
+  dressed and drawn by the same code, with the body the game will draw, updated on every change. The hair styles and hair colors
+  offered are the ones `charcreation.xml` allows (`<hairstyle>` and `<haircolor>`, `min` and `max`) among those
+  the client data has; without that file, every hair style of `items/hairsprite` and the hair colors of
+  `itemcolors.xml` that belong to the first race. The screen opens on a hair style and a hair color picked at
+  random, as in the Mana client. The stats are not distributed: every character starts with the game file's
+  `startingStats`. What the server refuses (a name that is taken or not valid, a hair it does not accept)
+  shows on the screen, and the person tries again without logging in again.
+- Map with layers, collision and a camera that follows the character; integer zoom according to the screen.
+  The drawing follows the screen every frame, also when it changes without a resize event (a window taken to
+  a screen of another density, the browser's zoom, a turned phone whose layout settles late), so the names, bars and markers over beings never keep an old screen density.
+  The layers under and over the beings are painted in chunks of 16 x 16 tiles, each with the part that reaches
+  into it of the tall tiles of the three rows below and of the wide tiles of the columns to its left (so a tile wider than 32 px in a chunk's last column, such as a 64 px tile of the base map `099-7`, shows
+  whole); the fringe layer, drawn every frame with the beings, takes the same from beside and below the
+  view. Each chunk kept is a canvas of 512 x 512 pixels, 1 MiB; if none were ever freed, a walk
+  over the whole of a map of 162 x 162 tiles would keep 122 of them, 122 MiB, which a phone's browser may
+  answer by killing the tab. So at most 32 are kept (`CHUNK_BUDGET` in `js/map.js`): past that the least
+  recently drawn are freed (their canvas set to no size, which gives its memory back at once), but never those
+  within 8 tiles of the view (`NEAR_VIEW`; 1.2 s of walking at the usual 150 ms a tile), so walking back to where
+  the player just was paints nothing again; a phone's view and that margin span at most 24 chunks. Painting a
+  freed chunk again costs what its first paint did, 3 to 6.5 ms. A mask change and the animated tiles work on
+  whatever chunks are kept. On leaving a map, its chunks and minimap are freed at once and the files and images
+  only it used (its file, its tilesets', its tileset and ambient images) are let go; those the next map uses
+  are not read again. Measured in the smoke test's headless Chromium on a Raspberry Pi 5, the view walked
+  over the whole of a map of 162 x 162 tiles one tile a frame (about nine times a walk's speed, 1141 frames): without the budget
+  122 chunks kept, 122 MiB, worst frame 12.8 to 36.4 ms (four runs); with it 32 chunks at most and at the end,
+  32 MiB, 141 to 145 painted and 109 to 113 freed, worst frame 20.4 to 44.4 ms (seven runs): the worst frame is that machine's noise
+  more than the budget's.
+- Animated tiles, as the Mana client (`resources/mapreader.cpp` `readTileAnimation`, `map.cpp` `Map::update`): a
+  tile whose tileset gives it an `<animation>` shows the frames it names in turn, each for its duration, every
+  animated tile on its own clock from the moment the map loads (a frame of duration 0 holds for good). The map is
+  still painted once in kept chunks: each chunk lists the animated tiles it paints and, when it is drawn and the
+  frame of any of them changed since, paints again only those tiles, each inside a clip of its own rectangle
+  with whatever every layer has over and under it there; past 96 of them at once it paints the whole chunk,
+  which then costs less. A chunk out of view does nothing and catches up when it comes into view; the fringe
+  layer, drawn every frame, shows the current frame by itself. In the base data, water, pumps and torches
+  are animated (seven tilesets). Measured in the smoke test's headless Chromium
+  on a Raspberry Pi 5, on the base map `023-1` in the middle of its water (phone viewport, three chunks in view with 796
+  animated tiles): a tile painted alone 0.02 to 0.05 ms, a whole chunk 3 to 6.5 ms; each change of frame of
+  the water costs a frame about 10 ms of the page's work there, a few times a second, and the mean of a frame
+  went from 0.8 to 2.3 ms (three runs, the machine busy) to 2.1 to 4.8 ms. What it adds to memory: the list of
+  animated tiles of each chunk kept (about 50 bytes a tile: 40 KB for those three chunks), nothing per frame.
+- Layers by mask, as the Mana client (`map.cpp` `setMask`; `SMSG_MAP_MASK`, which a server script sends with
+  `mapmask`, and the server again after every map change when the map has one): a layer shows while its mask
+  (its `Mask` property, 1 without one) and the map's share a bit; the map's starts at 1 on every map change (also one
+  within the same map, which the Mana client answers by reading the map again) and every new session. What the
+  server sends after a map change (`clif_changemap`, after `SMSG_PLAYER_WARP`: the map's mask, and the death of a
+  player moved while dead) waits while the new map loads and is handled once it is in place, in order, as the Mana
+  client changes map within that packet's handler: handled at once, that mask would land on the map left and the new one would stay at 1. The beings
+  around, the PvP map flag and the PvP channel come only after the client's `CMSG_MAP_LOADED`
+  (`clif_parse_LoadEndAck`), so they never met that race. A change paints again, the next time each is drawn, only the kept chunks with a tile of a
+  layer that came or went, and the minimap once; the others stay as they are. The Mana client stops drawing
+  the beings too when the fringe layer itself is masked out; here they are still drawn. A client
+  that draws every layer shows what it should not: a layer the map keeps hidden for a script (`visible="0"` with mask 2 on the base
+  map `003-1`) showed from the start. What it adds to memory: a name and a mask per layer.
+- Ambient layers, as the Mana client (`resources/ambientlayer.cpp`, `map.cpp` `initializeAmbientLayers`): the
+  images a map names in its properties `overlayN…` or `foregroundN…` (over everything of the map, the particles
+  included) and `backgroundN…` (under it), repeated across the screen, each sliding on its own (`scrollX`,
+  `scrollY`, pixels per tick of 10 ms) and with the camera (`parallax`), shown while its mask (`…mask`, 1 without
+  one) shares a bit with the map's; one with `keepratio` is stretched as if the screen were 800 x 600, as there,
+  which on a phone held upright stretches it upwards. The Mana client's setting of how many to draw is not
+  offered (it draws all of them by default). Its image is read only the first time it shows (a map such as
+  `099-5` names nine, which a script shows by mask). 51 maps of the base data have them (clouds, fog, rain,
+  snow, the darkness of caves). Measured in the smoke test's headless
+  Chromium on a Raspberry Pi 5 at a phone's size (1170 x 2532 real pixels): 0.1 ms of the page's work per frame, but the
+  painting of each layer over the whole screen took about 10.5 ms more when forced (that Chromium paints without
+  a GPU; a phone's GPU draws it as one picture). What it adds to memory: each image shown, decoded (a
+  1024 x 1024 one, 4 MB), kept while the map is shown; on leaving the map it is let go, unless the next map
+  shows it too.
+- Map effects and portal markers, as the Mana client (`resources/mapreader.cpp`, `map.cpp`
+  `initializeParticleEffects`): every object of a map's object groups of type `PARTICLE_EFFECT` plays the effect
+  file its name gives at its place, and every object of type `WARP` (a portal) plays the portal marker, the
+  effect `paths.xml` names (`particles` and `portalEffectFile`; `graphics/particles/warparea.particle.xml` by
+  default): stars rising over the portal. Where the effect file allows it (`size-adjustable`, only the marker in
+  the base data) the object's size is the area its emitters spawn over, with as many particles per area as the
+  file gives. The Mana client keeps that output in whole numbers, which leaves a portal of one tile (74 % of the
+  base's portals) without a single star; here it keeps the fraction, so every portal shows its marker. They play
+  while their map is shown and go at once on a map change. Unlike the Mana client, which keeps every one
+  spawning, an effect farther than 4 tiles off screen spawns nothing until it comes near (what it spawned
+  fades out): the cap of 500 live particles would otherwise go to fires nobody sees. There is no setting to
+  turn them off (the Mana client has two, for map effects and for portals). Measured in the smoke
+  test's headless Chromium on a Raspberry Pi 5, on the base map `009-4` beside a portal and two fires (42 effects, 6 of
+  them portals; 3 near, the others idle): 120 to 150 particles alive, 0.37 to 0.44 ms of a frame for all the
+  particles (0.01 without any); the whole frame took 9 to 10 ms there, nearly all of it the copies of the
+  chunks under and over the beings onto the screen, which that Chromium paints without a GPU (about 5 ms each on
+  that machine, measured with a forced paint; a phone's GPU does it). What it adds to memory: one root particle per effect of the map (42 there) and
+  the particles alive, at most 500 for everything (a few hundred bytes each), and each effect file read once.
+- After a stall (a slow phone, a tab in the background) the beings catch up at once with all the time that
+  passed and are where the server has them; a frame is never
+  counted as less time than passed, or after a stall monsters and players would lag behind until their next move
+  and attacks would miss. Animations, particles
+  and rising texts still move on 100 ms per frame at most.
+- Players (body and head with dyes), NPCs and animated monsters; names. Names that would overlap (two NPCs side
+  by side) are stacked, as the Mana client moves a text that would cover another (`textmanager.cpp`,
+  `TextManager::place`): a name goes just below the names in its way, never sideways, so it stays under its own
+  being; they are placed in the order of the beings' ids, so a name moves only when it starts or stops being in
+  the way, never back and forth while beings walk (the smoke test's `name overlap` step). An administrator's name shows in green,
+  as in the Mana client: the player packets carry the GM level the server lets others see (`gm bits`; tmwAthena
+  sends a client of version 8, as this one, the level itself, and an older one 0x80, the only value the Mana
+  client tests). Green follows the rule by which the server gives an old client 0x80: a level of 60, or of 99
+  and above; every other level it may show (1, and the multiples of 10 below 99 but 60:
+  `GmLevel::get_public_word` in `tmwa/src/mmo/ids.hpp`) leaves the name white. An NPC or a monster whose class lists
+  several sprites in the client data (body, hair and clothes; a monster and its shadow) is drawn with all of
+  them, in that order, each with its dye and its `variant`.
+- Clothing and equipment in view, on the local player and on the others: shoes, legs, torso, hat, gloves, cape,
+  weapon and shield, each piece with its dye.
+- Replacements between pieces, as in the Mana client (`being.cpp` `updatePlayerSprites`): a worn piece whose
+  item has `<replace>` hides another or shows another in its place (in the base data, 284 hats that change the
+  hair under them), also only facing one way or while dead, so the drawing changes as the player turns. On the
+  local player, on the others, and on the previews of the character selection and creation (one code,
+  `shownLook` in `js/world.js`). Not applied: a replacement of the body (`race`), of amulets and rings (they have
+  no layer) and those that face a diagonal (beings here face four ways). The replacements reach the client in
+  the item index (`"r"`).
+- Walking by tapping the ground, or by holding the finger (or the mouse button) down: the character goes toward
+  where the finger is and follows it. Talking to an NPC by tapping it (text, "Next", choices); attacking a
+  monster by tapping it; picking up a floor item by tapping it.
+- The hover card, on a computer, as the Mana client's being popup (`gui/beingpopup.cpp`, `Viewport::mouseMoved`):
+  resting the mouse on a being or a floor item shows a small card by the pointer with its name; for a player,
+  also its party (`SMSG_PLAYER_GUILD_PARTY_INFO`, which the server sends after the name of a player in a party)
+  and its level when above 1 (the `base level` of the player packets; the server sends 0 for an account of GM
+  level 1); for a floor item, its amount ("x3"). A being without a name yet shows nothing, and neither does the
+  bare ground. It follows the beings that walk under a still pointer and goes as soon as the pointer leaves the
+  map or a button is pressed; a touch or a pen anywhere (a laptop with a touch screen) puts it away until the
+  mouse moves again. A phone has no resting pointer, so it has no hover card: the player menu says the
+  same level and party under the player's name, a monster's name shows while it is the target and an NPC's
+  always, and a floor item is named by the notice of its pick-up ("+1 name") or of the server's refusal (below).
+- HP, level and coins in view; notices.
+- What the server refuses, each reason in its own words, as notices: a floor item that could not be picked up
+  says whether it is gone, too heavy, the bag is full, the stack would be too big or it is still another player's
+  loot (`SMSG_PLAYER_INVENTORY_ADD`, `pickup fail` 1 to 6, as the Mana client's `localplayer.cpp` `pickedUp`;
+  3, too far, tmwAthena never sends). The refusal carries no item
+  (`clif_additem`), and the server sends the same one for what is no pick-up (a script's `getitem`, a monster's
+  drop given straight to the player, storage). The client keeps the pick-ups it asked for in order, as the
+  server answers them: one granted (the local player's pick-up action on that floor item) or whose floor item
+  went is forgotten, and a refusal answers the oldest one waiting; the notice names that floor item, in
+  brackets, only when the refusal can be tied to it with confidence (it was asked for within 5 s, and no pick-up
+  of another floor item waits too, which the server might never answer). Otherwise it says the reason alone.
+  A bow that attacks with no
+  arrows equipped is told to equip arrows first, and the attack stops (the server would answer every blow the
+  same way) and does not start again by itself while Left Ctrl stays down, only when it is pressed anew, once the equipment changes (another weapon) or once
+  arrows are equipped; equipping arrows says so (`SMSG_PLAYER_ARROW_MESSAGE` 0 and 3; the Mana client tells only 0). When
+  the weight carried reaches half of the maximum, a notice says that HP and mana no longer come back over time
+  (the server stops the natural regeneration while weight × 2 ≥ maximum, `natural_heal_weight_rate` 50), once
+  per crossing, not on every weight update. The server starts its status effect "weight 50%" (35) at the same
+  moment: when the client data gives that effect a start message, that message is the one said and the
+  client's own is not (one notice either way); the base data gives it none.
+- Chat. What a being says in map chat (the local player, another player, an NPC that talks with `npctalk`)
+  shows in a speech bubble over its head for 5 to 10 seconds, wrapped in short lines and cut with an ellipsis
+  after 120 letters; a whisper never shows as a bubble. Over the map, the last 5 lines show for 15 seconds. The
+  "Chat" button opens the chat window: the history (the last 256 lines, with their time, scrolled by touch,
+  each kind of line with its color), who the next line goes to, and the field. The history lasts until the page
+  is reloaded.
+- What the server tells every player. An announcement (`SMSG_GM_CHAT`: an administrator's `@broadcast`,
+  `@localbroadcast` or `@kami`, a script's `announce` or `mapannounce`, a broadcast from `ladmin`) shows for 6 to
+  12 seconds as a band of its own (under the minimap on a phone, at the top between the player card and the
+  minimap on a wide screen), whether the chat is open or not, with who announced it when the server says
+  ("name : text", as an administrator's comes; the packet does not tell an administrator's from a script's,
+  so the part before " : " counts as a name only if it can be a character's name, 4 to 23 of the letters the
+  server allows: a script that writes "Fair : today at 3" is still shown as announced by "Fair"); in the chat history it is a line of its own look, and it is not
+  repeated in the chat log over the map. At most two show at once. The message of the day (tmwAthena's "This
+  server is Free Software, for details type @source in chat", the first line signed "Server" that a connection
+  brings) goes only to the chat history, once per session: a reconnection brings it again and it is not added
+  twice. It is a licence notice: it stays reachable in the history (until `/clear`) without covering the game.
+  The server has no shutdown countdown: tmwAthena stops on a signal without telling the players, and the
+  players see a lost connection.
+- Whispers. Tapping a line of the history that came from a player makes that player the recipient of the next
+  lines; the recipient control shows it and goes back to "Everyone" in one tap (the last player stays one tap
+  away). From the keyboard, `/w name text` or `/w "name with spaces" text`; `/w name` alone sets the recipient.
+  A whisper that was not delivered (not online, ignored) gives a notice and is struck through in the history;
+  one that arrived gives none. The chat window closes after a line said to everyone and stays open after a
+  whisper.
+- Who is online: the "Online" button of the chat window, or `/who`, asks the server for the list
+  (`CMSG_ONLINE_LIST`: every player on the server with its level, hidden GMs left out); tapping a name makes it
+  the recipient.
+- Chat commands: a line that starts with `/` is a command of the client and is never sent as chat: `/w`
+  (also `/whisper`, `/msg`), `/who`, `/me text` (sent as `*text*`, as the Mana client does), `/ignore`,
+  `/unignore`, `/clear`, `/help`;
+  an unknown one answers with a notice. A line that starts with `@` is a command of the server and travels as
+  it is.
+- In the chat field, as in the Mana client (`gui/widgets/textfield.cpp`): Up and Down bring back the typed lines
+  of the session, lines and commands (the last 50, only in memory; Down past the newest gives back what was
+  being typed), and Tab completes the word before the caret: after a `/` at the start, with the chat's
+  commands; elsewhere with the names of the players and NPCs in sight and of whoever spoke or was whispered to
+  in the chat history (in quotes after a command, when the name has spaces). A second Tab goes to the next
+  match, in alphabetical order; the Mana client instead completes only what the matches share.
+- Trade between players (`js/trade.js`), as in the Mana client against tmwAthena. Tapping (or clicking)
+  another player on the map opens the player menu: under its name, its level, party and PvP channel when the
+  server tells them (what the hover card says on a computer), then "Trade", "Whisper" and "Ignore", and "Attack" where the
+  server allows fighting between players (see below). For half a second after it opens the menu takes no tap:
+  it opens under the finger, and the second tap of a double tap on the player would press the button it finds
+  there. `/trade name` asks a
+  player in sight (the Mana client has no such command). The client walks within 3 tiles first (the server
+  takes 4, on the same map). The request shows to the other player as a card under the minimap with "Accept"
+  and "Decline"; it takes no keys and no focus, so a dialog, a shop or the chat open goes on as it was. The one
+  who asked sees "Waiting…" with "Cancel". A request not answered in 30 s is declined (or withdrawn) by itself:
+  while it waits, the server holds both players as trading and lets neither use a shop, and a player who buys
+  or sells, or turns to an NPC, with a request waiting declines it first. A request from an ignored player is
+  declined without showing it, as the Mana client does; the other player is told it was declined.
+  The trade window: the other's offer first, then one's own, each item with its icon, name and amount, and the
+  coins; under them the bag (what is not worn and not offered yet) with an amount and "Offer N", and a field for
+  coins. "Confirm my offer" freezes it (the server takes no change after that); once both are confirmed the
+  window says in words what each side gives and gets, and "Agree to the trade" works after 1.5 s. tmwAthena
+  does not undo a confirmation when the other offer changes, and neither does the Mana client: an offer can still
+  change after the other player confirmed, until its own player confirms. So whatever the other adds or changes
+  after the local player confirmed is marked "changed" and a warning says so, at the step where the player
+  agrees. Items go in once and cannot be taken out (the protocol has no way; the server cancels the whole trade
+  if one slot is sent twice: the client never does); coins can be changed to another amount, never back to
+  none (the server ignores 0). An item offered leaves the bag until the trade ends; on a cancel the server gives
+  it back. Every answer of the server is told: too far, not in the game, busy (talking to an NPC), declined, no
+  answer, the other carries too much or has no room, an item that cannot be traded (the server's English line
+  is replaced), cancelled by the other, the other left, done (with what was received), and what came back
+  because it no longer fitted. A lost connection closes the trade (the server cancels it on its side). Escape
+  cancels the trade, as closing the Mana client's window does; Enter presses its main button; neither does
+  anything in the first half second after the window opens (an Enter meant for the chat) nor under an overlay.
+  The game takes no action while the window shows, as with a shop.
+  What the client does on its own, besides what the server enforces (`js/trade.js` lists each case):
+  - The window opens only for the one who asked or for the one asked after tapping "Accept", whatever answer
+    the server relays. A request that arrives while the client waits for its own answer, or has a window open,
+    proves the server no longer holds that: the new request shows.
+  - When the server ends a trade on an answer that does not belong to it, the client says the trade ended
+    abnormally, puts its bag view back as the server has it, and clears its offer before its next trade: a
+    request that arrives is answered with a cancel (the player is told to have it asked again), and its own
+    request goes out, is cancelled at once and goes out again 2 s later. Any other answer while a window is
+    open gets a real cancel.
+  - The server drops, without a word, a second packet of a kind within 100 ms, or a second request within 2 s:
+    the client sends its trade packets in order and spaced, says "wait a moment" to a request too soon, and
+    gives an item back to the bag view if the server never answers its offer.
+  - From the tap on "Confirm" the own offer is frozen; the other's changes from one second before that tap on
+    are marked "changed".
+  The server's configuration can turn trading off: `serve.py --no-trade` writes `"trade": false` in
+  `config.json`, and then the player menu offers no trade, `/trade` says it is off and requests are declined.
+- Fighting between players, only where tmwAthena allows it (`battle.cpp` `battle_check_target`, `pc.cpp`
+  `pc_iskiller`): on a PvP map, which the server says on entering it (`SMSG_PVP_MAP_MODE` 1; it sends nothing on
+  entering another map, so every map change starts without it), or between two players of the same PvP
+  channel, which the server tells for every player in sight and for the local player (`SMSG_PVP_SET`): any
+  player joins channel 1 with `@pvp` (GM level 0), an administrator sets a channel with `@charpvp`. The Mana
+  client offers "Attack" on any player and ignores those packets; here the player menu offers it only there,
+  and elsewhere it does not show. A player is attacked only by that option or by an explicit key, X or Left Ctrl
+  with that player as the target (picked with Q): a tap on a player only opens the player menu, and the "Attack"
+  button of a phone goes only for monsters. An attack on a player that stops being allowed (the map or a channel
+  changes) stops, also one still on its way to the player (it is not sent on arrival, nor while following the
+  player), and a notice says why: the local player is no longer in PvP, or the other is not in its channel.
+  While the local player can fight other players (a PvP map, or its channel 1 or more), the PvP sign shows on
+  the player card, after the name and before the status icons: "PvP" on the `--pvp-sign` color, its accessible
+  name (and the card's) saying whether it is the map or the channel and which; the server's chat line was the
+  only trace before. The server keeps the channel for the whole session (it survives death and map changes)
+  and tells it again on every map entered (`clif_spawnpc`), so the sign comes back after a map change and a
+  respawn; a reconnection is a new session on the server, which starts it at channel 0, and the sign goes. The
+  player menu says another player's channel under its name ("PvP channel 2") when it is 1 or more, and so does
+  the hover card. A player who leaves the sight takes its channel with it: the server tells it again when the
+  player comes back into sight. Another player's blow on the local player shows as a hit on a player (red, the Mana client's
+  color) and is told by name ("X attacks you!"), once every 10 s per attacker. Known limits: channel 1 is not
+  allowed on a map with the `nopvp` flag, which the server does not tell (it refuses the blows without a word);
+  a script's `setpvpchannel` sends nothing, so such a change shows only when the server announces the player
+  again; a channel above 1 (set with `@charpvp` or `setpvpchannel`) the server drops back to 0 without a word
+  the next time it recalculates the player's stats (`pc.cpp` `pc_calcstatus`, lines 1161-1162 and 1664-1665:
+  equipping, a level, a status effect…), and the client keeps showing the old channel (sign, menu, Attack)
+  until the server announces that player again. The map's flag was tested only with packets fed to the client (the smoke
+  test's `fighting between players` step); the channels were tested also against the server, with two players
+  typing `@pvp` (`pvp channel` step), whose blows the server dealt.
+- Ignoring a player (`js/ignored.js`): `/ignore name` (or `"name with spaces"`), `/unignore name`, and `/ignore`
+  alone lists who is ignored. Without typing: tapping a line of that player in the history (or its name in the
+  online list) makes it the recipient, and the "⊘" button beside the recipient ignores it, or stops ignoring it.
+  What an ignored player says nearby (line and speech bubble), whispers and shows (emotes) is dropped; what is
+  already in the history stays. tmwAthena has no ignore list (it delivers every whisper, so the sender sees its
+  whisper delivered and is not told), and the Mana client keeps its own on the client too
+  (`playerrelations.cpp`); here it is one degree, ignored or not, kept in the browser's storage per server and
+  account, compared without regard to case.
+- Emotes, as in the Mana client: the list of the client data's `emotes.xml` (43 in the base), each shown over
+  the being as the effect it names (`graphics/emotes/*.xml`, played by the particle engine: about 1.5 s,
+  rising and fading, as there). On a computer, Alt + `1` … `0`, `-`, `=` show the first twelve (the Mana
+  client's factory emote shortcuts); on a phone, the "☺" button of the chat opens the emote picker, in place of
+  the history, with all of them; tapping one shows it and closes the chat. Everyone near sees it: the server
+  sends it back to the whole area, the local player included (`SMSG_BEING_EMOTION`), and the client shows it
+  only then. The server takes one emote a second from a player and drops the rest; the client sends one every
+  1.1 s at most and drops quicker presses. An ignored player's emotes are not shown. The emote images were
+  already in the base's client data; nothing was added.
+- Bag: a window with the icon and amount of each item. Tapping one shows its name and description, what it does
+  and what can be done with it: use, equip, unequip or drop.
+- What an item does (item facts), in the bag and in the shop, under the description: the same facts as the Mana
+  client's item popup (`gui/itempopup.cpp`, from the `fields[]` table of `resources/itemdb.cpp`), in its order:
+  attack, magic attack, critical chance, accuracy, evasion, attack speed, attack range (left out when it is 1),
+  defence, magic defence, critical defence, HP, max HP, mana, max mana, the six stats, the level and the stats it
+  needs; then the free text of its `effect` and its weight (the server's unit, as the status window shows it).
+  Values that add are signed (+2), and one that takes away shows in another color. A usable item that gives HP
+  or mana says it heals that much ("Heals 15 health"). The facts come from the client data's `<item>`
+  attributes through the item index (`serve.py`, `"f"`, `"e"` and `"w"`); the effect text is in the data's
+  language, like the names.
+- Shortcut bar: a row of 5 numbered places over the bottom buttons, shown only while it has a shortcut and no
+  window is open. An item gets there from the bag: with an item that can be used or equipped selected, "Add
+  shortcut" puts it on the first empty place, and for an item that is on the bar the same button removes it.
+  As in the Mana client, a shortcut belongs to its place: removing one leaves that place empty, and the
+  others keep their place and their key. An empty place is drawn, as an outline that does nothing, only
+  before a shortcut; the empty places after the last shortcut are not drawn. Tapping a
+  shortcut does what the bag's main button would: use the item, equip it, or unequip it if it is worn; the
+  keys 1 to 5 do the same while no text field has the focus. Each shortcut shows the icon, the amount (of
+  what stacks) and a mark when equipped. As in the Mana client, a shortcut is set to an item, not to a slot,
+  and stays when the character runs out of it: dimmed, with a 0. Tapping it then uses nothing and gives a
+  notice that none is left, with a button that removes the shortcut (the bag no longer shows the item); that
+  notice stays 7 seconds, under the minimap. Holding a shortcut is no gesture: it removes nothing. A bar
+  stored before the places were fixed (a plain list of items) still loads. The bar is kept in the
+  browser's storage, per server and character, and nothing of it goes to the server: another device, another
+  browser, or the same page opened through another address starts with an empty bar; where storage is
+  blocked, the bar lasts for the session.
+- Shops: tapping a shopkeeper opens a window with two tabs, what it sells and what it buys from the bag, with
+  icon and price. The player picks an item and how many, and the button says the total before accepting. Tested
+  against the server with a test shopkeeper (buy, sell, not enough coins), and also a shop opened from a dialog
+  with the `shop` command.
+- Dialogs that ask for a value: a number or a text (`input` command), and leaving a choice without picking
+  ("Leave it"). By keyboard (see "Keys"): the arrows move a highlight through the options of a choice, Enter
+  or Space picks it and the number keys pick an option directly; on a screen at least 700 points wide used
+  with a mouse, each option shows its number. The highlight shows where the screen is used with a mouse
+  (its main pointer is fine, or it has no touch pointer: the class `keyboard-first` of the page), or once an
+  arrow was pressed. A prompt's field takes the focus on such a screen, with its content selected, so the
+  answer is typed and Enter sends it; on a touch screen it does not, since the focus would raise the
+  on-screen keyboard before the player chose to answer. The loose messages of scripts (`smsg`) appear in the chat. When attacking, the weapon's range is
+  respected.
+- Minimap: at the top right it shows the surroundings, with one dot per being (the local player in white, NPCs in
+  yellow, monsters in red, other players in blue); tapping it enlarges it and shows the whole map. The terrain
+  is the real map in miniature, one pixel per tile (`GameMap.minimapImage()`).
+- Quest log ("Quests" button): the quests in progress and the finished ones, with their steps, who gives
+  them and the reward, read from `quests.d/*.xml`. A "!" appears over an NPC that has something new and a "?" if
+  it is waiting (the `<effect>` elements of the same file). It gives a notice when a quest starts, advances and
+  is completed.
+- Character status (by tapping the player card at the top): HP, mana, experience, weight, the six stats with
+  their button to spend stat points, and the combat values. A "+" on the card shows that there are stat points
+  to spend.
+- Combat in view: a ring under the monster being attacked and an HP bar on wounded monsters (the server sends
+  the HP when it announces the monster; between announcements the hits seen are subtracted).
+  The floating text of every blow rises over the being struck for 1.1 s, with the Mana client's colors
+  (`being.cpp` `takeDamage`, `userpalette.cpp`): the local player's hit on a monster in green, another player's
+  in blue, a hit on a player in red, the local player's miss in aqua and anyone else's in yellow, a critical
+  cycling through the hues, and a dodge (`SMSG_BEING_ACTION` type 11, the struck player's lucky dodge) with its
+  own word, drawn like a critical as there. Mana's text bounces and lasts about 2 s; here it keeps rising straight.
+- "Attack" and "Pick up" buttons, which appear only when there is a monster or a floor item 12 tiles away or
+  closer, and "Sit"/"Stand" (while sitting, HP recovers twice as fast; walking or taking a hit makes the
+  character stand up). Other players are seen sitting.
+- Particles (`js/particles.js`): an engine that reads the same effect files as the Mana client
+  (`graphics/particles/*.xml`, 225 in the base) and moves them with their rules. Today it is used on level up, on
+  every hit and critical hit (the hit effect the attacker's weapon or the monster's attack names, `hit-effect-id`
+  and `critical-hit-effect-id`, else 26 and 28, as the Mana client's `takeDamage`), with the effects that a
+  script starts with `misceffect` (a number from `effects.xml` or, for the game's own, from a file of its own
+  under `effects.d/`), for status effects and for missiles.
+  `particles.html` is a gallery to see them all. The engine has the particles that chase a target (the
+  `acceleration` and `die-distance` of an emitter: what it spawns turns towards its parent and dies on reaching
+  it; the death effect's `on-impact`) and rotation particles (a `<rotation>` shows the frame that points where it
+  flies). They are always drawn on top of the beings; cap of 500 live particles. What blows start (a missile and
+  its target, a hit effect) is capped apart, at 200 live root particles: past it a blow starts none. While
+  frames do not run (a tab in the background, where the connection still delivers every blow) they would pile
+  up, so none starts either once the engine has not run for a second; back on the tab, the engine runs at most
+  10 ticks a frame, never a burst to catch up. On a map change (and a reconnection) what belonged to the old map
+  goes at once: missiles in flight, hit effects, effects on beings that are gone, a death effect left on the
+  ground; the local player's own effects (status effects, a level up) stay, and the new map's effects start.
+  Not measured on a phone.
+- Missiles, as the Mana client (`being.cpp` `fireMissile`, `handleAttack`): every blow of an attacker whose
+  weapon (a player's: the item's `missile-particle`, through the item index's `"m"`) or attack (a monster's
+  `<attack id="1" missile-particle>` of `monsters.xml`; 42 of the base's monsters have one, 4 of them arrows) names
+  a missile fires it from the attacker towards a target particle 32 pixels above the victim, which the victim
+  carries while it walks; it flies 7 pixels a tick and ends 8 pixels from it, or after 9 s. A miss fires one
+  too. Only the missile file's last root particle flies; any other root of it plays where it starts, on its own,
+  as there (`fireMissile` keeps only the last particle `addEffect` returns). The hit effect plays when the blow lands, as there: the server tells the blow and the damage at once, so
+  the effect does not wait for the missile. In the base data, 17 items name a missile, 4 bows and 4 monsters
+  shoot `arrow.particle.xml`, a rotation particle. Measured in the smoke test's headless Chromium on a Raspberry Pi 5, with about
+  ten arrows in flight and a miss's floating text per arrow: 3.5 ms of the page's work per frame, 0.12 of it the
+  particles, against 0.9 and 0.03 with none. The item index carries a weapon's missile as `"m"` and its hit effects as
+  `"h"` and `"c"`.
+- Status effects, as the Mana client (`beinghandler.cpp` `applyStatusEffects`, `resources/statuseffectdb.cpp`,
+  `gui/ministatuswindow.cpp`), from the data's `status-effects.xml` (read through `settings.xml`; 34 effects in
+  the base). They come from `SMSG_BEING_STATUS_CHANGE` (an effect by number starting or ending) and from the
+  option flags of `SMSG_PLAYER_STATUS_CHANGE` and of the being packets (`option`, `opt1`, `opt2` and, in those
+  that carry it, `opt3`; an effect the data ties to a flag goes on and off with it). On any being, the effect's
+  particles while it lasts (its `particle` or `start-particle`) and its `end-particle` when it ends; for the local
+  player also a status icon after its name on the player card (the effect's animated sprite, as tall as that
+  line), the effect's start and end message as a notice and its start and end sound. An effect the data does not
+  know draws and says nothing. What tmwAthena really sends, all handled: poison (132; a monster's poison skill or
+  a script's `sc_start`, with the `opt2` flag 1, which other players see too), slow poison (14), the two
+  overweight states (35 at half the maximum weight, 36 at nine tenths: an icon each, sent on every crossing; the
+  server starts 35 again on coming down from nine tenths, and then its start message is not said again),
+  the speed, strength and magic attack potions (37, 185, 186, from an item's `sc_start`), the glow of a healing
+  potion while it heals (`opt2` 0x100, effect 70, on every `itemheal`), a GM's `@invisible` (0x1000, with its
+  start and end messages) and `@hide` (option 64, effect 194), and the magic system's effects (cooldowns,
+  shields, haste, 71 to 80 and 193 to 199) and spell icons (2000 to 2003) should a game use magic. A death
+  clears them (the server ends each one); a reconnection starts with none.
+- Losing the connection and coming back by itself (see "Losing the connection").
+- Sound, as in the Mana client (`js/audio.js`; `sound.cpp` there): the map's music (its `music` property, a
+  file of the data's `music/` folder, looped; a map change to other music fades the old one out in 1 s, a map
+  without music fades it out), and the sound effects of the data's `sfx/` folder for the same events: a player's
+  blow (its weapon's `<sound event="hit">`, or `strike`/`miss` for a miss; without a weapon, the body's, item
+  -100), a monster's blow (`hit`, `miss`), a monster hurt (`hurt`, where the attacker is) and dying (`die`), the
+  `audio` of an effect (level up, critical hit, an emote, a script's `misceffect`, a quest that starts or is done:
+  effects 47 and 48 of `paths.xml`, which the client now plays too), and a whisper that arrives while the person
+  is not typing in the chat (`system/newmessage.ogg`, which the base's data does not have). A monster's `move`,
+  `sit` and `spawn` sounds are ignored, as there. A sound of a being is quieter the farther it is: one step of
+  128 less every 4 pixels, silent at 15 tiles; an effect's plays at 120 of 128. Nothing sounds before the first
+  touch or key of the page (browsers forbid it); the page hidden pauses everything; one sound starts at most once
+  every 80 ms, 3 copies at once, 16 sounds in all. The data's sounds are Ogg Vorbis (365 files, 6.7 MB, all in
+  the base's `sfx/`; the base's `music/` folder is empty). Safari plays Ogg Vorbis
+  only from 18.4 (iOS, iPadOS and macOS 15.4, March 2025); for older ones the game names another format in
+  `soundFallback` and serves the same sounds converted to it, which the client asks for when the browser says it
+  cannot play Ogg Vorbis; a sound in Ogg it said it could play that fails to decode is asked for again in that
+  format, and from a second, different such file on every sound is. Where the browser plays neither,
+  the client stays silent and the settings window says so. Not measured on a real device.
+- Settings window (`F9`, the Mana client's key, or the "Settings" button under "Quests"): sound on or off, the
+  volume of the music and of the sound effects, and whether names and speech bubbles show over the map (with
+  names off, only the target's shows; with bubbles off, the chat keeps the lines). It takes effect at once and
+  is kept in the browser's storage (`js/settings.js`), for whoever uses that browser; where storage is blocked
+  it lasts for the page.
+- Turning without walking, on a computer: Alt + an arrow, as in the Mana client; the others see the turn. A phone
+  has no control for it (the character faces where it walks).
+- Keys, on a computer: the Mana client's factory keys (`keyboardconfig.cpp`) for the actions this client has; see
+  "Keys" below. `F1` opens the keys window, which lists them.
+- It can be "installed" on the phone: the manifest and the icons come from the game's folder (`--game`), where
+  the game builds its icons with a tool of its own.
+
+## Keys
+
+As in the Mana client, with its factory keys. No key plays while a text field has the focus (there, Escape only
+leaves the chat); the game actions follow what touches allow (none while a dialog or a shop is open, or while
+dead), and the windows open only when no dialog, shop or overlay shows, each one in place of the one open.
+
+| Key | What it does |
+|---|---|
+| Arrows | Walk while held; two at once, diagonally. The only keys that walk. In a shop, they select another item (Up and Down by rows) and do not walk |
+| Left Ctrl, `X` | Attack the target if it is a monster, or a player where the server allows fighting between players, or else the nearest monster (12 tiles). Left Ctrl held keeps attacking: when the target dies, or once the arrows walked away, it attacks the nearest monster again |
+| `A`, `N`, `Q` | Make the nearest monster, NPC or player (12 tiles) the target, without attacking: a light ring under it (red while attacking) |
+| `T` | Talk to the NPC that is the target, or else to the nearest NPC |
+| `Z` | Pick up the nearest floor item |
+| `S` | Sit down or stand up |
+| Left Shift | Stop attacking, also on the way to a monster, and drop the target |
+| `1` to `5` | The shortcuts of the shortcut bar, while it shows |
+| Enter | Open the chat with the focus in its field (Enter there sends the line). In a dialog, as Space; on a prompt, it sends the field (or puts the focus in it); in a shop, it presses the button that buys or sells what is selected |
+| Space | Press the dialog's "Next" or "Close", or pick the highlighted option of a choice |
+| Up, Down | In a choice, move the highlight through the options and "Leave" (going round) |
+| `1` to `9` | In a choice, pick that option. While a dialog shows, the number keys do nothing else (no shortcut) |
+| Escape | Close the window on top (keys, bag, status, quests), else the chat, else the shop, else the enlarged minimap. In a dialog: "Leave" on a choice, "Close" on its last step |
+| `H` | Close the windows (not the chat, a dialog or a shop) |
+| `F1` | The keys window |
+| `F2`, `F3` | The status, the bag |
+| `F6` | Enlarge or shrink the minimap |
+| `F9` | The settings |
+| `F7` | Open or close the chat |
+| Alt + `1` to `0`, `-`, `=` | Show one of the first twelve emotes (also in a dialog or a shop; not while dead or on an overlay) |
+| Alt + arrows | Turn without walking (`CMSG_PLAYER_CHANGE_DIR`, as the Mana client's Alt + arrow); the players around see it (`SMSG_BEING_CHANGE_DIRECTION`). Not while walking, nor in a dialog, a shop or the trade window |
+| Up, Down (in the chat field) | Bring back the lines typed before in the session |
+| Tab (in the chat field) | Complete a name or a command; again, the next match |
+
+The client cancels the browser's own action only for these keys, never while a text field has the focus, and
+never for a chord with Cmd or Alt (but Alt with a number key, `-` or `=`, the emotes, read by the key's place so
+that a Mac's Option works too, and Alt with an arrow, turning: browsers go back and forward in the history with
+Alt + Left and Right, which a game in a page must not do by mistake; Chrome and Firefox let a page cancel it, which
+the headless Chromium of the smoke test cannot show; `keys.html` asks for them), nor with Ctrl unless it is an arrow: Ctrl + R, Ctrl + L, Ctrl + 1 and the
+rest stay the browser's. Enter and Space on a button reached with Tab press that button. Known limits: Chrome
+never hands Ctrl + T, Ctrl + N or Ctrl + W to a page (it opens or closes a tab), so no key of the game may use
+them; Chrome and Firefox on Linux, and Firefox on Windows, switch tabs with Alt + a number: the client cancels
+that, which the headless Chromium of the smoke test cannot show it does in a real browser (it needs a test by hand; `keys.html`, which already asks for Alt + 1, 2, 0, - and =, and the four arrows with Alt); on a Mac, Ctrl + arrow belongs to the system (Mission Control, Spaces), so there walking while attacking
+with Left Ctrl held does not reach the page.
+
+In the trade window, Enter presses its main button (confirm, then agree) and Escape cancels the trade; the
+arrows and number keys do nothing there.
+
+Not yet, because the feature is not there: `R` (refuse trades), `O` and Right Ctrl, Right
+Alt (outfits), `F4` (equipment window), `F5` (skills), `F8` (shortcut window), `F10` (debug),
+`F11` (social), `F12` (emote shortcuts), `P` (screenshot), Page Up and Page Down (scroll the chat), `[` and
+`]` (chat tabs) and the number keys beyond 5 outside a dialog. The quests window has no
+factory key in the Mana client either.

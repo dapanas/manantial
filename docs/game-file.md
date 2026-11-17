@@ -1,0 +1,25 @@
+# The game file
+
+manantial is an engine: the name, the texts, the icons and the colors of a game come from that game's own folder,
+which the file server takes with `--game FOLDER`. This page describes `game.json`, the file the client reads from
+it. An example is in [`test-world/game/`](../test-world/game/).
+
+The client asks for `game.json` at startup (it is optional). The development server serves it with
+`--game FOLDER`:
+
+| Field | Used for |
+|---|---|
+| `name`, `shortName`, `description` | The page title, the login screen and the name of the installed app |
+| `language` | `es` or `en` (`languages/*.js`); without it, the client speaks English. `?lang=en` in the address forces a language, for testing |
+| `texts` | Any text of the client replaced by its key: `{"game.respawn": "Back to the village"}` |
+| `themeColor`, `icons` | The browser bar color and the app icons (paths inside the game's folder) |
+| `style` | The game's theme: a style sheet inside the game's folder (served under `game/`) that only redefines theme variables (see [Theme](theme.md)). The login screen waits for it, so it never shows the neutral look first; `?theme=none` in the address leaves it out, for testing |
+| `soundFallback` | `m4a` or `mp3`: where a browser cannot play Ogg Vorbis (Safari before 18.4, on iPhone, iPad and Mac), the client asks for the same sound files with this extension instead, which the game must then serve beside the `.ogg` ones (same path, other extension). The client decides by asking the browser: `canPlayType()` for Ogg Vorbis and for this format, and then the decoding itself (a browser that says it plays Ogg Vorbis but fails to decode one that arrived asks for that one with this extension, and switches to it for good once a second, different one fails too: one bad file is no proof). Without it, or where the browser plays neither, the client stays silent and the settings window says so |
+| `sourceUrl` | The public address of the client's source as the game runs it (a repository, a page), shown in the license notice; only `http://` or `https://`. Without it the notice links to manantial's own repository, which is right only for an unmodified client (see [Deploying](deploying.md#license)) |
+| `credits` | The game's own credit lines for the license notice, in its order: each a text, or `{"text": …, "url": …}` with an `http(s)` address (the attribution its map data or its art needs, the license of the game's content, …) |
+| `startingStats` | The stats a new character starts with, in the server's order (strength, agility, vitality, intelligence, dexterity, luck): six whole numbers from 1 to 9 that add up to 30. Without it, or if it does not meet that, `[9, 5, 5, 1, 9, 1]` |
+
+Every text the player sees comes from `languages/es.js` or `languages/en.js` through `t('key')` (`js/texts.js`);
+in the page, through the attributes `data-t`, `data-t-aria` and `data-t-placeholder`. A new text is added in both
+languages. The client's Spanish is neutral (it addresses the player as "tú"); a game that wants a regional
+form replaces those texts from its game file.

@@ -1,0 +1,155 @@
+# Theme
+
+The client's look is a set of **theme variables**: CSS custom properties declared once, in the first rule of
+`style.css` (`:root`), named by role, never by material or color. Every rule of `style.css` takes its colors,
+fonts, radii and shadows from them, and so does the drawing on the canvas: `js/theme.js` reads the ones it uses
+through the browser (a variable may be any CSS color, `color-mix()` and `var()` included) when the page starts
+and again once a game's theme has loaded, never per frame. Their values in `style.css` are the **neutral look**,
+what a game without a theme gets: sober, dark slate around the map and light panels, every text of the main
+controls at a contrast of 4.5:1 or more.
+
+**A theme only redefines theme variables.** It is the game's style sheet (`style` in `game.json`), with one
+`:root { … }` rule that gives new values to the variables it wants changed; the others keep their defaults. It
+never targets the client's elements, classes or ids: those may change from one version of the client to the next,
+the variables do not. `tools/validate.py --theme FILE` checks a theme against this; on the client side it fails
+on a color written in `style.css` outside the variables block, on a color in the JavaScript outside
+`js/theme.js` (which declares only which variables the drawing reads, and the rainbow's hues) and on a
+`var(--…)` that `style.css` does not declare. Allowed anywhere: `transparent`, `currentColor` and the CSS-wide
+keywords, and `color-mix()` of a variable with `transparent`, which is how the rules make the translucent tints of
+a role. The development pages `diagnostics.html`, `keys.html` and `particles.html` keep their own small dark
+style: they are tools, not the game, and no theme reaches them.
+
+`?theme=none` in the address loads the client without the game's theme, to see or test the neutral look (the
+smoke test's `neutral look` step); the [test API](test-api.md)'s `theme()` gives the values the drawing uses and
+`setThemeVariable(name, value)` changes one while playing (the `theme on canvas` step).
+
+The colors the Mana client gives a meaning (names, floating texts of blows, minimap dots) keep the Mana client's
+values as defaults.
+
+**Page and surfaces**
+
+| Variable | Role | Default |
+|---|---|---|
+| `--page-background` | The page behind everything: around and under the game screen, and the browser bar of the neutral look | `#1c2027` |
+| `--screen-background` | Behind the login, character selection and character creation forms (any CSS background) | `linear-gradient(#2a313b, var(--page-background))` |
+| `--map-background` | The canvas where the map does not reach, and the minimap's | `#111418` |
+| `--surface` | Panels: the forms of the first screens, windows, dialog, bag, shop, trade; the chat field | `#f6f7f9` |
+| `--surface-raised` | Things on a panel: character cards, item slots, quests, trade offers, secondary buttons, key caps | `#ffffff` |
+| `--surface-input` | Text fields | `#ffffff` |
+| `--surface-pressed` | A card or slot while pressed | `#e3e7ed` |
+| `--surface-selected` | The character card selected | `#e8f0fa` |
+| `--surface-tinted` | Labels of what an item does or a dialog changed, the trade summary, an equipped item's slot | `#e5e9ef` |
+| `--preview-background` | Behind a character's preview (creation, selection) | `#dde3ea` |
+| `--border` | Borders and separators on panels | `#cbd2db` |
+| `--border-strong` | The border of an equipped item's slot | `#8d98a8` |
+
+**Text**
+
+| Variable | Role | Default |
+|---|---|---|
+| `--text` | Text on panels | `#1b1f27` |
+| `--text-secondary` | Descriptions, the names of figures in the status window, finished quests | `#465061` |
+| `--text-muted` | Hints, empty lists, the dialog's "leave" option; the background of the pressed ignore button | `#576174` |
+| `--text-on-accent` | Text on accent, danger, success and warning backgrounds | `#ffffff` |
+| `--text-on-overlay` | Text over the map: HUD, chat, notices, announcements, overlay; its translucent tints (bar tracks, outlines, times) | `#ffffff` |
+| `--text-on-highlight` | Text on the highlight: the stat points badge | `#1b1f27` |
+
+**Accent, highlight and states**
+
+| Variable | Role | Default |
+|---|---|---|
+| `--accent` | Buttons, focus, selection, ticks and sliders | `#2d62a6` |
+| `--accent-strong` | A pressed button; window titles, prices, coins, figures to notice | `#1e4577` |
+| `--accent-surface` | A light tint of the accent: a fact that takes away, the sound note | `#dfe9f6` |
+| `--highlight` | Experience, the stat points badge, coins, an equipped shortcut, announcements, the trade request's frame | `#f0b72f` |
+| `--highlight-surface` | An item the other player added late in a trade | `#fff3c7` |
+| `--danger` | Errors on panels, the delete button | `#b42318` |
+| `--danger-strong` | The delete button pressed | `#8b1a12` |
+| `--danger-surface` | The box that asks to type a character's name to delete it | `#fdeceb` |
+| `--danger-border` | Its border | `#edb7b2` |
+| `--danger-on-overlay` | A shortcut whose item ran out | `#ff958a` |
+| `--danger-on-overlay-soft` | An error under the overlay's text | `#ffcbc5` |
+| `--price-unaffordable` | A price the player cannot pay | `var(--danger)` |
+| `--success` | The agree button of a trade, "confirmed" | `#2b7a3d` |
+| `--success-border` | A confirmed trade offer's border | `#67a674` |
+| `--success-surface` | A confirmed trade offer's background | `#ebf5ed` |
+| `--warning` | The "late" label of a trade | `#b54708` |
+| `--warning-surface` | The trade's warning box | `#fdebd4` |
+| `--warning-text` | Its text | `#7a2e0b` |
+
+**Over the map**
+
+| Variable | Role | Default |
+|---|---|---|
+| `--overlay` | The dark of everything over the map; rules mix it with transparency (72 % HUD, 85 to 90 % pressed, 86 % chat) | `#12161c` |
+| `--overlay-hud` | The HUD's chips and buttons, the chat lines over the map | `color-mix(in srgb, var(--overlay) 72%, transparent)` |
+| `--overlay-panel` | The open chat, the emote picker | `color-mix(in srgb, var(--overlay) 86%, transparent)` |
+| `--overlay-cover` | The overlay that covers the whole screen (death, lost connection) | `rgb(10 12 16 / 78%)` |
+| `--callout` | Announcements and the trade request (mixed at 90 and 92 %) | `#1a1f27` |
+| `--outline` | Shadows and outlines behind text over the map | `#000000` |
+| `--text-shadow` | The shadow of text over the map | `0 1px 1px color-mix(in srgb, var(--outline) 60%, transparent)` |
+| `--action` | The action buttons (attack), mixed at 88 % | `var(--accent)` |
+| `--action-pick-up` | The pick-up button, mixed at 88 % | `var(--success)` |
+| `--hp` | The HP bar, the local player's and a monster's | `#c93c3c` |
+| `--experience` | The experience bar | `var(--highlight)` |
+| `--pvp-sign` | The PvP sign on the player card | `var(--danger)` |
+| `--text-on-pvp-sign` | Its text | `var(--text-on-accent)` |
+
+**Chat lines**
+
+| Variable | Role | Default |
+|---|---|---|
+| `--chat-speaker` | Who speaks: a player | `#ffd580` |
+| `--chat-local-speaker` | The local player | `var(--text-on-overlay)` |
+| `--chat-npc-speaker` | An NPC | `var(--name-npc)` |
+| `--chat-whisper` | A whisper's text | `#ffd6cf` |
+| `--chat-whisper-speaker` | Who whispers, or to whom | `#ffa79c` |
+| `--chat-server` | Lines of the server and of scripts | `#e3e8ef` |
+| `--chat-announcement` | Announcements in the chat | `var(--highlight)` |
+
+**Drawn on the canvas (`js/theme.js` reads these)**
+
+| Variable | Role | Default |
+|---|---|---|
+| `--name-player` | A player's name (the Mana client's) | `#ffffff` |
+| `--name-npc` | An NPC's name (the Mana client's) | `#cfe3ff` |
+| `--name-monster` | A monster's name (the Mana client's) | `#ffd0c8` |
+| `--name-administrator` | An administrator's name (the Mana client's GM green) | `#00ff00` |
+| `--name-outline` | The outline of names, floating texts and the quest marker | `color-mix(in srgb, var(--outline) 75%, transparent)` |
+| `--bar-backdrop` | The frame of a monster's HP bar, the ring of a minimap dot | `color-mix(in srgb, var(--outline) 70%, transparent)` |
+| `--quest-new` | The quest marker over an NPC with a new quest ("!") | `var(--highlight)` |
+| `--quest-active` | The quest marker of a quest under way ("?") | `#e4e8ee` |
+| `--quest-mark` | The sign inside the marker | `var(--text-on-highlight)` |
+| `--speech-bubble` | A speech bubble | `color-mix(in srgb, var(--overlay) 82%, transparent)` |
+| `--speech-text` | Its text | `var(--text-on-overlay)` |
+| `--target-ring` | The ring under the target | `#fff3b0` |
+| `--target-ring-attacking` | The ring while attacking it | `#ff6b5e` |
+| `--walk-marker` | The mark where a tap sends the player | `#ffffff` |
+| `--floor-item` | A floor item that has no icon | `#e8c36a` |
+| `--being-placeholder` | A being whose sprite has not loaded | `#4d7fd1` |
+| `--being-placeholder-monster` | A monster whose sprite has not loaded | `#c25a4a` |
+| `--minimap-npc` | An NPC on the minimap | `#ffd34d` |
+| `--minimap-monster` | A monster on the minimap | `#ff6b5e` |
+| `--minimap-player` | Another player on the minimap | `#7fd4ff` |
+| `--minimap-self` | The local player on the minimap | `#ffffff` |
+| `--damage-hit-by-local-player` | Floating text: the local player's hit on a monster (the Mana client's colors, userpalette.cpp) | `#00ff00` |
+| `--damage-hit-by-other` | Another player's hit on a monster | `#0064ff` |
+| `--damage-hit-on-player` | A hit on a player | `#ff3232` |
+| `--damage-critical` | A critical: a color, or `rainbow` (the hues go round while it rises) | `rainbow` |
+| `--damage-dodge` | A dodge: a color, or `rainbow` | `rainbow` |
+| `--damage-miss-by-local-player` | The local player's miss | `#00ffa6` |
+| `--damage-miss` | Anyone else's miss | `#ffff00` |
+
+**Type, shapes and shadows**
+
+| Variable | Role | Default |
+|---|---|---|
+| `--font-ui` | The font of everything, the canvas's texts included | `system-ui, -apple-system, "Segoe UI", Roboto, sans-serif` |
+| `--font-display` | The titles of the first screens | `var(--font-ui)` |
+| `--radius-small` | Text fields, item slots, HUD chips, chat lines | `8px` |
+| `--radius` | Buttons, cards, the minimap, boxes on panels | `10px` |
+| `--radius-large` | Windows, the dialog, the bag, the shop, the trade | `14px` |
+| `--radius-panel` | The forms of the first screens | `14px` |
+| `--shadow` | The shadow of windows and forms | `0 6px 24px rgb(0 0 0 / 35%)` |
+
+The two variables `--safe-top` and `--safe-bottom` (the phone's safe areas) are part of the layout, not of a theme.

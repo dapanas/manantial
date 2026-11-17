@@ -1,5 +1,115 @@
 # manantial
 
-A web client for tmwAthena servers: the game in a browser, phone first.
+A web client for tmwAthena servers, designed for phones first: ordinary text fields (the phone's keyboard appears
+by itself), an HTML interface and buttons made for fingers, and the Mana client's keys on a computer. It speaks
+the tmwAthena protocol with the same server and the same client data (`.tmx` maps, XML sprites) as the Mana
+client, from a browser, with nothing to install.
 
-Licensed under AGPL-3.0-or-later; see `LICENSE` and `CREDITS.md`.
+**It is an engine, not a game.** The repository carries nothing of any particular game: no name, no icons, no
+places, no colors of its own. What belongs to the game that uses it lives in that game's own folder, which the
+file server takes with `--game`: a name, texts, icons and a theme (see [the game file](docs/game-file.md) and
+[Theme](docs/theme.md)).
+
+## Status
+
+It plays: login and account creation, several characters, walking by touch and by keyboard, NPC dialogs and
+shops, quests, fighting monsters and other players, trade, chat with whispers and emotes, sound, and coming back
+by itself after a lost connection. [docs/features.md](docs/features.md) describes each feature.
+
+It does not do everything the Mana client does: skills, parties, storage and the choice of server are missing,
+among others. [ROADMAP.md](ROADMAP.md) lists what is missing by priority, and
+[docs/mana-comparison.md](docs/mana-comparison.md) compares the two clients feature by feature.
+
+## What it needs
+
+- A **tmwAthena server** (`tmwa-login`, `tmwa-char`, `tmwa-map`) with a world.
+- The **client data** of that world, in The Mana World's format.
+- A **WebSocket bridge** between the browser and the server's TCP ports: `ws-tcp-proxy`, of the Mana project.
+- **Python 3** for the development file server and the tools (standard library only), and a headless Chromium
+  for the automated tests.
+
+There is no build step: the modules are JavaScript that the browser loads as they are.
+
+## Quick start with the test world
+
+The repository carries a small world made for its tests, with no art of its own: it is drawn with The Mana
+World's client data. [`test-world/README.md`](test-world/README.md) has the whole procedure; in short:
+
+```
+test-world/install.sh --serverdata SERVERDATA --target WORLD      # puts the world together
+# start tmwa-login, tmwa-char and tmwa-map on WORLD, and the bridge (see test-world/README.md)
+python3 tools/serve.py --data test-world/client --data CLIENTDATA --game test-world/game \
+  --game-host IP --bridge IP:PORT                                 # the client, at http://IP:8093/
+test-world/smoke.sh                                               # plays a session and says what passes
+```
+
+## Using it for your game
+
+Serve the client with your game's client data before the base's and your game's folder:
+
+```
+python3 tools/serve.py --data YOUR_CLIENT_DATA --data BASE_CLIENT_DATA --game YOUR_GAME_FOLDER \
+  --game-host SERVER_IP --bridge SERVER_IP:BRIDGE_PORT
+```
+
+- [docs/game-file.md](docs/game-file.md): `game.json`, where the game gives its name, language, texts, icons,
+  theme, credits and the address of its source.
+- [docs/theme.md](docs/theme.md): the theme variables, which are all a theme may change.
+- [docs/deploying.md](docs/deploying.md): what to put in front of players, what the license asks of you, and
+  the server risks to know.
+
+## Testing
+
+```
+python3 tools/validate.py     # syntax, languages, theme rules, license headers, the file server
+test-world/smoke.sh           # a real session in a headless browser, against the test world
+```
+
+[docs/testing.md](docs/testing.md) describes the tools, the smoke test's steps and how to look into a failure on
+a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running client (`window.webClient`).
+
+## Files
+
+| File | What it contains |
+|---|---|
+| `js/net.js` | WebSocket connection; builds and reads packets by field name |
+| `js/packets.js` | Packet table, generated from tmwAthena's `tools/protocol.py` |
+| `js/session.js` | Login: login server, char server, map server; creation of the account; the account's characters (enter, create, delete) and the change of character |
+| `js/trade.js` | A trade with another player: the request, the two offers, confirming, agreeing, cancelling, and every answer of the server |
+| `js/reconnection.js` | The attempts to come back after a lost connection and their waits |
+| `js/resources.js` | Loading of XML and images; dyes for sprite sheets |
+| `js/sprites.js` | Animated sprites in the Mana ecosystem's XML format |
+| `js/map.js` | `.tmx` maps, drawing in chunks, animated tiles and path finding |
+| `js/data.js` | Which sprites and which name each NPC, monster and item has; items come from `/index/items.json` |
+| `js/world.js` | Game state: beings and their clothing, floor items, bag, chat history; incoming packets and the player's actions |
+| `js/main.js` | Screens (login, character selection, character creation, game), drawing loop, touches, keys and interface (HUD, bag, shortcut bar, chat and its commands, speech bubbles, dialog, keys window) |
+| `js/shortcuts.js` | The places of the shortcut bar, the item each one holds, and how they are kept in the browser's storage |
+| `js/ignored.js` | The players an account ignores, kept in the browser's storage |
+| `js/audio.js` | Music and sound effects: unlocking, volumes, distance, fades, the page hidden |
+| `js/settings.js` | The settings of the device, kept in the browser's storage |
+| `js/texts.js`, `languages/` | Texts by language and the ones each game changes |
+| `js/particles.js` | Particle engine |
+| `js/theme.js` | The theme variables the drawing on the canvas reads, read again when a game's theme loads |
+| `style.css` | The page's look: the theme variables (the neutral look) and every rule, which takes its colors from them |
+| `js/diagnostics.js` | Sends the development server the errors and key moments, for debugging on devices |
+| `index.html`, `manifest.webmanifest` | The page and what lets it be installed as an app |
+| `diagnostics.html`, `keys.html`, `particles.html` | Development pages: connection diagnostics, key probe, particle gallery |
+| `tools/` | The development file server, the packet table's generator, the validator and the smoke test (see [docs/testing.md](docs/testing.md)) |
+| `test-world/` | The world the smoke test plays in |
+| `GLOSSARY.md` | The words the code and the documents use, and the ones to avoid |
+
+## Limits and server risks
+
+Known limits of the client, and risks that belong to the server but that whoever runs a game meets (a weak point
+in the server's trade, the password length, everyone arriving from the bridge's address), are in
+[docs/deploying.md](docs/deploying.md): "[Known limits](docs/deploying.md#known-limits)" and
+"[Known server risks](docs/deploying.md#known-server-risks)".
+
+## License and credits
+
+manantial is free software under the **GNU Affero General Public License, version 3 or later**
+([LICENSE](LICENSE)). Parts of it derive from tmwAthena and from the Mana client; [CREDITS.md](CREDITS.md) says
+which, and the client shows it to every player in its license notice. If you serve a modified version, the
+license asks you to offer its source to your players: see [docs/deploying.md](docs/deploying.md#license).
+
+Copyright © 2026 Daniel Pérez and contributors.

@@ -1,0 +1,667 @@
+# Glossary
+
+manantial is a browser client for games that run on a tmwAthena server with client data in The Mana World's format. The words
+below are the ones the code, the documents and the test API use; where tmwAthena or the Mana client already
+has a word for something, that word wins.
+
+## Language
+
+### Connection
+
+**Bridge**:
+The relay that carries the browser's WebSocket connections to the game servers' TCP ports.
+_Avoid_: proxy, gateway, tunnel
+
+**Game host**:
+The address of the game servers as the bridge reaches them.
+_Avoid_: target, server address
+
+**Login server**, **Char server**, **Map server**:
+The three tmwAthena servers a session goes through, in that order: the first checks the account, the second
+holds its characters, the third runs the maps.
+_Avoid_: auth server, character server, game server, zone server
+
+**Session**:
+One signed-in run of the client, from the login until the player goes back to the login screen or the page
+closes. A reconnection keeps the session: same account, same character, same chat history.
+
+**Lost connection**:
+A connection to the map server that ended, or went silent, without the player leaving: a locked phone, a change
+of network, a hiccup of the way in, a server that restarted.
+_Avoid_: disconnect, drop, timeout (each is only one of the causes)
+
+**Reconnection**:
+What the client does by itself after a lost connection: it logs in again with the account of the session and
+enters the game with the same character, a few times with growing waits, until it is back or gives up.
+_Avoid_: reload, relogin, resume
+
+**Earlier session**:
+The server's hold on an account whose connection was lost but which it still has in the game. While it lasts,
+the server refuses to let the account in again (and closes it on that try), so a reconnection waits and tries
+again.
+_Avoid_: ghost, zombie session, duplicate login
+
+**Refusal**:
+The login server's no to an account that is not about the moment: a wrong password, a banned account. It stops
+a reconnection and sends the player to the login screen with the reason.
+_Avoid_: login error (a busy server or a lost connection is not a refusal), rejection
+
+**Account**:
+The identity a person logs in with; it owns characters.
+_Avoid_: user (that is the account's name), profile
+
+**New account**:
+An account being created from the login screen. Its password must be longer than the one an existing account
+logs in with.
+_Avoid_: registration, sign-up
+
+**Password change**:
+Replacing an account's password with a new one, from the character selection: the current password and the new
+one twice. The session goes on with the new one, keeping the previous one as the untested password; when the
+server's answer is lost, with whichever of the two a login shows to work.
+_Avoid_: reset (that needs no current password), password update
+
+**Untested password**:
+The other password a session keeps after a password change whose outcome it cannot be sure of: the previous
+one after the server said "done", the new one otherwise. Each such change adds one, newest first, and the
+session keeps at most two. A login that finds the session's password refused tries them, keeps the one that
+works and tells which ("the new one", "the previous one").
+_Avoid_: backup password, fallback, candidate
+
+**Character**:
+The persistent figure an account plays with: its name, look, level, stats and inventory. An account holds up to
+nine (the server's `char_slots`).
+_Avoid_: avatar, char (except in "char server"), hero
+
+**Character number**:
+The numbered position, from 0, that each character of an account holds on the char server (its `char num`). A
+new character takes the lowest free one.
+_Avoid_: slot (that is a place in the inventory), index, place (that is the shortcut bar's)
+
+**Change of character**:
+Leaving the game for the character selection without logging in again, from the settings window. The account
+stays the session's; the character played is another session's matter.
+_Avoid_: relog, switch, logout (that ends the session and goes to the login screen)
+
+**Packet**:
+One message of the tmwAthena protocol, called by the name the server's protocol description gives it.
+_Avoid_: message, frame, command
+
+### World
+
+**World**:
+The client's copy of what the map server reports about the map being played: its beings, its floor items and
+the local player's own data.
+_Avoid_: game state, scene, room
+
+**Being**:
+Anything that stands on the map and has an id: a player, an NPC or a monster.
+_Avoid_: entity, actor, unit, mob
+
+**Player**:
+A being controlled by a person.
+
+**Local player**:
+The player this client controls.
+_Avoid_: me, self, own player, hero
+
+**Party**:
+A group of players the server keeps together (tmwAthena's party). This client only shows the name of a player's
+party, when the server tells it.
+_Avoid_: group, team, guild (that is another thing, which this server does not have)
+
+**Administrator**:
+A player whose account has a GM level of 60, or of 99 and above, that others may see (the levels the server
+itself marks for old clients); its name shows in green. Every other GM level the server lets others see (1, and
+the multiples of 10 below 99 but 60) does not make an administrator here.
+_Avoid_: GM (except in the server's own names), admin, moderator
+
+**Name**:
+A being's name, drawn under its feet over the map. Names that would overlap are stacked: a name goes below the
+names in its way.
+_Avoid_: label, tag, nameplate
+
+**NPC**:
+A being run by a server script, which a player talks to. An NPC may be invisible.
+
+**Monster**:
+A being that players attack.
+_Avoid_: mob, enemy, creature
+
+**Target**:
+The being the local player has picked to act on: the monster it attacks, or the monster, NPC or player picked
+with a key. There is one at a time; stopping an attack drops it.
+_Avoid_: prey, victim, enemy, selection, focus
+
+**Attacking**:
+What the local player does to a monster that is its target, or to another player where the server allows it
+(PvP): walking up to it and hitting it again and again, until it is dead, the player walks away or is told to
+stop.
+_Avoid_: fighting, combat mode, auto-attack
+
+**PvP**:
+Players attacking each other, which tmwAthena allows only on a PvP map (a flag of the map, told on entering it)
+or between players of the same PvP channel (a number per player; any player joins channel 1 with `@pvp`). Only
+there does the player menu offer "Attack".
+_Avoid_: duel, PK, player killing, arena
+
+**Floor item**:
+An item lying on a tile, which a player can pick up.
+_Avoid_: drop, loot, ground item
+
+**Dead**:
+The state of a being whose HP reached zero. The local player leaves it by respawning.
+_Avoid_: fainted, knocked out (a game's texts may say it another way)
+
+**Turn**:
+To face another way without walking. The server tells the players around.
+_Avoid_: rotate, look, spin
+
+**Map change**:
+The local player's move to another map, or to another place of the same map, ordered by the server
+(`SMSG_PLAYER_WARP`); the client loads the map and starts it afresh either way.
+_Avoid_: warp, teleport, travel
+
+### Character data
+
+**HP**:
+How much damage a being can still take before it is dead.
+_Avoid_: health, life (texts may say "Health")
+
+**Stat**:
+One of the six numbers a player raises: strength, agility, vitality, intelligence, dexterity, luck.
+_Avoid_: attribute, ability, skill
+
+**Stat points**:
+What a character has left to spend on raising stats.
+_Avoid_: attribute points, skill points
+
+**Status effect**:
+Something the server says a being is under for a while, by a number of the client data's status effects
+(tmwAthena's status change): poisoned, carrying half or nine tenths of its maximum weight, under a potion,
+invisible. It may have particles over the being, and for the local player an icon, a start and an end message
+and their sounds.
+_Avoid_: status (that is the window), buff, debuff, condition, aura
+
+**Status icon**:
+The small animated picture of one of the local player's status effects, shown after its name on the player card
+while the effect lasts.
+_Avoid_: buff icon, badge (that is the stat points sign)
+
+**PvP sign**:
+The short label "PvP" after the local player's name on the player card, before the status icons, while the
+local player can fight other players: on a PvP map or in a PvP channel of 1 or more, as the server last told.
+Its accessible name says which.
+_Avoid_: PvP badge, PvP icon, PvP flag (a map's flag is another thing)
+
+**Overweight**:
+A character carrying half of its maximum weight or more: the server stops its natural regeneration of HP and
+mana until it carries less.
+_Avoid_: encumbered, burdened, heavy
+
+**Coins**:
+A character's money.
+_Avoid_: zeny, gold, GP, money
+
+**Look**:
+What a player shows to others: gender, hair style, hair color and the equipment worn.
+_Avoid_: appearance, outfit, skin
+
+**Hair style**, **Hair color**:
+The two parts of a look a person picks when creating a character, each known by its number in the client data.
+_Avoid_: haircut, hairdo, hair dye
+
+### Items
+
+**Item**:
+A kind of thing a character can carry, known by its id in the client data.
+_Avoid_: object, thing
+
+**Inventory**:
+The items a character carries, each in a numbered slot with an amount.
+_Avoid_: bag (that is the window), backpack, storage
+
+**Slot**:
+One place in the inventory.
+_Avoid_: cell, index, position
+
+**Equipment**:
+The inventory items a character is wearing. To equip is to put one on; to unequip, to take it off.
+_Avoid_: gear, outfit, wear
+
+**Equipment slot**:
+The place on the body where an equipped item goes: legs, torso, hat, weapon, shield and so on.
+_Avoid_: equip position, body part, layer
+
+**Replacement**:
+What a worn piece does to another part of the look while it is worn, as its item's `<replace>` says: hides it,
+or shows another piece or hair style in its place, maybe only facing one way.
+_Avoid_: override, swap, hide rule
+
+**Item facts**:
+What an item does, as the client data says it: the attack, defence and stats a piece of equipment adds, what it
+needs, what a usable item heals, the free text of its effect, and its weight.
+_Avoid_: stats (those are the character's), effect (that is a visual), bonuses, attributes
+
+### Talking, trading and quests
+
+**Dialog**:
+The exchange an NPC script runs with the local player, made of texts, choices and prompts until the script
+closes it.
+_Avoid_: conversation, talk, chat
+
+**Choice**:
+A step of a dialog where the player picks one of the options the script offers.
+_Avoid_: menu, select
+
+**Option**:
+One of the answers a choice offers. A choice can also be left without picking any.
+_Avoid_: item (that is a thing a character carries), entry, answer
+
+**Highlight**:
+The mark on the option of a choice that Enter or Space would pick, moved with the arrows.
+_Avoid_: selection (that is the item picked in the bag or the shop), focus, cursor
+
+**Prompt**:
+A step of a dialog where the script asks the player to type a number or a text.
+_Avoid_: input (that is the field the prompt shows), question
+
+**Changes**:
+What a dialog gave to or took from the character, listed in the dialog as it happens.
+_Avoid_: rewards, prizes, loot
+
+**Shop**:
+An NPC's offer of items to buy, together with the prices it pays for the player's items.
+_Avoid_: store, market, trade (a trade is between two players)
+
+**Trade**:
+An exchange of items and coins between two players near each other, through the server: each puts in an offer,
+both confirm, both agree, and the server swaps the two offers at once. Either can cancel it until then.
+_Avoid_: deal, barter, swap, exchange
+
+**Trade request**:
+The question one player sends another to start a trade. The other accepts or declines it; one that is not
+answered is declined after a while. A request from an ignored player is declined without showing it.
+_Avoid_: invitation, invite, offer (that is what goes into the trade)
+
+**Offer**:
+What one player puts into a trade: items, each with its amount, and coins. Items go in and cannot be taken out;
+the coins can be changed to another amount. The shopkeeper's list of items is not called this.
+_Avoid_: proposal, stake, bid
+
+**Confirmed**:
+The state of an offer whose player pressed "Confirm": the server lets it change no more. Confirming one's own
+offer does not freeze the other's, which can still change until its player confirms it too.
+_Avoid_: locked, proposed, ready
+
+**Agree**:
+The last step of a trade, once both offers are confirmed: each player says yes to the exchange as it stands.
+When both have agreed, the server swaps the offers.
+_Avoid_: accept (that is for the trade request), commit, finish, finalize
+
+**Trade window**:
+The window of a trade: the other player's offer, the local player's offer, the bag to pick items from, and the
+buttons to confirm, agree or cancel.
+_Avoid_: trade dialog, trade panel
+
+**Player menu**:
+The small window that opens on tapping (or clicking) another player on the map: its name, its level, party and
+PvP channel when the server tells them, and what can be done with it: trade, whisper, ignore, and attack where
+PvP allows.
+_Avoid_: popup menu, context menu, being menu
+
+**Hover card**:
+The small card that shows, on a computer, what lies under the resting pointer: a being's name, and a player's
+party, level and PvP channel when known; a floor item's name and amount. A phone has none: the player menu carries those
+facts.
+_Avoid_: tooltip, popup, being popup
+
+**Shopkeeper**:
+An NPC that has a shop.
+_Avoid_: merchant, vendor, seller
+
+**Quest**:
+A task a game gives the player, whose progress the server stores in a quest variable.
+_Avoid_: mission, task, job
+
+**Quest state**:
+The number a quest variable holds, which says how far the quest has gone.
+_Avoid_: stage, step, progress
+
+**Quest marker**:
+The sign drawn over an NPC that has something to say about a quest in its current state.
+_Avoid_: quest icon, exclamation mark, quest effect
+
+**Chat**:
+What players say for everyone nearby to read.
+
+**Whisper**:
+A chat line sent to one player only.
+_Avoid_: private message, PM, DM
+
+**Recipient**:
+Who the next chat line goes to: everyone nearby, or the one player it is whispered to.
+_Avoid_: target (that is the monster being attacked), channel, tab
+
+**Speech bubble**:
+A chat line drawn over the head of the being that said it, for a few seconds. A whisper has none.
+_Avoid_: balloon, speech, floating text (that is the text that rises and fades)
+
+**Chat history**:
+The chat lines the client keeps for the session, oldest first, of every kind: said nearby, whispered, announced
+by the server.
+_Avoid_: chat log (that is the few recent lines shown over the map), backlog, scrollback
+
+**Chat log**:
+The most recent chat lines shown over the map for a moment while the chat window is closed.
+_Avoid_: chat history, feed
+
+**Announcement**:
+A message the server sends to every player of the server or of one map: an administrator's broadcast or a
+script's `announce`. The chat history keeps it with a look of its own, and it shows over the map for a moment,
+also with the chat closed.
+_Avoid_: broadcast, server notice, notice (a notice is the client's own)
+
+**Message of the day**:
+What the server tells each player once on entering the game; in tmwAthena, that the server is free software
+and how to see its source. The chat history keeps it once per session; it never shows over the map.
+_Avoid_: MOTD, welcome message, licence line
+
+**Typed lines**:
+What the player sent from the chat field during the session, lines and commands, which Up and Down bring back
+into the field. Kept only in memory.
+_Avoid_: input history, chat history (that is what was said, by everyone)
+
+**Completion**:
+What Tab does in the chat field: it finishes the word before the caret with a name or a command; a second Tab
+gives the next match.
+_Avoid_: autocomplete, suggestion
+
+**Ignored player**:
+A player whose chat, whispers, speech bubbles and emotes this client drops, by the account's choice. The list
+is kept on the device, per account; the server knows nothing of it, so the ignored player is not told.
+_Avoid_: blocked, muted (muting is the server's punishment), blacklist
+
+**Emote**:
+A small picture a player shows over its head for a moment to say something without words, one of a numbered
+list of the client data. Everyone near sees it.
+_Avoid_: emoji, emoticon, smiley, reaction, expression
+
+**Emote picker**:
+The small window, opened from the chat, where a player picks an emote by touch.
+_Avoid_: emote menu, emote palette, emote bar
+
+**Online list**:
+The players connected to the server at the moment it is asked, each with its level.
+_Avoid_: who list, player list, roster
+
+### Map and drawing
+
+**Client data**:
+The files that describe a game to its clients (maps, sprites, items, monsters, NPCs, quests, effects) in
+The Mana World's format.
+_Avoid_: assets, resources, content
+
+**Tile**:
+One square of the map grid, and the unit of every map coordinate.
+_Avoid_: cell, square, block
+
+**Fringe layer**:
+The map layer where beings are drawn; the layers under it are drawn before the beings and those over it after.
+_Avoid_: being layer, object layer, middle layer
+
+**Ambient layer**:
+An image a map repeats across the screen over or under itself (clouds, fog, rain, the darkness of a cave), which
+slides on its own and with the camera. Of two kinds: an overlay, over the map, and a background, under it.
+_Avoid_: weather, fog layer, parallax layer
+
+**Animated tile**:
+A tile whose tileset gives it an animation: it shows other tiles of its tileset in turn, each for its own time
+(water, a torch).
+_Avoid_: tile animation, animated sprite
+
+**Chunk**:
+A square of 16 x 16 tiles of the layers under or over the fringe layer, painted once into a picture the client
+keeps and copies every frame; only its animated tiles are painted again. Those far from the view are freed past
+a budget and painted again if the view comes back.
+_Avoid_: block, tile cache, page
+
+**Mask**:
+A number on a map layer and one on the map: the layer shows while the two share a bit. The server changes the
+map's, so a script can lay a carpet or open a wall for a player.
+_Avoid_: layer flag, visibility, layer filter
+
+**Collision**:
+The tiles of a map that cannot be walked on.
+_Avoid_: blocked tiles, walls, walkability
+
+**Path**:
+The tiles a being walks through, one after another, to reach its destination.
+_Avoid_: route, way
+
+**Zoom**:
+How many real pixels of the screen one pixel of the art takes: a whole number, chosen so that about eleven tiles
+fit along the short side of the screen. It changes when the screen does (a phone turned, a window resized).
+_Avoid_: scale, magnification
+
+**Screen density**:
+How many real pixels the screen has per point (the browser's device pixel ratio). The texts and marks over the
+map (names, bars, quest markers, speech bubbles) are sized in points, so they keep their size on any screen.
+_Avoid_: DPI, retina, pixel ratio
+
+**Stall**:
+A stretch of time in which the client draws nothing (a slow phone, a tab in the background, a locked screen).
+Afterwards the beings catch up with where the server has them, at once.
+_Avoid_: lag (that is the network's), freeze, hiccup
+
+**Sprite**:
+The animated drawing of a being, or of one thing it wears, as a sprite file of the client data defines it.
+
+**Action**:
+What a sprite is doing (stand, walk, attack, sit, dead), which picks the animation it plays.
+_Avoid_: state, pose
+
+**Dye**:
+The recoloring of a sprite's images with palettes, which lets one drawing serve many colors.
+_Avoid_: tint, recolor
+
+**Effect**:
+A numbered visual of the client data that the server or the client plays at a being or at a tile.
+_Avoid_: animation, visual, FX
+
+**Particle**:
+One moving image or point of an effect, with its own position, speed and lifetime.
+
+**Emitter**:
+The part of an effect that keeps creating particles.
+_Avoid_: spawner, source, generator
+
+**Map effect**:
+An effect file a map places at a spot of itself through an object (a fire, a waterfall, a whirlpool), which
+plays while the map is shown.
+_Avoid_: ambient effect, map particle, decoration
+
+**Portal**:
+A spot of a map that takes the player who steps on it to another map (tmwAthena's warp); the map marks it with
+an object of type `WARP` (in any case: The Mana World's maps write `warp`).
+_Avoid_: warp, door, teleporter
+
+**Portal marker**:
+The effect shown on every portal so players see where it is (stars rising, in the base data).
+_Avoid_: warp effect, portal particles
+
+**Missile**:
+The particle a ranged attack fires from the attacker to the victim (an arrow, a fireball), which turns to follow
+the victim and ends on reaching it. The weapon or the monster's attack names it in the client data.
+_Avoid_: projectile, bullet, shot
+
+**Floating text**:
+A short text that rises from a being and fades, such as the damage of a hit. Its kind gives its color: the
+local player's hit on a monster, another player's hit, a hit on a player, a critical, the local player's miss,
+another's miss, a dodge.
+_Avoid_: damage number, popup
+
+**Critical**:
+A blow the server marks as a critical hit; its floating text cycles through the colors.
+_Avoid_: crit
+
+**Miss**:
+A blow that did no damage.
+_Avoid_: whiff, fail
+
+**Dodge**:
+A miss the server marks as the struck player's lucky dodge (tmwAthena's `FLEE2`); its floating text has a word
+of its own.
+_Avoid_: evade, flee (that is a stat), perfect dodge
+
+### Sound
+
+**Music**:
+The tune a map names in its `music` property, played in a loop while the local player is on that map. A map
+change to other music fades the old one out first.
+_Avoid_: soundtrack, background music, BGM
+
+**Sound effect**:
+A short sound of the client data's `sfx/` folder played when something happens: a hit, a miss, a monster hurt
+or dying, an effect that names an `audio`, a whisper arriving. The farther the being it comes from, the quieter.
+_Avoid_: SFX (except in the folder's name), noise, audio (that is the attribute of an effect)
+
+**Sound fallback**:
+The other format a game serves its sounds in, beside the client data's Ogg Vorbis files (game file
+`soundFallback`: `m4a` or `mp3`; same path, other extension), for browsers that cannot play Ogg Vorbis. The
+client asks for it when the browser says it cannot play Ogg Vorbis, or when an Ogg it said it could play fails to
+decode; "playable" when the browser says it can play that format.
+_Avoid_: alternative format, transcoded sounds, backup sounds
+
+**Unlock**:
+What the first touch or key press of the page does for sound: browsers keep a page silent until then.
+_Avoid_: enable, activate, start
+
+### Interface
+
+**HUD**:
+What stays on screen over the map while playing: the local player's name and bars, the coins, the minimap and
+the buttons.
+_Avoid_: toolbar, top bar, dashboard
+
+**Screen**:
+One of the stages that fill the whole page, one at a time: login, character selection, character creation, game.
+_Avoid_: page, view, scene
+
+**Character selection**:
+The screen that lists an account's characters, each with its name, level and look, to enter with one, create
+another or delete one. An account with exactly one character goes past it into the game; the change of
+character brings it back.
+_Avoid_: character list, char select, lobby
+
+**Character creation**:
+The screen where an account that has no character, or one that asks for another from the character selection,
+makes one: its name, hair style and hair color, with a preview of the look.
+_Avoid_: character editor, signup, avatar builder
+
+**Preview**:
+The drawing of a look outside the map: the one being chosen on the character creation screen, before the
+character that will wear it exists, and each character's on the character selection.
+_Avoid_: portrait, avatar, thumbnail
+
+**Window**:
+A panel that opens over the map and closes again: bag, status, quests, settings, shop, chat, keys, trade, player
+menu.
+_Avoid_: panel, modal, popup
+
+**Bag**:
+The window that shows the inventory.
+
+**Shortcut bar**:
+The row of the HUD that holds shortcuts in numbered places, so an item is used or equipped without opening the
+bag.
+_Avoid_: quick bar, hotbar, toolbar, quick slots
+
+**Shortcut**:
+An item set to one place of the shortcut bar. It stays set when the character runs out of that item, and keeps
+its place when another shortcut is removed.
+_Avoid_: hotkey, quick slot, favorite
+
+**Place**:
+One of the numbered positions of the shortcut bar, which holds a shortcut or is empty. Its number is its key.
+_Avoid_: slot (that is a place in the inventory), cell, position
+
+**Key**:
+A key of a computer's keyboard and the action it starts while playing. The keys are the Mana client's own,
+for the actions this client has.
+_Avoid_: hotkey, keybinding, shortcut (that is an item on the shortcut bar)
+
+**Keys window**:
+The window that lists the keys that work and what each one does.
+_Avoid_: help window, cheat sheet, controls screen
+
+**Settings**:
+The window where the person sets how the client behaves on this device: whether there is sound, the volume of
+the music and of the sound effects, whether names and speech bubbles show over the map. Kept in the browser,
+for whoever uses it, whatever the account.
+_Avoid_: options, preferences, setup, config (that is the server's `config.json`)
+
+**Status**:
+The window that shows the local player's HP, experience and stats, and where stat points are spent.
+_Avoid_: character sheet, profile, stats window
+
+**Overlay**:
+A message that covers the whole screen and stops play until its button is pressed or the client clears it, as
+on death or during a reconnection.
+_Avoid_: veil, curtain, modal
+
+**Notice**:
+A short message the client shows for a moment and then removes. It may carry one button, and then stays longer.
+_Avoid_: toast, alert, notification
+
+**Text**:
+A piece of wording shown to the person, looked up by its key in the current language.
+_Avoid_: string, message, label, translation
+
+### The game that uses the client
+
+**Game**:
+The world, story and content somebody runs on a tmwAthena server and plays through this client. The client
+carries nothing of any one game.
+_Avoid_: project, app, product
+
+**Game file**:
+Where a game introduces itself to the client: its name, language, theme color, icons, the texts it wants
+changed, its theme, the sound format it also serves, its credit lines and the address of its source.
+_Avoid_: branding, theme (that is only the look), config
+
+**Theme**:
+A game's look: the values it gives the theme variables, in a style sheet of its own that the game file names.
+A theme only redefines theme variables; it never styles the client's elements.
+_Avoid_: skin, style (that is any CSS), branding, palette
+
+**Theme variable**:
+One CSS custom property of `style.css`'s variables block that names a role of the look (the page background,
+a panel's surface, the text over the map, an administrator's name), never a material or a color: the page and
+the drawing on the canvas take every color, font, radius and shadow from these.
+_Avoid_: color token, design token, CSS variable (any custom property), palette entry
+
+**Neutral look**:
+The client's own look: the defaults of the theme variables, what a game without a theme gets.
+_Avoid_: default theme, base skin, fallback style
+
+**License notice**:
+The dialog, opened from the login screen and from the settings, that says under which license the client is,
+without warranty, who holds its copyright, what it takes from other projects (the credits) and how to get its
+source, with the game's own credit lines.
+_Avoid_: about, legal, imprint, terms
+
+**Credits**:
+What the client takes from other projects, with their authors and licenses: `CREDITS.md`, the one source the
+license notice shows. A game's own credit lines come from its game file.
+_Avoid_: attributions page, thanks, acknowledgements
+
+**Test world**:
+The small world the repository carries for its own tests: two maps, test NPCs and monsters made only of the base
+client data, with nothing of any game.
+_Avoid_: demo, sample game, fixture, sandbox
+
+**Test API**:
+The stable set of questions and actions the client offers to automated tests, so a test never depends on how
+the page or the code is built.
+_Avoid_: debug hooks, test hooks

@@ -1,0 +1,144 @@
+# The test API
+
+What a test, or a person at the browser's console, can ask the running client. The smoke test
+([Testing](testing.md)) reads the game only through it.
+
+`window.webClient` (at the end of `js/main.js`) describes the game in plain terms (`player()`, `beings()`,
+`dialog()`, `shop()`, `chat()`, `windows()`) and says where each thing is on screen (`tilePoint`, `beingPoint`,
+`controlPoint`), so that a test can read the state and touch like a player without knowing the internal names.
+For the chat: `chat()` gives the players ignored (`ignored`), the history (kind, speaker, recipient, text and, for a whisper sent, whether it was
+delivered), who the next line goes to, the online list while it shows and the lines over the map; `player()`
+and `beings()` carry the `emote` each being shows (`{id, name}` or `null`) and the speech each being shows and where its bubble was drawn; `announcements()` gives the announcements on screen (`text`, and `from`, who announced it, or `null`); the
+newest is the control `announcement`. `receivePacket(name, fields, tail)` feeds the client a packet as if the
+map server had sent it, through the same reading as a real one: the smoke test uses it for what the server
+cannot be asked for at will (a monster's miss at a known place, a line said by the local player while the
+speech bubbles are off), and for the announcements while the announcer NPC is not loaded.
+For the sound: `sound()` gives whether this browser can play the data's sounds (`supported`, `format`: `ogg` or
+the game's `soundFallback` extension in use, and `playableFallback`: that extension if the browser says it can
+play it), whether
+the first touch started it (`unlocked`) and it runs (`running`; not while the page is hidden), the `volumes`
+applied (`on`, `music`, `effects`), the `music` asked for, whether it plays (`musicPlaying`) or its file could not
+be had (`musicError`), the sounds `playing` and the last ones `played` (`file`, `volume` from 0 to 1 before the
+settings' volumes, `at` the page's clock in ms); `playMusic(file)` plays a file of the music folder as entering a
+map that names it would, `playSound(file)` plays a file of the sfx folder at full volume (on the login screen
+too, once the page was touched), and `state()` carries the map's `music`. For the settings: `settings()` gives `sound`,
+`music`, `effects`, `names` and `bubbles`; `setSetting(name, value)` moves a control as a person would; the
+controls are `settings` (the button), `closeSettings`, `settingSound`, `settingMusic`, `settingEffects`,
+`settingNames` and `settingBubbles`, and `windows()` says whether `settings` is open. `emotes()` describes the emote picker (`open`, and its `emotes`, `{id, name}`, in the order of `emote:N`);
+its button is `chatEmotes`. `setChatInput(text)` writes in the chat field and `chatIgnore` is the button that ignores the recipient.
+`missiles()` gives the missiles in flight (`flying`: `from` and `to`, the beings' ids, the `file`, where it is,
+and the `frame` a rotation particle shows) and how many `arrived` at their victim or were `lost`; `state()`
+carries `frameMs` and `particleMs`, the page's own work in a frame and its particles' part (mean of the last 60
+frames, in ms), `particleRoots`, the root particles alive, and `blowRoots`, those that blows started (missiles,
+their targets and hit effects). The keys window is the control `keysWindow`.
+`floatingTexts()` gives the floating texts rising (`text`, `kind`: `hitByLocalPlayer`, `hitByOther`,
+`hitOnPlayer`, `critical`, `dodge`, `missByLocalPlayer` or `miss`, and `color`, `'rainbow'` for a cycle of hues);
+`player()` carries `weight` and `maxWeight`; `player()` and every entry of `beings()` carry the
+`statusEffects` it has (`{id, particle}`, particle: whether its particle shows now; ids the data does not know
+included); `statusIcons()` gives the status icons on the player card (`id`, `name`, `drawn`), the control
+`statusIcons` is their row, and `setStatusEffectData(id, {startMessage, endMessage, startAudio, endAudio})` gives
+an effect of the data what a game's data could give it (`null` puts the data's own back), to test what is said
+and heard; `player()` and, for players, `beings()` carry `dir` (where it
+faces) and `shown` (what each equipment slot shows once replacements are applied: an item id, or a hair style
+as its negative; slots that show nothing left out). `notices()` gives the notices
+on screen and `packetsSent()` (how many packets of each name went to the map server) lets a test see that
+something sent nothing.
+For the screens: `windows()` says which one shows (`login`, `characterCreation`, `game`) and which window is
+open (`bag`, `status`, `quests`, `keys`, …); `login(user, password)` (with "new account" not ticked) and
+`createAccount(user, password)` (ticked) submit the login form, and `loginStatus()` gives its status line; its
+controls are `newAccount` (the box), `loginPassword` and `loginButton`, to type into the form as a keyboard would.
+`characterCreation()` describes the character creation screen: `open`, the `name` typed, the look chosen
+(`hairStyle`, `hairColor`), what there is to choose from (`hairStyles`, `hairColors`, as the numbers of the
+client data), its `status` line (`text`, `error`, `busy`) and the `preview` (`ready` once it shows the look
+chosen, a `checksum` of its pixels, which changes when the drawing does, and the `gender` of the body it
+draws, as `player()` gives it). Its controls are `creationName`, `creationPreviousStyle`, `creationNextStyle`,
+`creationColor:N`, `creationCreate` and `creationBack`; `setCreationName(name)` writes the name. `player()` and,
+for players, `beings()` carry the look the server reports: `hairStyle`, `hairColor` and `gender` (`F`, `M`, or
+`null` when the server gives neither). Every entry of `beings()` has `nameColor` (the color its name was last drawn in, or `null`), players
+have `gm` (an administrator), and every entry has `nameBox`, where its name was last drawn over the map (CSS pixels, measured
+through the size the drawing really has on screen; `null` when no name shows), and `sprites`: how many sprites the being is
+drawn with at the moment (an NPC of body, hair and three pieces of clothing has 5 once they are loaded).
+For the dialog: `dialog()` gives whether it is `open`, the `speaker`, the `text`, the `buttons` (their texts,
+in the order of `dialogButton:N`), the `input` of a prompt (`number`, `text` or `null`) and whether it has the
+focus (`inputFocused`), the option `highlighted` in a choice (an index of `buttons`, or `null`) and the
+number keys the options show (`optionKeys`, empty where they show none); `setDialogInput(value)` types into the
+field. `shop()` gives its `mode`, the `items` of the current tab, the one `selected` (index or `null`) and the
+`facts` its detail shows; in `bag()` the `selected` entry carries its `facts` too, each as `{name, value,
+text}` (`name` the client data's attribute, or `effect`, or `weight`).
+For the items: `inventory()` gives each entry's `slot`, `item`, `name`, `amount`, whether it is `equipped`,
+whether its main button uses it (`usable`) or equips and unequips it (`equipment`); `bag()` describes the bag
+window: `open`, its `items` in the order of `bagItem:N`, the entry `selected`, and what the `bagShortcut`
+control offers for it (`shortcut`: `add`, `remove` or `null`). `shortcuts()` gives the shortcut bar as five
+entries, one per place, `null` for an empty place: per shortcut the `item`, its `name`, the `amount` the
+character has (0 when it ran out), whether one is `equipped` and whether a tap uses it (`usable`) or equips
+and unequips it. `shortcut:N` is the place N (from 0), wherever it is drawn, whether it holds a shortcut or is
+drawn empty; a place that is not drawn has no box. `notices()` gives only their texts; the first notice on
+screen is the control `notice`, and the button a notice may carry (the one that removes a shortcut whose item
+ran out) is the control `noticeButton`. The items of `shop()` say whether each is `usable`.
+For the keys: each entry of `beings()` says whether it is the `target` and whether the local player is attacking
+it (`attacked`); `chat()` says whether its field has the focus (`typing`); `keys()` gives the rows of the keys
+window (`keys`, as written there, and `action`), and `closeKeys` is its close control.
+For the connection: `connection()` gives its `status` (`connected`, `waiting` for the next attempt, `trying`,
+`given up`, or `kicked` when another session took the account), the `attempt` of `attempts` in the current
+round, the overlay's `text` and `detail` and whether it shows them as an `error`, `comebacks` (reconnections
+that succeeded) and `earlierSessions` (times an attempt met an earlier session and waited it out);
+`dropConnection()` closes the socket underneath as the network would, and `dropConnection(true)` leaves it open
+but lets nothing more arrive or leave, as a phone that lost the network. The overlay's buttons are
+`overlayButton` and `overlaySecondButton`.
+For the characters: `characterSelection()` describes the character selection (`open`, its `characters` in the
+order of `characterCard:N` with `name`, `level`, `number`, `selected` and `preview` {`ready`, `checksum`}, the
+index `selected`, the name of the one being deleted (`deleting`) and whether the typed name lets it go
+(`canDelete`), `free`, and `status`); `setDeleteName(text)` types that name. Its controls are `selectionEnter`,
+`selectionNew`, `selectionDelete`, `selectionBack`, `deleteName`, `deleteConfirm`, `deleteCancel`; the password change: `characterSelection()`
+gives `password` (`open`, and its `status` line: `text`, `error`, `busy`), `setPasswordFields(current, new,
+again)` types its three fields and clears that line, and its controls are `selectionPassword`, `passwordCurrent`,
+`passwordNew`, `passwordRepeat`, `passwordConfirm`, `passwordCancel`. Its char server connection can misbehave
+on purpose: `receiveCharPacket(name, fields)` feeds it a packet as if the char server had sent it (an answer
+nobody asked for), `loseCharPackets(sent, received)` loses the packets of those names on the way, each way,
+until that connection closes, and `dropCharConnection()` closes its socket underneath (`loseMapPackets(sent,
+received)` does the same on the map server's connection of the game played, until called again without them:
+a map change fed without the server hearing `CMSG_MAP_LOADED`, which it would refuse by closing it); in the
+settings window, `changeCharacter` and `logOut`; `windows()` says whether `characterSelection` shows.
+For the trade: `trade()` gives `null` or the trade: `state` (`requested`, `asked`, `open`), `partner`, `mine` and
+`theirs` (`items` with `item`, `name`, `amount`, `slot` of one's own and `late` of the other's; `coins`;
+`confirmed`), `agreed`, `changedAfterConfirm`, `canAgree`, the window's `bag` in the order of `tradeBagItem:N`,
+and the slot `picked` with its `amount`; `setTradeCoins(n)` writes in the coins field. `playerMenu()` gives
+whether the player menu is `open`, its `name`, the `facts` under it (level, party and PvP channel, as one line; `''` when
+none), whether its player is `ignored` and whether it offers `attack` (its control `playerMenuAttack`); `state()` carries `pvpMap` (the server
+said this map is a PvP map) and `pvpSign` (`null`, or the PvP sign's `text` and accessible `label`), and `player()` and, for players, `beings()` carry their `pvpChannel` (0: none). `hoverCard()` gives whether the hover card is `open` and its `lines` (the name first). Controls: `playerMenuTrade`, `playerMenuWhisper`,
+`playerMenuIgnore`, `closePlayerMenu`, `tradeAccept`, `tradeDecline`, `tradeRequestCancel`, `tradeLess`,
+`tradeMore`, `tradeAll`, `tradeAdd`, `tradeCoins`, `tradeCoinsSet`, `tradeConfirm`, `tradeAgree`, `tradeCancel`,
+`closeTrade`, `tradeRequestText`; `windows()` says whether `trade`, `tradeRequest` and `playerMenu` show.
+`tradeSafety()` gives whether an offer of a broken trade may be left on the server (`tainted`) and whether a
+request is clearing it (`cleaning`); `sendPacket(name, fields)` sends the map server any packet as it is, to
+play a client that does what this one never does;
+`typedLines()` gives how many typed lines the chat field can bring back.
+`view()` gives how the map is drawn: the real pixels of the drawing (`width`, `height`), the screen
+`density` and the `zoom`. `viewMap(name, x, y)` draws another map of the client data in place of the one played,
+with the local player put on that tile, without telling the server (to see what a map of the base data shows,
+which the server does not have), and `viewMap(null)` brings back the map played and the player's place; both
+resolve to the name of the map drawn (the map viewed asked for again is not read again: only the place changes,
+so a test can walk the view over it). It is only a drawing test: while another map is viewed the client takes no
+game action (`state().canAct` is false; a tap or a key sends no walk with that map's coordinates, and what it was
+doing is dropped), and a real map change or a reconnection forgets the map viewed, so a later `viewMap(null)`
+changes nothing; `dataHas(path)` says whether the client data has that file (`maps/x.tmx`),
+so the steps that draw a base map say `SKIP` where the deployment serves only the game's own data. `mapDrawing()` gives the current map's `width` and `height` in tiles, its `animatedTiles` (tiles of
+its tilesets that have an animation), its `animationStamp` (how many updates changed a frame), the `chunks` painted
+and kept, the animated tiles in them (`animatedInChunks`), their pixels (`chunkPixels`), how many it painted
+(`chunksPainted`) and freed (`chunksFreed`), the most kept at once (`chunksMost`), the `chunkBudget`, how many
+kept are near the view (`chunksNear`, which the budget never frees) and the slowest frame's work in ms
+(`worstFrameMs`; `resetMapDrawing()` starts those two again), the map's `mask` and its drawn `layers` in order
+(`name`, `mask`, and whether it is `shown`), and its `ambientLayers` (`kind`, `overlay` or `background`, the
+`image`, its `mask`, whether it is `shown` and `loaded`, `keepRatio`, and how far it slid within its image, `x`
+and `y`); `chunkMismatch(x0, y0, x1, y1)` gives how many pixels of that area of tiles the kept chunks draw
+differently from its tiles painted one by one (`lower` and `upper`, the layers under and over the beings: 0 and
+0 when the chunks are right); `dataKept()` lists the files of the client data the page keeps read. `mapEffects()` gives the effects of the map shown
+(its effect objects and the portal marker of each portal): the `file`, whether it is a `portal`, its `x`, `y`,
+`width` and `height` in pixels, whether its emitters spawn now (`running`; not when far off screen) and how many
+`particles` it spawned are alive. `theme()` gives the theme as the drawing uses it (colors by name of `js/theme.js`, as
+`#rrggbb` or `rgb(r g b / a)`, `rainbow` for a damage kind that cycles, and `fontUi`); `setThemeVariable(name,
+value)` sets a theme variable on the page (`null` removes it) and has the drawing read the theme again.
+`license()` describes the license notice (`ready` once filled, its `text`, the `copyright`, the address of the full `license`, the game's `sourceUrl`, the titles of the `credits` boxes and the game's `gameCredits` as `{text, url}`); `windows()` says whether `license` shows, and its controls are `loginLicense`, `settingsLicense`, `closeLicense` and `licenseBody` (its scrolling text). `text(key, values)` gives a text as the page shows it now, in its language and with the game's changes. `walkable(x, y)` says whether a being can stand on a tile of the current map. `controlBox(name)` gives the rectangle a control takes on screen, to check that nothing covers anything, and
+`focused()` the named control that has the focus (`null` when none of them has it).
+**Its shape does not change when the client is renamed or reorganized:** that is what lets `smoke_test.py` keep
+working as a test after a large change.
