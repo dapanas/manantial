@@ -6,7 +6,12 @@
 # and portals world.json names. Needs the test world's servers, the WebSocket bridge and the file server up,
 # and a headless Chromium listening for the DevTools protocol (README.md says how to start each).
 #
-# Usage: test-world/smoke.sh [arguments for smoke_test.py, such as --only STEP or --screenshots DIR]
+# Usage: test-world/smoke.sh [arguments for smoke_test.py]
+#   Every argument goes on to smoke_test.py after the world's own, for instance:
+#   --list           the steps, their groups and what each needs; starts nothing
+#   --group NAME     only the steps of that group (repeatable); --only STEP, only that step (repeatable)
+#   --skip STEP      without that step (repeatable)
+#   --screenshots DIR
 #   SMOKE_URL        where the file server answers (default http://127.0.0.1:8093/)
 #   SMOKE_CDP_PORT   the port of the browser's DevTools protocol (default 9333)
 #   SMOKE_PASSWORD   the password of the three test accounts; without it one is made up on the first run and
@@ -16,16 +21,22 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [ -z "${SMOKE_PASSWORD:-}" ]; then
+listing=""
+for argument in "$@"; do [ "$argument" = "--list" ] && listing=yes; done
+
+# A listing logs in nowhere: it needs no password, and makes none up.
+if [ -z "${SMOKE_PASSWORD:-}" ] && [ -z "$listing" ]; then
   kept="${XDG_STATE_HOME:-$HOME/.local/state}/manantial/smoke-password"
   if [ ! -s "$kept" ]; then
     (umask 077; mkdir -p "$(dirname "$kept")"; head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 >"$kept")
   fi
   SMOKE_PASSWORD="$(cat "$kept")"
 fi
-export SMOKE_PASSWORD
-export SMOKE_SECOND_PASSWORD="${SMOKE_SECOND_PASSWORD:-$SMOKE_PASSWORD}"
-export SMOKE_CREATION_PASSWORD="${SMOKE_CREATION_PASSWORD:-$SMOKE_PASSWORD}"
+if [ -z "$listing" ]; then
+  export SMOKE_PASSWORD
+  export SMOKE_SECOND_PASSWORD="${SMOKE_SECOND_PASSWORD:-$SMOKE_PASSWORD}"
+  export SMOKE_CREATION_PASSWORD="${SMOKE_CREATION_PASSWORD:-$SMOKE_PASSWORD}"
+fi
 
 # The arguments world.json gives, one per line.
 mapfile -t world < <(python3 - "$HERE/world.json" <<'END'

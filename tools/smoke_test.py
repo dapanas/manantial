@@ -19,7 +19,9 @@ Usage:
                 [--layered-npc NAME --layered-npc-sprites N --layered-npc-color RRGGBB]
                 [--summoner NAME] [--announcer NAME] [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
                 [--second-user USER [--second-character NAME]]
-                [--creation-user USER [--creation-character NAME]] [--screenshots DIR] [--only STEP]...
+                [--creation-user USER [--creation-character NAME]] [--screenshots DIR]
+                [--only STEP]... [--group NAME]... [--skip STEP]...
+  smoke_test.py --list
   The password is read from the SMOKE_PASSWORD environment variable, never from the command line. The
   password change step changes that account's password and changes it back; if it fails in between it tries to
   put it back through the char server and says which password the account was left with.
@@ -41,36 +43,32 @@ Usage:
   --shopkeeper NAME   an NPC that is a plain shop: the test buys the cheapest item and sells it back. The
                       shortcut bar step uses up one usable item of that shop and buys it back, which costs
                       the account that item's price on every run
-  --only STEP         run only the step with this name, after the page and login steps; may be repeated
-  --fight [X,Y]       attack the nearest monster until it loses health, then pick up anything it drops;
-                      with a tile, walk there first (where the monsters live)
-  --summoner NAME     an NPC that puts a monster next to whoever talks to it; the fight and sound steps talk
-                      to it first. Monsters wander off from where they spawn, so after some hours a tile alone
-                      no longer finds one
-  --announcer NAME    an NPC whose script makes the server announce: its menu's first option an announcement
-                      signed with the NPC's name, the second one unsigned (announce in the script). Without it,
-                      or while the server has not loaded it, the announcements of the server notices step are
-                      fed to the client as packets and the step says SKIP
-  --second-user USER  a second account, played in a second tab at the same time: the two players must see
-                      each other, see each other sit, hear each other's chat, whisper to each other and
-                      trade (both bags and coins end as they began). Its
-                      password is read from SMOKE_SECOND_PASSWORD. If the account does not exist yet, it is
-                      created through the login screen's "new account" form and the character creation
-                      screen, with a character called --second-character (default: the user name). Without
-                      this option those checks are skipped and say so.
-  --creation-user USER
-                      an account kept WITHOUT a character, for the character creation screen: the test logs
-                      in with it in another tab, picks a look, is refused a name that is taken, creates a
-                      character called --creation-character (default: the user name) and enters the game.
-                      Before and after, the test deletes that account's characters straight through the
-                      char server, so every run sees the screen again: give it an account of its own. Its
-                      password is read from SMOKE_CREATION_PASSWORD. The first run creates the account.
-                      Without this option the step is skipped and says so. The several characters step
-                      uses the same account (empty at its start): it creates two characters, changes
-                      character, enters with each, deletes one after typing its name, and at the end
-                      deletes only the characters it created.
+  --list              print every step in the order they run, with its groups, the steps it needs and the
+                      options it takes, then the groups; needs no browser nor any other option (with the
+                      options of a run, it also says which steps that run leaves out)
+  --only STEP         run the step with this name; may be repeated
+  --group NAME        run the steps of this group; may be repeated, and added to --only
+  --skip STEP         leave this step out; may be repeated
+                      With --only or --group the run is those steps, the steps of the group core (page, login
+                      and, last, health) and every step one of them needs (the second player's login for a
+                      step the second player takes part in): a NOTE line names what was added. A step that
+                      another one of the run needs cannot be skipped, nor can page and login. The second
+                      player's tab closes after the last step of the run that it takes part in.
 
-Exit status: 0 if every step passed, 1 otherwise. Standard library only (plus cdp.py next to this file).
+A full run against the test world takes about 8 and a half minutes on a Raspberry Pi 5; each line says how many
+seconds its step took.
+
+The waits: a step waits for what it can observe (a window open, the player standing still, the server's answer)
+and polls it ten times a second. What is left as seconds is there for a reason: a pace the server enforces and
+answers with silence (one login every 5 s per address, a trade request every 2 s, sit or stand and an emote every
+second, @pvp every 5 s, a click on an NPC every 500 ms, a chat line every 300 ms, and its ban for many chat lines
+in a row), the proof that something does not happen (nothing walks, opens or is sent for a while), a time the
+client itself takes (a notice read before it is tapped, the 6 s between two logins, the 10 s for a lost answer)
+and the measures of what a frame costs.
+
+Exit status: 0 if every step passed, 1 if one failed, 2 if the run did not start (wrong options, steps that
+cannot be chosen so), 130 if it was interrupted. Standard library only (plus cdp.py next
+to this file).
 """
 import argparse
 import base64
@@ -1032,7 +1030,8 @@ def quoted(name):
 
 def second_player(args):
     if not args.second:
-        raise Skip("no second player given (--second-user)")
+        raise Skip("no second player given (--second-user)" if not args.second_user
+                   else "the second player is not in the game: its step did not pass")
     return args.second
 
 
@@ -5231,7 +5230,7 @@ def step_password_change(session, args):
                     pass
         finally:
             if not isinstance(error, Failure):
-                print("NOTE  password change: the account %s is left with %s" % (user, words), flush=True)
+                say("NOTE  password change: the account %s is left with %s" % (user, words))
         if isinstance(error, Failure):
             raise Failure("%s; the account %s is left with %s" % (error, user, words)) from None
         raise
@@ -5929,17 +5928,227 @@ def step_health(session, args):
     return "still connected, no JavaScript errors"
 
 
-LAST_SHARED_STEP = "trade confirming"      # the last step the second player takes part in; its tab closes after it
+# --- the steps, their groups and what each one needs ----------------------------------------------------------
+
+class Step:
+    """One step of the test.
+    name    what the PASS, FAIL and SKIP lines call it, and --only and --skip
+    play    the function that plays it
+    groups  the groups it belongs to (--group)
+    needs   the steps that must have run before it in the same run: choosing the step chooses them too
+    option  the option without which the step is left out of the run (its name in `args`)
+    wants   the options without which the step says SKIP, or checks less (as --list shows them)
+    apart   it plays the second account in a tab of its own, so the second player's session must be closed"""
+
+    def __init__(self, name, play, groups, needs=(), option=None, wants=(), apart=False):
+        self.name, self.play, self.groups, self.needs = name, play, tuple(groups.split()), tuple(needs)
+        self.option, self.wants, self.apart = option, tuple(wants), apart
+
+
+GROUPS = {
+    "core": "the page, the login and the last look at the session: always run, whatever is chosen",
+    "walking": "walking by touch and by key, sitting, turning, a stall while walking",
+    "keys": "everything played with the keys of a computer",
+    "windows": "the windows and the screen: bag, status, quests, settings, license notice, hover card, screen changes",
+    "notices": "what the client tells the player: notices of refusals, announcements, the message of the day",
+    "effects": "particles: effects, status effects, floating text, missiles",
+    "map": "what a map shows and keeps: tiles, chunks, masks, map effects, ambient layers, a map change",
+    "beings": "how beings are drawn: names, sprites, replacements, the hover card",
+    "attacking": "attacking monsters and players: the fight, PvP, missiles, floating text",
+    "players": "the second player: seeing each other, sitting, turning, PvP between the two",
+    "chat": "chat, whispers, the online list, commands, typed lines, completion, ignored players, emotes",
+    "trade": "trades between the two players",
+    "characters": "character creation and several characters on an account",
+    "account": "logging in and out, a new account's password, the password change",
+    "dialog": "dialogs with NPCs: lines, prompts, choices, by touch and by key",
+    "items": "shops, item facts, the shortcut bar, refused pick-ups",
+    "sound": "sound effects, music, the unlock, the sound fallback and the settings' switches",
+    "connection": "lost connections and reconnections",
+    "theme": "the neutral look, the theme reaching the canvas, changes of the screen",
+}
+
+SECOND = ("second player",)        # for the steps the second player takes part in
+ALWAYS = ("page", "login", "health")
+
+STEPS = [
+    Step("page", step_page, "core"),
+    Step("login", step_login, "core"),
+    Step("walk by touch", step_touch_walk, "walking"),
+    Step("walk by keyboard", step_keyboard_walk, "walking keys"),
+    Step("windows", step_windows, "windows"),
+    Step("sit", step_sit, "walking"),
+    Step("particles", step_effect, "effects"),
+    Step("server notices", step_server_notices, "notices chat", wants=("announcer",)),
+    Step("pick-up refusals", step_pickup_refusals, "notices items"),
+    Step("silent refusals", step_silent_refusals, "notices attacking"),
+    Step("status effects", step_status_effects, "effects"),
+    Step("leaving mid-effect", step_leaving_mid_effect, "effects account"),
+    Step("damage text", step_damage_text, "effects attacking"),
+    Step("projectiles", step_projectiles, "effects attacking"),
+    Step("animated tiles", step_animated_tiles, "map"),
+    Step("wide tiles", step_wide_tiles, "map"),
+    Step("map effects", step_map_effects, "map effects"),
+    Step("layer masks", step_layer_masks, "map"),
+    Step("viewed map", step_viewed_map, "map connection"),
+    Step("map memory", step_map_memory, "map"),
+    Step("ambient layers", step_ambient_layers, "map"),
+    Step("fighting between players", step_player_fight, "attacking"),
+    Step("map change", step_map_change, "map", wants=("portal", "portal_back")),
+    Step("administrator name", step_administrator_name, "beings"),
+    Step("name overlap", step_name_overlap, "beings"),
+    Step("hover card", step_hover_card, "beings windows items"),
+    Step("neutral look", step_neutral_look, "theme"),
+    Step("theme on canvas", step_theme_canvas, "theme beings"),
+    Step("replacements", step_replacements, "beings"),
+    Step("stall", step_stall, "walking"),
+    Step("screen changes", step_screen_changes, "windows theme"),
+    Step("second player", step_second_player, "players", wants=("second_user",)),
+    Step("players meet", step_players_meet, "players", needs=SECOND),
+    Step("chat", step_chat, "chat", needs=SECOND),
+    Step("whisper", step_whisper, "chat", needs=SECOND),
+    Step("who is online", step_who, "chat", needs=SECOND),
+    Step("chat commands", step_commands, "chat", needs=SECOND),
+    Step("chat recall", step_chat_recall, "chat keys"),
+    Step("name completion", step_name_completion, "chat keys", needs=SECOND),
+    Step("ignore", step_ignore, "chat", needs=SECOND),
+    Step("emotes", step_emotes, "chat keys", needs=SECOND),
+    Step("turning", step_turning, "walking keys players", needs=SECOND),
+    Step("pvp channel", step_pvp_channel, "attacking players", needs=SECOND),
+    Step("trade", step_trade, "trade", needs=SECOND),
+    Step("trade unasked answer", step_trade_unasked_answer, "trade", needs=SECOND),
+    Step("trade request swap", step_trade_request_swap, "trade", needs=SECOND),
+    Step("trade broken off", step_trade_broken_off, "trade", needs=SECOND),
+    Step("trade pacing", step_trade_pacing, "trade", needs=SECOND),
+    Step("trade confirming", step_trade_confirming, "trade keys", needs=SECOND),
+    Step("character creation", step_character_creation, "characters", wants=("creation_user",)),
+    Step("several characters", step_characters, "characters connection", wants=("creation_user",)),
+    Step("new account password", step_new_password, "account"),
+    Step("desktop keys", step_desktop_keys, "keys windows"),
+    Step("npc dialog", step_npc, "dialog", option="npc"),
+    Step("keys talk", step_keys_talk, "dialog keys", option="npc"),
+    Step("layered npc", step_layered_npc, "beings", option="layered_npc"),
+    Step("prompts and dialog shop", step_prompt, "dialog items", option="prompt_npc"),
+    Step("dialog keys", step_dialog_keys, "dialog keys", option="prompt_npc"),
+    Step("shop", step_shop, "items", option="shopkeeper"),
+    Step("item facts", step_item_facts, "items", option="shopkeeper"),
+    Step("shortcut bar", step_shortcuts, "items keys", wants=("shopkeeper",)),
+    Step("keys fight", step_keys_fight, "attacking keys", option="summoner"),
+    Step("fight", step_fight, "attacking", option="fight", wants=("summoner",)),
+    Step("sound unlock", step_sound_unlock, "sound"),
+    Step("sound", step_sound, "sound", wants=("summoner",)),
+    Step("sound fallback", step_sound_fallback, "sound"),
+    Step("settings", step_settings, "windows sound"),
+    Step("license notice", step_license, "windows"),
+    Step("connection lost", step_connection_lost, "connection", wants=("shopkeeper",)),
+    Step("cancelled login", step_cancelled_login, "connection account", wants=("second_user",), apart=True),
+    Step("password change", step_password_change, "account connection"),
+    Step("health", step_health, "core"),
+]
+
+
+def as_option(name):
+    return "--" + name.replace("_", "-")
+
+
+def check_steps():
+    """The table above must hold together: known groups and needs, every need before the step that has it, and
+    no step that needs the second player after one that plays its account apart."""
+    names = [step.name for step in STEPS]
+    apart = False
+    for at, step in enumerate(STEPS):
+        assert names.count(step.name) == 1, step.name
+        assert step.groups and all(group in GROUPS for group in step.groups), step.name
+        assert all(need in names[:at] for need in step.needs), step.name
+        assert not (apart and SECOND[0] in step.needs), step.name
+        apart = apart or step.apart
+
+
+class Refused(Exception):
+    """The steps asked for cannot be run as asked."""
+
+
+def choose_steps(steps, only, groups, skip):
+    """The steps to run, in their order, out of `steps` (the ones this run's options allow): those named by
+    --only and those of the groups of --group (every one when neither is given), the steps of the group core,
+    and every step one of them needs; less those of --skip. Returns them with what there is to tell: the steps
+    that were added because another needs them."""
+    known = {step.name for step in STEPS}
+    here = {step.name: step for step in steps}
+    for name in only + skip:
+        if name not in known:
+            raise Refused("no step called %r; --list shows the steps" % name)
+    for name in only:
+        if name not in here:
+            option = next(step.option for step in STEPS if step.name == name)
+            raise Refused("the step %r is left out of this run: it takes %s" % (name, as_option(option)))
+    for group in groups:
+        if group not in GROUPS:
+            raise Refused("no group called %r; the groups are: %s" % (group, ", ".join(GROUPS)))
+    for name in skip:
+        if name in ("page", "login"):
+            raise Refused("the step %r cannot be skipped: nothing runs without it" % name)
+    if only or groups:
+        chosen = {step.name for step in steps if step.name in only or set(step.groups) & set(groups)}
+    else:
+        chosen = set(here)
+    chosen = (chosen | set(ALWAYS) & set(here)) - set(skip)
+    added = {}
+    for step in reversed(steps):           # a need comes before what needs it: one pass from the end finds all
+        if step.name in chosen:
+            for need in step.needs:
+                if need not in chosen:
+                    added[need] = []
+                    chosen.add(need)
+                if need in added:
+                    added[need].insert(0, step.name)
+    for name, by in added.items():
+        if name in skip:
+            raise Refused("the step %r cannot be skipped: %s need%s it (skip %s too)" % (
+                name, ", ".join(by), "s" if len(by) == 1 else "", "it" if len(by) == 1 else "them"))
+    notes = ["%s runs too: %s need%s it" % (name, ", ".join(by), "s" if len(by) == 1 else "")
+             for name, by in reversed(list(added.items()))]
+    return [step for step in steps if step.name in chosen], notes
+
+
+def list_steps(args, given):
+    """What --list prints: every step in the order they run, with its groups, the steps it needs and the options
+    it takes; then the groups. With the options of a run given, it says which steps that run leaves out."""
+    lines = ["%-26s %-24s %s" % ("STEP", "GROUPS", "NEEDS")]
+    for step in STEPS:
+        needs = []
+        if step.needs:
+            needs.append("after " + ", ".join(step.needs))
+        if step.option:
+            left_out = given and not getattr(args, step.option)
+            needs.append("only with %s%s" % (as_option(step.option), " (not given: left out)" if left_out else ""))
+        if step.wants:
+            needs.append("wants " + ", ".join(as_option(option) for option in step.wants))
+        if step.apart:
+            needs.append("closes the second player's tab")
+        lines.append("%-26s %-24s %s" % (step.name, " ".join(step.groups), "; ".join(needs) or "-"))
+    lines.append("")
+    lines.append("after STEP: that step runs first, chosen or not. only with OPTION: left out of a run without it.")
+    lines.append("wants OPTION: without it the step says SKIP, or checks less.")
+    lines.append("")
+    lines.append("%-26s %s" % ("GROUP", "WHAT IT COVERS"))
+    for group, what in GROUPS.items():
+        lines.append("%-26s %s (%d steps)" % (group, what, len([s for s in STEPS if group in s.groups])))
+    return lines
+
+
+def say(line):
+    print(line, flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Smoke test for the web client.")
-    parser.add_argument("--url", required=True)
-    parser.add_argument("--user", required=True)
+    parser.add_argument("--url", help="where the client is served (required to run)")
+    parser.add_argument("--user", help="the main test account (required to run)")
     parser.add_argument("--character", help="the name of --user's character: with it, an account the server "
                         "does not know yet is created, and so is its character (a world just installed)")
-    parser.add_argument("--account-prefix", required=True,
-                        help="every account given must start with this: the test account names, never a person's")
+    parser.add_argument("--account-prefix",
+                        help="every account given must start with this: the test account names, never a "
+                        "person's (required to run)")
     parser.add_argument("--cdp-port", type=int, default=9333)
     parser.add_argument("--npc")
     parser.add_argument("--layered-npc")
@@ -5957,9 +6166,26 @@ def main():
     parser.add_argument("--creation-user")
     parser.add_argument("--creation-character")
     parser.add_argument("--screenshots", type=Path)
-    parser.add_argument("--only", action="append", metavar="STEP",
-                        help="run only this step (and the page and login steps); may be repeated")
+    parser.add_argument("--only", action="append", default=[], metavar="STEP",
+                        help="run this step, the steps it needs and those of the group core; may be repeated")
+    parser.add_argument("--group", action="append", default=[], metavar="NAME",
+                        help="run the steps of this group, the steps they need and those of the group core; may "
+                        "be repeated, and added to --only")
+    parser.add_argument("--skip", action="append", default=[], metavar="STEP",
+                        help="leave this step out; may be repeated")
+    parser.add_argument("--list", action="store_true",
+                        help="print the steps with their groups and what each needs, and the groups; runs nothing")
     args = parser.parse_args()
+    check_steps()
+    if args.list:
+        print("\n".join(list_steps(args, given=bool(args.url))))
+        return 0
+    missing = [option for option in ("--url", "--user", "--account-prefix")
+               if getattr(args, option[2:].replace("-", "_")) is None]
+    if missing:
+        parser.error("the following arguments are required: %s" % ", ".join(missing))
+    if args.layered_npc and (not args.layered_npc_sprites or not args.layered_npc_color):
+        parser.error("--layered-npc needs --layered-npc-sprites and --layered-npc-color")
     # Only test accounts: the test logs in with these, creates characters on them and deletes some. Anything
     # else (a person's account) is refused before anything is done.
     for option, account in (("--user", args.user), ("--second-user", args.second_user),
@@ -5973,79 +6199,47 @@ def main():
     if "SMOKE_PASSWORD" not in os.environ:
         print("FAIL: set the account password in the SMOKE_PASSWORD environment variable")
         return 1
-
-    steps = [("page", step_page), ("login", step_login), ("walk by touch", step_touch_walk),
-             ("walk by keyboard", step_keyboard_walk), ("windows", step_windows), ("sit", step_sit),
-             ("particles", step_effect), ("server notices", step_server_notices),
-             ("pick-up refusals", step_pickup_refusals), ("silent refusals", step_silent_refusals),
-             ("status effects", step_status_effects), ("leaving mid-effect", step_leaving_mid_effect),
-             ("damage text", step_damage_text), ("projectiles", step_projectiles),
-             ("animated tiles", step_animated_tiles), ("wide tiles", step_wide_tiles), ("map effects", step_map_effects), ("layer masks", step_layer_masks), ("viewed map", step_viewed_map), ("map memory", step_map_memory), ("ambient layers", step_ambient_layers),
-             ("fighting between players", step_player_fight), ("map change", step_map_change),
-             ("administrator name", step_administrator_name),
-             ("name overlap", step_name_overlap), ("hover card", step_hover_card),
-             ("neutral look", step_neutral_look), ("theme on canvas", step_theme_canvas),
-             ("replacements", step_replacements),
-             ("stall", step_stall),
-             ("screen changes", step_screen_changes),
-             ("second player", step_second_player),
-             ("players meet", step_players_meet), ("chat", step_chat), ("whisper", step_whisper),
-             ("who is online", step_who), ("chat commands", step_commands), ("chat recall", step_chat_recall),
-             ("name completion", step_name_completion), ("ignore", step_ignore), ("emotes", step_emotes), ("turning", step_turning),
-             ("pvp channel", step_pvp_channel), ("trade", step_trade),
-             ("trade unasked answer", step_trade_unasked_answer), ("trade request swap", step_trade_request_swap),
-             ("trade broken off", step_trade_broken_off), ("trade pacing", step_trade_pacing),
-             ("trade confirming", step_trade_confirming),
-             ("character creation", step_character_creation), ("several characters", step_characters),
-             ("new account password", step_new_password),
-             ("desktop keys", step_desktop_keys)]
-    if args.npc:
-        steps.append(("npc dialog", step_npc))
-        steps.append(("keys talk", step_keys_talk))
-    if args.layered_npc:
-        if not args.layered_npc_sprites or not args.layered_npc_color:
-            parser.error("--layered-npc needs --layered-npc-sprites and --layered-npc-color")
-        steps.append(("layered npc", step_layered_npc))
-    if args.prompt_npc:
-        steps.append(("prompts and dialog shop", step_prompt))
-        steps.append(("dialog keys", step_dialog_keys))
-    if args.shopkeeper:
-        steps.append(("shop", step_shop))
-        steps.append(("item facts", step_item_facts))
-    steps.append(("shortcut bar", step_shortcuts))
-    if args.summoner:
-        steps.append(("keys fight", step_keys_fight))
-    if args.fight:
-        steps.append(("fight", step_fight))
-    steps.append(("sound unlock", step_sound_unlock))
-    steps.append(("sound", step_sound))
-    steps.append(("sound fallback", step_sound_fallback))
-    steps.append(("settings", step_settings))
-    steps.append(("license notice", step_license))
-    steps.append(("connection lost", step_connection_lost))
-    steps.append(("cancelled login", step_cancelled_login))
-    steps.append(("password change", step_password_change))
-    steps.append(("health", step_health))
-    if args.only:
-        unknown = [name for name in args.only if name not in dict(steps)]
-        if unknown:
-            print("FAIL: no step called %s; the steps are: %s" % (", ".join(unknown), ", ".join(n for n, _ in steps)))
-            return 1
-        steps = [(name, step) for name, step in steps if name in ("page", "login") or name in args.only]
-
-    run_started = time.time()
-    session = Session(args.cdp_port, args.url)
-    failed = skipped = 0
     try:
-        for name, step in steps:
+        steps, notes = choose_steps([step for step in STEPS if not step.option or getattr(args, step.option)],
+                                    args.only, args.group, args.skip)
+    except Refused as refusal:
+        print("FAIL: %s" % refusal)
+        return 2
+    # The second player's tab closes after the last step chosen that it takes part in: the rest is for one player.
+    shared = [step.name for step in steps if step.name == SECOND[0] or SECOND[0] in step.needs]
+    last_shared = shared[-1] if shared else None
+
+    return run(args, steps, notes, last_shared)
+
+
+def run(args, steps, notes, last_shared):
+    """Plays the steps chosen, says how each went and the result; returns the exit status."""
+    for note in notes:
+        say("NOTE  %s" % note)
+    run_started = time.time()
+    failed = skipped = played = 0
+    session = None
+    try:
+        try:
+            session = Session(args.cdp_port, args.url)
+        except (Failure, SystemExit, OSError) as error:
+            say("RESULT: FAIL (no step was played: the browser on port %d could not be driven: %s)"
+                % (args.cdp_port, error))
+            return 1
+        for step in steps:
+            name = step.name
             started = time.time()
             took = lambda: "%5.1fs" % (time.time() - started)
+            if step.apart and args.second_session:
+                args.second_session.close()      # its account is about to play in a tab of its own
+                args.second = args.second_session = None
+            played += 1
             try:
-                result = step(session, args)
-                print("PASS  %-24s %s  %s" % (name, took(), result), flush=True)
+                result = step.play(session, args)
+                say("PASS  %-24s %s  %s" % (name, took(), result))
             except Skip as reason:
                 skipped += 1
-                print("SKIP  %-24s %s  %s" % (name, took(), reason), flush=True)
+                say("SKIP  %-24s %s  %s" % (name, took(), reason))
             except (Failure, SystemExit, KeyError, TypeError, OSError) as error:
                 failed += 1
                 if isinstance(error, (KeyError, TypeError, OSError)):
@@ -6053,7 +6247,7 @@ def main():
                     import traceback
                     here = [f for f in traceback.extract_tb(error.__traceback__) if f.filename == __file__]
                     error = "%s (%s)" % (error, " > ".join("%s:%d" % (f.name, f.lineno) for f in here[-4:]))
-                print("FAIL  %-24s %s  %s" % (name, took(), error), flush=True)
+                say("FAIL  %-24s %s  %s" % (name, took(), error))
                 if args.screenshots:
                     args.screenshots.mkdir(parents=True, exist_ok=True)
                     file = "fail-%s" % name.replace(" ", "-")
@@ -6069,16 +6263,23 @@ def main():
                             leave_trade(player)
                     except (Failure, SystemExit, KeyError, TypeError):
                         pass
-            if name == LAST_SHARED_STEP and args.second_session:
+            if name == last_shared and args.second_session:
                 args.second_session.close()      # the rest is for one player
                 args.second = args.second_session = None
+    except KeyboardInterrupt:
+        say("RESULT: INTERRUPTED after %d of %d steps (%d failed) in %.0f s" % (
+            played, len(steps), failed, time.time() - run_started))
+        return 130
     finally:
-        if args.second_session:
-            args.second_session.close()
-        session.close()
-    print("RESULT: %s (%d of %d steps failed%s) in %.0f s" % ("FAIL" if failed else "PASS", failed, len(steps),
-                                                            ", %d skipped" % skipped if skipped else "",
-                                                            time.time() - run_started))
+        for tab in (args.second_session, session):
+            try:
+                if tab:
+                    tab.close()
+            except (SystemExit, OSError):
+                pass
+    say("RESULT: %s (%d of %d steps failed%s) in %.0f s" % ("FAIL" if failed else "PASS", failed, len(steps),
+                                                           ", %d skipped" % skipped if skipped else "",
+                                                           time.time() - run_started))
     return 1 if failed else 0
 
 
