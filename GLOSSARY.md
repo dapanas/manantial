@@ -444,6 +444,28 @@ How many real pixels of the screen one pixel of the art takes: a whole number, c
 fit along the short side of the screen. It changes when the screen does (a phone turned, a window resized).
 _Avoid_: scale, magnification
 
+**Camera**:
+The part of the map the screen shows, given by the map pixel at its top left corner. It follows the local player
+and never leaves the map; a map smaller than the screen is centred.
+_Avoid_: viewport, scroll, view (that is the test API's map viewed)
+
+**Smooth camera**:
+The camera catching up with the local player with a soft delay, as the Mana client's, instead of being glued to
+it, and shaking when the local player dies. A setting: on, unless the device asks for reduced motion and the
+person never chose.
+_Avoid_: lazy camera, scroll laziness (the Mana client's name for its number), camera lag, easing
+
+**Camera jump**:
+The camera put where the local player is at once, without the delay of the smooth camera: on entering a map,
+on a map change, after a reconnection, when the screen or the zoom changes, and whenever the local player is
+farther from the middle of the screen than half of it.
+_Avoid_: snap, cut, recentre
+
+**Camera shake**:
+The short swing of the smooth camera around its place when the local player dies, once per death, as the Mana
+client's.
+_Avoid_: screen shake, quake, rumble, vibration (the device's)
+
 **Screen density**:
 How many real pixels the screen has per point (the browser's device pixel ratio). The texts and marks over the
 map (names, bars, quest markers, speech bubbles) are sized in points, so they keep their size on any screen.
@@ -597,7 +619,8 @@ _Avoid_: help window, cheat sheet, controls screen
 
 **Settings**:
 The window where the person sets how the client behaves on this device: whether there is sound, the volume of
-the music and of the sound effects, whether names and speech bubbles show over the map. Kept in the browser,
+the music and of the sound effects, whether names and speech bubbles show over the map, whether the camera is smooth.
+Kept in the browser,
 for whoever uses it, whatever the account.
 _Avoid_: options, preferences, setup, config (that is the server's `config.json`)
 
