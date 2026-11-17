@@ -22,9 +22,16 @@ be had (`musicError`), the sounds `playing` and the last ones `played` (`file`, 
 settings' volumes, `at` the page's clock in ms); `playMusic(file)` plays a file of the music folder as entering a
 map that names it would, `playSound(file)` plays a file of the sfx folder at full volume (on the login screen
 too, once the page was touched), and `state()` carries the map's `music`. For the settings: `settings()` gives `sound`,
-`music`, `effects`, `names` and `bubbles`; `setSetting(name, value)` moves a control as a person would; the
+`music`, `effects`, `names`, `bubbles` and `smoothCamera`; `setSetting(name, value)` moves a control as a person would;
+`forgetSetting('smoothCamera')` forgets that the person chose, so the setting follows the device again; the
 controls are `settings` (the button), `closeSettings`, `settingSound`, `settingMusic`, `settingEffects`,
-`settingNames` and `settingBubbles`, and `windows()` says whether `settings` is open. `emotes()` describes the emote picker (`open`, and its `emotes`, `{id, name}`, in the order of `emote:N`);
+`settingNames`, `settingBubbles` and `settingCamera`, and `windows()` says whether `settings` is open.
+For the camera: `camera()` gives the camera of the last frame drawn, in map pixels: the map pixel at the top left
+of the screen (`x`, `y`), how much of the map the screen shows (`width`, `height`), where the camera is heading
+(`goal`: `x`, `y` once at rest, the local player in the middle unless the map ends first), whether it is `smooth`
+and whether it is `shaking`, the map's size (`mapWidth`, `mapHeight`) and the `frame` it belongs to. The camera
+is at rest when `x`, `y` equal the `goal`'s; `tilePoint` and `beingPoint` answer for the camera drawn, so a test
+that taps the map after the player moved waits for that first. `emotes()` describes the emote picker (`open`, and its `emotes`, `{id, name}`, in the order of `emote:N`);
 its button is `chatEmotes`. `setChatInput(text)` writes in the chat field and `chatIgnore` is the button that ignores the recipient.
 `missiles()` gives the missiles in flight (`flying`: `from` and `to`, the beings' ids, the `file`, where it is,
 and the `frame` a rotation particle shows) and how many `arrived` at their victim or were `lost`; `state()`

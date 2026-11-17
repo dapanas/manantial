@@ -118,6 +118,18 @@ were lost on the way while the page loaded).
   `startingStats`. What the server refuses (a name that is taken or not valid, a hair it does not accept)
   shows on the screen, and the person tries again without logging in again.
 - Map with layers, collision and a camera that follows the character; integer zoom according to the screen.
+  The camera never leaves the map, and a map smaller than the screen is centred. The smooth camera (a setting, on
+  by default) catches up with the local player with a soft delay, as the Mana client's (`gui/viewport.cpp`,
+  `Viewport::draw`): every 10 ms it covers a sixteenth of what is left (its `scrollLaziness` of 16, no dead zone),
+  whatever the frames last, so while walking it trails by about a tile and ends exactly on the player some 0.8 s
+  after it stops. It jumps, without the delay, on entering a map, on a map change (also within the map), after
+  a reconnection, when the screen or the zoom changes, and when the player is farther from the middle of the
+  screen than half of it. The camera drawn is on a whole pixel of the screen (no shimmering tiles, no seams),
+  and everything that goes between the screen and the map (taps, the held finger, the hover card, the map
+  effects near the screen, the ambient layers) uses that one. Camera shake: the local player's death swings the
+  smooth camera for some 0.9 s, once per death, as the Mana client's `shakeScreen(100)` (same swing and decay; a
+  tile and a half at most instead of 100 px, and it stops at the map's edges); a death that comes with a map
+  change does not shake. With the setting off the camera is on the player in every frame and never shakes.
   The drawing follows the screen every frame, also when it changes without a resize event (a window taken to
   a screen of another density, the browser's zoom, a turned phone whose layout settles late), so the names, bars and markers over beings never keep an old screen density.
   The layers under and over the beings are painted in chunks of 16 x 16 tiles, each with the part that reaches
@@ -512,10 +524,11 @@ were lost on the way while the page loaded).
   format, and from a second, different such file on every sound is. Where the browser plays neither,
   the client stays silent and the settings window says so. Not measured on a real device.
 - Settings window (`F9`, the Mana client's key, or the "Settings" button under "Quests"): sound on or off, the
-  volume of the music and of the sound effects, and whether names and speech bubbles show over the map (with
-  names off, only the target's shows; with bubbles off, the chat keeps the lines). It takes effect at once and
-  is kept in the browser's storage (`js/settings.js`), for whoever uses that browser; where storage is blocked
-  it lasts for the page.
+  volume of the music and of the sound effects, whether names and speech bubbles show over the map (with
+  names off, only the target's shows; with bubbles off, the chat keeps the lines), and the smooth camera. It
+  takes effect at once and is kept in the browser's storage (`js/settings.js`), for whoever uses that browser;
+  where storage is blocked it lasts for the page. The smooth camera, while the person has not touched its
+  switch, follows the device: off where it asks for reduced motion (`prefers-reduced-motion: reduce`).
 - Turning without walking, on a computer: Alt + an arrow, as in the Mana client; the others see the turn. A phone
   has no control for it (the character faces where it walks).
 - Keys, on a computer: the Mana client's factory keys (`keyboardconfig.cpp`) for the actions this client has; see

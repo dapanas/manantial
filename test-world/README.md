@@ -83,7 +83,7 @@ next, and it is the only address the bridge will then be asked for.
 docker run -d -p 127.0.0.1:9333:9222 --shm-size=1g chromedp/headless-shell:158.0.8127.18 \
   --disable-gpu --window-size=390,844
 
-test-world/smoke.sh                    # every step: about 8 and a half minutes on a Raspberry Pi 5
+test-world/smoke.sh                    # every step: about 9 minutes on a Raspberry Pi 5
 test-world/smoke.sh --list             # the steps, their groups and what each needs; starts nothing
 test-world/smoke.sh --group chat       # the steps of a group, and those they need
 test-world/smoke.sh --only whisper     # one step, and those it needs

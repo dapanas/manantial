@@ -40,8 +40,6 @@ Without these a game built on the base data cannot be played whole.
 
 ## 2. What makes playing more comfortable
 
-- **Camera.** It stays fixed on the character. The Mana client follows with a soft delay (`scrollLaziness`) and
-  shakes the screen on death (`gui/viewport.cpp` `Viewport::draw`, `shakeScreen`).
 - **Following another player.** Neither client has it; on a phone, where walking is tapping, a "follow" in the
   player menu would save many taps. It needs no packet beyond the walk.
 - **Chat.** Tabs (general, one per whisper, party; `[` and `]`), item links to send and to tap
