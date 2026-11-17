@@ -4132,6 +4132,16 @@ def step_player_fight(session, args):
         if attacked:
             raise Failure("X attacked a player on a map that is not PvP")
         result.append("not PvP: no Attack in the menu, X left the player alone")
+        # X went for a monster instead when one was in view (they wander), and the local player walked
+        # towards it, at times far enough to leave the fake player off the screen: the rest is played where
+        # that walk ended, with the fake player beside the local player again.
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 8)
+        if position(session) != (me["x"], me["y"]):
+            me = session.read("player()")
+            x, y = free_tiles(session, me, 1, apart=1)[0]
+            add_fake_player(session, x, y, "Rival test")
+            session.until("the fake player beside the local player again",
+                          lambda: (rival().get("x"), rival().get("y")) == (x, y), 3)
 
         feed(session, "SMSG_PVP_MAP_MODE", {"status": 1})
         session.until("the map to be taken for PvP", lambda: session.read("state()")["pvpMap"], 3)
