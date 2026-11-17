@@ -20,7 +20,7 @@ Usage:
                 [--summoner NAME] [--announcer NAME] [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
                 [--second-user USER [--second-character NAME]]
                 [--creation-user USER [--creation-character NAME]] [--screenshots DIR]
-                [--only STEP]... [--group NAME]... [--skip STEP]...
+                [--only STEP]... [--group NAME]... [--skip STEP]... [--log FILE]
   smoke_test.py --list
   The password is read from the SMOKE_PASSWORD environment variable, never from the command line. The
   password change step changes that account's password and changes it back; if it fails in between it tries to
@@ -54,6 +54,35 @@ Usage:
                       step the second player takes part in): a NOTE line names what was added. A step that
                       another one of the run needs cannot be skipped, nor can page and login. The second
                       player's tab closes after the last step of the run that it takes part in.
+  --log FILE          also write the run to FILE (written anew): the address, when it started, its options
+                      (never a password: they are not options), the steps chosen, every line said, when it ended
+  --fight [X,Y]       attack the nearest monster until it loses health, then pick up anything it drops;
+                      with a tile, walk there first (where the monsters live)
+  --summoner NAME     an NPC that puts a monster next to whoever talks to it; the fight and sound steps talk
+                      to it first. Monsters wander off from where they spawn, so after some hours a tile alone
+                      no longer finds one
+  --announcer NAME    an NPC whose script makes the server announce: its menu's first option an announcement
+                      signed with the NPC's name, the second one unsigned (announce in the script). Without it,
+                      or while the server has not loaded it, the announcements of the server notices step are
+                      fed to the client as packets and the step says SKIP
+  --second-user USER  a second account, played in a second tab at the same time: the two players must see
+                      each other, see each other sit, hear each other's chat, whisper to each other and
+                      trade (both bags and coins end as they began). Its
+                      password is read from SMOKE_SECOND_PASSWORD. If the account does not exist yet, it is
+                      created through the login screen's "new account" form and the character creation
+                      screen, with a character called --second-character (default: the user name). Without
+                      this option those checks are skipped and say so.
+  --creation-user USER
+                      an account kept WITHOUT a character, for the character creation screen: the test logs
+                      in with it in another tab, picks a look, is refused a name that is taken, creates a
+                      character called --creation-character (default: the user name) and enters the game.
+                      Before and after, the test deletes that account's characters straight through the
+                      char server, so every run sees the screen again: give it an account of its own. Its
+                      password is read from SMOKE_CREATION_PASSWORD. The first run creates the account.
+                      Without this option the step is skipped and says so. The several characters step
+                      uses the same account (empty at its start): it creates two characters, changes
+                      character, enters with each, deletes one after typing its name, and at the end
+                      deletes only the characters it created.
 
 One run at a time: a run locks the browser (its DevTools port) and the world (its login server) through two
 files in the system's temporary folder, and a second run against either says so and ends at once (status 2).
@@ -78,6 +107,7 @@ import json
 import os
 import random
 import re
+import shlex
 import socket
 import struct
 import sys
@@ -6139,7 +6169,7 @@ def list_steps(args, given):
     return lines
 
 
-# --- one run at a time -----------------------------------------------------------------------------------
+# --- one run at a time, and what a run says --------------------------------------------------------------
 
 def hold_locks(args):
     """Two runs must not overlap on one browser (each would press keys in the other's tabs and take its
@@ -6184,8 +6214,48 @@ def hold_locks(args):
     return held
 
 
+class Report:
+    """What a run says: on standard output and, with --log, in a file too, which also gets when the run started,
+    its options and when it ended. The passwords are never options (they come in environment variables); a word
+    that held one all the same is written as ***."""
+
+    def __init__(self):
+        self.file = None
+
+    def open(self, args):
+        if not args.log:
+            return
+        args.log.absolute().parent.mkdir(parents=True, exist_ok=True)
+        self.file = open(args.log, "w", encoding="utf-8")
+        secrets = [os.environ[name] for name in ("SMOKE_PASSWORD", "SMOKE_SECOND_PASSWORD", "SMOKE_CREATION_PASSWORD")
+                   if os.environ.get(name)]
+        options = ["***" if any(value in word for value in secrets) else word for word in sys.argv[1:]]
+        self.write("smoke test of %s" % args.url)
+        self.write("started: %s" % time.strftime("%Y-%m-%d %H:%M:%S %z"))
+        self.write("options: %s" % shlex.join(options))
+
+    def write(self, line):
+        """A line for the file alone."""
+        if self.file:
+            self.file.write(line + "\n")
+            self.file.flush()
+
+    def say(self, line):
+        print(line, flush=True)
+        self.write(line)
+
+    def close(self):
+        if self.file:
+            self.write("ended: %s" % time.strftime("%Y-%m-%d %H:%M:%S %z"))
+            self.file.close()
+            self.file = None
+
+
+report = Report()
+
+
 def say(line):
-    print(line, flush=True)
+    report.say(line)
 
 
 def main():
@@ -6223,6 +6293,8 @@ def main():
                         help="leave this step out; may be repeated")
     parser.add_argument("--list", action="store_true",
                         help="print the steps with their groups and what each needs, and the groups; runs nothing")
+    parser.add_argument("--log", type=Path, metavar="FILE",
+                        help="also write the run to this file: when it started, its options, every line, the result")
     args = parser.parse_args()
     check_steps()
     if args.list:
@@ -6259,12 +6331,14 @@ def main():
 
     try:
         held = hold_locks(args)          # kept until the run is over
-    except Refused as refusal:
+        report.open(args)
+    except (Refused, OSError) as refusal:
         print("FAIL: %s" % refusal)
         return 2
     try:
         return run(args, steps, notes, last_shared)
     finally:
+        report.close()
         del held
 
 
@@ -6272,6 +6346,8 @@ def run(args, steps, notes, last_shared):
     """Plays the steps chosen, says how each went and the result; returns the exit status."""
     for note in notes:
         say("NOTE  %s" % note)
+    if len(steps) < len(STEPS):
+        report.write("steps: %s" % ", ".join(step.name for step in steps))
     run_started = time.time()
     failed = skipped = played = 0
     session = None

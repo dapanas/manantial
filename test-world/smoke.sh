@@ -11,6 +11,7 @@
 #   --list           the steps, their groups and what each needs; starts nothing
 #   --group NAME     only the steps of that group (repeatable); --only STEP, only that step (repeatable)
 #   --skip STEP      without that step (repeatable)
+#   --log FILE       also write the run to FILE
 #   --screenshots DIR
 #   SMOKE_URL        where the file server answers (default http://127.0.0.1:8093/)
 #   SMOKE_CDP_PORT   the port of the browser's DevTools protocol (default 9333)
