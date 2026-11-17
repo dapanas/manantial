@@ -1,0 +1,5984 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright © 2026 Daniel Pérez and contributors
+"""Smoke test for the web client: drives a real game session in headless Chromium and gives a verdict.
+
+It plays through the main things a player does (log in, create a character, walk by touch and by keyboard,
+play with the keys of a computer, open the windows, chat, talk to an NPC that asks for input, buy in a shop opened from a dialog, use the shortcut
+bar, fight a monster and pick up loot, lose the connection and come back, hear the fight and the effects, use the
+settings window) against a running game server, reading the game only through the client's test API (window.webClient, see
+js/main.js) and acting with real touches and key presses. Because it does not depend on internal names,
+it keeps working, and keeps meaning something, while the client is refactored.
+
+Needs a headless Chromium listening for the DevTools protocol (the caller starts it), for example:
+  docker run -d -p 127.0.0.1:9333:9222 --shm-size=1g chromedp/headless-shell:158.0.8127.18 \\
+    --disable-gpu --window-size=390,844
+
+Usage:
+  smoke_test.py --url URL --account-prefix PREFIX --user USER [--character NAME] [--cdp-port 9333] [--npc NAME] [--prompt-npc NAME] [--shopkeeper NAME]
+                [--layered-npc NAME --layered-npc-sprites N --layered-npc-color RRGGBB]
+                [--summoner NAME] [--announcer NAME] [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
+                [--second-user USER [--second-character NAME]]
+                [--creation-user USER [--creation-character NAME]] [--screenshots DIR] [--only STEP]...
+  The password is read from the SMOKE_PASSWORD environment variable, never from the command line. The
+  password change step changes that account's password and changes it back; if it fails in between it tries to
+  put it back through the char server and says which password the account was left with.
+  --account-prefix PREFIX (required): every account given (--user, --second-user, --creation-user) must start
+  with it, or the test refuses to start: it logs in with them, creates characters and deletes some.
+
+  --character NAME    the name of --user's character. With it the test can start on a world just installed:
+                      an account the server does not know is created through the login screen's "new
+                      account" form, and its character on the character creation screen. Without it the
+                      account and its character must exist already
+  NAME can be "Name" or "Name@x,y": with a tile, the test first walks there to bring the NPC into view.
+  --npc NAME          an NPC to talk to: the dialog must open and be walked through to its end
+  --layered-npc NAME  an NPC whose class has several <sprite> entries in the client data (body, hair,
+                      clothes): the client must load all of them, --layered-npc-sprites says how many, and
+                      draw them, which the test sees as pixels of --layered-npc-color (RRGGBB, a color that
+                      only one of the upper sprites has, such as a tone of the shirt's dye) around the NPC
+  --prompt-npc NAME   an NPC whose script asks for a number, then a text, then offers a menu whose first
+                      option opens a shop
+  --shopkeeper NAME   an NPC that is a plain shop: the test buys the cheapest item and sells it back. The
+                      shortcut bar step uses up one usable item of that shop and buys it back, which costs
+                      the account that item's price on every run
+  --only STEP         run only the step with this name, after the page and login steps; may be repeated
+  --fight [X,Y]       attack the nearest monster until it loses health, then pick up anything it drops;
+                      with a tile, walk there first (where the monsters live)
+  --summoner NAME     an NPC that puts a monster next to whoever talks to it; the fight and sound steps talk
+                      to it first. Monsters wander off from where they spawn, so after some hours a tile alone
+                      no longer finds one
+  --announcer NAME    an NPC whose script makes the server announce: its menu's first option an announcement
+                      signed with the NPC's name, the second one unsigned (announce in the script). Without it,
+                      or while the server has not loaded it, the announcements of the server notices step are
+                      fed to the client as packets and the step says SKIP
+  --second-user USER  a second account, played in a second tab at the same time: the two players must see
+                      each other, see each other sit, hear each other's chat, whisper to each other and
+                      trade (both bags and coins end as they began). Its
+                      password is read from SMOKE_SECOND_PASSWORD. If the account does not exist yet, it is
+                      created through the login screen's "new account" form and the character creation
+                      screen, with a character called --second-character (default: the user name). Without
+                      this option those checks are skipped and say so.
+  --creation-user USER
+                      an account kept WITHOUT a character, for the character creation screen: the test logs
+                      in with it in another tab, picks a look, is refused a name that is taken, creates a
+                      character called --creation-character (default: the user name) and enters the game.
+                      Before and after, the test deletes that account's characters straight through the
+                      char server, so every run sees the screen again: give it an account of its own. Its
+                      password is read from SMOKE_CREATION_PASSWORD. The first run creates the account.
+                      Without this option the step is skipped and says so. The several characters step
+                      uses the same account (empty at its start): it creates two characters, changes
+                      character, enters with each, deletes one after typing its name, and at the end
+                      deletes only the characters it created.
+
+Exit status: 0 if every step passed, 1 otherwise. Standard library only (plus cdp.py next to this file).
+"""
+import argparse
+import base64
+import json
+import os
+import random
+import re
+import socket
+import struct
+import sys
+import time
+import urllib.parse
+import urllib.request
+import zlib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cdp as devtools  # noqa: E402
+
+PHONE = {"width": 390, "height": 844, "deviceScaleFactor": 3, "mobile": True}
+DESKTOP = {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False}
+# Keys the test presses by name: the code, the Windows key number and the location (1: the left one of a pair).
+NAMED_KEYS = {"ArrowUp": ("ArrowUp", 38, 0), "ArrowDown": ("ArrowDown", 40, 0), "ArrowLeft": ("ArrowLeft", 37, 0),
+              "ArrowRight": ("ArrowRight", 39, 0), "Enter": ("Enter", 13, 0), "Escape": ("Escape", 27, 0),
+              " ": ("Space", 32, 0), "Control": ("ControlLeft", 17, 1), "Shift": ("ShiftLeft", 16, 1),
+              "Tab": ("Tab", 9, 0), "Alt": ("AltLeft", 18, 1), "-": ("Minus", 189, 0), "=": ("Equal", 187, 0)}
+NAMED_KEYS.update({"F%d" % n: ("F%d" % n, 111 + n, 0) for n in range(1, 13)})
+MODIFIERS = {"Alt": 1, "Control": 2, "Meta": 4, "Shift": 8}
+PHONE_USER_AGENT = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 "
+                    "(KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1")
+
+
+class Failure(Exception):
+    """A step did not do what a player would expect."""
+
+
+class Skip(Exception):
+    """A step that cannot run with the options given; it does not count as a failure."""
+
+
+# A secret handed to the page (Session.hand_secret), as an expression names it: never the value itself.
+SECRET = "window.smokeSecrets[%s]"
+
+
+def secret(name):
+    return SECRET % json.dumps(name)
+
+
+class Session:
+    """One browser tab with the client loaded, plus the few gestures the test needs."""
+
+    # Every tab of a run is driven through one connection to the browser. A connection of its own per tab
+    # sometimes was not accepted for more than 30 s once the browser already had two, which failed whatever
+    # step opened the third tab.
+    connection = None
+    tabs = 0
+
+    def __init__(self, port, url, init_script=None):
+        """init_script: JavaScript that runs in the page before any of its own (to make the client believe
+        something of the browser, as step_sound_fallback does)."""
+        self.url = url
+        if Session.connection is None:
+            version = json.load(urllib.request.urlopen("http://127.0.0.1:%d/json/version" % port, timeout=30))
+            path = urllib.parse.urlparse(version["webSocketDebuggerUrl"]).path
+            try:
+                Session.connection = devtools.WS("ws://127.0.0.1:%d%s" % (port, path))
+            except OSError as error:
+                raise Failure("the browser did not open a debugging connection: %s" % error)
+        self.cdp = devtools.CDP(Session.connection)
+        Session.tabs += 1
+        self.cdp.n = Session.tabs * 1000000      # the tabs share the connection: their call ids must not repeat
+        self.target = self.cdp.call("Target.createTarget", url="about:blank")["targetId"]
+        self.cdp.session = self.cdp.call("Target.attachToTarget", targetId=self.target, flatten=True)["sessionId"]
+        for domain in ("Page", "Runtime"):
+            self.cdp.call(domain + ".enable")
+        self.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        self.cdp.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+        self.cdp.call("Emulation.setUserAgentOverride", userAgent=PHONE_USER_AGENT, platform="iPhone")
+        if init_script:
+            self.cdp.call("Page.addScriptToEvaluateOnNewDocument", source=init_script)
+        self.cdp.call("Page.navigate", url=url)
+
+    def close(self):
+        self.cdp.session = None
+        self.cdp.call("Target.closeTarget", targetId=self.target)
+
+    def js(self, expression):
+        result = self.cdp.call("Runtime.evaluate", returnByValue=True, awaitPromise=True, expression=expression)
+        if "exceptionDetails" in result:
+            raise Failure("JavaScript error in %s: %s" % (expression[:60], json.dumps(result["exceptionDetails"])[:200]))
+        return result["result"].get("value")
+
+    def hand_secret(self, name, value):
+        """Puts a secret (a password) in the page, where SECRET % name reaches it, so that the expressions which
+        use it carry only that name: js() quotes the start of an expression when it fails. Nothing this call may
+        raise holds the value."""
+        expression = "(window.smokeSecrets = window.smokeSecrets || {})[%s] = %s, true" % (
+            json.dumps(name), json.dumps(value))
+        try:
+            result = self.cdp.call("Runtime.evaluate", returnByValue=True, expression=expression)
+        except SystemExit:
+            raise Failure("the browser did not take the secret %s" % name) from None
+        if "exceptionDetails" in result:
+            raise Failure("JavaScript error while handing the page the secret %s" % name)
+
+    def read(self, call):
+        """Calls window.webClient.<call> and returns its value."""
+        text = self.js("JSON.stringify(window.webClient.%s ?? null)" % call)
+        return json.loads(text) if text else None
+
+    def wait(self, seconds):
+        self.cdp.pump(seconds)
+
+    def until(self, what, condition, timeout=10.0, step=0.25):
+        """Polls condition() until it returns something truthy; fails with `what` if it never does."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            value = condition()
+            if value:
+                return value
+            self.wait(step)
+        raise Failure("timed out waiting for " + what)
+
+    def tap(self, point, hold_ms=80):
+        if not point:
+            raise Failure("nothing to tap: the control is not on screen")
+        touch = [{"x": point["x"], "y": point["y"], "id": 1, "radiusX": 8, "radiusY": 8, "force": 1}]
+        self.cdp.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=touch)
+        self.wait(hold_ms / 1000.0)
+        self.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+
+    def tap_control(self, name):
+        self.tap(self.read("controlPoint(%s)" % json.dumps(name)))
+
+    def click(self, point):
+        """A click of the mouse's main button, for a computer's screen (see desktop())."""
+        if not point:
+            raise Failure("nothing to click: the control is not on screen")
+        for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+            self.cdp.call("Input.dispatchMouseEvent", type=kind, x=point["x"], y=point["y"], button="left",
+                          buttons=0 if kind == "mouseMoved" else 1, clickCount=1)
+            self.wait(0.05)
+
+    def desktop(self, on):
+        """Turns the tab into a computer's screen (1440 x 900, a mouse, no touch) or back into the phone."""
+        self.cdp.call("Emulation.setTouchEmulationEnabled", enabled=not on, maxTouchPoints=5)
+        self.cdp.call("Emulation.setEmitTouchEventsForMouse", enabled=False)
+        self.cdp.call("Emulation.setDeviceMetricsOverride", **(DESKTOP if on else PHONE))
+        self.wait(1.0)
+
+    def key(self, key, down, modifiers=0):
+        """Presses (down) or releases a key, as the keyboard would: `key` is a letter, a digit or a name of
+        NAMED_KEYS; modifiers is the sum of MODIFIERS of the keys held at the same time."""
+        if key in NAMED_KEYS:
+            code, number, location = NAMED_KEYS[key]
+        else:
+            code, number, location = ("Digit" if key.isdigit() else "Key") + key.upper(), ord(key.upper()), 0
+        self.cdp.call("Input.dispatchKeyEvent", type="keyDown" if down else "keyUp", key=key, code=code,
+                      windowsVirtualKeyCode=number, location=location, modifiers=modifiers)
+
+    def type(self, text):
+        """Types into whatever has the focus, as a keyboard would."""
+        self.cdp.call("Input.insertText", text=text)
+
+    def screenshot(self, path):
+        self.cdp.call("Page.bringToFront")       # with two tabs, the one behind would give a stale picture
+        data = self.cdp.call("Page.captureScreenshot", format="png")["data"]
+        Path(path).write_bytes(base64.b64decode(data))
+
+
+    def pixels(self, x, y, width, height):
+        """The colors on screen in a rectangle given in CSS pixels: a list of (r, g, b)."""
+        self.cdp.call("Page.bringToFront")
+        clip = {"x": x, "y": y, "width": width, "height": height, "scale": 1}
+        return png_pixels(base64.b64decode(self.cdp.call("Page.captureScreenshot", format="png", clip=clip)["data"]))
+
+
+def png_pixels(data):
+    """Decodes an 8-bit RGB or RGBA PNG without interlacing, which is what the browser captures."""
+    at, chunks, header = 8, [], None
+    while at < len(data):
+        length, kind = struct.unpack(">I4s", data[at:at + 8])
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", data[at + 8:at + 21])
+        elif kind == b"IDAT":
+            chunks.append(data[at + 8:at + 8 + length])
+        at += 12 + length
+    width, height, depth, color, _, _, interlace = header
+    if depth != 8 or color not in (2, 6) or interlace:
+        raise Failure("unexpected kind of PNG from the browser (depth %d, color %d)" % (depth, color))
+    size = 4 if color == 6 else 3
+    raw = zlib.decompress(b"".join(chunks))
+    stride = width * size
+    before, pixels = bytearray(stride), []
+    for row in range(height):
+        start = row * (stride + 1)
+        kind, line = raw[start], bytearray(raw[start + 1:start + 1 + stride])
+        for i in range(stride):
+            left = line[i - size] if i >= size else 0
+            up, corner = before[i], before[i - size] if i >= size else 0
+            if kind == 1:
+                line[i] = (line[i] + left) & 255
+            elif kind == 2:
+                line[i] = (line[i] + up) & 255
+            elif kind == 3:
+                line[i] = (line[i] + (left + up) // 2) & 255
+            elif kind == 4:
+                guess = left + up - corner
+                nearest = min((left, up, corner), key=lambda v: abs(guess - v))
+                line[i] = (line[i] + nearest) & 255
+        pixels.extend((line[i], line[i + 1], line[i + 2]) for i in range(0, stride, size))
+        before = line
+    return pixels
+
+
+def being(session, name):
+    for b in session.read("beings()"):
+        if b["name"] == name:
+            return b
+    return None
+
+
+def position(session):
+    player = session.read("player()")
+    return player["x"], player["y"]
+
+
+def walk_next_to(session, target, reach=3, taps=30):
+    """Walks by tapping the ground until the player is within `reach` tiles of a being or of a tile."""
+    for _ in range(taps):
+        clear_windows(session)       # a tap may have landed on an NPC: a shop or a dialog left open hides the HUD
+        x, y = position(session)
+        if max(abs(target["x"] - x), abs(target["y"] - y)) <= reach:
+            return
+        dx, dy = target["x"] - x, target["y"] - y
+        longest = max(abs(dx), abs(dy))
+        step = min(5, longest - reach + 1)
+        goal = (x + round(dx * step / longest), y + round(dy * step / longest))
+        # A tap that lands on someone talks to them, or attacks them, instead of walking: tap the free tile
+        # closest to the goal (a being covers its own tile and the two above it).
+        others = [b for b in session.read("beings()") if not b["dead"]]
+        covered = lambda tx, ty: any(abs(b["x"] - tx) <= 1 and 0 <= b["y"] - ty <= 2 for b in others)
+        ring = sorted(((ox, oy) for ox in range(-4, 5) for oy in range(-4, 5)), key=lambda o: abs(o[0]) + abs(o[1]))
+        # ...and that is nearer to the target than the player already is: otherwise the tap can land on the
+        # player's own tile and the walk never advances.
+        nearer = lambda tx, ty: max(abs(target["x"] - tx), abs(target["y"] - ty)) < longest
+        goal = next(((goal[0] + ox, goal[1] + oy) for ox, oy in ring
+                     if not covered(goal[0] + ox, goal[1] + oy) and nearer(goal[0] + ox, goal[1] + oy)), goal)
+        session.tap(session.read("tilePoint(%d, %d)" % goal))
+        session.wait(1.6)
+    raise Failure("could not walk next to %s" % target.get("name", "(%d, %d)" % (target["x"], target["y"])))
+
+
+PLAYER_MENU_DEAF_S = 0.6           # a little more than the moment the player menu ignores taps after opening
+
+
+def tap_being(session, being_id, opened, what):
+    """Taps a being once the player stands still (the camera follows the player, so a tap computed while
+    walking can miss) and waits for `opened()`; taps again if the first one missed."""
+    for _ in range(3):
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+        session.wait(0.3)
+        session.tap(session.read("beingPoint(%d)" % being_id))
+        try:
+            shown = session.until(what, opened, 4)
+        except Failure:
+            clear_windows(session)
+            continue
+        if session.read("windows()")["playerMenu"]:
+            session.wait(PLAYER_MENU_DEAF_S)     # the player menu takes no tap right after it opens
+        return shown
+    raise Failure("tapping the being three times never brought up " + what)
+
+
+def clear_windows(session):
+    """Closes a shop or a dialog that a stray tap may have opened, so the ground can be tapped again."""
+    windows = session.read("windows()")
+    if windows["shop"]:
+        session.tap_control("closeShop")
+        session.wait(0.5)
+    if windows["dialog"]:
+        close_dialog(session)
+
+
+def find_being(session, spec):
+    """Finds a being by name. spec is "Name" or "Name@x,y": with a tile, the player walks there first,
+    because the server only tells the client about beings near the player."""
+    name, _, where = spec.partition("@")
+    if where:
+        x, y = (int(n) for n in where.split(","))
+        walk_next_to(session, {"x": x, "y": y}, reach=4)
+    found = session.until("the being %r to come into view" % name, lambda: being(session, name), 8)
+    walk_next_to(session, found)
+    return being(session, name) or found
+
+
+def close_dialog(session, limit=12):
+    """Presses the first dialog button until the dialog goes away."""
+    for _ in range(limit):
+        dialog = session.read("dialog()")
+        if not dialog["open"]:
+            return
+        if dialog["buttons"]:
+            session.tap_control("dialogButton:0")
+        session.wait(0.8)
+    raise Failure("the dialog never closed")
+
+
+# --- steps --------------------------------------------------------------------------------------------
+
+def step_page(session, args):
+    session.until("the page and its test API", lambda: session.js("typeof window.webClient === 'object'"), 15)
+    session.wait(1.0)
+    leftover = session.read("untranslated()")
+    if leftover:
+        raise Failure("untranslated text on the login page: %s" % ", ".join(leftover[:5]))
+    return "page loaded, title %r" % session.js("document.title")
+
+
+def in_game(session):
+    return session.js("window.webClient.ready()")
+
+
+def at_creation(session):
+    """True while the character creation screen shows."""
+    return bool((session.read("windows()") or {}).get("characterCreation"))
+
+
+def login_refused(session):
+    status = session.read("loginStatus()")
+    return status["error"] and not status["busy"]
+
+
+def creation(session):
+    return session.read("characterCreation()")
+
+
+def creation_refused(session):
+    status = creation(session)["status"]
+    return status["error"] and not status["busy"]
+
+
+def submit_login(session, call, user, password):
+    """webClient.login or webClient.createAccount, with the password handed to the page as a secret."""
+    session.hand_secret("login", password)
+    session.js("window.webClient.%s(%s, %s)" % (call, json.dumps(user), secret("login")))
+
+
+def log_in(session, user, password, character=None):
+    """Logs in. With a character name, an account the server does not know is created through the login
+    screen's "new account" form, and an account without a character gets one with that name through the
+    character creation screen. Returns True if the account was created."""
+    done = lambda: in_game(session) or at_creation(session) or login_refused(session)
+    submit_login(session, "login", user, password)
+    session.until("the login to finish", done, 60)
+    created = False
+    if not in_game(session) and not at_creation(session):
+        if not character:
+            raise Failure("login did not reach the game: %r" % session.read("loginStatus()")["text"])
+        session.wait(6.0)          # the server takes one login every few seconds from the same address
+        submit_login(session, "createAccount", user, password)
+        session.until("the new account to be taken", done, 60)
+        if not in_game(session) and not at_creation(session):
+            raise Failure("could neither log in nor create the account: %r" % session.read("loginStatus()")["text"])
+        created = True
+    if at_creation(session):
+        if not character:
+            raise Failure("the account has no character and the test was given no name to create one")
+        session.js("window.webClient.setCreationName(%s)" % json.dumps(character))
+        session.tap_control("creationCreate")
+        session.until("the new character to enter the game", lambda: in_game(session) or creation_refused(session), 90)
+        if not in_game(session):
+            raise Failure("the character was not created: %r" % creation(session)["status"]["text"])
+    return created
+
+
+def step_login(session, args):
+    log_in(session, args.user, os.environ["SMOKE_PASSWORD"], args.character)
+    session.wait(2.0)
+    state = session.read("state()")
+    if not state["connected"]:
+        raise Failure("the map connection is closed right after login")
+    frames = state["frames"]
+    session.wait(1.0)
+    if session.read("state()")["frames"] - frames < 10:
+        raise Failure("the game is not drawing frames")
+    player = session.read("player()")
+    return "in %s as %s, level %d, at (%d, %d)" % (state["map"], player["name"], player["level"], player["x"], player["y"])
+
+
+def step_touch_walk(session, args):
+    start = position(session)
+    for dx, dy in ((3, 0), (0, 3), (-3, 0), (0, -3)):
+        session.tap(session.read("tilePoint(%d, %d)" % (start[0] + dx, start[1] + dy)))
+        session.wait(2.5)
+        if position(session) != start:
+            return "walked from %s to %s by tapping the ground" % (start, position(session))
+    raise Failure("tapping the ground did not move the player from %s" % (start,))
+
+
+def step_keyboard_walk(session, args):
+    for key in ("ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"):
+        start = position(session)
+        session.key(key, True)
+        session.wait(1.5)
+        session.key(key, False)
+        session.wait(1.0)
+        moved = position(session)
+        if moved != start:
+            session.wait(1.0)
+            if position(session) != moved and session.read("player()")["moving"]:
+                raise Failure("the player kept walking after the key was released")
+            return "key %s moved the player from %s to %s" % (key, start, moved)
+    raise Failure("the arrow keys did not move the player")
+
+
+# --- keys of a computer ----------------------------------------------------------------------------------
+# The Mana client's keys (keyboardconfig.cpp) for the actions this client has. Real key presses go through the
+# browser's input; whether the client cancels the browser's own action for a key is checked with a key event
+# made by the page itself, so that the browser does nothing with a chord the client leaves alone.
+
+def press(session, key, modifiers=0):
+    session.key(key, True, modifiers)
+    session.key(key, False, modifiers)
+
+
+def cancels(session, key, code, inside_field=False, **held):
+    """Whether the client cancels the browser's own action for a key (held: ctrlKey, metaKey, altKey,
+    shiftKey). With inside_field the key comes from the element that has the focus."""
+    init = dict(key=key, code=code, bubbles=True, cancelable=True, **held)
+    where = "document.activeElement" if inside_field else "window"
+    down = "!%s.dispatchEvent(new KeyboardEvent('keydown', %s))" % (where, json.dumps(init))
+    result = session.js(down)
+    session.js("%s.dispatchEvent(new KeyboardEvent('keyup', %s))" % (where, json.dumps(init)))
+    return result
+
+
+def window_open(session, name):
+    return session.read("windows()")[name]
+
+
+def step_desktop_keys(session, args):
+    """The keys that need nothing around the player: only the arrows walk, S sits, the F keys open their
+    windows and Escape closes them, Enter writes in the chat and Escape leaves it, and the client cancels the
+    browser's action only for the keys it uses, never while typing."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    for key in ("w", "d"):
+        start = position(session)
+        session.key(key, True)
+        session.wait(1.2)
+        session.key(key, False)
+        session.wait(0.5)
+        if position(session) != start or session.read("player()")["moving"]:
+            raise Failure("the key %s moved the player from %s to %s: only the arrows walk"
+                          % (key.upper(), start, position(session)))
+    press(session, "s")
+    session.until("S to sit the player down", lambda: session.read("player()")["sitting"], 4)
+    session.wait(1.2)          # the server ignores a second sit/stand request that comes too soon
+    press(session, "s")
+    session.until("S to stand the player up", lambda: not session.read("player()")["sitting"], 4)
+
+    # Windows: an F key opens its window (and replaces the one open), Escape closes it.
+    press(session, "F3")
+    session.until("F3 to open the bag", lambda: window_open(session, "bag"), 4)
+    press(session, "Escape")
+    session.until("Escape to close the bag", lambda: not window_open(session, "bag"), 4)
+    press(session, "F2")
+    session.until("F2 to open the status", lambda: window_open(session, "status"), 4)
+    press(session, "F3")
+    session.until("F3 to put the bag in place of the status",
+                  lambda: window_open(session, "bag") and not window_open(session, "status"), 4)
+    press(session, "F3")
+    session.until("F3 again to close the bag", lambda: not window_open(session, "bag"), 4)
+    press(session, "F1")
+    session.until("F1 to open the keys window", lambda: window_open(session, "keys"), 4)
+    leftover = session.read("untranslated()")
+    if leftover:
+        raise Failure("untranslated text in the keys window: %s" % ", ".join(leftover[:5]))
+    listed = session.read("keys()")
+    if not listed or any(not row.get("keys") or not row.get("action") for row in listed):
+        raise Failure("the keys window lists %r" % (listed,))
+    press(session, "Escape")
+    session.until("Escape to close the keys window", lambda: not window_open(session, "keys"), 4)
+    press(session, "F6")
+    session.until("F6 to enlarge the minimap", lambda: window_open(session, "minimapLarge"), 4)
+    press(session, "F6")
+    session.until("F6 again to shrink the minimap", lambda: not window_open(session, "minimapLarge"), 4)
+
+    # The chat: Enter puts the player in its field, where no key plays; Escape leaves it.
+    press(session, "Enter")
+    session.until("Enter to put the player in the chat field",
+                  lambda: session.read("chat()")["open"] and session.read("chat()")["typing"], 4)
+    press(session, "s")
+    if cancels(session, "F3", "F3", inside_field=True):
+        raise Failure("the client cancelled F3 typed in the chat field")
+    session.wait(1.0)
+    if session.read("player()")["sitting"] or window_open(session, "bag"):
+        raise Failure("a key typed in the chat field played: sitting %r, bag %r"
+                      % (session.read("player()")["sitting"], window_open(session, "bag")))
+    press(session, "Escape")
+    session.until("Escape to leave the chat", lambda: not session.read("chat()")["open"]
+                  and not session.read("chat()")["typing"], 4)
+    press(session, "F7")
+    session.until("F7 to open the chat", lambda: session.read("chat()")["open"], 4)
+    press(session, "Escape")
+    session.until("Escape to close the chat", lambda: not session.read("chat()")["open"], 4)
+
+    # The browser keeps its chords and the keys the client does not use.
+    for key, code, held in (("r", "KeyR", {"ctrlKey": True}), ("l", "KeyL", {"ctrlKey": True}),
+                            ("s", "KeyS", {"metaKey": True}), ("F5", "F5", {}), ("F12", "F12", {})):
+        if cancels(session, key, code, **held):
+            raise Failure("the client cancelled the browser's %s%s" % ("".join(k[:-3] + "+" for k in held), key))
+    if not cancels(session, "F2", "F2"):
+        raise Failure("the client did not cancel the browser's action for F2, which it uses")
+    session.until("the status opened by F2", lambda: window_open(session, "status"), 4)
+    press(session, "Escape")
+    session.until("Escape to close the status", lambda: not window_open(session, "status"), 4)
+    if session.read("player()")["sitting"]:
+        raise Failure("Cmd+S sat the player down")
+
+    if args.screenshots:
+        # A computer's screen: the keys window and the game around it.
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **DESKTOP)
+        session.wait(1.0)
+        press(session, "F1")
+        session.until("the keys window on a computer's screen", lambda: window_open(session, "keys"), 4)
+        session.wait(0.5)
+        session.screenshot(args.screenshots / "desktop-keys.png")
+        press(session, "Escape")
+        session.wait(0.5)
+        session.screenshot(args.screenshots / "desktop-game.png")
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.wait(1.0)
+    errors = session.read("errors()")
+    if errors:
+        raise Failure("JavaScript errors: %s" % "; ".join(errors[:3]))
+    return ("W and D did not walk; S sat and stood; F3, F2, F1, F6 and F7 opened their windows and Escape closed "
+            "them; Enter put the player in the chat field, where S and F3 did nothing; the browser kept Ctrl+R, "
+            "Ctrl+L, Cmd+S, F5 and F12; the keys window lists %d rows" % len(listed))
+
+
+def step_keys_talk(session, args):
+    """N targets the nearest NPC, T talks to it and Space presses the dialog's main button."""
+    if not args.npc:
+        raise Skip("no NPC given (--npc)")
+    npc = find_being(session, args.npc)
+    walk_next_to(session, npc, reach=1)
+    clear_windows(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    press(session, "n")
+    targeted = session.until("N to target an NPC", lambda: next(
+        (b for b in session.read("beings()") if b["target"]), None), 4)
+    if targeted["type"] != "npc" or targeted["name"] != npc["name"]:
+        raise Failure("N targeted %r, not %s, the nearest NPC" % (targeted, npc["name"]))
+    press(session, "t")
+    session.until("T to open the dialog with %s" % npc["name"], lambda: session.read("dialog()")["open"]
+                  and session.read("dialog()")["buttons"], 8)
+    answers = lambda: sum(sent(session, p) for p in ("CMSG_NPC_NEXT_REQUEST", "CMSG_NPC_CLOSE"))
+    spaces = 0
+    for _ in range(12):
+        dialog = session.read("dialog()")
+        if not dialog["open"]:
+            break
+        if len(dialog["buttons"]) > 1:      # a choice: Space has no main button to press
+            close_dialog(session)
+            break
+        if not dialog["buttons"]:
+            session.wait(0.5)
+            continue
+        before = answers()
+        press(session, " ")
+        session.until("Space to press %r" % dialog["buttons"][0], lambda: answers() > before, 3, step=0.1)
+        spaces += 1
+        session.wait(0.8)
+    if not spaces or session.read("dialog()")["open"]:
+        raise Failure("Space pressed %d buttons and the dialog is %s" % (spaces, "open" if session.read("dialog()")["open"] else "closed"))
+    if not session.read("state()")["canAct"]:
+        raise Failure("the player is still locked after the dialog closed")
+    return "N targeted %s, T opened the dialog and Space went through it (%d buttons)" % (npc["name"], spaces)
+
+
+def step_keys_fight(session, args):
+    """A targets the nearest monster without attacking it, Ctrl attacks it, the arrows walk with Ctrl held and
+    the attack goes on when they are released, and Left Shift stops it."""
+    if not args.summoner:
+        raise Skip("no NPC that puts a monster next to the player (--summoner)")
+    monsters = lambda: [b for b in session.read("beings()") if b["type"] == "monster" and not b["dead"]]
+    npc = find_being(session, args.summoner)
+    tap_being(session, npc["id"], lambda: session.read("dialog()")["open"], "the dialog with %s" % npc["name"])
+    close_dialog(session)
+    x, y = position(session)
+    session.until("%s to put a monster next to the player" % npc["name"],
+                  lambda: any(max(abs(m["x"] - x), abs(m["y"] - y)) <= 3 for m in monsters()), 5)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    press(session, "Shift")
+    press(session, "a")
+    target = session.until("A to target a monster", lambda: next((m for m in monsters() if m["target"]), None), 4)
+    session.wait(1.0)
+    now = next((m for m in monsters() if m["id"] == target["id"]), None)
+    if now and now["attacked"]:
+        raise Failure("A attacked the monster: it only targets it")
+    press(session, "Control", MODIFIERS["Control"])
+    session.until("Ctrl to attack the monster targeted",
+                  lambda: any(m["id"] == target["id"] and m["attacked"] for m in monsters()), 8)
+
+    # Ctrl held: the arrows still walk, and the attack goes on once they are released.
+    session.key("Control", True, MODIFIERS["Control"])
+    try:
+        moved = None
+        for arrow in ("ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"):
+            start = position(session)
+            session.key(arrow, True, MODIFIERS["Control"])
+            session.wait(1.0)
+            session.key(arrow, False, MODIFIERS["Control"])
+            session.wait(0.5)
+            if position(session) != start:
+                moved = (arrow, start, position(session))
+                break
+        if not moved:
+            raise Failure("with Ctrl held the arrows did not move the player")
+        if not monsters():
+            raise Failure("no monster left to attack after walking with Ctrl held")
+        attacked = session.until("the attack to go on with Ctrl held once the arrow was released",
+                                 lambda: next((m for m in monsters() if m["attacked"]), None), 8)
+    finally:
+        session.key("Control", False)
+    stops = sent(session, "CMSG_PLAYER_STOP_ATTACK")
+    press(session, "Shift")
+    session.until("Left Shift to stop the attack", lambda: not any(m["attacked"] or m["target"] for m in monsters())
+                  and sent(session, "CMSG_PLAYER_STOP_ATTACK") > stops, 4)
+    return ("A targeted monster %d, Ctrl attacked it, %s walked from %s to %s with Ctrl held and the attack went on "
+            "(monster %d), Left Shift stopped it" % (target["id"], moved[0], moved[1], moved[2], attacked["id"]))
+
+
+def step_windows(session, args):
+    opened = []
+    for name, opener, closer in (("bag", "bag", "closeBag"), ("status", "status", "closeStatus"),
+                                 ("quests", "quests", "closeQuests")):
+        session.tap_control(opener)
+        session.until("the %s window" % name, lambda n=name: session.read("windows()")[n], 4)
+        session.wait(0.3)
+        session.tap_control(closer)
+        session.until("the %s window to close" % name, lambda n=name: not session.read("windows()")[n], 4)
+        opened.append(name)
+    leftover = session.read("untranslated()")
+    if leftover:
+        raise Failure("untranslated text in the game: %s" % ", ".join(leftover[:5]))
+    return "opened and closed: %s" % ", ".join(opened)
+
+
+def step_sit(session, args):
+    session.tap_control("sit")
+    session.until("the player to sit", lambda: session.read("player()")["sitting"], 4)
+    session.wait(1.0)          # the server ignores a second sit/stand request that comes too soon
+    session.tap_control("sit")
+    session.until("the player to stand", lambda: not session.read("player()")["sitting"], 4)
+    return "sat down and stood up"
+
+
+def step_effect(session, args):
+    session.js("window.webClient.playEffect(0)")
+    session.until("particles on screen", lambda: session.read("state()")["particles"] > 0, 5, step=0.1)
+    return "the level-up effect put particles on screen"
+
+
+# --- chat ---------------------------------------------------------------------------------------------
+# The server bans for an hour whoever sends many chat lines in a few seconds or repeats itself (chat_spam_*
+# in its battle configuration), so these steps say little, never the same thing twice, and in lowercase.
+
+def step_stall(session, args):
+    """The browser stalls (a slow phone, a tab in the background) while the player walks: once it draws again,
+    the player is where the server has it, not behind. The page's own thread is blocked for longer than the
+    whole walk, so the walk must be over in the first frames after it."""
+    stall_ms = 1500
+    for dx, dy in ((6, 0), (0, 6), (-6, 0), (0, -6), (6, 6), (-6, -6)):
+        session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+        start = position(session)
+        goal = (start[0] + dx, start[1] + dy)
+        # A tap near a being would talk to it, open its shop or attack it, not walk: such a way is skipped.
+        if any(max(abs(b["x"] - goal[0]), abs(b["y"] - goal[1])) <= 2 for b in session.read("beings()")):
+            continue
+        session.tap(session.read("tilePoint(%d, %d)" % goal))
+        try:
+            session.until("the player to start walking", lambda: session.read("player()")["moving"], 2, step=0.05)
+        except Failure:
+            continue
+        session.js("(() => { const end = performance.now() + %d; while (performance.now() < end) {} })()" % stall_ms)
+        session.wait(0.2)
+        after = session.read("player()")
+        session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+        end = position(session)
+        steps = max(abs(end[0] - start[0]), abs(end[1] - start[1]))
+        if steps < 4:
+            continue                       # too short a walk to tell; try another way
+        if after["moving"] or (after["x"], after["y"]) != end:
+            raise Failure("after a %d ms stall the player was at (%d, %d)%s, behind the end of its %d-tile walk "
+                          "at %s" % (stall_ms, after["x"], after["y"], " still walking" if after["moving"] else "",
+                                     steps, end))
+        return "a %d ms stall in the middle of a %d-tile walk: the player was at its end %s right after" % (
+            stall_ms, steps, end)
+    raise Failure("found no direction to walk 4 tiles or more")
+
+
+def name_heights(session):
+    """The height on screen (CSS pixels) of every being's name drawn over the map."""
+    return {b["name"]: b["nameBox"]["height"] for b in session.read("beings()") if b.get("nameBox")}
+
+
+def step_screen_changes(session, args):
+    """The screen changes while playing: the screen density changes (a window dragged to another monitor,
+    the browser's zoom), the phone is turned, a desktop window is resized across sizes. Names over beings
+    keep their size in points, and the map fills the screen at the new zoom."""
+    shapes = [("phone, density 1", dict(PHONE, deviceScaleFactor=1)), ("phone, density 2", dict(PHONE, deviceScaleFactor=2)),
+              ("phone turned", dict(PHONE, width=PHONE["height"], height=PHONE["width"])), ("phone", PHONE),
+              ("desktop", DESKTOP), ("desktop, density 2", dict(DESKTOP, deviceScaleFactor=2)),
+              ("small desktop window", dict(DESKTOP, width=800, height=600)), ("phone again", PHONE)]
+    try:
+        base = session.until("a name drawn over a being", lambda: name_heights(session), 3)
+    except Failure:
+        # Nobody named in view: walk to one of the test NPCs given.
+        spec = next((s for s in (args.shopkeeper, args.summoner, args.npc, args.layered_npc) if s), None)
+        if not spec:
+            raise Skip("no named being in view and no NPC given to walk to")
+        find_being(session, spec)
+        base = session.until("a name drawn over a being", lambda: name_heights(session), 10)
+    name, height = sorted(base.items())[0]
+    seen = []
+    try:
+        for label, shape in shapes:
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **shape)
+            # The screen settles within a few frames (the browser may hold its frames a moment after the
+            # change): judge what is drawn once it has had 2 s and at least a few new frames.
+            frames, deadline = session.read("state()")["frames"], time.time() + 2.0
+            while True:
+                session.wait(0.2)
+                now = name_heights(session).get(name)
+                view = session.read("view()")
+                fits = abs(view["width"] - shape["width"] * shape["deviceScaleFactor"]) <= 2 and \
+                    abs(view["height"] - shape["height"] * shape["deviceScaleFactor"]) <= 2
+                right = now is not None and 0.75 * height <= now <= 1.33 * height and fits
+                if (right and session.read("state()")["frames"] - frames >= 5) or time.time() > deadline:
+                    break
+            if now is None:
+                raise Failure("%s: the name of %s is no longer drawn" % (label, name))
+            if not 0.75 * height <= now <= 1.33 * height:
+                raise Failure("%s: the name of %s is %.1f points high, it was %.1f" % (label, name, now, height))
+            if not fits:
+                raise Failure("%s: the map is drawn at %dx%d real pixels on a %dx%d screen" % (
+                    label, view["width"], view["height"], shape["width"] * shape["deviceScaleFactor"],
+                    shape["height"] * shape["deviceScaleFactor"]))
+            seen.append("%s %.0f" % (label, now))
+    finally:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.wait(0.5)
+    return "the name of %s kept its size (%.0f points): %s" % (name, height, ", ".join(seen))
+
+
+def token():
+    return "".join(random.choice("bcdfghjklmnpqrstvwxz") for _ in range(6))
+
+
+def announcer_npc(session, args):
+    """The announcer NPC (--announcer) in view, or None if the server does not have it (its script not loaded)."""
+    if not args.announcer:
+        return None
+    name, _, where = args.announcer.partition("@")
+    if where:
+        x, y = (int(n) for n in where.split(","))
+        walk_next_to(session, {"x": x, "y": y}, reach=4)
+    try:
+        found = session.until("the being %r to come into view" % name, lambda: being(session, name), 4)
+    except Failure:
+        return None
+    walk_next_to(session, found)
+    return being(session, name) or found
+
+
+def announce_through(session, npc, option):
+    """Asks the announcer NPC for an announcement (option 0: with its name, 1: without one) and returns the
+    announcement that came, as announcements() gives it."""
+    before = {a["text"] for a in session.read("announcements()")}
+    tap_being(session, npc["id"], lambda: len(session.read("dialog()")["buttons"]) >= 2, "the announcer's choice")
+    session.tap_control("dialogButton:%d" % option)
+    shown = session.until("the server's announcement on screen", lambda: [a for a in session.read("announcements()")
+                                                                     if a["text"] not in before], 5, step=0.1)[0]
+    close_dialog(session)
+    return shown
+
+
+def step_server_notices(session, args):
+    """What the server tells every player. The message of the day (tmwAthena's free software line) is in the
+    chat history once and never over the map. An announcement (an administrator's broadcast, a script's
+    announce) stands apart from chat: its own kind in the history, with who announced it, and a moment on
+    screen even with the chat closed, not in the chat log. The announcements come from the server, asked for
+    to the announcer NPC (--announcer), one signed with its name and one without; while the server does not
+    have that NPC, they are fed to the client as packets of the server (receivePacket) and the step says SKIP."""
+    close_chat(session)
+    lines = chat_lines(session)
+    motd = [l for l in lines if l["kind"] == "messageOfTheDay"]
+    if len(motd) != 1:
+        raise Failure("the message of the day is %d times in the chat history: %r" % (
+            len(motd), [l for l in lines if l["kind"] in ("server", "messageOfTheDay")]))
+    if any(motd[0]["text"] in line for line in session.read("chat()")["log"]):
+        raise Failure("the message of the day shows over the map")
+    result = ["message of the day once in the history (%r), not over the map" % motd[0]["text"][:40]]
+    npc = announcer_npc(session, args)
+    for option, who in ((0, npc["name"] if npc else "Tester"), (1, None)):
+        if npc:
+            shown = announce_through(session, npc, option)
+            said = shown["text"]
+        else:
+            said = "%s notice for everyone" % token()
+            packet = "%s : %s" % (who, said) if who else said
+            session.js("window.webClient.receivePacket('SMSG_GM_CHAT', {}, %s)" % json.dumps(packet))
+            shown = session.until("the announcement on screen", lambda: [a for a in session.read("announcements()")
+                                                                         if said in a["text"]], 3, step=0.1)[0]
+        if (shown["from"] or None) != who:
+            raise Failure("the announcement on screen says it comes from %r, not %r" % (shown["from"], who))
+        line = next((l for l in reversed(chat_lines(session)) if l["kind"] == "announcement" and said in l["text"]), None)
+        if not line or (line["kind"], line["speaker"] or None, line["text"]) != ("announcement", who, said):
+            raise Failure("the announcement is in the history as %r" % line)
+        if any(said in text for text in session.read("chat()")["log"]):
+            raise Failure("the announcement also shows as an ordinary chat line over the map")
+        box, card = session.read("controlBox('announcement')"), session.read("controlBox('status')")
+        if not box or boxes_overlap(box, card):
+            raise Failure("the announcement covers the player card or does not show: %r" % box)
+    session.until("the announcement to leave the screen", lambda: not session.read("announcements()"), 16)
+    open_chat(session)
+    if not session.read("controlPoint('chatLine:%d')" % (len(chat_lines(session)) - 1)):
+        raise Failure("the announcement cannot be seen in the chat history")
+    close_chat(session)
+    if not npc:
+        raise Skip("%s; the announcer NPC %s is not in the game (the server must restart to load its script): "
+                   "the two announcements were checked fed to the client instead of sent by the server"
+                   % (result[0], args.announcer or "(no --announcer)"))
+    result.append("two announcements sent by the server through %s (with and without who) shown on screen and "
+                  "in the history as their own kind, not as chat, gone after a moment" % npc["name"])
+    return "; ".join(result)
+
+
+def chat_lines(session):
+    return session.read("chat()")["lines"]
+
+
+def open_chat(session):
+    if not session.read("chat()")["open"]:
+        session.tap_control("chat")
+        session.until("the chat window", lambda: session.read("chat()")["open"], 4)
+    session.wait(0.3)
+
+
+def close_chat(session):
+    if session.read("chat()")["open"]:
+        session.tap_control("closeChat")
+        session.until("the chat window to close", lambda: not session.read("chat()")["open"], 4)
+
+
+def send_chat(session, text):
+    """Writes a line in the chat field and sends it, by touch and by keyboard: opens the chat if needed, taps
+    the field, types, taps Send."""
+    open_chat(session)
+    session.tap_control("chatInput")
+    session.wait(0.2)
+    session.type(text)
+    session.until("the typed text in the chat field", lambda: session.read("chat()")["input"] == text, 3)
+    session.tap_control("chatSend")
+    session.until("the chat field to empty", lambda: session.read("chat()")["input"] == "", 3)
+
+
+def quoted(name):
+    return '"%s"' % name if " " in name else name
+
+
+def second_player(args):
+    if not args.second:
+        raise Skip("no second player given (--second-user)")
+    return args.second
+
+
+def step_second_player(session, args):
+    """A second tab logs in with another account and walks up to the first player."""
+    if not args.second_user:
+        raise Skip("no second player given (--second-user)")
+    if "SMOKE_SECOND_PASSWORD" not in os.environ:
+        raise Failure("set the second account's password in the SMOKE_SECOND_PASSWORD environment variable")
+    other = Session(args.cdp_port, args.url)
+    args.second_session = other          # closed at the end even if this step fails
+    step_page(other, args)
+    session.wait(5.0)                    # the server takes one login every few seconds from the same address
+    created = log_in(other, args.second_user, os.environ["SMOKE_SECOND_PASSWORD"],
+                     args.second_character or args.second_user)
+    other.wait(2.0)
+    here, there = session.read("state()"), other.read("state()")
+    if here["map"] != there["map"]:
+        raise Failure("the players are on different maps (%s and %s)" % (here["map"], there["map"]))
+    first = session.read("player()")
+    walk_next_to(other, {"x": first["x"], "y": first["y"], "name": first["name"]}, reach=2, taps=80)
+    other.until("the second player to stop", lambda: not other.read("player()")["moving"], 6)
+    args.second = other
+    second = other.read("player()")
+    return "%s %s as %s and walked to (%d, %d), next to %s" % (
+        "created the account" if created else "logged in", args.second_user, second["name"], second["x"],
+        second["y"], first["name"])
+
+
+def step_players_meet(session, args):
+    """What one player alone could never check: each sees the other, as a player, and sees the other sit."""
+    other = second_player(args)
+    pairs = ((session, other), (other, session))
+    for watcher, watched in pairs:
+        name = watched.read("player()")["name"]
+        seen = watcher.until("%s to see %s" % (watcher.read("player()")["name"], name), lambda: being(watcher, name), 10)
+        if seen["type"] != "player":
+            raise Failure("%s is seen as a %s, not as a player" % (name, seen["type"]))
+        if seen["id"] != watched.read("player()")["id"]:
+            raise Failure("%s is seen with another id" % name)
+    for watcher, watched in pairs:
+        name = watched.read("player()")["name"]
+        watched.until("%s to stand still" % name, lambda: not watched.read("player()")["moving"], 6)
+        watched.tap_control("sit")
+        watched.until("%s to sit" % name, lambda: watched.read("player()")["sitting"], 4)
+        watcher.until("the other player to see %s sit" % name, lambda: being(watcher, name)["sitting"], 4)
+        watched.wait(1.0)      # the server ignores a second sit/stand request that comes too soon
+        watched.tap_control("sit")
+        watcher.until("the other player to see %s stand up" % name, lambda: not being(watcher, name)["sitting"], 4)
+    return "each sees the other as a player, sit down and stand up"
+
+
+def step_chat(session, args):
+    """A line of map chat: a bubble over the local player, a line in the history and, if there is a second
+    player, both for that player too."""
+    me = session.read("player()")
+    before = len(chat_lines(session))
+    # Longer than a bubble holds, so the cut and the wrapping are seen too.
+    text = "%s %s" % (token(), " ".join("palabra%d" % n for n in range(1, 16)))
+    send_chat(session, text)
+    said = session.until("a bubble over the local player", lambda: session.read("player()")["speechBox"]
+                         and session.read("player()"), 5, step=0.1)
+    if not said["speech"].endswith("…") or not text.startswith(said["speech"][:-1].rstrip()):
+        raise Failure("the bubble does not show the line cut with an ellipsis: %r" % said["speech"])
+    box, feet = said["speechBox"], session.read("beingPoint(%d)" % me["id"])
+    if not 1 <= len(box["lines"]) <= 4 or len(box["lines"]) < 2:
+        raise Failure("a long line was not wrapped into 2 to 4 lines: %r" % box["lines"])
+    if box["y"] + box["height"] > feet["y"] - 30 or box["x"] < 0 or box["x"] + box["width"] > 390 or box["y"] < 0:
+        raise Failure("the bubble is not over the player's head, inside the screen: %r (the player is at %r)" % (box, feet))
+    lines = chat_lines(session)
+    mine = lines[-1] if len(lines) > before else None
+    if not mine or (mine["kind"], mine["speaker"], mine["text"]) != ("local", me["name"], text):
+        raise Failure("the line is not in the history as the local player's: %r" % mine)
+    if session.read("chat()")["open"]:
+        raise Failure("the chat window stayed open after a line said to everyone")
+    result = "bubble of %d lines over %s, line in the history" % (len(box["lines"]), me["name"])
+    if args.second:
+        other = args.second
+        heard = other.until("the second player to hear the line",
+                            lambda: next((l for l in chat_lines(other) if l["text"] == text), None), 5)
+        if (heard["kind"], heard["speaker"]) != ("player", me["name"]):
+            raise Failure("the second player has the line as %r" % heard)
+        if not (being(other, me["name"]) or {}).get("speechBox"):
+            raise Failure("the second player sees no bubble over %s" % me["name"])
+        result += "; the second player sees and hears it"
+    close_chat(session)
+    if not any(text in line for line in session.read("chat()")["log"]):
+        raise Failure("with the chat closed, the line does not show over the map")
+    # The history is still there when the chat is opened again.
+    open_chat(session)
+    if chat_lines(session)[-1]["text"] != text or not session.read("controlPoint('chatLine:%d')" % (len(chat_lines(session)) - 1)):
+        raise Failure("the history did not survive closing and reopening the chat")
+    close_chat(session)
+    return result
+
+
+def step_whisper(session, args):
+    """A whisper there and back: sent with /w, answered by touch."""
+    other = second_player(args)
+    me, them = session.read("player()")["name"], other.read("player()")["name"]
+    close_chat(other)
+    sent = "%s secreto" % token()
+    send_chat(session, "/w %s %s" % (quoted(them), sent))
+    got = other.until("the whisper to arrive", lambda: next((l for l in chat_lines(other) if l["text"] == sent), None), 6)
+    if (got["kind"], got["speaker"]) != ("whisper", me):
+        raise Failure("the whisper arrived as %r" % got)
+    mine = session.until("the server's answer to the whisper",
+                         lambda: next((l for l in chat_lines(session) if l["text"] == sent and l["status"] != "sent"), None), 6)
+    if (mine["kind"], mine["to"], mine["status"]) != ("whisperSent", them, "delivered"):
+        raise Failure("the whisper sent is in the history as %r" % mine)
+    if any(them in notice for notice in session.read("notices()")):
+        raise Failure("a notice told that the whisper was delivered: %r" % session.read("notices()"))
+    if not session.read("chat()")["open"]:
+        raise Failure("the chat window closed after a whisper")
+    for watcher, name in ((session, None), (other, me)):
+        speech = (watcher.read("player()") if name is None else being(watcher, name))["speech"]
+        if speech and sent in speech:
+            raise Failure("the whisper shows as a bubble")
+    if session.read("chat()")["recipient"] is not None:
+        raise Failure("/w with a text changed who the next lines go to")
+    # The answer, by touch: open the chat (1), tap the whisper (2); then only typing and Send are left.
+    other.tap_control("chat")
+    other.until("the second player's chat window", lambda: other.read("chat()")["open"], 4)
+    other.wait(0.3)
+    index = max(i for i, l in enumerate(chat_lines(other)) if l["text"] == sent)
+    other.tap_control("chatLine:%d" % index)
+    other.until("the whisperer to become the recipient", lambda: other.read("chat()")["recipient"] == me, 4)
+    answer = "%s respuesta" % token()
+    other.type(answer)         # tapping the line left the field focused
+    other.until("the answer in the chat field", lambda: other.read("chat()")["input"] == answer, 3)
+    other.tap_control("chatSend")
+    back = session.until("the answer to arrive", lambda: next((l for l in chat_lines(session) if l["text"] == answer), None), 6)
+    if (back["kind"], back["speaker"]) != ("whisper", them):
+        raise Failure("the answer arrived as %r" % back)
+    theirs = next(l for l in chat_lines(other) if l["text"] == answer)
+    if (theirs["kind"], theirs["to"]) != ("whisperSent", me):
+        raise Failure("the answer is in the second player's history as %r" % theirs)
+    # Back to everyone with the recipient control.
+    other.tap_control("chatToEveryone")
+    other.until("the recipient to go back to everyone", lambda: other.read("chat()")["recipient"] is None, 4)
+    close_chat(other)
+    # A whisper to nobody: the server says the recipient is not online.
+    nobody = "nadie" + token()
+    lost = "%s perdido" % token()
+    session.wait(2.0)
+    send_chat(session, "/w %s %s" % (nobody, lost))
+    failed = session.until("the server's answer to a whisper to nobody",
+                           lambda: next((l for l in chat_lines(session) if l["text"] == lost and l["status"] != "sent"), None), 6)
+    if failed["status"] != "failed" or not any(nobody in notice for notice in session.read("notices()")):
+        raise Failure("a whisper to a player who does not exist ended as %r, notices %r" % (failed, session.read("notices()")))
+    close_chat(session)
+    return "/w %s arrived and was delivered; answered by tapping the line; a whisper to nobody was refused" % quoted(them)
+
+
+def step_who(session, args):
+    """Who is online: with /who and with the button in the chat window."""
+    me = session.read("player()")["name"]
+    expected = [me] + ([args.second.read("player()")["name"]] if args.second else [])
+    listed = lambda: session.read("chat()")["online"]
+    send_chat(session, "/who")
+    names = [p["name"] for p in session.until("the answer to /who", listed, 6)]
+    if any(name not in names for name in expected):
+        raise Failure("/who lists %r, without %r" % (names, expected))
+    session.tap_control("closeChatOnline")
+    session.until("the online list to close", lambda: listed() is None, 4)
+    session.tap_control("chatWho")
+    names = [p["name"] for p in session.until("the online list, by touch", listed, 6)]
+    result = "/who and the button list %d online: %s" % (len(names), ", ".join(names))
+    if args.second:
+        # Tapping a name sets that player as the recipient; the control goes back to everyone.
+        session.tap_control("onlinePlayer:%d" % names.index(expected[1]))
+        session.until("the tapped player to become the recipient", lambda: session.read("chat()")["recipient"] == expected[1], 4)
+        if listed() is not None or expected[1] not in session.read("controlText('chatToPlayer')"):
+            raise Failure("after choosing a player the recipient control does not show it")
+        session.tap_control("chatToEveryone")
+        session.until("the recipient to go back to everyone", lambda: session.read("chat()")["recipient"] is None, 4)
+        result += "; tapping a name sets the recipient"
+    else:
+        session.tap_control("closeChatOnline")
+    close_chat(session)
+    return result
+
+
+def step_commands(session, args):
+    """An unknown command gives a notice and sends nothing; /help and /clear work on the history alone."""
+    command = "/" + token()
+    open_chat(session)
+    sent, lines = session.read("packetsSent()"), len(chat_lines(session))
+    send_chat(session, command + " hello")
+    session.until("a notice about the unknown command",
+                  lambda: any(command in notice for notice in session.read("notices()")), 3, step=0.1)
+    session.wait(0.5)
+    if len(chat_lines(session)) != lines:
+        raise Failure("the unknown command left a line in the history")
+    # What the client sends on its own all the time (heartbeat, asking the name of a being that comes into
+    # view) does not count.
+    after = session.read("packetsSent()")
+    more = sorted(name for name in after if after[name] != sent.get(name, 0)
+                  and name not in ("CMSG_MAP_PING", "CMSG_NAME_REQUEST"))
+    if more:
+        raise Failure("the unknown command sent something to the server: %s" % ", ".join(more))
+    if args.second and any(command in l["text"] for l in chat_lines(args.second)):
+        raise Failure("the unknown command reached the second player as chat")
+    before = len(chat_lines(session))
+    send_chat(session, "/help")
+    helped = session.until("the help in the history", lambda: len(chat_lines(session)) > before and chat_lines(session)[before:], 3)
+    if any(l["kind"] != "info" for l in helped) or not all(any(c in l["text"] for l in helped) for c in ("/w", "/who", "/me", "/ignore", "/unignore", "/clear", "/help")):
+        raise Failure("/help did not list the commands: %r" % helped)
+    send_chat(session, "/clear")
+    session.until("the history to empty", lambda: not chat_lines(session), 3)
+    leftover = session.read("untranslated()")
+    if leftover:
+        raise Failure("untranslated text in the chat: %s" % ", ".join(leftover[:5]))
+    close_chat(session)
+    return "%s gave a notice and sent nothing; /help listed %d lines; /clear emptied the history" % (command, len(helped))
+
+
+# --- character creation ----------------------------------------------------------------------------------
+# The account of this step must have no character when the step starts, on every run, whatever a run before
+# left: the test deletes them itself, speaking the few packets it takes straight to the login
+# and char servers (tmwa/tools/protocol.py: 0x64 login, 0x65 connect to the char server, 0x68 delete).
+
+def chat_input(session):
+    return session.read("chat()")["input"]
+
+
+def type_in_chat(session, text):
+    """Empties the chat field, puts the focus in it and types, as a keyboard would."""
+    open_chat(session)
+    session.tap_control("chatInput")
+    session.js("window.webClient.setChatInput('')")
+    session.type(text)
+    session.until("the typed text in the chat field", lambda: chat_input(session) == text, 3)
+
+
+def step_chat_recall(session, args):
+    """Up and Down in the chat field go through what was typed before in this session, as in the Mana client;
+    past the newest line, Down gives back what was being typed."""
+    open_chat(session)
+    first, second = "/help", "/" + token()
+    send_chat(session, first)
+    session.wait(0.3)
+    send_chat(session, second)
+    session.wait(0.3)
+    type_in_chat(session, "half written")
+    seen = []
+    for key, expected in (("ArrowUp", second), ("ArrowUp", first), ("ArrowDown", second),
+                          ("ArrowDown", "half written")):
+        press(session, key)
+        session.until("%s to give %r in the chat field" % (key, expected), lambda: chat_input(session) == expected, 3)
+        seen.append(expected)
+    if not session.read("chat()")["open"]:
+        raise Failure("the arrows in the chat field closed the chat")
+    session.js("window.webClient.setChatInput('')")
+    close_chat(session)
+    return "Up and Down gave back: %s" % " > ".join(repr(t) for t in seen)
+
+
+def step_name_completion(session, args):
+    """Tab completes the word before the caret: a name of a player in sight or heard in the chat (quoted after
+    a command when it has spaces), or a command of the chat; a second Tab goes to the next match."""
+    other = second_player(args)
+    name = other.read("player()")["name"]
+    session.until("the second player in sight", lambda: being(session, name), 10)
+    results = []
+    expected = "/w %s " % quoted(name)
+    type_in_chat(session, "/w " + name[:3])
+    press(session, "Tab")
+    session.until("Tab to complete %r" % name, lambda: chat_input(session) == expected, 3)
+    results.append("%r > %r" % ("/w " + name[:3], expected))
+    type_in_chat(session, "hello " + name[:3].lower())
+    press(session, "Tab")
+    session.until("Tab to complete the name in a line of chat", lambda: chat_input(session) == "hello %s " % name, 3)
+    results.append("in a line of chat > %r" % chat_input(session))
+    type_in_chat(session, "/wh")
+    cycle = []
+    for _ in range(3):
+        press(session, "Tab")
+        session.wait(0.2)
+        cycle.append(chat_input(session))
+    if cycle != ["/whisper ", "/who ", "/whisper "]:
+        raise Failure("Tab after /wh gave %r, not /whisper, /who and /whisper again" % cycle)
+    results.append("/wh > %s" % " > ".join(repr(c) for c in cycle))
+    if session.read("windows()")["chat"] is False or not session.read("chat()")["typing"]:
+        raise Failure("Tab took the focus out of the chat field")
+    session.js("window.webClient.setChatInput('')")
+    close_chat(session)
+    return "; ".join(results)
+
+
+def step_ignore(session, args):
+    """Ignoring a player, as in the Mana client and kept in the browser per account: /ignore NAME hides that
+    player's chat, whispers and speech bubbles, /ignore alone lists who is ignored, /unignore NAME undoes it;
+    on a phone, tapping a line of that player and the ignore button does the same without typing."""
+    other = second_player(args)
+    me, them = session.read("player()")["name"], other.read("player()")["name"]
+    open_chat(session)
+    send_chat(session, "/ignore %s" % quoted(them))
+    session.until("%s in the ignored list" % them, lambda: them in session.read("chat()")["ignored"], 3)
+    before = len(chat_lines(session))
+    said, whispered = "%s no me oyes" % token(), "%s tampoco esto" % token()
+    close_chat(other)
+    send_chat(other, said)
+    other.wait(2.5)
+    send_chat(other, "/w %s %s" % (quoted(me), whispered))
+    other.until("the second player to hear its own line", lambda: any(l["text"] == said for l in chat_lines(other)), 5)
+    session.wait(2.5)
+    got = [l for l in chat_lines(session)[before:] if l["text"] in (said, whispered)]
+    if got:
+        raise Failure("lines of an ignored player reached the history: %r" % got)
+    if (being(session, them) or {}).get("speech"):
+        raise Failure("an ignored player shows a speech bubble: %r" % being(session, them)["speech"])
+    send_chat(session, "/ignore")
+    listed = session.until("/ignore to list the ignored players",
+                           lambda: [l for l in chat_lines(session)[before:] if l["kind"] == "info" and them in l["text"]], 3)
+    send_chat(session, "/unignore %s" % quoted(them))
+    session.until("%s out of the ignored list" % them, lambda: them not in session.read("chat()")["ignored"], 3)
+    heard = "%s now it shows" % token()
+    other.wait(2.5)
+    send_chat(other, heard)
+    session.until("the line of a player no longer ignored", lambda: any(l["text"] == heard for l in chat_lines(session)), 6)
+    # On a phone: tap a line of that player, then the ignore button; tap it again to undo.
+    open_chat(session)
+    index = max(i for i, l in enumerate(chat_lines(session)) if l["text"] == heard)
+    session.tap_control("chatLine:%d" % index)
+    session.until("the player of the line tapped as the recipient", lambda: session.read("chat()")["recipient"] == them, 4)
+    if not session.read("controlPoint('chatIgnore')"):
+        raise Failure("with a player chosen, the chat window shows no ignore button")
+    if args.screenshots:
+        session.screenshot(args.screenshots / "phone-chat-ignore.png")
+    session.tap_control("chatIgnore")
+    session.until("the ignore button to ignore %s" % them, lambda: them in session.read("chat()")["ignored"], 3)
+    session.tap_control("chatIgnore")
+    session.until("the ignore button again to stop ignoring %s" % them,
+                  lambda: them not in session.read("chat()")["ignored"], 3)
+    session.tap_control("chatToEveryone")
+    close_chat(session)
+    close_chat(other)
+    return ("/ignore hid the line and the whisper of %s and its bubble; /ignore listed %r; /unignore let the next "
+            "line through; the button by the recipient ignored and unignored by touch" % (them, listed[0]["text"]))
+
+
+def emote_of(session, name=None):
+    """The emote over the local player (name None) or over the player of that name, or None."""
+    seen = session.read("player()") if name is None else (being(session, name) or {})
+    return seen.get("emote")
+
+
+def step_emotes(session, args):
+    """Emotes, as in the Mana client: Alt + 1 shows the first emote over the local player and the other player
+    sees it; from a phone, the emote picker of the chat sends one by touch and the first player sees it. The
+    client takes Alt + the number keys from the browser, and only those."""
+    other = second_player(args)
+    me, them = session.read("player()")["name"], other.read("player()")["name"]
+    close_chat(session)
+    close_chat(other)
+    sent_before = sent(session, "CMSG_PLAYER_EMOTE")
+    if not cancels(session, "1", "Digit1", altKey=True):
+        raise Failure("the client did not take Alt + 1 from the browser")
+    for key, code in (("d", "KeyD"), ("F4", "F4")):      # (Alt + an arrow turns: step "turning")
+        if cancels(session, key, code, altKey=True):
+            raise Failure("the client took Alt + %s from the browser" % key)
+    if sent(session, "CMSG_PLAYER_EMOTE") != sent_before + 1:
+        raise Failure("Alt + 1 sent %d emotes" % (sent(session, "CMSG_PLAYER_EMOTE") - sent_before))
+    mine = session.until("the emote over the local player", lambda: emote_of(session), 3, step=0.1)
+    seen = other.until("the other player to see the emote", lambda: emote_of(other, me), 3, step=0.1)
+    if mine["id"] != 0 or seen["id"] != 0:
+        raise Failure("Alt + 1 showed the emote %r here and %r there, not the first one (0)" % (mine, seen))
+    try:
+        session.until("the emote's particles on screen", lambda: session.read("state()")["particles"] > 0, 1.2, step=0.1)
+    except Failure:
+        raise Failure("the emote put nothing on screen")
+    session.until("the emote to go away", lambda: not emote_of(session), 4)
+    result = ["Alt + 1 showed emote 0 (%s) here and there, gone after a moment; Alt + D and F4 stayed "
+              "the browser's" % mine["name"]]
+    # A phone: the picker of the chat.
+    open_chat(other)
+    other.tap_control("chatEmotes")
+    other.until("the emote picker", lambda: other.read("emotes()")["open"], 3)
+    picker = other.read("emotes()")
+    if len(picker["emotes"]) < 12:
+        raise Failure("the emote picker offers %d emotes" % len(picker["emotes"]))
+    if args.screenshots:
+        other.screenshot(args.screenshots / "phone-emote-picker.png")
+    other.tap_control("emote:2")
+    got = session.until("the first player to see the emote sent by touch", lambda: emote_of(session, them), 4, step=0.1)
+    if got["id"] != picker["emotes"][2]["id"]:
+        raise Failure("the first player saw the emote %r, not %r" % (got, picker["emotes"][2]))
+    if other.read("chat()")["open"] or other.read("emotes()")["open"]:
+        raise Failure("the chat or the picker stayed open after sending an emote")
+    result.append("the picker (%d emotes) sent %s by touch and the other player saw it" % (len(picker["emotes"]), got["name"]))
+    # An ignored player's emote is not shown.
+    session.wait(1.5)                   # the server takes one emote a second
+    open_chat(session)
+    send_chat(session, "/ignore %s" % quoted(them))
+    session.until("the other player ignored", lambda: them in session.read("chat()")["ignored"], 3)
+    close_chat(session)
+    session.until("the earlier emote to go away", lambda: not emote_of(session, them), 4)
+    other.key("Alt", True, MODIFIERS["Alt"])
+    press(other, "2", MODIFIERS["Alt"])
+    other.key("Alt", False)
+    other.until("the emote over the second player", lambda: emote_of(other), 3, step=0.1)
+    session.wait(0.8)
+    if emote_of(session, them):
+        raise Failure("the emote of an ignored player shows")
+    open_chat(session)
+    send_chat(session, "/unignore %s" % quoted(them))
+    close_chat(session)
+    if args.screenshots:
+        session.desktop(True)
+        try:
+            press(session, "F7")
+            session.until("F7 to open the chat", lambda: session.read("chat()")["open"], 3)
+            session.click(session.read("controlPoint('chatEmotes')"))
+            session.until("the emote picker on a computer", lambda: session.read("emotes()")["open"], 3)
+            session.screenshot(args.screenshots / "desktop-emote-picker.png")
+            press(session, "F7")
+            session.until("F7 to close the chat", lambda: not session.read("chat()")["open"], 3)
+        finally:
+            session.desktop(False)
+    result.append("an ignored player's emote did not show")
+    return "; ".join(result)
+
+
+# --- trade between players ---------------------------------------------------------------------------------
+
+def trade_of(session):
+    return session.read("trade()")
+
+
+def trade_state(session):
+    return (trade_of(session) or {}).get("state")
+
+
+def owned_amount(session, item):
+    return sum(e["amount"] for e in session.read("inventory()") if e["item"] == item)
+
+
+def wait_both(first, second, what, condition, timeout=6):
+    first.until("%s (first player)" % what, lambda: condition(first), timeout, step=0.1)
+    second.until("%s (second player)" % what, lambda: condition(second), timeout, step=0.1)
+
+
+def ask_and_accept(asker, asked, how):
+    """asker asks asked for a trade (how: 'menu' taps the player on the map and the player menu's Trade,
+    'command' types /trade NAME) and asked accepts it; both trade windows end up open."""
+    them = asked.read("player()")["name"]
+    if how == "menu":
+        seen = asker.until("the other player in sight", lambda: being(asker, them), 6)
+        tap_being(asker, seen["id"], lambda: asker.read("windows()")["playerMenu"], "the player menu")
+        menu = asker.read("playerMenu()")
+        if menu["name"] != them:
+            raise Failure("the player menu opened for %r, not for %r" % (menu["name"], them))
+        asker.tap_control("playerMenuTrade")
+    else:
+        send_chat(asker, "/trade %s" % quoted(them))
+    asker.until("the request to be waiting for an answer", lambda: trade_state(asker) == "requested", 6, step=0.1)
+    me = asker.read("player()")["name"]
+    asked.until("the trade request to show", lambda: trade_state(asked) == "asked"
+                and asked.read("windows()")["tradeRequest"], 6, step=0.1)
+    if trade_of(asked)["partner"] != me:
+        raise Failure("the trade request says it comes from %r, not %r" % (trade_of(asked)["partner"], me))
+    asked.tap_control("tradeAccept")
+    wait_both(asker, asked, "the trade window to open",
+              lambda s: trade_state(s) == "open" and s.read("windows()")["trade"])
+
+
+def offer_item(session, item, amount):
+    """Picks the item in the trade window's bag, sets how many and puts them into the offer."""
+    bag = trade_of(session)["bag"]
+    index = next((i for i, e in enumerate(bag) if e["item"] == item), None)
+    if index is None:
+        raise Failure("the trade window's bag does not list item %d: %r" % (item, bag))
+    session.tap_control("tradeBagItem:%d" % index)
+    session.until("the item picked", lambda: trade_of(session)["picked"] == bag[index]["slot"], 3, step=0.1)
+    for _ in range(amount - 1):
+        session.tap_control("tradeMore")
+        session.wait(0.1)
+    if trade_of(session)["amount"] != amount:
+        raise Failure("the amount to offer is %r, not %d" % (trade_of(session)["amount"], amount))
+    session.tap_control("tradeAdd")
+    session.until("the item in the offer", lambda: any(e["item"] == item and e["amount"] == amount
+                                                       for e in trade_of(session)["mine"]["items"]), 5, step=0.1)
+
+
+def offer_coins(session, coins):
+    session.js("window.webClient.setTradeCoins(%d)" % coins)
+    session.tap_control("tradeCoinsSet")
+    session.until("the coins in the offer", lambda: trade_of(session)["mine"]["coins"] == coins, 3, step=0.1)
+
+
+def finish_trade(first, second):
+    """Both agree to a trade whose two offers are confirmed; waits for the windows to close."""
+    for player in (first, second):
+        player.until("the button to agree", lambda: trade_of(player)["canAgree"]
+                     and player.read("controlPoint('tradeAgree')"), 5, step=0.1)
+        player.tap_control("tradeAgree")
+    wait_both(first, second, "the trade to finish", lambda s: trade_of(s) is None)
+
+
+def step_trade(session, args):
+    """A trade between the two players, as in the Mana client against tmwAthena: a request declined; a full
+    trade where an item and coins change hands, with the other side's change after a confirmation shown; a
+    trade cancelled halfway with everything back where it was; and one more that gives it all back."""
+    other = second_player(args)
+    me, them = session.read("player()")["name"], other.read("player()")["name"]
+    for player in (session, other):
+        close_chat(player)
+        clear_windows(player)
+    there = other.read("player()")
+    here = session.read("player()")
+    if max(abs(there["x"] - here["x"]), abs(there["y"] - here["y"])) > 3:
+        walk_next_to(other, {"x": here["x"], "y": here["y"], "name": me}, reach=2, taps=40)
+    other.until("the second player to stop", lambda: not other.read("player()")["moving"], 6)
+    # What changes hands: one of something the first player carries and does not wear, and coins.
+    goods = [e for e in session.read("inventory()") if not e["equipped"]]
+    if not goods:
+        raise Failure("the first player carries nothing to trade")
+    goods.sort(key=lambda e: (e["equipment"], -e["amount"]))
+    item = goods[0]["item"]
+    coins = 5
+    before = {"mine": (owned_amount(session, item), session.read("player()")["coins"]),
+              "theirs": (owned_amount(other, item), other.read("player()")["coins"])}
+    if before["mine"][1] < coins + 1:
+        raise Failure("the first player has %d coins, fewer than the test gives" % before["mine"][1])
+    results = []
+
+    # 1. Declined: asked through the player menu, declined from the request.
+    seen = session.until("the other player in sight", lambda: being(session, them), 6)
+    tap_being(session, seen["id"], lambda: session.read("windows()")["playerMenu"], "the player menu")
+    if args.screenshots:
+        session.screenshot(args.screenshots / "phone-player-menu.png")
+    session.tap_control("playerMenuTrade")
+    session.until("the request to be waiting", lambda: trade_state(session) == "requested", 6, step=0.1)
+    other.until("the request to show", lambda: trade_state(other) == "asked", 6, step=0.1)
+    other.tap_control("tradeDecline")
+    wait_both(session, other, "the request to end", lambda s: trade_of(s) is None)
+    session.until("a notice that the request was declined", lambda: any(them in n for n in session.read("notices()")), 3)
+    results.append("a request declined")
+
+    # 2. A full trade, asked with /trade: one item and coins from the first player to the second.
+    session.wait(1.0)
+    ask_and_accept(session, other, "command")
+    offer_item(session, item, 1)
+    other.until("the item in the other's offer as the second player sees it",
+                lambda: any(e["item"] == item and e["amount"] == 1 for e in trade_of(other)["theirs"]["items"]), 5, step=0.1)
+    if owned_amount(session, item) != before["mine"][0] - 1:
+        raise Failure("the item offered still counts in the bag: %d" % owned_amount(session, item))
+    offer_coins(session, coins)
+    other.until("the coins as the second player sees them", lambda: trade_of(other)["theirs"]["coins"] == coins, 5, step=0.1)
+    # The second player confirms its empty offer; then the first changes its coins: the second sees the change.
+    other.tap_control("tradeConfirm")
+    wait_both(other, session, "the second player's offer confirmed", lambda s: trade_of(s)[
+        "mine" if s is other else "theirs"]["confirmed"])
+    if trade_of(other)["mine"]["items"] or trade_of(session)["theirs"]["items"]:
+        raise Failure("confirming an empty offer put something in it: %r" % trade_of(other)["mine"]["items"])
+    offer_coins(session, coins + 1)
+    other.until("the change after the confirmation shown", lambda: trade_of(other)["changedAfterConfirm"]
+                and trade_of(other)["theirs"]["coins"] == coins + 1, 5, step=0.1)
+    if args.screenshots:
+        other.screenshot(args.screenshots / "phone-trade.png")
+        session.desktop(True)
+        try:
+            session.screenshot(args.screenshots / "desktop-trade.png")
+        finally:
+            session.desktop(False)
+    if trade_of(other)["canAgree"]:
+        raise Failure("the second player can agree before the first confirmed")
+    session.tap_control("tradeConfirm")
+    finish_trade(session, other)
+    after = {"mine": (owned_amount(session, item), session.read("player()")["coins"]),
+             "theirs": (owned_amount(other, item), other.read("player()")["coins"])}
+    expected = {"mine": (before["mine"][0] - 1, before["mine"][1] - coins - 1),
+                "theirs": (before["theirs"][0] + 1, before["theirs"][1] + coins + 1)}
+    session.until("the first player's bag and coins after the trade", lambda: (
+        owned_amount(session, item), session.read("player()")["coins"]) == expected["mine"], 4)
+    other.until("the second player's bag and coins after the trade", lambda: (
+        owned_amount(other, item), other.read("player()")["coins"]) == expected["theirs"], 4)
+    results.append("1 × item %d and %d coins changed hands (the change after a confirmation was shown)" % (item, coins + 1))
+
+    # 3. Cancelled halfway: the second player asks through the player menu, offers it all back, the first cancels.
+    session.wait(1.0)
+    ask_and_accept(other, session, "menu")
+    offer_item(other, item, 1)
+    offer_coins(other, coins + 1)
+    session.until("the second player's offer", lambda: trade_of(session)["theirs"]["coins"] == coins + 1
+                  and trade_of(session)["theirs"]["items"], 5, step=0.1)
+    session.tap_control("tradeCancel")
+    wait_both(session, other, "the cancelled trade to close", lambda s: trade_of(s) is None)
+    other.until("the item back in the second player's bag", lambda: (
+        owned_amount(other, item), other.read("player()")["coins"]) == expected["theirs"], 4)
+    other.until("a notice that the other cancelled", lambda: any(me in n for n in other.read("notices()")), 3)
+    results.append("a trade cancelled halfway gave the item back")
+
+    # 4. Everything back, from the second player to the first, both confirming before agreeing.
+    session.wait(1.0)
+    ask_and_accept(other, session, "command")
+    offer_item(other, item, 1)
+    offer_coins(other, coins + 1)
+    other.tap_control("tradeConfirm")
+    session.until("the second player's offer confirmed", lambda: trade_of(session)["theirs"]["confirmed"], 5, step=0.1)
+    session.tap_control("tradeConfirm")
+    finish_trade(session, other)
+    session.until("the first player's bag and coins as before", lambda: (
+        owned_amount(session, item), session.read("player()")["coins"]) == before["mine"], 4)
+    other.until("the second player's bag and coins as before", lambda: (
+        owned_amount(other, item), other.read("player()")["coins"]) == before["theirs"], 4)
+    results.append("all of it given back")
+    return "; ".join(results)
+
+
+# The server takes one trade request every 2 s from a player and drops the rest without a word
+# (clif_check_packet_flood, rate 2000 of 0x00e4): the test leaves that much between a player's requests.
+REQUEST_EVERY = 2.3
+
+
+def pace(player):
+    """Waits until the player may ask for a trade again."""
+    last = getattr(player, "last_request", 0)
+    if time.time() - last < REQUEST_EVERY:
+        player.wait(REQUEST_EVERY - (time.time() - last))
+    player.last_request = time.time()
+
+
+def request_by_command(asker, asked):
+    pace(asker)
+    send_chat(asker, "/trade %s" % quoted(asked.read("player()")["name"]))
+
+
+def open_trade(asker, asked):
+    """asker asks with /trade, asked accepts; both windows open."""
+    request_by_command(asker, asked)
+    asker.until("the request to wait", lambda: trade_state(asker) == "requested", 6, step=0.1)
+    asked.until("the request to show", lambda: trade_state(asked) == "asked", 6, step=0.1)
+    asked.tap_control("tradeAccept")
+    wait_both(asker, asked, "the trade window to open", lambda s: trade_state(s) == "open")
+
+
+def leave_trade(player):
+    """Ends whatever trade or request the player has, by its controls (after a failed step)."""
+    state = trade_state(player)
+    control = {"open": "tradeCancel", "asked": "tradeDecline", "requested": "tradeRequestCancel"}.get(state)
+    if control and player.read("controlPoint(%s)" % json.dumps(control)):
+        player.tap_control(control)
+        player.until("the trade to end", lambda: trade_of(player) is None, 6)
+
+
+def end_both(first, second):
+    for player in (first, second):
+        if trade_of(player):
+            player.tap_control("tradeCancel" if trade_state(player) == "open" else
+                               "tradeDecline" if trade_state(player) == "asked" else "tradeRequestCancel")
+    wait_both(first, second, "no trade on either side", lambda s: trade_of(s) is None, 8)
+
+
+def holdings(player, item):
+    return owned_amount(player, item), player.read("player()")["coins"]
+
+
+def empty_trade(asker, asked):
+    """A trade where nobody offers anything, confirmed and agreed by both."""
+    open_trade(asker, asked)
+    for player in (asker, asked):
+        player.tap_control("tradeConfirm")
+    finish_trade(asker, asked)
+
+
+def step_trade_unasked_answer(session, args):
+    """An 'accepted' that the asked player did not give must not open that player's window."""
+    other = second_player(args)
+    for player in (session, other):
+        close_chat(player)
+    request_by_command(other, session)
+    session.until("the request to show", lambda: trade_state(session) == "asked", 6, step=0.1)
+    other.js("window.webClient.sendPacket('CMSG_TRADE_RESPONSE', {type: 3})")
+    session.wait(1.5)
+    if session.read("windows()")["trade"] or trade_state(session) != "asked":
+        raise Failure("an answer the asked player did not give opened its trade window (state %r)" % trade_state(session))
+    session.tap_control("tradeDecline")
+    wait_both(session, other, "both trades to end", lambda s: trade_of(s) is None, 8)
+    return "an 'accepted' not given by the asked player left the request waiting; declining ended it on both sides"
+
+
+def step_trade_request_swap(session, args):
+    """A request that arrives while the local player waits for an answer proves the server no longer holds the
+    local player's own (it never asks a player that is trading): that request is shown, with its name."""
+    other = second_player(args)
+    request_by_command(session, other)
+    session.until("the request to wait", lambda: trade_state(session) == "requested", 6, step=0.1)
+    other.until("the request to show", lambda: trade_state(other) == "asked", 6, step=0.1)
+    stranger = "Some Stranger"
+    session.js("window.webClient.receivePacket('SMSG_TRADE_REQUEST', {'char name': %s})" % json.dumps(stranger))
+    session.until("the stranger's request to show", lambda: trade_state(session) == "asked"
+                  and trade_of(session)["partner"] == stranger and session.read("windows()")["tradeRequest"], 3, step=0.1)
+    if stranger not in session.read("controlText('tradeRequestText')"):
+        raise Failure("the request card does not name %r" % stranger)
+    session.tap_control("tradeDecline")
+    end_both(session, other)
+    return "while waiting for %s, a request of %r replaced it and was shown" % (other.read("player()")["name"], stranger)
+
+
+def break_trade(victim, breaker, item, coins):
+    """victim asks, breaker accepts, victim offers item and coins, and breaker's client sends an answer that does
+    not belong to an open trade. Returns what the server did:
+    - 'ended': it ended the trade on both sides;
+    - 'ignored': the trade stayed open. Then the same answer is fed to both clients as if the server had sent it
+      (receivePacket), so what the client does about it is tested either way."""
+    open_trade(victim, breaker)
+    offer_item(victim, item, 1)
+    offer_coins(victim, coins)
+    breaker.until("the offer seen", lambda: trade_of(breaker)["theirs"]["coins"] == coins, 5, step=0.1)
+    breaker.js("window.webClient.sendPacket('CMSG_TRADE_RESPONSE', {type: 4})")
+    try:
+        victim.until("the server to end the trade", lambda: trade_of(victim) is None, 2, step=0.1)
+        server = "ended"
+    except Failure:
+        if trade_of(breaker) is None or trade_state(breaker) != "open":
+            raise Failure("the trade ended on one side only after a stray answer (breaker %r)" % trade_state(breaker))
+        server = "ignored"
+        for player in (victim, breaker):
+            player.js("window.webClient.receivePacket('SMSG_TRADE_RESPONSE', {type: 4})")
+        victim.until("the broken trade to end", lambda: trade_of(victim) is None, 6, step=0.1)
+    breaker.until("the broken trade to end on the other side", lambda: trade_of(breaker) is None, 6, step=0.1)
+    return server
+
+
+def step_trade_broken_off(session, args):
+    """After a trade that ended on an answer that did not belong to it, the client says the trade ended
+    abnormally, keeps its bag as the server has it, and clears its offer before the next trade, asked by the
+    other (incoming) or by itself (outgoing): two empty trades afterwards change nothing in either bag."""
+    other = second_player(args)
+    goods = sorted((e for e in session.read("inventory()") if not e["equipped"]), key=lambda e: (e["equipment"], -e["amount"]))
+    item = goods[0]["item"]
+    before = holdings(session, item), holdings(other, item)
+    results = []
+    for way in ("incoming", "outgoing"):
+        server = break_trade(session, other, item, 5)
+        session.until("the bag as the server has it", lambda: holdings(session, item) == before[0], 4)
+        if not (session.read("tradeSafety()") or {}).get("tainted"):
+            raise Failure("after a trade broken by the other side the client does not know an offer may be left")
+        if way == "incoming":
+            # The other asks: the client clears the old offer with that request instead of showing it.
+            request_by_command(other, session)
+            session.until("the old offer cleared", lambda: not session.read("tradeSafety()")["tainted"], 8, step=0.1)
+            wait_both(session, other, "no trade after the clearing", lambda s: trade_of(s) is None, 8)
+            empty_trade(other, session)
+        else:
+            pace(session)
+            send_chat(session, "/trade %s" % quoted(other.read("player()")["name"]))
+            session.until("the old offer cleared and the real request sent", lambda: not session.read("tradeSafety()")["tainted"]
+                          and trade_state(session) == "requested" and not session.read("tradeSafety()")["cleaning"], 10, step=0.1)
+            session.last_request = time.time()
+            other.until("the real request", lambda: trade_state(other) == "asked", 6, step=0.1)
+            other.tap_control("tradeAccept")
+            wait_both(session, other, "the window", lambda s: trade_state(s) == "open")
+            for player in (session, other):
+                player.tap_control("tradeConfirm")
+            finish_trade(session, other)
+        after = holdings(session, item), holdings(other, item)
+        if after != before:
+            raise Failure("the next trade (%s) changed a bag: before %r, after %r" % (way, before, after))
+        results.append("%s: cleared, both bags unchanged" % way)
+    said = {"ignored": "the server ignored the answer; the client was fed it",
+            "ended": "the server ended the trade"}[server]
+    return "%s; %s" % (said, "; ".join(results))
+
+
+def step_trade_pacing(session, args):
+    """The server drops a second packet of a kind that comes within 100 ms (2 s for a request) without a word: two
+    items offered at once both get in, and a second request within 2 s is told, not lost."""
+    other = second_player(args)
+    open_trade(session, other)
+    bag = trade_of(session)["bag"]
+    if len(bag) < 2:
+        raise Failure("the first player needs two kinds of things to offer, has %r" % bag)
+    # Two items, as fast as fingers can't: both clicks in one go.
+    session.js("""(() => { const pick = (i) => document.querySelectorAll('#trade-bag button')[i].click();
+        pick(0); document.getElementById('trade-add').click();
+        pick(0); document.getElementById('trade-add').click(); })()""")
+    session.until("both items in the offer", lambda: len(trade_of(session)["mine"]["items"]) == 2
+                  and len(trade_of(other)["theirs"]["items"]) == 2, 5, step=0.1)
+    session.tap_control("tradeCancel")
+    wait_both(session, other, "the trade to end", lambda s: trade_of(s) is None, 6)
+    # A request right after another one.
+    pace(session)
+    send_chat(session, "/trade %s" % quoted(other.read("player()")["name"]))
+    session.until("the request to wait", lambda: trade_state(session) == "requested", 6, step=0.1)
+    other.until("the request to show", lambda: trade_state(other) == "asked", 6, step=0.1)
+    session.tap_control("tradeRequestCancel")
+    wait_both(session, other, "the request to end", lambda s: trade_of(s) is None, 6)
+    send_chat(session, "/trade %s" % quoted(other.read("player()")["name"]))
+    session.until("a notice that it is too soon", lambda: trade_of(session) is None
+                  and any("momento" in n or "moment" in n for n in session.read("notices()")), 3, step=0.1)
+    session.last_request = time.time()
+    return "two items offered at once both went in; a request 2 s after another was told to wait"
+
+
+def step_trade_confirming(session, args):
+    """From the tap on "Confirm", the local offer is frozen (coins typed after it are not shown as offered), and
+    what the other changed in the second before counts as changed. Enter pressed as the window opens (a chat
+    line just sent) does not confirm."""
+    other = second_player(args)
+    request_by_command(session, other)
+    other.until("the request to show", lambda: trade_state(other) == "asked", 6, step=0.1)
+    confirms = sent(session, "CMSG_TRADE_ADD_COMPLETE")
+    other.tap_control("tradeAccept")
+    session.until("the window", lambda: session.read("windows()")["trade"], 5, step=0.02)
+    press(session, "Enter")
+    session.wait(0.8)
+    if sent(session, "CMSG_TRADE_ADD_COMPLETE") != confirms or trade_of(session)["mine"]["confirmed"]:
+        raise Failure("Enter pressed as the window opened confirmed the offer")
+    offer_coins(session, 3)
+    other.until("the window on the other side", lambda: trade_state(other) == "open", 5, step=0.1)
+    other.until("the first coins", lambda: trade_of(other)["theirs"]["coins"] == 3, 5, step=0.1)
+    # The first changes its coins; a moment later the second confirms: that change counts as late for it.
+    offer_coins(session, 2)
+    other.wait(0.3)
+    other.tap_control("tradeConfirm")
+    other.until("the confirmation", lambda: trade_of(other)["mine"]["confirmed"], 5, step=0.1)
+    other.until("the changed coins", lambda: trade_of(other)["theirs"]["coins"] == 2, 5, step=0.1)
+    if not trade_of(other)["changedAfterConfirm"]:
+        raise Failure("the other's coins, changed just before the confirmation, are not marked as changed")
+    # The first confirms and at once types other coins: they are not offered.
+    session.js("""(() => { document.getElementById('trade-confirm').click();
+        window.webClient.setTradeCoins(9); document.getElementById('trade-coins-set').click(); })()""")
+    session.until("the confirmation", lambda: trade_of(session)["mine"]["confirmed"], 5, step=0.1)
+    other.wait(0.5)
+    if trade_of(session)["mine"]["coins"] != 2 or trade_of(other)["theirs"]["coins"] != 2:
+        raise Failure("coins typed after the tap on Confirm show as offered: %r here, %r there"
+                      % (trade_of(session)["mine"]["coins"], trade_of(other)["theirs"]["coins"]))
+    session.tap_control("tradeCancel")
+    wait_both(session, other, "the trade to end", lambda s: trade_of(s) is None, 6)
+    return "Enter as the window opened did nothing; coins typed after Confirm were not offered; the other's change just before it was marked"
+
+
+def read_exactly(sock, count):
+    data = b""
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk:
+            raise Failure("the game server closed the connection while the test was cleaning its account")
+        data += chunk
+    return data
+
+
+def delete_characters(url, user, password, only=None):
+    """Deletes the characters of an account whose names are in `only` (every one when only is None). Returns
+    the names the account had before, or None if the account does not exist."""
+    try:
+        return delete_characters_now(url, user, password, only)
+    except OSError as error:
+        raise Failure("the game server did not answer while the test was cleaning its account: %s" % error)
+
+
+def list_characters(url, user, password):
+    """The names of an account's characters, or None if the account does not exist. Deletes nothing."""
+    return delete_characters(url, user, password, only=[])
+
+
+def delete_characters_now(url, user, password, only=None):
+    with urllib.request.urlopen(urllib.parse.urljoin(url, "config.json"), timeout=5) as answer:
+        config = json.load(answer)
+    for _ in range(5):
+        with socket.create_connection((config["gameHost"], config.get("gamePort", 6901)), timeout=10) as login:
+            login.sendall(struct.pack("<HI24s24sB", 0x64, 8, user.encode(), password.encode(), 0))
+            while True:
+                packet, = struct.unpack("<H", read_exactly(login, 2))
+                if packet != 0x63:                       # the update host comes first, when there is one
+                    break
+                length, = struct.unpack("<H", read_exactly(login, 2))
+                read_exactly(login, length - 4)
+            if packet == 0x6a:                           # refused: code 0 is "no such account"
+                code = read_exactly(login, 21)[0]
+                if code == 0:
+                    return None
+                raise Failure("the login server refused the character creation account (code %d)" % code)
+            if packet == 0x81:                           # one login every few seconds per address
+                read_exactly(login, 1)
+                time.sleep(6)
+                continue
+            if packet != 0x69:
+                raise Failure("unexpected answer 0x%04x from the login server" % packet)
+            length, = struct.unpack("<H", read_exactly(login, 2))
+            body = read_exactly(login, length - 4)
+            id1, account, id2 = struct.unpack_from("<III", body, 0)
+            sex = body[42]
+            ip = socket.inet_ntoa(body[43:47])
+            port, = struct.unpack_from("<H", body, 47)
+            break
+    else:
+        raise Failure("the login server stayed busy while the test was cleaning its account")
+    with socket.create_connection((ip, port), timeout=10) as char:
+        char.sendall(struct.pack("<HIIIHB", 0x65, account, id1, id2, 1, sex))
+        read_exactly(char, 4)                            # the account id, loose, before the first packet
+        packet, = struct.unpack("<H", read_exactly(char, 2))
+        if packet != 0x6b:
+            raise Failure("the char server did not list the characters (answer 0x%04x)" % packet)
+        length, = struct.unpack("<H", read_exactly(char, 2))
+        body = read_exactly(char, length - 4)
+        names = []
+        for base in range(20, len(body) - 105, 106):     # 106 bytes per character after a 24-byte head
+            character, = struct.unpack_from("<I", body, base)
+            names.append(body[base + 74:base + 98].split(b"\0")[0].decode("utf-8", errors="replace"))
+            if only is not None and names[-1] not in only:
+                continue
+            char.sendall(struct.pack("<HI40s", 0x68, character, b"a@a.com"))
+            packet, = struct.unpack("<H", read_exactly(char, 2))
+            if packet != 0x6f:
+                raise Failure("the char server did not delete the character %r (answer 0x%04x)" % (names[-1], packet))
+        return names
+
+
+def step_character_creation(session, args):
+    """An account without a character gets the character creation screen: the look follows the controls, a
+    name that is taken is refused on the screen, and the character enters the game looking as chosen."""
+    if not args.creation_user:
+        raise Skip("no account without a character given (--creation-user)")
+    if "SMOKE_CREATION_PASSWORD" not in os.environ:
+        raise Failure("set that account's password in the SMOKE_CREATION_PASSWORD environment variable")
+    user, password = args.creation_user, os.environ["SMOKE_CREATION_PASSWORD"]
+    name = args.creation_character or user
+    if user in (args.user, args.second_user):
+        raise Failure("--creation-user needs an account of its own: its characters are deleted")
+    existed = delete_characters(args.url, user, password) is not None
+    other = Session(args.cdp_port, args.url)
+    try:
+        result = create_a_character(session, other, args, user, password, name, existed)
+    except BaseException:
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            other.screenshot(args.screenshots / "fail-character-creation-screen.png")
+        raise
+    finally:
+        other.close()
+        session.wait(3.0)                    # the map server saves the character when its player leaves
+        left = delete_characters(args.url, user, password)
+    if left != [name]:
+        raise Failure("after the step the account held %r instead of the character just created" % (left,))
+    return result + "; the account is left without a character"
+
+
+def create_a_character(session, other, args, user, password, name, existed):
+    step_page(other, args)
+    session.wait(6.0)                        # the server takes one login every few seconds from the same address
+    main = session.read("player()")
+    other.cdp.call("Page.bringToFront")      # a tab left behind does not load the images of the preview
+    start = "login" if existed else "createAccount"
+    submit_login(other, start, user, password)
+    other.until("the character creation screen",
+                lambda: at_creation(other) or in_game(other) or login_refused(other), 60)
+    if in_game(other):
+        raise Failure("an account without a character entered the game as %r without seeing the character "
+                      "creation screen" % other.read("player()")["name"])
+    if not at_creation(other):
+        raise Failure("the login was refused: %r" % other.read("loginStatus()")["text"])
+    other.until("the preview to be drawn", lambda: creation(other)["preview"]["ready"], 20)
+    leftover = other.read("untranslated()")
+    if leftover:
+        raise Failure("untranslated text on the character creation screen: %s" % ", ".join(leftover[:5]))
+    for control in ("creationName", "creationPreviousStyle", "creationNextStyle", "creationColor:0", "creationCreate"):
+        point = other.read("controlPoint(%s)" % json.dumps(control))
+        if not point or not (0 < point["x"] < PHONE["width"] and 0 < point["y"] < PHONE["height"]):
+            raise Failure("the control %s is not on a phone's screen: %r" % (control, point))
+    # The server gives every new character the same body, so the screen offers no gender to choose and the
+    # preview shows the body the game will draw.
+    offered = [control for control in ("creationFemale", "creationMale")
+               if other.read("controlPoint(%s)" % json.dumps(control))]
+    if offered or "gender" in creation(other):
+        raise Failure("the screen still offers a gender to choose (controls %r, gender %r)"
+                      % (offered, creation(other).get("gender")))
+    body = creation(other)["preview"].get("gender", "missing")
+
+    def change(what, control, key):
+        """Taps a control and waits for the value and the drawing of the preview to change."""
+        before = creation(other)
+        other.tap_control(control)
+
+        def changed():
+            now = creation(other)
+            return (now[key] != before[key] and now["preview"]["ready"]
+                    and now["preview"]["checksum"] != before["preview"]["checksum"] and now)
+        return other.until("the preview to change with the %s" % what, changed, 10)
+
+    # The first hair style of the data may have no hair to dye: the color is tried on another one.
+    state = change("hair style", "creationNextStyle", "hairStyle")
+    if state["hairStyle"] == state["hairStyles"][0]:
+        state = change("hair style", "creationNextStyle", "hairStyle")
+    if len(state["hairStyles"]) < 2 or len(state["hairColors"]) < 2:
+        raise Failure("the screen offers %d hair styles and %d hair colors" % (len(state["hairStyles"]), len(state["hairColors"])))
+    index = (state["hairColors"].index(state["hairColor"]) + 1) % len(state["hairColors"])
+    state = change("hair color", "creationColor:%d" % index, "hairColor")
+    if state["hairColor"] != state["hairColors"][index]:
+        raise Failure("tapping the hair color %d of the list chose %r" % (index, state["hairColor"]))
+    looks = "hair style and hair color"
+    chosen = {key: state[key] for key in ("hairStyle", "hairColor")}
+
+    # A name that is taken: the screen says so and stays, with the look as it was.
+    other.tap_control("creationName")
+    other.wait(0.2)
+    other.type(main["name"])
+    other.until("the typed name in its field", lambda: creation(other)["name"] == main["name"], 3)
+    other.tap_control("creationCreate")
+    other.until("the server's answer to a name that is taken",
+                lambda: in_game(other) or creation_refused(other), 60)
+    if in_game(other):
+        raise Failure("a second character called %r entered the game" % main["name"])
+    state = creation(other)
+    if not state["open"] or not state["status"]["text"].strip():
+        raise Failure("after a name that is taken the screen shows %r" % (state,))
+    refusal = state["status"]["text"]
+    if {key: state[key] for key in chosen} != chosen:
+        raise Failure("the refusal changed the look from %r to %r" % (chosen, state))
+
+    # A free name, without logging in again: straight into the game, looking as chosen.
+    other.js("window.webClient.setCreationName(%s)" % json.dumps(name))
+    other.tap_control("creationCreate")
+    other.until("the new character to enter the game", lambda: in_game(other) or creation_refused(other), 90)
+    if not in_game(other):
+        raise Failure("the character was not created: %r" % creation(other)["status"]["text"])
+    other.wait(2.0)
+    if at_creation(other) or not other.read("windows()")["game"]:
+        raise Failure("the character creation screen is still showing inside the game")
+    created = other.read("player()")
+    mine = {key: created.get(key) for key in chosen}
+    if created["name"] != name or mine != chosen:
+        raise Failure("chose %r for %r and entered as %r with %r" % (chosen, name, created["name"], mine))
+    if created["gender"] != body:
+        raise Failure("the preview showed the body of gender %r and the game draws the character with %r"
+                      % (body, created["gender"]))
+    # ...and for the others: the main player sees the hair that was picked.
+    if session.read("state()")["map"] == other.read("state()")["map"]:
+        walk_next_to(session, {"x": created["x"], "y": created["y"], "name": name}, reach=6)
+        seen = session.until("%s to see %s" % (main["name"], name), lambda: being(session, name), 10)
+        theirs = {key: seen.get(key) for key in chosen}
+        if theirs != chosen:
+            raise Failure("%s sees %s with %r, not with %r" % (main["name"], name, theirs, chosen))
+        looks += "; %s sees it too" % main["name"]
+    return "%s got the screen, the preview followed %s, %r was refused (%s), %r entered with %r" % (
+        "the account" if existed else "a new account", looks, main["name"], refusal, name, chosen)
+
+
+# --- several characters per account ----------------------------------------------------------------------
+
+def selection(session):
+    return session.read("characterSelection()")
+
+
+def at_selection(session):
+    return bool((session.read("windows()") or {}).get("characterSelection"))
+
+
+def selection_names(session):
+    return [c["name"] for c in selection(session)["characters"]]
+
+
+def create_here(session, name):
+    """On the character creation screen: writes the name and creates; waits to be in the game with it."""
+    session.until("the character creation screen", lambda: at_creation(session), 20)
+    session.until("the preview to be drawn", lambda: creation(session)["preview"]["ready"], 20)
+    session.js("window.webClient.setCreationName(%s)" % json.dumps(name))
+    session.tap_control("creationCreate")
+    session.until("%r to enter the game" % name, lambda: (in_game(session) and not at_creation(session)
+                                                         and session.read("player()")["name"] == name)
+                  or creation_refused(session), 60)
+    if not in_game(session) or session.read("player()")["name"] != name:
+        raise Failure("%r was not created: %r" % (name, creation(session)["status"]["text"]))
+
+
+def change_character(session):
+    """From the game, through the settings window, to the character selection."""
+    session.until("the settings button", lambda: session.read("controlPoint('settings')"), 5)
+    session.tap_control("settings")
+    session.until("the settings window", lambda: session.read("windows()")["settings"], 3)
+    session.tap_control("changeCharacter")
+    session.until("the character selection with the characters", lambda: at_selection(session)
+                  and not selection(session)["status"]["busy"] and selection(session)["characters"], 30)
+    session.until("every preview drawn", lambda: all(c["preview"]["ready"] for c in selection(session)["characters"]), 20)
+
+
+def enter_with(session, name):
+    names = selection_names(session)
+    if name not in names:
+        raise Failure("the character selection lists %r, without %r" % (names, name))
+    session.tap_control("characterCard:%d" % names.index(name))
+    session.until("%r selected" % name, lambda: selection(session)["selected"] == names.index(name), 3, step=0.1)
+    session.tap_control("selectionEnter")
+    session.until("%r in the game" % name, lambda: in_game(session) and not at_selection(session)
+                  and session.read("player()")["name"] == name, 60)
+
+
+def step_characters(session, args):
+    """Several characters on one account, as in the Mana client: an account whose only character plays goes
+    straight in; the change of character in the settings brings the character selection, which creates a
+    second one; a lost connection comes back with the character being played; the selection lists both with
+    their looks, enters with each, and deletes one only after its name is typed. Uses the character creation
+    account, which must start this step without characters, and deletes only what this step created."""
+    if not args.creation_user:
+        raise Skip("no account without a character given (--creation-user)")
+    if "SMOKE_CREATION_PASSWORD" not in os.environ:
+        raise Failure("set that account's password in the SMOKE_CREATION_PASSWORD environment variable")
+    user, password = args.creation_user, os.environ["SMOKE_CREATION_PASSWORD"]
+    if user in (args.user, args.second_user):
+        raise Failure("--creation-user needs an account of its own")
+    found = list_characters(args.url, user, password)
+    if found is None:
+        raise Skip("the account %s does not exist yet: the character creation step creates it" % user)
+    if found:
+        raise Failure("the account %s should have no characters and has %r: this step deletes only what it "
+                      "creates, so it leaves them alone" % (user, found))
+    mark = "%04d" % random.randrange(10000)
+    first, second = "First %s" % mark, "Second %s" % mark
+    created = []
+    results = []
+    other = Session(args.cdp_port, args.url)
+    try:
+        step_page(other, args)
+        other.cdp.call("Page.bringToFront")
+        session.wait(6.0)                    # the server takes one login every few seconds from the same address
+        submit_login(other, "login", user, password)
+        created.append(first)
+        create_here(other, first)
+        # One character: the change of character shows it, alone, with the way to create another.
+        change_character(other)
+        listed = selection(other)
+        if [c["name"] for c in listed["characters"]] != [first] or not other.read("controlPoint('selectionNew')"):
+            raise Failure("with one character the selection shows %r" % listed)
+        other.tap_control("selectionNew")
+        created.append(second)
+        create_here(other, second)
+        send_chat(other, "/help")            # a typed line of this account, which leaving must forget
+        results.append("created %r from the creation screen and %r from the selection" % (first, second))
+        # A lost connection comes back with the character being played, without the selection.
+        seen_selection = []
+        other.js("window.webClient.dropConnection()")
+        other.until("the connection to be lost", lambda: other.read("connection()")["status"] != "connected", 10)
+
+        def back():
+            seen_selection.append(at_selection(other))
+            return other.read("connection()")["status"] == "connected"
+        other.until("the reconnection", back, 60, step=0.25)
+        if any(seen_selection) or other.read("player()")["name"] != second:
+            raise Failure("the reconnection came back as %r (selection shown: %r)" % (
+                other.read("player()")["name"], any(seen_selection)))
+        results.append("a lost connection came back as %r" % second)
+        # Both listed, with their looks; enter with each.
+        change_character(other)
+        listed = selection(other)
+        if sorted(selection_names(other)) != sorted([first, second]):
+            raise Failure("the selection lists %r" % selection_names(other))
+        if any(c["level"] < 1 or not c["preview"]["checksum"] for c in listed["characters"]):
+            raise Failure("a character is listed without level or look: %r" % listed["characters"])
+        if args.screenshots:
+            other.screenshot(args.screenshots / "phone-character-selection.png")
+            other.desktop(True)
+            try:
+                other.screenshot(args.screenshots / "desktop-character-selection.png")
+            finally:
+                other.desktop(False)
+        enter_with(other, first)
+        change_character(other)
+        enter_with(other, second)
+        change_character(other)
+        results.append("both listed with level and look; entered with each")
+        # Deleting one: only once its name is typed.
+        names = selection_names(other)
+        other.tap_control("characterCard:%d" % names.index(second))
+        other.tap_control("selectionDelete")
+        other.until("the question to type the name", lambda: selection(other)["deleting"] == second, 3)
+        other.js("window.webClient.setDeleteName(%s)" % json.dumps(second.lower()))
+        if selection(other)["canDelete"]:
+            raise Failure("a name typed in other letters lets the character be deleted")
+        other.js("window.webClient.setDeleteName(%s)" % json.dumps(second))
+        other.until("the delete button to be enabled", lambda: selection(other)["canDelete"], 3)
+        other.tap_control("deleteConfirm")
+        other.until("%r out of the list" % second, lambda: selection_names(other) == [first], 10)
+        created.remove(second)
+        results.append("%r deleted after typing its name" % second)
+        # Leaving from the selection forgets the account: nothing typed in it can be brought back.
+        other.tap_control("selectionBack")
+        other.until("the login screen", lambda: other.read("windows()")["login"], 5)
+        if other.read("typedLines()"):
+            raise Failure("after leaving from the character selection, %d typed lines of the account remain"
+                          % other.read("typedLines()"))
+        results.append("leaving from the selection forgot the typed lines")
+    except BaseException:
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            other.screenshot(args.screenshots / "fail-several-characters-screen.png")
+        raise
+    finally:
+        other.close()
+        session.wait(3.0)
+        left = delete_characters(args.url, user, password, only=created) if created else list_characters(args.url, user, password)
+    if left != created:
+        raise Failure("the account held %r at the end, not %r" % (left, created))
+    return "; ".join(results) + "; the account is left without characters"
+
+
+def step_new_password(session, args):
+    """A new account needs a password of 8 characters or more, and a shorter one is refused before anything
+    is sent; logging in to an existing account still takes the short passwords accounts already have. Played
+    in a tab of its own whose game connections are blocked, so no account is ever created or tried."""
+    other = Session(args.cdp_port, args.url)
+    try:
+        step_page(other, args)
+        other.js("""window.testSockets = 0;
+            window.WebSocket = function () { window.testSockets++; throw new Error('blocked by the test'); };""")
+        user = "fresh" + token()
+        status = lambda: other.read("loginStatus()")
+        sockets = lambda: other.js("window.testSockets")
+        other.js("window.webClient.createAccount(%s, 'abcdefg')" % json.dumps(user))
+        other.until("the 7-character password of a new account to be refused", lambda: login_refused(other), 6)
+        if sockets():
+            raise Failure("a new account with a 7-character password went to the server (status %r)" % status()["text"])
+        refusal = status()["text"]
+        if "8" not in refusal:
+            raise Failure("the refusal does not say the 8 characters it takes: %r" % refusal)
+        for call, what in (("createAccount(%s, 'abcdefgh')", "a new account with 8 characters"),
+                           ("login(%s, 'abcde')", "a login with 5 characters")):
+            before = sockets()
+            other.js("window.webClient.%s" % (call % json.dumps(user)))
+            other.until("%s to go to the server" % what, lambda: sockets() > before, 6)
+            other.until("the blocked connection to end", lambda: not status()["busy"], 15)
+        # 24 characters typed for a new account: refused with the rules, never cut to 23 without a word.
+        other.js("window.webClient.createAccount(%s, '')" % json.dumps(user))     # empty: the form stays
+        other.tap_control("loginPassword")
+        other.type("abcdefghijklmnopqrstuvwx")
+        before = sockets()
+        other.tap_control("loginButton")
+        other.until("24 characters typed for a new account to be refused", lambda: status()["text"] == refusal
+                    and not status()["busy"], 6)
+        if sockets() > before:
+            raise Failure("a new account with 24 characters typed went to the server: the field cut them")
+        # A password manager fills a login with a longer saved password: words, and nothing sent.
+        shown = status()["text"]
+        other.js("window.webClient.login(%s, %s)" % (json.dumps(user), json.dumps("y" * 30)))
+        other.until("a 30-character login password to be refused", lambda: (lambda now: now["text"] != shown
+                    and now["error"] and not now["busy"])(status()), 6)
+        long_login = status()["text"]
+        if sockets() > before or "fit" in long_login or "CMSG" in long_login:
+            raise Failure("a 30-character login password was not refused in words before connecting: %r" % long_login)
+    finally:
+        other.close()
+    return "a new account's 7-character password was refused without a connection (%r); 8 characters for a new " \
+           "account and 5 for a login went on to connect; 24 typed for a new account were refused, not cut; a " \
+           "30-character login password: %r" % (refusal, long_login)
+
+
+def step_npc(session, args):
+    npc = find_being(session, args.npc)
+    dialog = tap_being(session, npc["id"], lambda: session.read("dialog()")["open"] and session.read("dialog()"),
+                       "the dialog with %s" % npc["name"])
+    if not dialog["text"].strip():
+        session.wait(1.0)
+        dialog = session.read("dialog()")
+    if not dialog["text"].strip():
+        raise Failure("the dialog opened without any text")
+    close_dialog(session)
+    if not session.read("state()")["canAct"]:
+        raise Failure("the player is still locked after the dialog closed")
+    return "talked to %s (%r said: %s…)" % (npc["name"], dialog["speaker"], dialog["text"].strip()[:40])
+
+
+def step_layered_npc(session, args):
+    """An NPC made of several sprites (body, hair, clothes) shows all of them, not only the first."""
+    wanted = args.layered_npc_sprites
+    color = tuple(int(args.layered_npc_color[i:i + 2], 16) for i in (0, 2, 4))
+    npc = find_being(session, args.layered_npc)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    try:
+        session.until("its %d sprites" % wanted, lambda: being(session, npc["name"]).get("sprites") == wanted, 8)
+    except Failure:
+        raise Failure("%s shows %s of its %d sprites" % (npc["name"], being(session, npc["name"]).get("sprites"), wanted))
+    point = session.read("beingPoint(%d)" % npc["id"])
+    near = lambda p: all(abs(p[i] - color[i]) <= 12 for i in range(3))
+    count = sum(1 for p in session.pixels(point["x"] - 24, point["y"] - 40, 48, 64) if near(p))
+    if count < 20:
+        raise Failure("%s has its %d sprites loaded but only %d pixels near #%s are drawn around it"
+                      % (npc["name"], wanted, count, args.layered_npc_color))
+    return "%s shows its %d sprites, with %d pixels near #%s" % (npc["name"], wanted, count, args.layered_npc_color)
+
+
+def step_prompt(session, args):
+    npc = find_being(session, args.prompt_npc)
+    tap_being(session, npc["id"], lambda: session.read("dialog()")["input"] == "number", "a number prompt")
+    session.js("window.webClient.setDialogInput(42)")
+    session.tap_control("dialogButton:0")
+    session.until("a text prompt", lambda: session.read("dialog()")["input"] == "text", 6)
+    if "42" not in session.read("dialog()")["text"]:
+        raise Failure("the script did not receive the number: %r" % session.read("dialog()")["text"])
+    session.js("window.webClient.setDialogInput('Ñandú')")
+    session.tap_control("dialogButton:0")
+    session.until("the menu", lambda: len(session.read("dialog()")["buttons"]) >= 3, 6)
+    if "Ñandú" not in session.read("dialog()")["text"]:
+        raise Failure("the script did not receive the text: %r" % session.read("dialog()")["text"])
+    session.tap_control("dialogButton:0")
+    shop = session.until("the shop opened from the dialog", lambda: session.read("windows()")["shop"] and session.read("shop()"), 8)
+    session.until("the shop's list", lambda: session.read("shop()")["items"], 6)
+    session.tap_control("closeShop")
+    session.until("the shop to close", lambda: not session.read("windows()")["shop"], 4)
+    # A second visit: leave the menu without choosing.
+    tap_being(session, npc["id"], lambda: session.read("dialog()")["input"] == "number", "the number prompt again")
+    session.tap_control("dialogButton:0")
+    session.until("the text prompt again", lambda: session.read("dialog()")["input"] == "text", 6)
+    session.tap_control("dialogButton:0")
+    buttons = session.until("the menu again", lambda: len(session.read("dialog()")["buttons"]) >= 3 and session.read("dialog()")["buttons"], 6)
+    session.tap_control("dialogButton:%d" % (len(buttons) - 1))
+    session.until("the dialog to close after leaving the menu", lambda: not session.read("dialog()")["open"], 5)
+    if not session.read("state()")["canAct"]:
+        raise Failure("the player is still locked after leaving the menu")
+    return "number and text prompts answered, shop opened from the dialog (%d items), menu left without choosing" % len(shop["items"] or [])
+
+
+def dialog_sent(session):
+    """How many answers to a dialog the client has sent so far, of any kind."""
+    return sum(sent(session, p) for p in ("CMSG_NPC_NEXT_REQUEST", "CMSG_NPC_CLOSE", "CMSG_NPC_LIST_CHOICE",
+                                          "CMSG_NPC_INT_RESPONSE", "CMSG_NPC_STR_RESPONSE"))
+
+
+def step_dialog_keys(session, args):
+    """A dialog by keyboard. On a phone the prompt's field does not take the focus (it would raise the
+    keyboard uninvited); in a choice the arrows move the highlight and a number key picks its option; in the
+    shop the arrows go through the list and Escape closes it. On a computer's screen the prompt's field has the
+    focus and Enter sends it, the options show their number, the arrows and Enter pick one, Enter presses
+    Close, and no number key reaches the shortcut bar while the dialog is open."""
+    npc = find_being(session, args.prompt_npc)
+    walk_next_to(session, npc, reach=2)
+    dialog = lambda: session.read("dialog()")
+    # 1. A phone.
+    tap_being(session, npc["id"], lambda: dialog()["input"] == "number", "a number prompt")
+    if dialog()["inputFocused"]:
+        raise Failure("on a touch screen the prompt's field took the focus (it would raise the keyboard)")
+    session.js("window.webClient.setDialogInput(7)")
+    session.tap_control("dialogButton:0")
+    session.until("a text prompt", lambda: dialog()["input"] == "text", 6)
+    session.js("window.webClient.setDialogInput('by keys')")
+    session.tap_control("dialogButton:0")
+    menu = session.until("the menu", lambda: len(dialog()["buttons"]) >= 3 and dialog(), 6)
+    if menu["highlighted"] != 0:
+        raise Failure("a choice opened with the highlight on %r, not on its first option" % menu["highlighted"])
+    if menu["optionKeys"]:
+        raise Failure("the options show their number keys on a phone: %r" % menu["optionKeys"])
+    if args.screenshots:
+        session.screenshot(args.screenshots / "phone-dialog-choice.png")
+    press(session, "ArrowDown")
+    session.until("ArrowDown to move the highlight", lambda: dialog()["highlighted"] == 1, 3)
+    press(session, "ArrowUp")
+    session.until("ArrowUp to move the highlight back", lambda: dialog()["highlighted"] == 0, 3)
+    press(session, "1")
+    session.until("the key 1 to pick the first option, which opens the shop", lambda: session.read("shop()"), 8)
+    items = session.until("the shop's list", lambda: session.read("shop()")["items"], 6)
+    press(session, "ArrowRight")
+    session.until("ArrowRight to select the first item of the shop", lambda: session.read("shop()")["selected"] == 0, 3)
+    if len(items) > 1:
+        press(session, "ArrowRight")
+        session.until("ArrowRight to select the next item", lambda: session.read("shop()")["selected"] == 1, 3)
+        press(session, "ArrowLeft")
+        session.until("ArrowLeft to select the item before", lambda: session.read("shop()")["selected"] == 0, 3)
+    position_before = position(session)
+    press(session, "Escape")
+    session.until("Escape to close the shop", lambda: not session.read("windows()")["shop"], 4)
+    if position(session) != position_before:
+        raise Failure("the arrows in the shop walked the player")
+    result = ["phone: the prompt's field left without the focus, the arrows moved the highlight, 1 picked the first "
+              "option, the arrows went through the shop (%d items) and Escape closed it" % len(items)]
+
+    # 2. A computer's screen: mouse and keyboard.
+    session.desktop(True)
+    try:
+        uses = sent_by_shortcuts(session)
+        for _ in range(3):
+            session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+            session.click(session.read("beingPoint(%d)" % npc["id"]))
+            try:
+                session.until("a number prompt after a click", lambda: dialog()["input"] == "number", 4)
+                break
+            except Failure:
+                clear_windows(session)
+        else:
+            raise Failure("clicking %s never brought up the number prompt" % npc["name"])
+        session.until("the prompt's field to have the focus on a computer", lambda: dialog()["inputFocused"], 3)
+        session.type("5")
+        answers = dialog_sent(session)
+        press(session, "Enter")
+        session.until("Enter to send the number", lambda: dialog()["input"] == "text", 6)
+        if "5" not in dialog()["text"] or dialog_sent(session) != answers + 1:
+            raise Failure("the script did not get the number 5 by Enter: %r" % dialog()["text"])
+        session.until("the text prompt's field to have the focus", lambda: dialog()["inputFocused"], 3)
+        session.type("Keyboard")
+        press(session, "Enter")
+        menu = session.until("the menu by keyboard", lambda: len(dialog()["buttons"]) >= 3 and dialog(), 6)
+        if "Keyboard" not in menu["text"]:
+            raise Failure("the script did not get the text by Enter: %r" % menu["text"])
+        options = len(menu["buttons"]) - 1        # the last button leaves the choice
+        if menu["optionKeys"] != [str(n + 1) for n in range(min(options, 9))]:
+            raise Failure("on a computer's screen the options show the keys %r" % menu["optionKeys"])
+        if args.screenshots:
+            session.screenshot(args.screenshots / "desktop-dialog-choice.png")
+        press(session, "ArrowDown")
+        session.until("ArrowDown to highlight the second option", lambda: dialog()["highlighted"] == 1, 3)
+        press(session, "Enter")
+        # The second option does not open the shop: the script answers with another message.
+        session.until("Enter to pick the highlighted option (the second)", lambda: dialog()["open"]
+                      and len(dialog()["buttons"]) == 1 and dialog()["text"] != menu["text"], 6)
+        for digit in "12345":
+            press(session, digit)
+        session.wait(0.5)
+        if sent_by_shortcuts(session) != uses or not dialog()["open"]:
+            raise Failure("a number key acted with the dialog open: shortcuts sent %d, dialog %s"
+                          % (sent_by_shortcuts(session) - uses, "open" if dialog()["open"] else "closed"))
+        press(session, "Enter")
+        session.until("Enter to press Close", lambda: not dialog()["open"], 4)
+        if not session.read("state()")["canAct"]:
+            raise Failure("the player is still locked after the dialog closed by keyboard")
+    finally:
+        session.desktop(False)
+    result.append("computer: the prompts took the focus and Enter sent them, the options showed 1 to %d, ArrowDown "
+                  "and Enter picked the second, the number keys did nothing more and Enter closed" % options)
+    return "; ".join(result)
+
+
+def step_shop(session, args):
+    keeper = find_being(session, args.shopkeeper)
+    tap_being(session, keeper["id"], lambda: session.read("windows()")["shop"], "the shop window")
+    items = session.until("the list of things for sale", lambda: session.read("shop()")["items"], 6)
+    coins = session.read("player()")["coins"]
+    cheapest = min(range(len(items)), key=lambda i: items[i]["price"])
+    if items[cheapest]["price"] > coins:
+        session.tap_control("closeShop")
+        return "shop opened with %d items; nothing bought (the player has %d coins)" % (len(items), coins)
+    session.tap_control("shopItem:%d" % cheapest)
+    session.wait(0.4)
+    session.tap_control("shopConfirm:0")
+    session.until("the coins to go down", lambda: session.read("player()")["coins"] == coins - items[cheapest]["price"], 6)
+    bought = items[cheapest]
+    if not any(i["item"] == bought["item"] for i in session.read("inventory()")):
+        raise Failure("the bought item is not in the bag")
+    session.tap_control("shopSellTab")
+    selling = lambda: session.read("shop()")["mode"] == "sell" and session.read("shop()")["items"]
+    offers = session.until("the sell list", selling, 6)
+    mine = next((i for i, offer in enumerate(offers) if offer["item"] == bought["item"]), None)
+    if mine is None:
+        raise Failure("the sell list does not offer to buy back the item just bought")
+    coins = session.read("player()")["coins"]
+    session.tap_control("shopItem:%d" % mine)
+    session.wait(0.4)
+    session.tap_control("shopConfirm:0")
+    session.until("the coins to go up", lambda: session.read("player()")["coins"] == coins + offers[mine]["price"], 6)
+    session.tap_control("closeShop")
+    session.until("the shop to close", lambda: not session.read("windows()")["shop"], 4)
+    return "bought %s for %d coins and sold it back for %d" % (bought["name"], bought["price"], offers[mine]["price"])
+
+
+def item_index(session):
+    """The item index the client reads (/index/items.json), by id."""
+    return session.js("fetch('index/items.json').then((r) => r.json())")
+
+
+def check_facts(what, shown, entry):
+    """The facts shown for an item (as the test API gives them) against the item index's entry: each attribute
+    of the entry, with its value signed where the Mana client signs it, the effect text and the weight."""
+    names = [f["name"] for f in shown]
+    wanted = [name for name, _ in entry.get("f", [])] + (["effect"] if entry.get("e") else []) + (["weight"] if entry.get("w") else [])
+    if names != wanted:
+        raise Failure("%s shows the facts %r, not %r" % (what, names, wanted))
+    for fact in shown:
+        if not fact["text"] or fact["value"].lstrip("+-") not in fact["text"] or fact["text"].startswith("item."):
+            raise Failure("%s shows the fact %r badly worded" % (what, fact))
+    signed = {name: value for name, value in entry.get("f", [])}
+    for fact in shown:
+        if fact["name"] in ("attack", "defense", "hp") and not fact["value"].startswith(("+", "-")):
+            raise Failure("%s shows %s without its sign: %r (index %r)" % (what, fact["name"], fact, signed.get(fact["name"])))
+
+
+def step_item_facts(session, args):
+    """What an item does, as the Mana client's item popup says it: in the shop and in the bag, the attack,
+    defence, stats it adds, what it heals, its effect and its weight, from the client data."""
+    if not args.shopkeeper:
+        raise Skip("no shopkeeper given (--shopkeeper)")
+    index = item_index(session)
+    keeper = find_being(session, args.shopkeeper)
+    tap_being(session, keeper["id"], lambda: session.read("windows()")["shop"], "the shop window")
+    items = session.until("the list of things for sale", lambda: session.read("shop()")["items"], 6)
+    checked = []
+    for i, offer in enumerate(items):
+        entry = index.get(str(offer["item"]), {})
+        if not entry.get("f"):
+            continue
+        session.tap_control("shopItem:%d" % i)
+        shown = session.until("the facts of %s in the shop" % offer["name"],
+                              lambda: (session.read("shop()") or {}).get("facts"), 3)
+        check_facts("the shop's %s" % offer["name"], shown, entry)
+        checked.append("%s: %s" % (offer["name"], ", ".join(f["text"] for f in shown)))
+    if not checked:
+        raise Failure("the shop sells nothing with facts to show: %r" % [o["name"] for o in items])
+    if args.screenshots:
+        session.screenshot(args.screenshots / "phone-shop-facts.png")
+        session.desktop(True)
+        try:
+            session.wait(0.5)
+            session.screenshot(args.screenshots / "desktop-shop-facts.png")
+        finally:
+            session.desktop(False)
+    session.tap_control("closeShop")
+    session.until("the shop to close", lambda: not session.read("windows()")["shop"], 4)
+    owned_with_facts = [i for i in session.read("inventory()") if index.get(str(i["item"]), {}).get("f")]
+    if owned_with_facts:
+        item = owned_with_facts[0]
+        bag = select_in_bag(session, item["item"])
+        check_facts("the bag's %s" % item["name"], bag["selected"]["facts"], index[str(item["item"])])
+        checked.append("bag, %s: %s" % (item["name"], ", ".join(f["text"] for f in bag["selected"]["facts"])))
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-bag-facts.png")
+            session.desktop(True)
+            try:
+                session.screenshot(args.screenshots / "desktop-bag-facts.png")
+            finally:
+                session.desktop(False)
+        close_bag(session)
+    else:
+        checked.append("the bag holds nothing with facts")
+    leftover = session.read("untranslated()")
+    if leftover:
+        raise Failure("untranslated text: %s" % ", ".join(leftover[:5]))
+    return "; ".join(checked)
+
+
+# --- shortcut bar ----------------------------------------------------------------------------------------
+
+def shortcuts(session):
+    """The shortcut bar as the test API gives it: one entry per place, None for an empty place."""
+    return session.read("shortcuts()")
+
+
+def shortcut_of(session, item):
+    return next((s for s in shortcuts(session) if s and s["item"] == item), None)
+
+
+def shortcut_items(session):
+    """The item of each place of the shortcut bar, None for an empty place."""
+    return [s and s["item"] for s in shortcuts(session)]
+
+
+def sent_by_shortcuts(session):
+    """How many requests of the kinds a shortcut sends the client has sent so far."""
+    return sum(sent(session, packet) for packet in
+               ("CMSG_PLAYER_INVENTORY_USE", "CMSG_PLAYER_EQUIP", "CMSG_PLAYER_UNEQUIP"))
+
+
+def owned(session, item):
+    return sum(i["amount"] for i in session.read("inventory()") if i["item"] == item)
+
+
+def sent(session, packet):
+    return session.read("packetsSent()").get(packet, 0)
+
+
+def select_in_bag(session, item):
+    """Opens the bag if it is closed and taps the item; returns the bag as the test API describes it."""
+    if not session.read("windows()")["bag"]:
+        session.tap_control("bag")
+        session.until("the bag window", lambda: session.read("windows()")["bag"], 4)
+        session.wait(0.3)
+    index = next((i for i, entry in enumerate(session.read("bag()")["items"]) if entry["item"] == item), None)
+    if index is None:
+        raise Failure("the bag does not show the item %d" % item)
+    session.tap_control("bagItem:%d" % index)
+    return session.until("the item to be selected in the bag",
+                         lambda: (session.read("bag()")["selected"] or {}).get("item") == item and session.read("bag()"), 4)
+
+
+def close_bag(session):
+    if session.read("windows()")["bag"]:
+        session.tap_control("closeBag")
+        session.until("the bag window to close", lambda: not session.read("windows()")["bag"], 4)
+    session.wait(0.3)
+
+
+def toggle_shortcut_in_bag(session, item, expected):
+    """Selects the item in the bag and taps the bag's shortcut button, which must offer `expected` (add, remove)."""
+    bag = select_in_bag(session, item)
+    if bag["shortcut"] != expected:
+        raise Failure("for the item %d the bag offers the shortcut button %r, not %r" % (item, bag["shortcut"], expected))
+    point = session.read("controlPoint('bagShortcut')")
+    if not point or not (0 < point["x"] < PHONE["width"] and 0 < point["y"] < PHONE["height"]):
+        raise Failure("the bag's shortcut button is not on a phone's screen: %r" % (point,))
+    session.tap_control("bagShortcut")
+    session.until("the shortcut bar to %s the item" % expected,
+                  lambda: (shortcut_of(session, item) is not None) == (expected == "add"), 4)
+
+
+def trade(session, keeper, mode, item, amount):
+    """Buys from (or sells to) a shopkeeper `amount` of an item, and closes the shop."""
+    tap_being(session, keeper["id"], lambda: session.read("windows()")["shop"], "the shop window")
+    session.until("the list of things for sale", lambda: session.read("shop()")["items"], 6)
+    if mode == "sell":
+        session.tap_control("shopSellTab")
+    offers = session.until("the shop's %s list" % mode,
+                           lambda: session.read("shop()")["mode"] == mode and session.read("shop()")["items"], 6)
+    index = next((i for i, offer in enumerate(offers) if offer["item"] == item), None)
+    if index is None:
+        raise Failure("the shop does not offer to %s the item %d" % (mode, item))
+    before = owned(session, item)
+    session.tap_control("shopItem:%d" % index)
+    session.wait(0.4)
+    for _ in range(amount - 1):
+        session.tap_control("shopMore")
+        session.wait(0.2)
+    session.tap_control("shopConfirm:0")
+    after = before + amount if mode == "buy" else before - amount
+    session.until("the shop to %s %d of the item %d" % (mode, amount, item), lambda: owned(session, item) == after, 6)
+    session.tap_control("closeShop")
+    session.until("the shop to close", lambda: not session.read("windows()")["shop"], 4)
+    session.wait(0.3)
+
+
+def boxes_overlap(a, b):
+    return (a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"]
+            and a["y"] < b["y"] + b["height"] and b["y"] < a["y"] + a["height"])
+
+
+def check_bar_placement(session, places):
+    """The shortcuts of these places (0-based) are on a phone's screen, big enough for a finger, and clear of the
+    other controls. Returns the rectangle of each one, by place."""
+    others = {}
+    for name in ("chat", "sit", "bag", "quests", "status", "minimap", "attack", "pickUp"):
+        box = session.read("controlBox(%s)" % json.dumps(name))
+        if box:
+            others[name] = box
+    boxes = {}
+    for n in places:
+        box = boxes[n] = session.read("controlBox('shortcut:%d')" % n)
+        if not box:
+            raise Failure("the shortcut %d is not on screen" % (n + 1))
+        if box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > PHONE["width"] or box["y"] + box["height"] > PHONE["height"]:
+            raise Failure("the shortcut %d is not inside a phone's screen: %r" % (n + 1, box))
+        if box["width"] < 44 or box["height"] < 44:
+            raise Failure("the shortcut %d is too small for a finger: %r" % (n + 1, box))
+        for name, other in others.items():
+            if boxes_overlap(box, other):
+                raise Failure("the shortcut %d covers the control %s: %r over %r" % (n + 1, name, box, other))
+    return boxes
+
+
+def press_key(session, key):
+    session.key(key, True)
+    session.key(key, False)
+
+
+def step_shortcuts(session, args):
+    """The shortcut bar: an item is put on it from the bag and used or equipped from it, by touch and by key; a
+    shortcut stays when the item runs out, until the button of the notice removes it; a long touch removes
+    nothing; a shortcut keeps its place and its key when the one before it is removed, and the next one added
+    takes the first empty place; the bar is still there after the page is loaded again."""
+    if not args.shopkeeper:
+        raise Skip("no shopkeeper given (--shopkeeper): the step buys back what it uses")
+    empty = [None] * 5
+    if shortcuts(session) != empty:
+        raise Failure("the shortcut bar is not five empty places at the start: %r" % shortcuts(session))
+    if session.read("controlBox('shortcut:0')"):
+        raise Failure("an empty shortcut bar shows on screen")
+    stored = session.js("""import('./js/shortcuts.js').then((m) => {
+        localStorage.setItem('shortcuts:smoke-test:1', '[701, 702, 701, "x", 703]');
+        const places = new m.ShortcutBar('smoke-test', 1).places;
+        localStorage.removeItem('shortcuts:smoke-test:1');
+        return JSON.stringify(places);
+    })""")
+    if json.loads(stored) != [701, 702, None, None, 703]:
+        raise Failure("a bar stored as a plain list of items loads as %s" % stored)
+    keeper = find_being(session, args.shopkeeper)
+    coins = session.read("player()")["coins"]
+
+    # Something to use, which the shopkeeper sells: what the step uses up, it buys back.
+    tap_being(session, keeper["id"], lambda: session.read("windows()")["shop"], "the shop window")
+    offers = session.until("the list of things for sale", lambda: session.read("shop()")["items"], 6)
+    session.tap_control("closeShop")
+    session.until("the shop to close", lambda: not session.read("windows()")["shop"], 4)
+    usable = sorted((offer for offer in offers if offer["usable"]), key=lambda offer: offer["price"])
+    if not usable:
+        raise Failure("the shopkeeper sells nothing that can be used")
+    food = usable[0]
+    carried = owned(session, food["item"])
+    if food["price"] * (carried + 1) > coins:
+        raise Failure("the player has %d coins: not enough to buy back %s" % (coins, food["name"]))
+    if not carried:
+        trade(session, keeper, "buy", food["item"], 1)
+    start = owned(session, food["item"])
+    worn = next((i for i in session.read("inventory()") if i["equipment"]), None)
+    if not worn:
+        raise Failure("the player carries no equipment to put on the shortcut bar")
+
+    # From the bag onto the bar. Something that can be neither used nor equipped is not offered a shortcut.
+    plain = next((i for i in session.read("inventory()") if not i["usable"] and not i["equipment"]), None)
+    if plain and select_in_bag(session, plain["item"])["shortcut"] is not None:
+        raise Failure("the bag offers a shortcut for %s, which can be neither used nor equipped" % plain["name"])
+    toggle_shortcut_in_bag(session, food["item"], "add")
+    if select_in_bag(session, food["item"])["shortcut"] != "remove":
+        raise Failure("for an item that is on the shortcut bar the bag does not offer to remove it")
+    toggle_shortcut_in_bag(session, worn["item"], "add")
+    expected = [{"item": food["item"], "name": food["name"], "amount": start, "equipped": False, "usable": True},
+                {"item": worn["item"], "name": worn["name"], "amount": 1, "equipped": worn["equipped"], "usable": False},
+                None, None, None]
+    if shortcuts(session) != expected:
+        raise Failure("the shortcut bar holds %r, not %r" % (shortcuts(session), expected))
+    if session.read("controlBox('shortcut:0')"):
+        raise Failure("the shortcut bar shows over the open bag")
+    leftover = session.read("untranslated()")
+    if leftover:
+        raise Failure("untranslated text in the bag: %s" % ", ".join(leftover[:5]))
+    close_bag(session)
+    full = check_bar_placement(session, (0, 1))
+    if session.read("controlBox('shortcut:2')"):
+        raise Failure("the bar draws an empty place after its last shortcut")
+
+    # Using from the bar, by touch.
+    used = sent(session, "CMSG_PLAYER_INVENTORY_USE")
+    session.tap_control("shortcut:0")
+    try:
+        session.until("the amount on the shortcut to go down",
+                      lambda: (shortcut_of(session, food["item"]) or {}).get("amount") == start - 1, 6)
+    except Failure as failure:
+        raise Failure("%s; the bar holds %r, notices %r" % (failure, shortcuts(session), session.read("notices()")))
+    if owned(session, food["item"]) != start - 1 or sent(session, "CMSG_PLAYER_INVENTORY_USE") != used + 1:
+        raise Failure("tapping the shortcut did not use exactly one %s" % food["name"])
+
+    def toggle_worn(how):
+        """The key 2 or a tap on the second place does what the bag's button would with the equipment there."""
+        before = shortcut_of(session, worn["item"])["equipped"]
+        if how == "key":
+            press_key(session, "2")
+        else:
+            session.tap_control("shortcut:1")
+        session.until("the %s on the second shortcut to %s %s" % (how, "unequip" if before else "equip", worn["name"]),
+                      lambda: shortcut_of(session, worn["item"])["equipped"] != before, 6)
+        mine = next(i for i in session.read("inventory()") if i["item"] == worn["item"])
+        if mine["equipped"] == before:
+            raise Failure("the shortcut says %s changed and the inventory does not" % worn["name"])
+        session.wait(0.5)
+
+    # Equipment: the key 2 does what the bag's button would (unequip what is worn, equip what is not), and a
+    # tap puts it back as it was.
+    toggle_worn("key")
+    toggle_worn("tap")
+    # A key does nothing while a text field has the focus.
+    open_chat(session)
+    session.tap_control("chatInput")
+    session.wait(0.2)
+    press_key(session, "2")
+    session.wait(1.0)
+    close_chat(session)
+    if shortcut_of(session, worn["item"])["equipped"] != worn["equipped"]:
+        raise Failure("a number key typed in the chat field triggered a shortcut")
+
+    # Out of the item: the shortcut stays, with amount 0.
+    left = start - 1
+    if left:
+        trade(session, keeper, "sell", food["item"], left)
+    session.until("the shortcut to show amount 0", lambda: shortcut_of(session, food["item"])
+                  and shortcut_of(session, food["item"])["amount"] == 0, 6)
+    check_bar_placement(session, (0, 1))
+    session.wait(3.0)                    # the notices of the sale leave the screen
+    requests = sent_by_shortcuts(session)
+
+    # A long touch is no gesture of its own: it removes nothing. Here, on a shortcut with nothing to use.
+    session.tap(session.read("controlPoint('shortcut:0')"), hold_ms=900)
+    session.wait(0.8)
+    if shortcut_items(session) != [food["item"], worn["item"], None, None, None]:
+        raise Failure("a 900 ms touch on a shortcut changed the bar: %r" % shortcut_items(session))
+
+    # Tapping it gives a notice and sends nothing; the notice carries the button that removes the shortcut.
+    if args.screenshots:
+        # A picture of the notice first: taking it can last longer than the notice does.
+        session.tap_control("shortcut:0")
+        session.until("the button of the notice", lambda: session.read("controlBox('noticeButton')"), 3, step=0.1)
+        session.wait(0.8)                # it fades in
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+        session.screenshot(args.screenshots / "shortcut-bar-notice.png")
+        session.until("the notice to leave by itself", lambda: not session.read("notices()"), 12)
+    session.tap_control("shortcut:0")
+    session.until("a notice about the item that ran out",
+                  lambda: any(food["name"] in notice for notice in session.read("notices()")), 3, step=0.1)
+    session.until("the button of that notice", lambda: session.read("controlBox('noticeButton')"), 2, step=0.1)
+    notice = next(n for n in session.read("notices()") if food["name"] in n)
+    label = session.read("controlText('noticeButton')")
+    if not label or label in notice:
+        raise Failure("notices() gives %r for a notice whose button says %r" % (notice, label))
+    leftover = session.read("untranslated()")
+    if leftover:
+        raise Failure("untranslated text in the notice: %s" % ", ".join(leftover[:5]))
+    session.wait(1.5)                    # a player reads before tapping: the notice must still be there
+    button = session.read("controlBox('noticeButton')")
+    # Big enough for a finger: 44 points, less what the browser's rounding takes.
+    if not button or button["height"] < 43.9 or button["x"] < 0 or button["x"] + button["width"] > PHONE["width"]:
+        raise Failure("1.5 s later the notice's button is not there to be tapped: %r" % (button,))
+    for name in ("status", "quests", "minimap", "shortcut:0", "shortcut:1"):
+        if boxes_overlap(session.read("controlBox('notice')"), session.read("controlBox(%s)" % json.dumps(name))):
+            raise Failure("the notice with a button covers the control %s" % name)
+    session.tap_control("noticeButton")
+    gap = [None, worn["item"], None, None, None]
+    session.until("the notice's button to remove the shortcut", lambda: shortcut_items(session) == gap, 4)
+    if sent_by_shortcuts(session) != requests:
+        raise Failure("a shortcut whose item ran out sent a request when touched or removed")
+    session.until("the notice to leave once its button was tapped",
+                  lambda: not session.read("controlBox('noticeButton')"), 2, step=0.1)
+
+    # The second shortcut stays second: same place on screen, same key. The empty place before it is drawn,
+    # and neither a tap on it nor its key does anything.
+    session.wait(0.3)
+    after = check_bar_placement(session, (1,))
+    if after[1] != full[1]:
+        raise Failure("the second shortcut moved when the first was removed: from %r to %r" % (full[1], after[1]))
+    if session.read("controlBox('shortcut:0')") != full[0]:
+        raise Failure("the empty first place is not drawn where the shortcut was: %r" % session.read("controlBox('shortcut:0')"))
+    if args.screenshots:
+        session.screenshot(args.screenshots / "shortcut-bar-gap.png")
+    session.wait(3.0)                    # the notice of the removal leaves the screen
+    notices = session.read("notices()")
+    session.tap_control("shortcut:0")
+    press_key(session, "1")
+    session.wait(0.8)
+    if sent_by_shortcuts(session) != requests or session.read("notices()") != notices or shortcut_items(session) != gap:
+        raise Failure("an empty place did something when tapped or when its key was pressed: notices %r, bar %r"
+                      % (session.read("notices()"), shortcut_items(session)))
+    toggle_worn("key")
+    toggle_worn("tap")
+
+    # The bar is kept on the device, gap included: it is there after loading the page and logging in again.
+    before = shortcuts(session)
+    errors = session.read("errors()")
+    if errors:
+        raise Failure("JavaScript errors during the session: %s" % "; ".join(errors[:3]))
+    session.cdp.call("Page.reload")
+    session.wait(1.0)
+    session.until("the page again", lambda: session.js("typeof window.webClient === 'object' && !window.webClient.ready()"), 15)
+    session.wait(6.0)                    # the server takes one login every few seconds from the same address
+    log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+    session.until("the shortcut bar as it was before loading the page again", lambda: shortcuts(session) == before, 10)
+    if check_bar_placement(session, (1,))[1] != full[1]:
+        raise Failure("after loading the page again the second shortcut is not in its place")
+
+    # The next item added takes the first empty place. The step buys back what it used.
+    trade(session, keeper, "buy", food["item"], start)
+    toggle_shortcut_in_bag(session, food["item"], "add")
+    close_bag(session)
+    if shortcut_items(session) != [food["item"], worn["item"], None, None, None]:
+        raise Failure("an item added with the first place empty went elsewhere: %r" % shortcut_items(session))
+    if check_bar_placement(session, (0, 1)) != full:
+        raise Failure("the bar is not drawn as before once its first place was filled again")
+
+    # Removing from the bag, for items the character has: the last shortcut first, so no place stays drawn.
+    toggle_shortcut_in_bag(session, worn["item"], "remove")
+    close_bag(session)
+    if shortcut_items(session) != [food["item"], None, None, None, None] or session.read("controlBox('shortcut:1')"):
+        raise Failure("after removing %s the bar holds %r, or still draws its place" % (worn["name"], shortcut_items(session)))
+    toggle_shortcut_in_bag(session, food["item"], "remove")
+    close_bag(session)
+    if shortcuts(session) != empty or session.read("controlBox('shortcut:0')"):
+        raise Failure("the shortcut bar still shows after its last shortcut was removed: %r" % shortcuts(session))
+    mine = next(i for i in session.read("inventory()") if i["item"] == worn["item"])
+    if mine["equipped"] != worn["equipped"] or owned(session, food["item"]) != start:
+        raise Failure("the step did not leave the inventory as it found it")
+    spent = coins - session.read("player()")["coins"]
+    return ("%s and %s put on the bar from the bag; used %s by touch (%d left, bought back for %d coins), %s "
+            "unequipped by key and equipped by touch; the shortcut stayed at 0 through a 900 ms touch and the "
+            "notice's button removed it; the second shortcut kept its place and its key; the gap survived a "
+            "reload and the next item added filled it; both removed from the bag"
+            % (food["name"], worn["name"], food["name"], start - 1, spent, worn["name"]))
+
+
+def step_fight(session, args):
+    monsters = lambda: [b for b in session.read("beings()") if b["type"] == "monster" and not b["dead"]]
+    if args.summoner:
+        npc = find_being(session, args.summoner)
+        tap_being(session, npc["id"], lambda: session.read("dialog()")["open"], "the dialog with %s" % npc["name"])
+        close_dialog(session)
+        x, y = position(session)
+        session.until("%s to put a monster next to the player" % npc["name"],
+                      lambda: any(max(abs(m["x"] - x), abs(m["y"] - y)) <= 3 for m in monsters()), 5)
+    if isinstance(args.fight, str):          # "x,y": where monsters live; go there to bring them into view
+        x, y = (int(n) for n in args.fight.split(","))
+        walk_next_to(session, {"x": x, "y": y}, reach=4)
+    for _ in range(20):
+        if session.read("controlPoint('attack')"):
+            break
+        x, y = position(session)
+        nearest = min(monsters(), key=lambda m: max(abs(m["x"] - x), abs(m["y"] - y)), default=None)
+        if nearest:
+            walk_next_to(session, nearest, reach=8)
+            session.wait(0.5)                # the client refreshes its action buttons a few times a second
+        else:
+            session.wait(2.0)
+    if not session.read("controlPoint('attack')"):
+        raise Failure("no monster came near enough to attack (the Attack button never showed)")
+    session.tap_control("attack")
+    hurt = lambda: any(m["maxHp"] and m["hp"] < m["maxHp"] for m in monsters()) or session.read("floorItems()")
+    deadline = time.time() + 45
+    while time.time() < deadline and not hurt():
+        session.wait(1.0)
+        if not any(m["attacked"] for m in monsters()) and session.read("controlPoint('attack')"):
+            session.tap_control("attack")
+    if not hurt():
+        raise Failure("attacked for 45 s without hurting any monster")
+    result = "hurt a monster"
+    if session.read("controlPoint('pickUp')"):
+        before = len(session.read("floorItems()"))
+        session.tap_control("pickUp")
+        session.until("the loot to be picked up", lambda: len(session.read("floorItems()")) < before, 10)
+        result += " and picked up its loot"
+    return result
+
+
+def feed_for_notice(session, what, packet, fields, tail=None):
+    """Feeds the client a packet of the map server and returns the notice it brought (a new one on screen)."""
+    before = session.read("notices()")
+    session.js("window.webClient.receivePacket(%s, %s%s)" % (json.dumps(packet), json.dumps(fields),
+                                                             ", %s" % json.dumps(tail) if tail is not None else ""))
+    shown = session.until(what, lambda: (lambda now: now[len(before):] if len(now) > len(before) else None)(
+        session.read("notices()")), 3, step=0.1)
+    return shown[-1]
+
+
+def step_pickup_refusals(session, args):
+    """Each reason the server gives for not putting a floor item in the bag (SMSG_PLAYER_INVENTORY_ADD's pickup
+    fail, tmwa's PickupFail 1 to 6) has its own words, as in the Mana client; a code it does not know, others.
+    The server cannot be made to refuse at will, so the answers are fed as its packets."""
+    texts = {}
+    for code in range(1, 8):          # 7: a code the server does not send today
+        texts[code] = feed_for_notice(session, "the notice of pick-up failure %d" % code,
+                                      "SMSG_PLAYER_INVENTORY_ADD", {"pickup fail": code})
+    if len(set(texts.values())) != len(texts):
+        raise Failure("pick-up failures share their words: %s" % texts)
+    if session.read("inventory()") is None:
+        raise Failure("the inventory is gone after the refusals")
+    return "7 different notices: %s" % "; ".join("%d %s" % (c, texts[c]) for c in sorted(texts))
+
+
+SP_WEIGHT, SP_MAX_WEIGHT = 24, 25    # tmwa's SP numbers of the carried and the maximum weight
+
+
+def feed_weight(session, sp, value):
+    session.js("window.webClient.receivePacket('SMSG_PLAYER_STAT_UPDATE_1', {'sp type': %d, value: %d})" % (sp, value))
+
+
+def step_silent_refusals(session, args):
+    """Two answers of the server that said nothing before: SMSG_PLAYER_ARROW_MESSAGE (0: a bow attacked with no
+    arrows equipped; 3: arrows equipped) and the weight crossing half of the maximum, where the server stops the
+    natural regeneration (natural_heal_weight_rate 50): told once on crossing, not on every weight update. Fed as
+    the server's packets; the real weight is put back at the end."""
+    result = []
+    arrows = {code: feed_for_notice(session, "the notice of arrow message %d" % code, "SMSG_PLAYER_ARROW_MESSAGE",
+                                    {"type": code}) for code in (0, 3)}
+    if arrows[0] == arrows[3]:
+        raise Failure("arrow messages 0 and 3 say the same: %r" % arrows[0])
+    result.append("arrows: %r, %r" % (arrows[0], arrows[3]))
+    me = session.read("player()")
+    weight, maximum = me.get("weight"), me.get("maxWeight")
+    if not maximum:
+        raise Failure("player() gives no maximum weight (%r)" % maximum)
+    half = (maximum + 1) // 2          # the first weight at which 2 x weight >= maximum
+    try:
+        feed_weight(session, SP_WEIGHT, half - 1)
+        session.wait(0.3)
+        heavy = feed_for_notice(session, "the overweight notice on crossing half the maximum", "SMSG_PLAYER_STAT_UPDATE_1",
+                                {"sp type": SP_WEIGHT, "value": half})
+        before = session.read("notices()")
+        feed_weight(session, SP_WEIGHT, half + 3)
+        feed_weight(session, SP_WEIGHT, half + 7)
+        session.wait(0.5)
+        if [n for n in session.read("notices()")[len(before):] if n == heavy]:
+            raise Failure("the overweight notice came again on a weight update above half")
+        feed_weight(session, SP_WEIGHT, half - 1)
+        again = feed_for_notice(session, "the overweight notice on crossing half again", "SMSG_PLAYER_STAT_UPDATE_1",
+                                {"sp type": SP_WEIGHT, "value": maximum})
+        if again != heavy:
+            raise Failure("crossing half again said %r, not %r" % (again, heavy))
+    finally:
+        feed_weight(session, SP_WEIGHT, weight)
+    result.append("overweight at %d of %d: %r, once per crossing" % (half, maximum, heavy))
+    # Last, since it may start a real fight that changes the weight. Left Ctrl held with no arrows: the server answers every blow with arrow message 0, which stops the attack;
+    # the held key must not start it again by itself (and bring the same notice back) while it stays down.
+    me = session.read("player()")
+    clear_windows(session)
+    close_chat(session)
+    feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": FAKE_MONSTER_SPECIES, "speed": 150,
+                                         "pos": pos1(me["x"] + 1, me["y"]), "hp": 50, "max hp": 50})
+    attacking = lambda: any(b["attacked"] for b in session.read("beings()") if b["type"] == "monster")
+    try:
+        session.until("the fake monster to be in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        session.key("Control", True, MODIFIERS["Control"])
+        session.until("Left Ctrl held to attack a monster", attacking, 6)
+        feed(session, "SMSG_PLAYER_ARROW_MESSAGE", {"type": 0})
+        session.until("arrow message 0 to stop the attack", lambda: not attacking(), 3)
+        before = sent(session, "CMSG_PLAYER_CHANGE_ACT")
+        session.wait(1.6)
+        again = sent(session, "CMSG_PLAYER_CHANGE_ACT") - before
+        if again:
+            raise Failure("with Left Ctrl held after 'equip arrows first' the attack started again %d times" % again)
+        result.append("Left Ctrl held after arrow message 0 did not attack again")
+        # The equipment changes with the key still down (another weapon, from the bag or a shortcut): the
+        # refusal was about the weapon before, so the held key attacks again. Fed for an inventory slot the
+        # character does not have, so the bag does not change.
+        feed(session, "SMSG_PLAYER_EQUIP", {"ioff2": 999, "epos": 2, "ok": 1})
+        session.until("Left Ctrl, still held, to attack again after the equipment changed", attacking, 4)
+        result.append("and attacked again once the equipment changed")
+    finally:
+        session.key("Control", False)
+        press(session, "Shift")
+        remove_fakes(session)
+    return "; ".join(result)
+
+
+FAKE_MONSTER, FAKE_PLAYER, FAKE_NEIGHBOUR = 0x7ffffff0, 0x7ffffff1, 0x7ffffff2    # block ids no being of the server has
+# The species of the fake monster: the base data's Maggot (monsters.xml), which every game built on that data
+# keeps. Any species of the client data would do: the fake only needs a body to be drawn and hit.
+FAKE_MONSTER_SPECIES = 1002
+
+
+def pos1(x, y, direction=0):
+    """A tile as the protocol packs it in 3 bytes (net.js, buildPos1)."""
+    return [(x >> 2) & 0xff, ((x << 6) | ((y >> 4) & 0x3f)) & 0xff, ((y << 4) | (direction & 0xf)) & 0xff]
+
+
+def feed(session, packet, fields, tail=None):
+    session.js("window.webClient.receivePacket(%s, %s%s)" % (json.dumps(packet), json.dumps(fields),
+                                                             ", %s" % json.dumps(tail) if tail is not None else ""))
+
+
+def add_fake_player(session, x, y, name, gm=0, look=None, direction=0):
+    """A player that only this client sees, put in view as the server would announce one (SMSG_PLAYER_UPDATE_1)."""
+    fields = {"block id": FAKE_PLAYER, "species": 0, "speed": 150, "pos": pos1(x, y, direction), "sex": 1,
+              "hair style": 1, "hair color": 1, "gm bits": gm}
+    fields.update(look or {})
+    feed(session, "SMSG_PLAYER_UPDATE_1", fields)
+    feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": FAKE_PLAYER, "char name": name})
+
+
+def remove_fakes(session):
+    for being in (FAKE_MONSTER, FAKE_PLAYER, FAKE_NEIGHBOUR):
+        feed(session, "SMSG_BEING_REMOVE", {"block id": being, "type": 0})
+
+
+def pos2(x0, y0, x1, y1):
+    """A walk from one tile to another as the protocol packs it in 5 bytes (net.js, pos2)."""
+    return [(x0 >> 2) & 0xff, ((x0 << 6) | (y0 >> 4)) & 0xff, ((y0 << 4) | (x1 >> 6)) & 0xff,
+            ((x1 << 2) | (y1 >> 8)) & 0xff, y1 & 0xff]
+
+
+def boxes_touch(a, b):
+    return a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and \
+        a["y"] < b["y"] + b["height"] and b["y"] < a["y"] + a["height"]
+
+
+def step_name_overlap(session, args):
+    """Names of beings side by side do not overlap: as the Mana client moves a text that would cover another
+    (textmanager.cpp, TextManager::place), a name that would cover one already drawn goes below it. Two players
+    only this client sees stand one tile apart with long names: each name stays legible, under its own being,
+    and still from frame to frame. Then the second walks along the row and back, and down two tiles and back:
+    the first's name never moves, the two never overlap, and the walker's name moves one way only on each leg
+    (it slides out from under the other's and back, never back and forth)."""
+    clear_windows(session)
+    close_chat(session)
+    me = session.read("player()")
+    row = None
+    # Near the player: a row of five walkable tiles, and two more below its second tile.
+    for dy in (1, 2, -2, -3, 3, -4):
+        for dx in (-2, -3, -1, 0, -4, 1):
+            x, y = me["x"] + dx, me["y"] + dy
+            tiles = [(x + i, y) for i in range(5)] + [(x + 1, y + 1), (x + 1, y + 2)]
+            if all(session.read("walkable(%d, %d)" % tile) for tile in tiles):
+                row = (x, y)
+                break
+        if row:
+            break
+    if not row:
+        raise Skip("no walkable place near the player for the fake beings")
+    x, y = row
+    names = {FAKE_PLAYER: "Neighbour long name", FAKE_NEIGHBOUR: "Another neighbour name"}
+    for being, at in ((FAKE_PLAYER, x), (FAKE_NEIGHBOUR, x + 1)):
+        feed(session, "SMSG_PLAYER_UPDATE_1", {"block id": being, "species": 0, "speed": 150, "pos": pos1(at, y),
+                                               "sex": 1, "hair style": 1, "hair color": 1})
+        feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": being, "char name": names[being]})
+
+    def boxes():
+        found = {b["id"]: b for b in session.read("beings()") if b["id"] in names}
+        return found if len(found) == 2 and all(b["nameBox"] for b in found.values()) else None
+    try:
+        session.until("both names to be drawn", boxes, 4)
+        session.wait(0.3)
+        shown = boxes()
+        first, second = shown[FAKE_PLAYER]["nameBox"], shown[FAKE_NEIGHBOUR]["nameBox"]
+        if first["width"] < 40 or second["width"] < 40:
+            raise Failure("the names are too short to test an overlap: %r, %r" % (first, second))
+        width = session.js("innerWidth")
+        if min(first["x"], second["x"]) < 0 or max(first["x"] + first["width"], second["x"] + second["width"]) > width:
+            raise Failure("the names are not on the screen: %r, %r" % (first, second))
+        if boxes_touch(first, second):
+            raise Failure("the names of two beings one tile apart overlap: %r and %r" % (first, second))
+        for being, box in ((FAKE_PLAYER, first), (FAKE_NEIGHBOUR, second)):
+            feet = session.read("beingPoint(%d)" % being)
+            centre = box["x"] + box["width"] / 2
+            if abs(centre - feet["x"]) > 2 or not 0 <= box["y"] - feet["y"] <= 14 + 3 * box["height"]:
+                raise Failure("the name of %r is not under its being: name %r, being at %r" % (names[being], box, feet))
+        samples = []
+        for _ in range(5):
+            session.wait(0.1)
+            now = boxes()
+            samples.append((now[FAKE_PLAYER]["nameBox"], now[FAKE_NEIGHBOUR]["nameBox"]))
+        if any(sample != samples[0] for sample in samples):
+            raise Failure("the names of two beings standing still moved from frame to frame: %r" % samples)
+        result = ["one tile apart: %r over %r, %.0f px apart" % (names[FAKE_PLAYER], names[FAKE_NEIGHBOUR],
+                                                                 second["y"] - first["y"])]
+        # The second walks to the end of the row and back, then down two tiles and back; the first stands.
+        legs = [((x + 1, y), (x + 4, y)), ((x + 4, y), (x + 1, y)), ((x + 1, y), (x + 1, y + 2)),
+                ((x + 1, y + 2), (x + 1, y))]
+        still, reversals, samples = first, 0, 0
+        for (x0, y0), (x1, y1) in legs:
+            feed(session, "SMSG_PLAYER_MOVE", {"block id": FAKE_NEIGHBOUR, "species": 0, "speed": 150,
+                                               "pos2": pos2(x0, y0, x1, y1), "sex": 1, "hair style": 1,
+                                               "hair color": 1})
+            heights, began = [], time.time()
+            while time.time() - began < 1.4:
+                now = boxes()
+                if not now:
+                    raise Failure("a name stopped showing while the other walked")
+                a, b = now[FAKE_PLAYER]["nameBox"], now[FAKE_NEIGHBOUR]["nameBox"]
+                if a != still:
+                    raise Failure("the standing being's name moved while the other walked: %r, then %r" % (still, a))
+                if boxes_touch(a, b):
+                    raise Failure("the names overlapped while one walked: %r and %r" % (a, b))
+                heights.append(b["y"])
+                session.wait(0.05)
+            samples += len(heights)
+            steps = [q - p for p, q in zip(heights, heights[1:]) if abs(q - p) > 1]
+            reversals += sum(1 for p, q in zip(steps, steps[1:]) if p * q < 0)
+        if reversals:
+            raise Failure("the walking being's name went back and forth %d times in %d frames" % (reversals, samples))
+        if session.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+        result.append("while one walked along the row and down and back, the other's name stood still and the "
+                      "walker's never went back and forth (%d samples)" % samples)
+    finally:
+        remove_fakes(session)
+    return "; ".join(result)
+
+
+SC_POISON, SC_SPEED, SC_STRENGTH, SC_WEIGHT50, SC_WEIGHT90, SC_INVISIBILITY = 132, 37, 185, 35, 36, 0x1000
+OPT2_POISON = 1                     # tmwa's Opt2::_poison, the flag the being packets carry for a poisoned being
+
+
+def status_of(entry, effect):
+    """The status effect `effect` of a being as the test API gives it ({id, particle}), or None."""
+    return next((s for s in entry.get("statusEffects") or [] if s["id"] == effect), None)
+
+
+def set_status(session, being_id, effect, on):
+    feed(session, "SMSG_BEING_STATUS_CHANGE", {"sc type": effect, "block id": being_id, "flag": 1 if on else 0})
+
+
+def new_notices(session, before, wait=0.8):
+    session.wait(wait)
+    now = session.read("notices()")
+    return now[len(before):] if now[:len(before)] == before else [n for n in now if n not in before]
+
+
+def step_status_effects(session, args):
+    """Status effects, as the Mana client shows them (beinghandler.cpp applyStatusEffects, statuseffectdb.cpp,
+    ministatuswindow.cpp; the data's status-effects.xml): for the local player an icon by the player card per
+    effect, its start and end message and its sound; for any being the effect's particles. They come from
+    SMSG_BEING_STATUS_CHANGE (the server's own effects: poison, the two overweight states, potions' sc_start,
+    a GM's invisibility) and from the option flags of SMSG_PLAYER_STATUS_CHANGE and of the being packets (poison
+    on a monster). An id the data does not know draws nothing. The overweight notice is said once: by the
+    client's own words when the data's effect gives no message, by the data's message when it gives one. All
+    fed as the server's packets, on the local player and on a fake monster; put back as they were at the end."""
+    clear_windows(session)
+    close_chat(session)
+    me = session.read("player()")
+    icons = lambda: {i["id"]: i for i in session.read("statusIcons()")}
+    mine = lambda effect: status_of(session.read("player()"), effect)
+    result = []
+    weight = me["weight"]
+    try:
+        # Poison: the server sends the effect and the option flag; either is enough, both make one effect.
+        before = session.read("notices()")
+        set_status(session, me["id"], SC_POISON, True)
+        feed(session, "SMSG_PLAYER_STATUS_CHANGE", {"block id": me["id"], "opt2": OPT2_POISON})
+        session.until("the poison icon by the player card", lambda: icons().get(SC_POISON, {}).get("drawn"), 4)
+        session.until("the poison's particles on the player", lambda: (mine(SC_POISON) or {}).get("particle"), 4)
+        if len([s for s in session.read("player()")["statusEffects"] if s["id"] == SC_POISON]) != 1:
+            raise Failure("poison told twice (effect and flag) counts twice: %r" % session.read("player()")["statusEffects"])
+        if new_notices(session, before, 0.3):
+            raise Failure("the poison of the base data, which has no message, brought a notice")
+        feed(session, "SMSG_PLAYER_STATUS_CHANGE", {"block id": me["id"], "opt2": 0})
+        set_status(session, me["id"], SC_POISON, False)
+        session.until("the poison icon to go", lambda: SC_POISON not in icons(), 3)
+        if mine(SC_POISON):
+            raise Failure("the poison stays on the player after it ended: %r" % mine(SC_POISON))
+        result.append("poison: icon and particles, gone at its end")
+
+        # Several at once (potions, overweight): one icon each, the card still clear of the minimap.
+        many = (SC_SPEED, SC_STRENGTH, SC_WEIGHT50, SC_WEIGHT90)
+        for effect in many:
+            set_status(session, me["id"], effect, True)
+        session.until("an icon per effect", lambda: all(icons().get(e, {}).get("drawn") for e in many), 4)
+        card, minimap = session.read("controlBox('status')"), session.read("controlBox('minimap')")
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            session.screenshot(args.screenshots / "status-icons.png")
+        if minimap and boxes_overlap(card, minimap):
+            raise Failure("the player card with %d icons covers the minimap: %r, %r" % (len(many), card, minimap))
+        for effect in many:
+            set_status(session, me["id"], effect, False)
+        session.until("the icons to go", lambda: not icons(), 3)
+        result.append("%d icons at once, card %dx%d clear of the minimap" % (len(many), card["width"], card["height"]))
+
+        # The data's own start and end messages (invisibility's, in the base data) and sound.
+        before = session.read("notices()")
+        set_status(session, me["id"], SC_INVISIBILITY, True)
+        started = session.until("the start message of invisibility", lambda: new_notices(session, before, 0.2), 3)
+        before = session.read("notices()")
+        set_status(session, me["id"], SC_INVISIBILITY, False)
+        ended = session.until("the end message of invisibility", lambda: new_notices(session, before, 0.2), 3)
+        if started == ended or any(n.startswith("status") for n in started + ended):
+            raise Failure("invisibility said %r and %r" % (started, ended))
+        result.append("invisibility: %r, then %r" % (started[0], ended[0]))
+        if not session.read("sound()")["unlocked"]:
+            press(session, "Shift")          # a key starts the sound, as a tap does (Left Shift alone stops nothing here)
+            session.wait(0.5)
+        if session.read("sound()")["unlocked"]:
+            sound_file = "fist-swish.ogg"
+            session.read("setStatusEffectData(%d, %s)" % (SC_SPEED, json.dumps({"startAudio": sound_file})))
+            since = session.js("performance.now()")
+            set_status(session, me["id"], SC_SPEED, True)
+            session.until("the start sound of an effect", lambda: any(
+                p["file"] == sound_file and p["at"] >= since for p in session.read("sound()")["played"]), 3)
+            set_status(session, me["id"], SC_SPEED, False)
+            result.append("its start sound played")
+        else:
+            result.append("sound not checked: the browser did not start it")
+
+        # Overweight said once: the data's message when it gives one, else the client's words.
+        half = (me["maxWeight"] + 1) // 2
+        session.read("setStatusEffectData(%d, %s)" % (SC_WEIGHT50, json.dumps({"startMessage": "Heavy test"})))
+        feed_weight(session, SP_WEIGHT, half - 1)
+        set_status(session, me["id"], SC_WEIGHT50, False)
+        session.wait(0.3)
+        before = session.read("notices()")
+        feed_weight(session, SP_WEIGHT, half)              # the server sends the weight, then the effect
+        set_status(session, me["id"], SC_WEIGHT50, True)
+        said = new_notices(session, before)
+        if said != ["Heavy test"]:
+            raise Failure("overweight with a message in the data said %r, not only the data's message" % said)
+        session.read("setStatusEffectData(%d, %s)" % (SC_WEIGHT50, json.dumps({"startMessage": None})))
+        feed_weight(session, SP_WEIGHT, half - 1)
+        set_status(session, me["id"], SC_WEIGHT50, False)
+        session.wait(0.3)
+        before = session.read("notices()")
+        feed_weight(session, SP_WEIGHT, half)
+        set_status(session, me["id"], SC_WEIGHT50, True)
+        said = new_notices(session, before)
+        own = session.read("text('notice.overweight')")
+        if said != [own]:
+            raise Failure("overweight without a message in the data said %r, not once the client's %r" % (said, own))
+        result.append("overweight said once either way")
+        # Down from nine tenths to between half and nine tenths the server starts SC_WEIGHT50 again
+        # (pc_checkweighticon), but the player was overweight all along: its message is not said again.
+        session.read("setStatusEffectData(%d, %s)" % (SC_WEIGHT50, json.dumps({"startMessage": "Heavy again test"})))
+        feed_weight(session, SP_WEIGHT, me["maxWeight"])
+        set_status(session, me["id"], SC_WEIGHT50, False)
+        set_status(session, me["id"], SC_WEIGHT90, True)
+        session.wait(0.3)
+        before = session.read("notices()")
+        feed_weight(session, SP_WEIGHT, half + 1)
+        set_status(session, me["id"], SC_WEIGHT90, False)
+        set_status(session, me["id"], SC_WEIGHT50, True)
+        said = new_notices(session, before)
+        session.read("setStatusEffectData(%d, %s)" % (SC_WEIGHT50, json.dumps({"startMessage": None})))
+        if "Heavy again test" in said:
+            raise Failure("coming down from nine tenths to over half said the overweight message again: %r" % said)
+        result.append("not said again coming down from nine tenths")
+
+        # An id the data does not know: nothing drawn, nothing said, no error.
+        before = session.read("notices()")
+        set_status(session, me["id"], 999, True)
+        session.wait(0.5)
+        if 999 in icons() or new_notices(session, before, 0) or session.read("errors()"):
+            raise Failure("an unknown status effect showed something: icons %r, errors %r" % (icons(), session.read("errors()")))
+        set_status(session, me["id"], 999, False)
+        result.append("unknown id: nothing")
+
+        # A monster poisoned (its packet's opt2): the particles over it, gone with the flag.
+        x, y = free_tiles(session, me, 1)[0]
+        feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": FAKE_MONSTER_SPECIES, "speed": 150,
+                                             "pos": pos1(x, y), "hp": 50, "max hp": 50, "opt2": OPT2_POISON})
+        monster = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_MONSTER), {})
+        session.until("the poisoned monster's particles", lambda: (status_of(monster(), SC_POISON) or {}).get("particle"), 4)
+        feed(session, "SMSG_PLAYER_STATUS_CHANGE", {"block id": FAKE_MONSTER, "opt2": 0})
+        session.until("the monster's poison to go", lambda: not status_of(monster(), SC_POISON), 3)
+        result.append("a poisoned monster: particles, gone with the flag")
+    finally:
+        session.read("setStatusEffectData(%d, %s)" % (SC_WEIGHT50, json.dumps({"startMessage": None})))
+        session.read("setStatusEffectData(%d, %s)" % (SC_SPEED, json.dumps({"startAudio": None})))
+        for effect in (SC_POISON, SC_SPEED, SC_STRENGTH, SC_WEIGHT50, SC_WEIGHT90, SC_INVISIBILITY, 999):
+            set_status(session, me["id"], effect, False)
+        feed(session, "SMSG_PLAYER_STATUS_CHANGE", {"block id": me["id"], "opt2": 0})
+        feed_weight(session, SP_WEIGHT, weight)
+        remove_fakes(session)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+def step_leaving_mid_effect(session, args):
+    """A status effect starts on the local player and the player logs out at once, before the effect's particle
+    file is read: what comes after that wait finds no game and stops there, with no error. Then the player logs in
+    again. The effect (poison, which has particles in the base data) is fed as the server's packet."""
+    me = session.read("player()")
+    before = len(session.read("errors()"))
+    session.js("window.webClient.receivePacket('SMSG_BEING_STATUS_CHANGE', {'sc type': %d, 'block id': %d, flag: 1}); "
+               "document.getElementById('log-out').click()" % (SC_POISON, me["id"]))
+    session.until("the login screen", lambda: session.read("windows()")["login"], 5)
+    session.wait(1.0)
+    errors = session.read("errors()")[before:]
+    session.wait(6.0)                  # the server takes one login every few seconds from the same address
+    log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+    session.wait(1.0)
+    if errors:
+        raise Failure("logging out while a status effect's particle loaded threw: %s" % "; ".join(errors[:3]))
+    return "logged out while a status effect's particle loaded: no error; logged in again"
+
+
+def tile_option(text):
+    x, _, y = text.partition(",")
+    return int(x), int(y)
+
+
+def go_through_portal(session, tile, what):
+    """Walks onto a portal's tile and waits for the map change; returns the name of the map it led to."""
+    start = session.read("state()")["map"]
+    me = session.read("player()")
+    if max(abs(tile[0] - me["x"]), abs(tile[1] - me["y"])) > 5:
+        try:
+            walk_next_to(session, {"x": tile[0], "y": tile[1]}, reach=4)
+        except Failure:
+            pass                       # a tap on the portal's tile itself finds the way from where the player is
+    for _ in range(4):
+        if session.read("state()")["map"] != start:
+            break
+        clear_windows(session)
+        if session.read("playerMenu()")["open"]:
+            session.tap_control("closePlayerMenu")     # a tap that landed on a player passing by
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 8)
+        session.tap(session.read("tilePoint(%d, %d)" % tile))
+        try:
+            session.until(what, lambda: session.read("state()")["map"] != start, 6, step=0.05)
+        except Failure:
+            continue
+        break
+    else:
+        raise Failure("walking onto the portal at (%d, %d) of %s never changed the map" % (tile[0], tile[1], start))
+    return session.read("state()")["map"]
+
+
+def step_map_change(session, args):
+    """A real map change through a portal and back (--portal on the map played, --portal-back on the map it leads
+    to). What the old map's particles were goes at once: missiles a fake archer keeps shooting at the player while
+    it walks to the portal do not keep flying on the new map, whose own effects (its portal markers) start. The
+    PvP sign: the local player joins PvP channel 1 with @pvp; the channel lasts the whole session on the server,
+    which tells it again on every map entered (clif_spawnpc), so the sign shows again on the other map and back."""
+    if not args.portal or not args.portal_back:
+        raise Skip("no --portal and --portal-back given")
+    clear_windows(session)
+    close_chat(session)
+    played = session.read("state()")["map"]
+    me = session.read("player()")
+    result = []
+    send_chat(session, "@pvp")
+    close_chat(session)
+    joined = time.time()
+    try:
+        session.until("the server to put the local player in PvP channel 1",
+                      lambda: session.read("player()")["pvpChannel"] == 1, 6)
+        session.until("the PvP sign", lambda: session.read("state()")["pvpSign"], 3)
+        feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": ARCHER_SPECIES, "speed": 150,
+                                             "pos": pos1(me["x"] + 6, me["y"]), "hp": 50, "max hp": 50})
+        session.wait(0.5)
+        session.js("window.smokeVolley = setInterval(() => window.webClient.receivePacket('SMSG_BEING_ACTION', "
+                   "{'src id': %d, 'dst id': %d, damage: 0, 'damage type': 0}), 60)" % (FAKE_MONSTER, me["id"]))
+        other = go_through_portal(session, tile_option(args.portal), "the map change through the portal")
+        left = session.read("missiles()")["flying"]
+        session.js("clearInterval(window.smokeVolley)")
+        if left:
+            raise Failure("%d missiles shot on %s kept flying on %s" % (len(left), played, other))
+        session.wait(1.0)
+        effects = session.read("mapEffects()")
+        if effects and not any(e["running"] or e["particles"] for e in effects):
+            raise Failure("the effects of %s did not start after the map change: %r" % (other, effects[:3]))
+        session.until("the PvP sign on %s" % other, lambda: session.read("state()")["pvpSign"], 6)
+        result.append("to %s: no missile of %s kept flying, %d effects of %s started, the PvP sign came back"
+                      % (other, played, len(effects), other))
+        result.append(map_changes_fed(session, played, me))
+        back = go_through_portal(session, tile_option(args.portal_back), "the map change back")
+        if back != played:
+            raise Failure("the portal back led to %s, not %s" % (back, played))
+        session.until("the PvP sign back on %s" % played, lambda: session.read("state()")["pvpSign"], 6)
+        result.append("back on %s with the PvP sign" % played)
+    finally:
+        session.js("clearInterval(window.smokeVolley)")
+        remove_fakes(session)
+        session.js("window.webClient.loseMapPackets()")
+        if session.read("state()")["map"] not in (played, None):
+            go_through_portal(session, tile_option(args.portal_back), "the way back after a failure")   # never left there
+        session.wait(max(0.0, 5.5 - (time.time() - joined)))   # the server refuses @pvp again for 5 s
+        send_chat(session, "@pvp")
+        close_chat(session)
+    session.until("the channel to go back to 0", lambda: session.read("player()")["pvpChannel"] == 0, 6)
+    session.until("the PvP sign to go", lambda: not session.read("state()")["pvpSign"], 3)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+def map_changes_fed(session, played, me):
+    """What the server sends straight after a map change (clif_changemap, after SMSG_PLAYER_WARP: the map's mask
+    when it has one, and the death of a player moved while dead) belongs to the new map, as in the Mana client,
+    which changes map within the handler of SMSG_PLAYER_WARP: fed in the same tick, it lands on the new map, also
+    while that map loads. A map change, also within the same map, starts at mask 1 (the server sends the mask again
+    only when the map keeps one). Fed while on the map a real portal led to, without the server hearing
+    CMSG_MAP_LOADED; the map changes back put the client where the server has the player (the last one also ends
+    the death fed), and the real portal back announces everything again."""
+    here = session.read("state()")["map"]
+    at = session.read("player()")
+    change = lambda name, x, y: ("window.webClient.receivePacket('SMSG_PLAYER_WARP', {'map name': %s, x: %d, y: %d});"
+                               % (json.dumps(name + ".gat"), x, y))
+    mask = lambda value: "window.webClient.receivePacket('SMSG_MAP_MASK', {mask: %d, unused: 0});" % value
+    shown_mask = lambda: session.read("mapDrawing()")["mask"]
+    session.js("window.webClient.loseMapPackets(['CMSG_MAP_LOADED'])")
+    try:
+        session.js(change(played, me["x"], me["y"]) + mask(5))
+        session.until("the map change fed to %s" % played, lambda: session.read("state()")["map"] == played, 6)
+        session.wait(0.3)
+        if shown_mask() != 5:
+            raise Failure("the mask fed with a map change to another map was lost: %s shows mask %r, not 5" % (played, shown_mask()))
+        session.js(change(played, me["x"], me["y"]))
+        session.wait(0.3)
+        if shown_mask() != 1:
+            raise Failure("a map change within %s kept mask %r instead of starting at 1" % (played, shown_mask()))
+        session.js(change(played, me["x"], me["y"]) + mask(4))
+        session.wait(0.3)
+        if shown_mask() != 4:
+            raise Failure("the mask fed with a map change within %s did not win: mask %r" % (played, shown_mask()))
+        # A map drawn by viewMap is forgotten by a real map change: viewMap(null) after it changes nothing.
+        view_map(session, played, (me["x"] + 2, me["y"]))
+        session.js(change(here, at["x"], at["y"]) + "window.webClient.receivePacket('SMSG_BEING_REMOVE', "
+                   "{'block id': %d, type: 1});" % me["id"])
+        session.until("the map change fed back to %s" % here, lambda: session.read("state()")["map"] == here, 6)
+        session.wait(0.3)
+        if not session.read("windows()")["overlay"] or session.read("state()")["canAct"]:
+            raise Failure("the death sent with a map change was lost: overlay %r, can act %r" % (
+                session.read("windows()")["overlay"], session.read("state()")["canAct"]))
+    finally:
+        session.js(change(here, at["x"], at["y"]))
+        session.until("the map change fed back to %s" % here, lambda: session.read("state()")["map"] == here, 6)
+        session.js("window.webClient.loseMapPackets()")
+    view_map(session, None)
+    now = session.read("player()")
+    if session.read("state()")["map"] != here or (now["x"], now["y"]) != (at["x"], at["y"]):
+        raise Failure("viewMap(null) after a map change brought back %s at (%d, %d)" % (
+            session.read("state()")["map"], now["x"], now["y"]))
+    if shown_mask() != 1 or session.read("windows()")["overlay"] or not session.read("state()")["canAct"]:
+        raise Failure("after the map changes fed, %s shows mask %r, overlay %r, can act %r" % (
+            here, shown_mask(), session.read("windows()")["overlay"], session.read("state()")["canAct"]))
+    return ("map changes fed: a mask with one to %s landed on it, one within it started at 1, a mask with it won; "
+            "a death with the one back showed; a map viewed before it was forgotten" % played)
+
+
+ARCHER_SPECIES = 1065               # the base data's Bandit Lord: its attack shoots graphics/particles/arrow.particle.xml
+
+
+def frame_cost(session, seconds=2.0):
+    """The client's own measure of a frame over `seconds`: the work of one (ms, mean) and of its particles."""
+    session.wait(seconds)
+    state = session.read("state()")
+    return state["frameMs"], state["particleMs"]
+
+
+FLEETING_ROOTS_CAP = 200           # the client's cap of live root particles of missiles and blows' hit effects
+
+
+def missiles_without_frames(session, me):
+    """While frames do not run (a tab in the background: the connection still delivers every blow) missiles and
+    hit effects would pile up: none is started once the last frame is a second old, and never more than a cap
+    of their root particles live at once. The page's thread is blocked for 1.2 s, then 40 blows arrive before
+    any frame; then 300 blows arrive within one frame."""
+    blows = lambda n: ("for (let i = 0; i < %d; i++) window.webClient.receivePacket('SMSG_BEING_ACTION', "
+                       "{'src id': %d, 'dst id': %d, damage: 1, 'damage type': 0});" % (n, FAKE_MONSTER, me["id"]))
+    roots = session.read("state()")["blowRoots"]
+    session.js("(() => { const end = performance.now() + 1200; while (performance.now() < end) {} %s })()" % blows(40))
+    session.wait(0.2)
+    stalled = session.read("missiles()")["flying"]
+    added = session.read("state()")["blowRoots"] - roots
+    if stalled or added > 0:
+        raise Failure("40 blows that came while no frame ran for 1.2 s started %d missiles and %d root particles"
+                      % (len(stalled), added))
+    session.wait(0.5)
+    roots = session.read("state()")["blowRoots"]
+    session.js("(() => { %s })()" % blows(300))
+    session.wait(0.05)
+    added = session.read("state()")["blowRoots"] - roots
+    flying = len(session.read("missiles()")["flying"])
+    if added > FLEETING_ROOTS_CAP:
+        raise Failure("300 blows within one frame added %d root particles (%d missiles), over the cap of %d"
+                      % (added, flying, FLEETING_ROOTS_CAP))
+    session.until("those missiles to land", lambda: not session.read("missiles()")["flying"], 12)
+    return ("after a 1.2 s stall 40 blows started nothing; 300 blows in one frame added %d root particles "
+            "(%d missiles)" % (added, flying))
+
+
+def step_projectiles(session, args):
+    """A ranged attack fires its missile from the attacker to the victim, as the Mana client (being.cpp
+    fireMissile: a particle that chases a target particle carried by the victim, at 7 pixels a tick, gone 8
+    pixels from it or after 9 s); an arrow is a rotation particle, whose picture turns with its flight. The
+    archer is a fake monster of the base data's Bandit Lord, whose attack names the arrow; its blows are fed as
+    the server's SMSG_BEING_ACTION. A fake player with a weapon that names a missile does the same when the
+    file server's item index carries missiles. Then ten missiles kept in flight, and the cost of a frame."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    me = session.read("player()")
+    flying = lambda: session.read("missiles()")
+    result = []
+    archer = lambda dx, dy: feed(session, "SMSG_BEING_VISIBLE", {
+        "block id": FAKE_MONSTER, "species": ARCHER_SPECIES, "speed": 150, "pos": pos1(me["x"] + dx, me["y"] + dy),
+        "hp": 50, "max hp": 50})
+    shoot = lambda source, damage=0: feed(session, "SMSG_BEING_ACTION", {
+        "src id": source, "dst id": me["id"], "damage": damage, "damage type": 0})
+    try:
+        archer(5, 0)
+        session.until("the archer to be in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        session.wait(0.5)                      # its sprite and the arrow's file load
+        before = flying()
+        shoot(FAKE_MONSTER)
+        shot = session.until("the archer's arrow to fly", lambda: flying()["flying"] and flying(), 3, step=0.05)
+        arrow = shot["flying"][0]
+        if not arrow["file"].endswith("arrow.particle.xml") or arrow["from"] != FAKE_MONSTER or arrow["to"] != me["id"]:
+            raise Failure("the archer fired %r" % arrow)
+        session.until("the arrow to reach the player", lambda: not flying()["flying"], 3, step=0.05)
+        after = flying()
+        if after["arrived"] != before["arrived"] + 1:
+            raise Failure("the arrow did not end by reaching the player: %r, then %r" % (before, after))
+        result.append("the archer's arrow flew from it to the player and ended there")
+        # Its picture follows its flight: shot from the other side, the arrow shows another frame.
+        frames = {}
+        for side in (5, -5):
+            archer(side, 0)
+            session.wait(0.3)
+            shoot(FAKE_MONSTER)
+            frames[side] = session.until("an arrow from %+d tiles" % side,
+                                         lambda: flying()["flying"] and flying()["flying"][-1]["frame"], 3, step=0.05)
+            session.until("that arrow to land", lambda: not flying()["flying"], 3, step=0.05)
+        if frames[5] == frames[-5]:
+            raise Failure("arrows from either side show the same picture (frame %r)" % frames[5])
+        result.append("its picture turns with its flight (frames %r and %r)" % (frames[5], frames[-5]))
+
+        # A player's weapon with a missile (the item index's "m"), when the file server already has it.
+        index = item_index(session)
+        bow = next((int(i) for i, e in sorted(index.items(), key=lambda p: int(p[0])) if e.get("m") and e.get("s")), None)
+        if bow is None:
+            result.append("SKIP a player's missile: the item index has no missiles (the client data has no weapon "
+                          "with one, or the file server is an older one)")
+        else:
+            add_fake_player(session, me["x"] - 4, me["y"], "Archer test", look={"weapon": bow})
+            session.until("the fake archer player in view", lambda: any(b["id"] == FAKE_PLAYER for b in session.read("beings()")), 3)
+            session.wait(0.3)
+            shoot(FAKE_PLAYER)
+            arrow = session.until("the player's missile", lambda: flying()["flying"] and flying()["flying"][-1], 3, step=0.05)
+            if arrow["from"] != FAKE_PLAYER or arrow["file"] != index[str(bow)]["m"]:
+                raise Failure("a player with weapon %d fired %r, not %r" % (bow, arrow, index[str(bow)]["m"]))
+            result.append("a player with %s fired %s" % (index[str(bow)]["n"], arrow["file"].split("/")[-1]))
+
+        # Ten missiles in flight: what a frame costs, without them and with them.
+        archer(10, 0)
+        session.wait(0.5)
+        quiet, quiet_particles = frame_cost(session)
+        session.js("window.smokeVolley = setInterval(() => window.webClient.receivePacket('SMSG_BEING_ACTION', "
+                   "{'src id': %d, 'dst id': %d, damage: 0, 'damage type': 0}), 45)" % (FAKE_MONSTER, me["id"]))
+        session.wait(1.0)
+        counts = []
+        for _ in range(8):
+            counts.append(len(flying()["flying"]))
+            session.wait(0.25)
+        busy, busy_particles = frame_cost(session, 0.5)
+        session.js("clearInterval(window.smokeVolley)")
+        if max(counts) < 8:
+            raise Failure("the volley kept only %r missiles in flight" % counts)
+        result.append("%.1f missiles in flight (most %d): a frame took %.2f ms (particles %.2f) against %.2f (%.2f) "
+                      "without" % (sum(counts) / len(counts), max(counts), busy, busy_particles, quiet, quiet_particles))
+        session.until("the volley to land", lambda: not flying()["flying"], 10)
+        result.append(missiles_without_frames(session, me))
+    finally:
+        session.js("clearInterval(window.smokeVolley)")
+        remove_fakes(session)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+# --- what a map shows -------------------------------------------------------------------------------------
+# The game's own maps may have none of these; the base data's maps do. viewMap draws one of them in place of the
+# map played, without telling the server, and viewMap(null) brings the map played back. A deployment that serves
+# only the game's own data has no base map: those steps say SKIP.
+
+WATER_MAP, WATER_AT = "023-1", (120, 72)    # a base map with much animated water, and a tile in the middle of it
+
+
+def view_map(session, name, at=(0, 0)):
+    """Draws a base map in place of the one played; returns the name the client says it draws. Skips the step when
+    the client data has no such map."""
+    if name is not None and not session.js("window.webClient.dataHas(%s)" % json.dumps("maps/%s.tmx" % name)):
+        raise Skip("the client data has no map %s (a base data map; this deployment serves only the game's own)" % name)
+    return session.js("window.webClient.viewMap(%s, %d, %d)" % (json.dumps(name), at[0], at[1]))
+
+
+def screen_region(session, x, y, size=80):
+    """A digest of the colors on screen in a square of `size` CSS pixels around (x, y)."""
+    return hash(tuple(session.pixels(x - size // 2, y - size // 2, size, size)))
+
+
+def step_animated_tiles(session, args):
+    """Animated tiles change frame on their own clock, as the Mana client's Map::update, while the map stays
+    drawn in kept chunks that paint again only what animates. On a base map with much water: the water left of
+    the player changes over 2 s, and what a frame costs."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    played = session.read("state()")["map"]
+    result = []
+    try:
+        if view_map(session, WATER_MAP, WATER_AT) != WATER_MAP:
+            raise Failure("the client did not draw %s" % WATER_MAP)
+        session.wait(1.0)
+        costs = sorted(frame_cost(session, 1.2)[0] for _ in range(3))
+        result.append("a frame on %s took %.2f ms (median of %s)" % (WATER_MAP, costs[1], ", ".join("%.2f" % c for c in costs)))
+        try:
+            drawing = session.read("mapDrawing()")
+        except Failure as error:
+            raise Failure("%s: %s" % ("; ".join(result), error))
+        if not drawing or not drawing.get("animatedTiles"):
+            raise Failure("%s: the client knows no animated tile (%s)" % ("; ".join(result), drawing))
+        point = session.read("tilePoint(%d, %d)" % (WATER_AT[0] - 3, WATER_AT[1]))
+        seen = set()
+        for _ in range(8):
+            seen.add(screen_region(session, point["x"], point["y"]))
+            session.wait(0.25)
+        after = session.read("mapDrawing()")
+        if len(seen) < 2:
+            raise Failure("%s: the water did not change in 2 s (%d animated tiles, stamp %d to %d)" % (
+                "; ".join(result), drawing["animatedTiles"], drawing["animationStamp"], after["animationStamp"]))
+        result.append("%d animated tiles; the water showed %d pictures in 2 s; %d chunks kept, %d animated "
+                      "tiles in them" % (after["animatedTiles"], len(seen), after["chunks"], after["animatedInChunks"]))
+        x, y = WATER_AT
+        wrong = session.read("chunkMismatch(%d, %d, %d, %d)" % (x - 20, y - 20, x + 20, y + 20))
+        if wrong["lower"] or wrong["upper"]:
+            raise Failure("%s: after animating, the kept chunks differ from the tiles painted one by one in %r "
+                          "pixels" % ("; ".join(result), wrong))
+        result.append("the chunks match the tiles painted one by one")
+    finally:
+        view_map(session, None)
+    if session.read("state()")["map"] != played:
+        raise Failure("the map played (%s) did not come back" % played)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+WIDE_MAP, WIDE_TILE = "099-7", (95, 32)    # a base map with a 64 px wide tile in the last column of a chunk
+
+
+def step_wide_tiles(session, args):
+    """A tile wider than 32 px in the last column of a chunk shows whole: the next chunk paints the part that
+    reaches into it, as it paints the tops of tall tiles of the rows below. On a base map with such a tile, the
+    kept chunks around it match the tiles painted one by one."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    played = session.read("state()")["map"]
+    x, y = WIDE_TILE
+    try:
+        if view_map(session, WIDE_MAP, (x + 1, y)) != WIDE_MAP:
+            raise Failure("the client did not draw %s" % WIDE_MAP)
+        session.wait(0.5)
+        wrong = session.read("chunkMismatch(%d, %d, %d, %d)" % (x - 8, y - 8, x + 8, y + 8))
+        if wrong["lower"] or wrong["upper"]:
+            raise Failure("around the wide tile (%d, %d) of %s the kept chunks differ from the tiles painted one by "
+                          "one in %r pixels" % (x, y, WIDE_MAP, wrong))
+    finally:
+        view_map(session, None)
+    if session.read("state()")["map"] != played:
+        raise Failure("the map played (%s) did not come back" % played)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "on %s the chunks around the wide tile (%d, %d) match the tiles painted one by one" % (WIDE_MAP, x, y)
+
+
+EFFECTS_MAP, EFFECTS_AT = "009-4", (103, 24)   # a base map with many fires, two beside a portal, and that spot
+
+
+def step_map_effects(session, args):
+    """A map's effect objects play at their place and every portal shows the portal marker, as the Mana
+    client's Map::initializeParticleEffects (the object's size is the marker's area); those far off screen spawn
+    nothing, under the cap of 500 live particles; on a map change they go at once. On a base map with many
+    fires, beside a portal; then what a frame costs there."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    played = session.read("state()")["map"]
+    result = []
+    try:
+        if view_map(session, EFFECTS_MAP, EFFECTS_AT) != EFFECTS_MAP:
+            raise Failure("the client did not draw %s" % EFFECTS_MAP)
+        # The map's objects arrive a moment apart: its portals and its other effects are both waited for.
+        try:
+            effects = session.until("the map's effects", lambda: (lambda found: found if any(
+                e["portal"] for e in found) and not all(e["portal"] for e in found) else None)(
+                    session.read("mapEffects()")), 5)
+        except Failure:
+            effects = session.read("mapEffects()")
+            raise Failure("%s: %d effects, %d of them portals" % (
+                EFFECTS_MAP, len(effects), len([e for e in effects if e["portal"]])))
+        portals = [e for e in effects if e["portal"]]
+        near = lambda e: abs(e["x"] // 32 - EFFECTS_AT[0]) <= 3 and abs(e["y"] // 32 - EFFECTS_AT[1]) <= 3
+        far = lambda e: abs(e["x"] // 32 - EFFECTS_AT[0]) > 30 or abs(e["y"] // 32 - EFFECTS_AT[1]) > 40
+        # Every effect near the player spawns (a marker spawns a star now and then: it may take a moment).
+        lit = lambda: [e for e in session.read("mapEffects()") if near(e) and e["running"] and e["particles"] > 0]
+        expected = len([e for e in effects if near(e)])
+        shown = session.until("the effects near the player to spawn", lambda: len(lit()) == expected and lit(), 4, step=0.1)
+        if not any(e["portal"] for e in shown):
+            raise Failure("no portal marker near the player: %r" % shown)
+        result.append("%d effects of which %d portals; the %d near the player spawn (%s)" % (
+            len(effects), len(portals), expected, ", ".join(sorted(set(e["file"].split("/")[-1] for e in shown)))))
+        session.wait(1.0)
+        now = session.read("mapEffects()")
+        busy = [e for e in now if far(e) and (e["running"] or e["particles"])]
+        if busy:
+            raise Failure("effects far off screen still spawn: %r" % busy[:3])
+        total = session.read("state()")["particles"]
+        if total > 500:
+            raise Failure("%d particles alive, past the cap of 500" % total)
+        costs = sorted(frame_cost(session, 1.2) for _ in range(3))
+        result.append("%d far ones idle; %d particles alive; a frame took %.2f ms (particles %.2f; median of 3)" % (
+            len([e for e in now if far(e)]), total, costs[1][0], costs[1][1]))
+    finally:
+        view_map(session, None)
+    if session.read("state()")["map"] != played:
+        raise Failure("the map played (%s) did not come back" % played)
+    left = session.read("mapEffects()")
+    if any(e["x"] == p["x"] and e["y"] == p["y"] and e["file"] == p["file"] for e in left for p in portals):
+        raise Failure("the effects of %s stayed after the map change: %r" % (EFFECTS_MAP, left[:3]))
+    result.append("back on %s: %d effects of its own, %d particles alive" % (
+        played, len(left), session.read("state()")["particles"]))
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+def step_viewed_map(session, args):
+    """While viewMap draws a map, it is only a drawing test: the client takes no game action (a tap on the ground
+    sends no walk with that map's coordinates, and it says it cannot act); viewMap(null) gives the actions back.
+    A connection lost and found again forgets the map viewed: the client acts again where the server puts it.
+    Drawn on a copy of the map played, a few tiles from the player."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    played = session.read("state()")["map"]
+    me = session.read("player()")
+    walks = lambda: session.read("packetsSent()").get("CMSG_PLAYER_CHANGE_DEST", 0)
+    result = []
+    try:
+        view_map(session, played, (me["x"] + 4, me["y"]))
+        session.wait(0.3)
+        before = walks()
+        session.tap(session.read("tilePoint(%d, %d)" % (me["x"] + 6, me["y"] + 1)))
+        press(session, "ArrowLeft")
+        session.wait(0.6)
+        if walks() != before or session.read("state()")["canAct"]:
+            raise Failure("while a map was only viewed the client sent %d walks (can act: %r)" % (
+                walks() - before, session.read("state()")["canAct"]))
+        result.append("no walk sent while %s was only viewed" % played)
+    finally:
+        view_map(session, None)
+    if not session.read("state()")["canAct"]:
+        raise Failure("after viewMap(null) the client cannot act")
+    view_map(session, played, (me["x"] + 4, me["y"]))
+    session.js("window.webClient.dropConnection()")
+    session.until("the connection to be lost", lambda: connection(session)["status"] != "connected", 5, step=0.05)
+    back_in_game(session, "the connection lost while a map was viewed")
+    if not session.read("state()")["canAct"]:
+        view_map(session, None)
+        raise Failure("after coming back from a lost connection the client still takes the map viewed for a test")
+    now = session.read("player()")
+    view_map(session, None)
+    after = session.read("player()")
+    if (after["x"], after["y"]) != (now["x"], now["y"]):
+        raise Failure("viewMap(null) after a reconnection moved the player from (%d, %d) to (%d, %d)" % (
+            now["x"], now["y"], after["x"], after["y"]))
+    result.append("a lost connection forgot the map viewed: back at (%d, %d), acting" % (now["x"], now["y"]))
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+def sweep_map(session, name, rows, step=1):
+    """Walks the view over the map `name` (already viewed) by viewMap, one move of `step` tiles a frame, along the
+    rows given, left to right and back; returns how many frames it took and how long."""
+    width = session.read("mapDrawing()")["width"]
+    frames, started = 0, time.time()
+    for i, y in enumerate(rows):
+        xs = list(range(0, width, step)) + [width - 1]
+        if i % 2:
+            xs.reverse()
+        frames += session.js("(async () => { for (const x of %s) { await window.webClient.viewMap(%s, x, %d); "
+                             "await new Promise(requestAnimationFrame); } return %d; })()" % (
+                                 json.dumps(xs), json.dumps(name), y, len(xs)))
+    return frames, time.time() - started
+
+
+def step_map_memory(session, args):
+    """The chunks a map keeps painted (each a 512 x 512 canvas, 1 MiB) stay within a budget fit for a phone: those
+    in and near the view stay, and past the budget the least recently drawn of the others are freed. The view
+    walks over the whole map played (a copy of it, by viewMap) one tile a frame, many times a walk's speed, along
+    rows a view's height apart: how many chunks it kept and their pixels, the most at once, and the worst frame.
+    Then back where it began, the chunks painted again match the tiles painted one by one."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    played = session.read("state()")["map"]
+    me = session.read("player()")
+    view = session.read("view()")
+    down = max(1, int(view["height"] / view["zoom"] / 32))
+    result = []
+    try:
+        view_map(session, played, (me["x"], me["y"]))
+        session.wait(0.5)
+        session.js("window.webClient.resetMapDrawing()")
+        height = session.read("mapDrawing()")["height"]
+        frames, seconds = sweep_map(session, played, list(range(down // 2, height, down)) + [height - 1])
+        d = session.read("mapDrawing()")
+        megabytes = d["chunkPixels"] * 4 / 2 ** 20
+        result.append("walked all of %s (%dx%d) in %d frames (%.0f s): %d chunks kept (%.0f MiB), %d at most, %d "
+                      "painted, %d freed; worst frame %.1f ms" % (played, d["width"], height, frames, seconds,
+                                                                  d["chunks"], megabytes, d["chunksMost"],
+                                                                  d["chunksPainted"], d["chunksFreed"], d["worstFrameMs"]))
+        if d["chunkBudget"] is None:
+            raise Failure("%s; the client keeps every chunk painted, with no budget" % "; ".join(result))
+        allowed = max(d["chunkBudget"], d["chunksNear"])
+        if d["chunksMost"] > allowed:
+            raise Failure("%s; more than the budget of %d (%d near the view)" % ("; ".join(result), d["chunkBudget"],
+                                                                              d["chunksNear"]))
+        view_map(session, played, (me["x"], me["y"]))
+        session.wait(0.5)
+        x0, y0 = max(0, me["x"] - 12), max(0, me["y"] - 16)
+        wrong = session.read("chunkMismatch(%d, %d, %d, %d)" % (x0, y0, min(d["width"] - 1, me["x"] + 12),
+                                                               min(height - 1, me["y"] + 16)))
+        if wrong["lower"] or wrong["upper"]:
+            raise Failure("%s; back at the start the chunks differ from the tiles painted one by one in %r pixels"
+                          % ("; ".join(result), wrong))
+        result.append("budget %d chunks; back at the start the chunks match the tiles" % d["chunkBudget"])
+        # Animated tiles in chunks freed and painted again: on a base map's water, after a walk away that frees them.
+        if session.js("window.webClient.dataHas(%s)" % json.dumps("maps/%s.tmx" % WATER_MAP)):
+            x, y = WATER_AT
+            view_map(session, WATER_MAP, WATER_AT)
+            session.wait(0.5)
+            freed = session.read("mapDrawing()")["chunksFreed"]
+            sweep_map(session, WATER_MAP, [down // 2, down // 2 + down, down // 2 + 2 * down], step=2)
+            view_map(session, WATER_MAP, WATER_AT)
+            session.wait(1.0)
+            again = session.read("mapDrawing()")
+            wrong = session.read("chunkMismatch(%d, %d, %d, %d)" % (x - 12, y - 16, x + 12, y + 16))
+            if again["chunksFreed"] <= freed or wrong["lower"] or wrong["upper"]:
+                raise Failure("%s; on %s, after %d chunks freed, its water's chunks differ from the tiles painted one "
+                              "by one in %r pixels" % ("; ".join(result), WATER_MAP, again["chunksFreed"] - freed, wrong))
+            result.append("on %s the water's chunks, freed and painted again, match the tiles" % WATER_MAP)
+    finally:
+        view_map(session, None)
+    if session.read("state()")["map"] != played:
+        raise Failure("the map played (%s) did not come back" % played)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+MASK_MAP, MASK_AT, MASK_TILE, MASK_BIT = "029-2", (31, 22), (31, 27), 4   # a base map's carpet shown by mask 4
+
+
+def step_layer_masks(session, args):
+    """The server turns layers marked with a Mask on and off (SMSG_MAP_MASK, the Mana client's Map::setMask: a
+    layer shows when its mask and the map's share a bit; 1 by default). On a base map whose script lays a carpet
+    with mask 4, the packet is fed as the server sends it: the carpet shows, and goes with mask 1 again; the
+    kept chunks are painted again where they must. A map change starts at mask 1."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    played = session.read("state()")["map"]
+    result = []
+    mask = lambda value: feed(session, "SMSG_MAP_MASK", {"mask": value, "unused": 0})
+    try:
+        if view_map(session, MASK_MAP, MASK_AT) != MASK_MAP:
+            raise Failure("the client did not draw %s" % MASK_MAP)
+        session.wait(1.0)
+        point = session.read("tilePoint(%d, %d)" % MASK_TILE)
+        plain = screen_region(session, point["x"], point["y"])
+        drawing = session.read("mapDrawing()")
+        if drawing.get("mask") != 1:
+            raise Failure("%s starts with mask %r, not 1" % (MASK_MAP, drawing.get("mask")))
+        mask(1 | MASK_BIT)
+        session.until("the mask to apply", lambda: session.read("mapDrawing()")["mask"] == 1 | MASK_BIT, 3)
+        session.wait(0.5)
+        carpet = screen_region(session, point["x"], point["y"])
+        if carpet == plain:
+            raise Failure("with mask %d the carpet did not show" % (1 | MASK_BIT))
+        shown = [l["name"] for l in session.read("mapDrawing()")["layers"] if l["shown"]]
+        x, y = MASK_AT
+        wrong = session.read("chunkMismatch(%d, %d, %d, %d)" % (x - 12, y - 12, x + 12, y + 12))
+        if wrong["lower"] or wrong["upper"]:
+            raise Failure("with mask %d the kept chunks differ from the tiles painted one by one in %r pixels"
+                          % (1 | MASK_BIT, wrong))
+        mask(1)
+        session.until("mask 1 again", lambda: session.read("mapDrawing()")["mask"] == 1, 3)
+        session.wait(0.5)
+        if screen_region(session, point["x"], point["y"]) != plain:
+            raise Failure("with mask 1 again the carpet did not go")
+        result.append("on %s mask %d showed the carpet (layers shown: %s) and mask 1 took it away" % (
+            MASK_MAP, 1 | MASK_BIT, ", ".join(shown)))
+        mask(1 | MASK_BIT)
+        session.until("the mask to apply", lambda: session.read("mapDrawing()")["mask"] == 1 | MASK_BIT, 3)
+    finally:
+        view_map(session, None)
+    if session.read("state()")["map"] != played:
+        raise Failure("the map played (%s) did not come back" % played)
+    if session.read("mapDrawing()")["mask"] != 1:
+        raise Failure("the map played kept mask %r after the change" % session.read("mapDrawing()")["mask"])
+    result.append("back on %s with mask 1" % played)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+CLOUDS_MAP, CLOUDS_AT = "007-1", (70, 60)       # a base map with clouds sliding over it
+SIGNS_MAP, SIGNS_AT = "099-5", (50, 50)          # a base map whose overlays a script shows by mask (2 to 512)
+
+
+def step_ambient_layers(session, args):
+    """Ambient layers, as the Mana client's AmbientLayer: images over or under the map, repeated across the
+    screen, that slide on their own (scrollX, scrollY) and with the camera (parallax), each shown while its mask
+    shares a bit with the map's. On a base map with clouds: they slide; on one whose overlays a script shows by
+    mask, one shows with its mask and what a frame costs without overlays, with one and with three."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    played = session.read("state()")["map"]
+    result = []
+    mask = lambda value: feed(session, "SMSG_MAP_MASK", {"mask": value, "unused": 0})
+    ambient = lambda: session.read("mapDrawing()").get("ambientLayers")
+    try:
+        if view_map(session, CLOUDS_MAP, CLOUDS_AT) != CLOUDS_MAP:
+            raise Failure("the client did not draw %s" % CLOUDS_MAP)
+        session.wait(0.5)
+        layers = ambient()
+        if not layers:
+            raise Failure("%s: no ambient layer (%r)" % (CLOUDS_MAP, layers))
+        clouds = [l for l in layers if l["kind"] == "overlay" and l["shown"]]
+        if not clouds:
+            raise Failure("%s: no overlay shown: %r" % (CLOUDS_MAP, layers))
+        before = clouds[0]
+        session.wait(1.0)
+        after = [l for l in ambient() if l["image"] == before["image"]][0]
+        if (after["x"], after["y"]) == (before["x"], before["y"]):
+            raise Failure("the clouds of %s did not slide in 1 s: %r" % (CLOUDS_MAP, after))
+        result.append("%s: %s slid from (%.0f, %.0f) to (%.0f, %.0f) in 1 s" % (
+            CLOUDS_MAP, after["image"].split("/")[-1], before["x"], before["y"], after["x"], after["y"]))
+
+        if view_map(session, SIGNS_MAP, SIGNS_AT) != SIGNS_MAP:
+            raise Failure("the client did not draw %s" % SIGNS_MAP)
+        session.wait(1.0)
+        if any(l["shown"] for l in ambient()):
+            raise Failure("%s shows an overlay with mask 1: %r" % (SIGNS_MAP, ambient()))
+        middle = session.read("tilePoint(%d, %d)" % (SIGNS_AT[0] + 2, SIGNS_AT[1] + 4))
+        plain = screen_region(session, middle["x"], middle["y"], 120)
+        costs = {}
+        for value, label in ((1, "none"), (1 | 2, "one"), (1 | 2 | 4 | 8, "three")):
+            mask(value)
+            session.until("mask %d" % value, lambda: session.read("mapDrawing()")["mask"] == value, 3)
+            session.wait(0.5)
+            costs[label] = sorted(frame_cost(session, 1.2)[0] for _ in range(3))[1]
+            if label == "one":
+                shown = [l["image"].split("/")[-1] for l in ambient() if l["shown"]]
+                if shown != ["doomsday.png"] or screen_region(session, middle["x"], middle["y"], 120) == plain:
+                    raise Failure("mask %d showed %r and the screen %s" % (value, shown, "did not change"))
+        result.append("%s: mask 3 showed its first overlay; a frame took %.2f ms without overlays, %.2f with one "
+                      "and %.2f with three (medians of 3)" % (SIGNS_MAP, costs["none"], costs["one"], costs["three"]))
+    finally:
+        view_map(session, None)
+    if session.read("state()")["map"] != played:
+        raise Failure("the map played (%s) did not come back" % played)
+    # What only the maps left used is not kept for the life of the page.
+    kept = [path for path in session.read("dataKept()") if path.endswith(("clouds.png", "doomsday.png"))
+            or path in ("maps/%s.tmx" % CLOUDS_MAP, "maps/%s.tmx" % SIGNS_MAP)]
+    if kept:
+        raise Failure("%s; back on %s the client still keeps %s" % ("; ".join(result), played, ", ".join(kept)))
+    result.append("back on %s, nothing of theirs kept" % played)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+def step_player_fight(session, args):
+    """Fighting between players, only where the server allows it (battle.cpp battle_check_target, pc_iskiller):
+    on a PvP map (SMSG_PVP_MAP_MODE, sent on entering one) or between two players of the same PvP channel
+    (SMSG_PVP_SET; channel 1 also needs a map without "nopvp", which the client cannot know). There the player
+    menu offers "Attack" and X attacks a player picked with Q; elsewhere the option does not show and X goes
+    for a monster instead. A tap on a player never attacks it. Another player's blow on the local player is
+    told by name. The test world needs no PvP map: the map's flag and the channels are fed as the server's packets, to
+    a fake player only this client sees, and put back at the end; never tried against a real PvP map."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    me = session.read("player()")
+    x, y = free_tiles(session, me, 1, apart=1)[0]
+    rival = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_PLAYER), {})
+    menu_offers = lambda: (tap_being(session, FAKE_PLAYER, lambda: session.read("playerMenu()")["open"], "the player menu")
+                           and session.read("playerMenu()")["attack"])
+    close_menu = lambda: session.read("playerMenu()")["open"] and session.tap_control("closePlayerMenu")
+    channel = lambda being, n: feed(session, "SMSG_PVP_SET", {"block id": being, "rank": 0, "channel": n})
+    result = []
+    try:
+        add_fake_player(session, x, y, "Rival test")
+        session.until("the fake player in view", lambda: rival(), 3)
+        if session.read("state()")["pvpMap"]:
+            raise Failure("the client takes the played map for a PvP map")
+        if menu_offers():
+            raise Failure("the player menu offers to attack a player on a map that is not PvP")
+        close_menu()
+        press(session, "q")
+        session.until("Q to pick the fake player as the target", lambda: rival().get("target"), 3)
+        press(session, "x")
+        session.wait(0.8)
+        attacked = rival().get("attacked")
+        press(session, "Shift")
+        if attacked:
+            raise Failure("X attacked a player on a map that is not PvP")
+        result.append("not PvP: no Attack in the menu, X left the player alone")
+
+        feed(session, "SMSG_PVP_MAP_MODE", {"status": 1})
+        session.until("the map to be taken for PvP", lambda: session.read("state()")["pvpMap"], 3)
+        if not menu_offers():
+            raise Failure("on a PvP map the player menu offers no Attack")
+        if rival().get("attacked"):
+            raise Failure("tapping a player on a PvP map attacked it")
+        before = session.read("packetsSent()").get("CMSG_PLAYER_CHANGE_ACT", 0)
+        session.tap_control("playerMenuAttack")
+        session.until("Attack in the menu to attack the player", lambda: rival().get("attacked")
+                      and session.read("packetsSent()").get("CMSG_PLAYER_CHANGE_ACT", 0) > before, 3)
+        press(session, "Shift")
+        session.until("Left Shift to stop", lambda: not rival().get("attacked"), 3)
+        press(session, "q")
+        press(session, "x")
+        session.until("X to attack the player picked with Q on a PvP map", lambda: rival().get("attacked"), 3)
+        press(session, "Shift")
+        result.append("PvP map: Attack in the menu and Q then X attacked it; a tap only opened the menu")
+
+        # An attack on its way to a player (the menu's Attack, with the player some tiles away) ends when PvP
+        # stops being allowed before it gets there: no attack is sent on arrival, and a notice says why.
+        # Beside the player on its row: a tile above or below may lie under the controls at the screen's edges.
+        fx, fy = next(((me["x"] + dx, me["y"] + dy) for dx in (4, -4, 5, -5) for dy in (0, 1, -1)
+                       if session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))), (None, None))
+        if fx is None:
+            result.append("SKIP an attack on its way: no walkable tile 4 tiles from the player")
+        else:
+            add_fake_player(session, fx, fy, "Rival test")
+            session.until("the fake player to move away", lambda: (rival().get("x"), rival().get("y")) == (fx, fy), 3)
+            tap_being(session, FAKE_PLAYER, lambda: session.read("playerMenu()")["open"], "the player menu")
+            before = session.read("packetsSent()").get("CMSG_PLAYER_CHANGE_ACT", 0)
+            noticed = session.read("notices()")
+            session.tap_control("playerMenuAttack")
+            feed(session, "SMSG_PVP_MAP_MODE", {"status": 0})
+            try:
+                told = session.until("a notice of why the attack stopped", lambda: [
+                    n for n in new_notices(session, noticed, 0) if "Rival test" in n], 2, step=0.1)
+            except Failure:
+                told = None
+            session.wait(3.0)                  # the walk ends where the attack would have been sent
+            sent_attacks = session.read("packetsSent()").get("CMSG_PLAYER_CHANGE_ACT", 0) - before
+            press(session, "Shift")
+            if sent_attacks or rival().get("attacked"):
+                raise Failure("an attack on its way to a player went on after the map stopped being PvP (%d attack "
+                              "orders sent)" % sent_attacks)
+            if not told:
+                raise Failure("an attack on its way to a player stopped with PvP without saying why")
+            add_fake_player(session, x, y, "Rival test")
+            result.append("an attack on its way stopped when PvP ended: %r" % told[0])
+
+        feed(session, "SMSG_PVP_MAP_MODE", {"status": 1})
+        sign = session.until("the PvP sign on the player card on a PvP map", lambda: session.read("state()")["pvpSign"], 3)
+        if sign["label"] != session.read("text('pvp.signMap')") or not sign["text"]:
+            raise Failure("on a PvP map the PvP sign says %r" % sign)
+        result.append("PvP sign %r (%r)" % (sign["text"], sign["label"]))
+
+        feed(session, "SMSG_PVP_MAP_MODE", {"status": 0})
+        session.until("the PvP sign to go once the map is not PvP", lambda: not session.read("state()")["pvpSign"], 3)
+        offers, facts, signs = {}, {}, {}
+        for mine, theirs in ((2, 2), (2, 3), (0, 2), (1, 1)):
+            channel(me["id"], mine)
+            channel(FAKE_PLAYER, theirs)
+            offers[(mine, theirs)] = menu_offers()
+            facts[(mine, theirs)] = session.read("playerMenu()")["facts"]
+            signs[(mine, theirs)] = (session.read("state()")["pvpSign"] or {}).get("label")
+            close_menu()
+        wanted = {(2, 2): True, (2, 3): False, (0, 2): False, (1, 1): True}
+        if offers != wanted:
+            raise Failure("by PvP channel (local player's, other's) the menu offers Attack %r, not %r" % (offers, wanted))
+        result.append("channels: Attack only in the same channel (2 and 2, 1 and 1)")
+        for (mine, theirs), label in signs.items():
+            expected = session.read("text('pvp.signChannel', {channel: %d})" % mine) if mine else None
+            if label != expected:
+                raise Failure("in PvP channel %d the PvP sign says %r, not %r" % (mine, label, expected))
+            fact = session.read("text('pvp.fact', {channel: %d})" % theirs)
+            if fact not in facts[(mine, theirs)]:
+                raise Failure("the player menu of a player in PvP channel %d says %r, without %r"
+                              % (theirs, facts[(mine, theirs)], fact))
+        result.append("the sign by the local player's channel (%r) and the other's channel in the menu (%r)"
+                      % (signs[(2, 2)], facts[(2, 2)]))
+
+        before = session.read("notices()")
+        feed(session, "SMSG_BEING_ACTION", {"src id": FAKE_PLAYER, "dst id": me["id"], "damage": 4, "damage type": 0})
+        text = session.read("floatingTexts()")[-1]
+        told = session.until("a notice of who attacks", lambda: [n for n in new_notices(session, before, 0.1) if "Rival test" in n], 3)
+        if text["kind"] != "hitOnPlayer":
+            raise Failure("another player's blow on the local player shows as %r" % text)
+        result.append("a player's blow: %s and %r" % (text["kind"], told[0]))
+    finally:
+        feed(session, "SMSG_PVP_MAP_MODE", {"status": 0})
+        channel(me["id"], 0)
+        press(session, "Shift")
+        if session.read("playerMenu()")["open"]:
+            session.tap_control("closePlayerMenu")
+        remove_fakes(session)
+    if session.read("state()")["pvpSign"]:
+        raise Failure("the PvP sign stays after the channel went back to 0: %r" % session.read("state()")["pvpSign"])
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+def step_pvp_channel(session, args):
+    """Against the real server, without any PvP map: tmwAthena lets every player join PvP channel 1 with @pvp
+    (GM level 0; refused again for 5 s after, player_pvp_time), and two players of the same channel may attack
+    each other (pc_iskiller) where the map has no "nopvp" flag. Both players type it; the server tells the main
+    player the other's channel and its own (SMSG_PVP_SET); its player menu on the other then offers "Attack",
+    and the attack reaches the other as real blows, told to it by name. Both leave the channel again."""
+    other = second_player(args)
+    for player in (session, other):
+        clear_windows(player)
+        close_chat(player)
+    them = other.read("player()")
+    found = session.until("the second player in view", lambda: being(session, them["name"]), 6)
+    walk_next_to(session, found, reach=2)
+    channel = lambda: (being(session, them["name"]) or {}).get("pvpChannel", 0)
+    mine = lambda: session.read("player()").get("pvpChannel", 0)
+    joined = []
+    try:
+        for player in (session, other):
+            send_chat(player, "@pvp")
+            joined.append(player)
+            close_chat(player)
+        session.until("the server to tell both channels", lambda: channel() == 1 and mine() == 1, 6)
+        sign = session.until("the PvP sign on the player card", lambda: session.read("state()")["pvpSign"], 3)
+        if sign["label"] != session.read("text('pvp.signChannel', {channel: 1})"):
+            raise Failure("in PvP channel 1 the PvP sign says %r" % sign)
+        second = being(session, them["name"])
+        tap_being(session, second["id"], lambda: session.read("playerMenu()")["open"], "the player menu on the other")
+        if not session.read("playerMenu()")["attack"]:
+            raise Failure("both in PvP channel 1, the player menu offers no Attack")
+        fact = session.read("text('pvp.fact', {channel: 1})")
+        if fact not in session.read("playerMenu()")["facts"]:
+            raise Failure("the player menu of a player in PvP channel 1 says %r, without %r"
+                          % (session.read("playerMenu()")["facts"], fact))
+        session.tap_control("playerMenuAttack")
+        told = session.read("text('combat.attackedBy', %s)" % json.dumps({"name": session.read("player()")["name"]}))
+        other.until("the other player to be told who attacks it", lambda: told in other.read("notices()"), 8)
+        press(session, "Shift")
+        result = "both typed @pvp; the menu offered Attack; the other was told %r" % told
+    finally:
+        press(session, "Shift")
+        if session.read("playerMenu()")["open"]:
+            session.tap_control("closePlayerMenu")
+        if joined:
+            session.wait(5.5)                  # the server refuses @pvp again for 5 s (player_pvp_time)
+            for player in joined:
+                send_chat(player, "@pvp")
+                close_chat(player)
+    session.until("both to leave the channel", lambda: channel() == 0 and mine() == 0, 6)
+    session.until("the PvP sign to go", lambda: not session.read("state()")["pvpSign"], 3)
+    return result + "; the PvP sign showed meanwhile; both left it again"
+
+
+FAKE_ITEM = 0x7ffffff3              # a floor item's block id that no floor item of the server has
+
+
+def hover(session, point):
+    """Rests the mouse on a point of the screen, as a computer's pointer would (see Session.desktop)."""
+    if not point:
+        raise Failure("nothing to rest the pointer on: the point is not on screen")
+    session.cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=point["x"], y=point["y"], button="none",
+                     buttons=0)
+
+
+def free_tiles(session, me, count, apart=2):
+    """`count` walkable tiles around the player, `apart` tiles from it and from each other, and two or more
+    from every being in view: a tap meant for a fake being put beside an NPC could open the NPC's dialog."""
+    found = []
+    taken = [(b["x"], b["y"]) for b in session.read("beings()")]
+    for radius in (apart, apart + 1, apart + 2):
+        for dx in range(-radius, radius + 1):
+            for dy in (-radius, radius) if abs(dx) != radius else range(-radius, radius + 1):
+                tile = (me["x"] + dx, me["y"] + dy)
+                if all(max(abs(tile[0] - x), abs(tile[1] - y)) >= apart for x, y in found) \
+                        and all(max(abs(tile[0] - x), abs(tile[1] - y)) >= 2 for x, y in taken) \
+                        and session.read("walkable(%d, %d)" % tile):
+                    found.append(tile)
+                    if len(found) == count:
+                        return found
+    raise Skip("no %d walkable tiles near the player for the fake beings" % count)
+
+
+def ask_for_floor_item(session, block_id, item, tile):
+    """Puts a fake floor item on a tile beside the player and taps it, until the client asks the server for it."""
+    feed(session, "SMSG_ITEM_VISIBLE", {"block id": block_id, "name id": item, "x": tile[0], "y": tile[1], "amount": 1})
+    before = session.read("packetsSent()").get("CMSG_ITEM_PICKUP", 0)
+    session.wait(0.3)
+    session.tap(session.read("tilePoint(%d, %d)" % tile))
+    session.until("the tap on the floor item to ask for it",
+                  lambda: session.read("packetsSent()").get("CMSG_ITEM_PICKUP", 0) > before, 3)
+
+
+def pick_up_answers(session, me, near, item, entry, index):
+    """The server sends the same refusal for what is no pick-up (a script's getitem, a monster's drop given straight
+    to the bag, storage), and never says which item. A pick-up it granted (its answer: the local player's pick-up
+    action on that floor item) leaves no item to name in a later refusal; with two different items asked for and
+    not answered, a refusal names neither."""
+    ask_for_floor_item(session, FAKE_ITEM, item, near)
+    feed(session, "SMSG_BEING_ACTION", {"src id": me["id"], "dst id": FAKE_ITEM, "damage": 0, "damage type": 1})
+    feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
+    later = feed_for_notice(session, "a refusal after a granted pick-up", "SMSG_PLAYER_INVENTORY_ADD", {"pickup fail": 2})
+    if entry["n"] in later:
+        raise Failure("a refusal after the pick-up was granted names its item: %r" % later)
+    other = next(((int(i), e) for i, e in sorted(index.items(), key=lambda p: int(p[0]))
+                  if e.get("n") and e["n"] != entry["n"]), None)
+    second = next(((me["x"] + dx, me["y"] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1))
+                   if (me["x"] + dx, me["y"] + dy) != near and session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))), None)
+    if not other or not second:
+        return "a granted pick-up names nothing later: %r (SKIP two at once: no second item or tile)" % later
+    ask_for_floor_item(session, FAKE_ITEM, item, near)
+    ask_for_floor_item(session, FAKE_ITEM + 1, other[0], second)
+    both = feed_for_notice(session, "a refusal with two pick-ups asked", "SMSG_PLAYER_INVENTORY_ADD", {"pickup fail": 2})
+    if entry["n"] in both or other[1]["n"] in both:
+        raise Failure("with two different pick-ups unanswered a refusal names one: %r" % both)
+    return "a granted pick-up names nothing later (%r); two asked at once, neither named (%r)" % (later, both)
+
+
+def hover_under_window(session, me, card):
+    """A window opened by key over the resting pointer (F1, the keys window): the hover card goes at once and does
+    not come back while the window covers the pointer, though the being still stands under it. The fake player
+    is moved to a tile the window covers; the pointer rests on it, then F1."""
+    press(session, "F1")
+    box = session.until("the keys window", lambda: session.read("controlBox('keysWindow')"), 3)
+    press(session, "Escape")
+    session.until("the keys window to close", lambda: not session.read("windows()")["keys"], 3)
+    covered = None
+    for dy in range(0, 9):
+        for dx in (0, 1, -1, 2, -2, 3, -3):
+            tile = (me["x"] + dx, me["y"] + dy)
+            point = session.read("tilePoint(%d, %d)" % tile)
+            if point and session.read("walkable(%d, %d)" % tile) and tile != (me["x"], me["y"]) and \
+                    box["x"] + 20 < point["x"] < box["x"] + box["width"] - 20 and \
+                    box["y"] + 40 < point["y"] - 14 < box["y"] + box["height"] - 20:
+                covered = tile
+                break
+        if covered:
+            break
+    if not covered:
+        return "SKIP a window over the pointer: no walkable tile under the keys window"
+    add_fake_player(session, covered[0], covered[1], "Hover test", look={"base level": 7})
+    session.wait(0.4)
+    hover(session, session.read("beingPoint(%d)" % FAKE_PLAYER))
+    session.until("the hover card over the player under where the window will open", lambda: card()["open"], 3)
+    press(session, "F1")
+    try:
+        session.until("the keys window", lambda: session.read("windows()")["keys"], 3)
+        session.until("the hover card to go once a window covers the pointer", lambda: not card()["open"], 1.5, step=0.1)
+        session.wait(0.5)
+        if card()["open"]:
+            raise Failure("the hover card came back over the keys window from where the pointer rested: %r" % card())
+    finally:
+        press(session, "Escape")
+    return "a window opened by key over the pointer put the card away"
+
+
+def step_hover_card(session, args):
+    """On a computer, resting the pointer on something shows the hover card, as the Mana client's being popup
+    (gui/beingpopup.cpp, Viewport::mouseMoved): a player's name, party and level (above 1), a monster's name, a
+    floor item's name with its amount; nothing over the bare ground. On a phone no card ever shows: the player
+    menu carries the player's level and party under its name, and a pick-up the server refuses names the item.
+    The beings, the party (SMSG_PLAYER_GUILD_PARTY_INFO) and the refusal are fed as the server's packets."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    me = session.read("player()")
+    (px, py), (mx, my), (ix, iy) = free_tiles(session, me, 3)
+    index = item_index(session)
+    item, entry = next((int(i), e) for i, e in sorted(index.items(), key=lambda p: int(p[0])) if e.get("n"))
+    party = "Hover party"
+    result = []
+    try:
+        add_fake_player(session, px, py, "Hover test", look={"base level": 7})
+        feed(session, "SMSG_PLAYER_GUILD_PARTY_INFO", {"block id": FAKE_PLAYER, "party name": party})
+        feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": FAKE_MONSTER_SPECIES, "speed": 150,
+                                             "pos": pos1(mx, my), "hp": 50, "max hp": 50})
+        feed(session, "SMSG_ITEM_VISIBLE", {"block id": FAKE_ITEM, "name id": item, "x": ix, "y": iy, "amount": 3})
+        session.until("the fake beings to be in view", lambda: {FAKE_MONSTER, FAKE_PLAYER} <= {
+            b["id"] for b in session.read("beings()")}, 3)
+        monster = next(b for b in session.read("beings()") if b["id"] == FAKE_MONSTER)
+        card = lambda: session.read("hoverCard()")
+        session.desktop(True)
+        try:
+            session.wait(0.5)
+            hover(session, session.read("beingPoint(%d)" % FAKE_PLAYER))
+            shown = session.until("the hover card over a player", lambda: card()["open"] and card(), 3)["lines"]
+            wanted = ["Hover test", session.read("text('hover.party', %s)" % json.dumps({"party": party})),
+                      session.read("text('hover.level', {level: 7})")]
+            if shown != wanted:
+                raise Failure("the hover card over a player says %r, not %r" % (shown, wanted))
+            result.append("player: %s" % " / ".join(shown))
+            if args.screenshots:
+                args.screenshots.mkdir(parents=True, exist_ok=True)
+                session.screenshot(args.screenshots / "hover-card.png")
+            hover(session, session.read("beingPoint(%d)" % FAKE_MONSTER))
+            shown = session.until("the hover card over a monster",
+                                  lambda: card()["open"] and card()["lines"] != wanted and card(), 3)["lines"]
+            if shown != [monster["name"]]:
+                raise Failure("the hover card over a monster says %r, not its name %r" % (shown, monster["name"]))
+            result.append("monster: %s" % shown[0])
+            hover(session, session.read("tilePoint(%d, %d)" % (ix, iy)))
+            wanted = ["%s x3" % entry["n"]]
+            shown = session.until("the hover card over a floor item",
+                                  lambda: card()["open"] and card()["lines"] == wanted and card(), 3)["lines"]
+            result.append("floor item: %s" % shown[0])
+            far = next((me["x"] + dx, me["y"] + dy) for dx, dy in ((0, -4), (0, 4), (-4, 0), (4, 0), (-5, -5))
+                       if session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy)))
+            hover(session, session.read("tilePoint(%d, %d)" % far))
+            session.until("the hover card to go over the bare ground", lambda: not card()["open"], 3)
+            hover(session, session.read("beingPoint(%d)" % FAKE_PLAYER))
+            session.until("the hover card over the player again", lambda: card()["open"], 3)
+            hover(session, session.read("controlPoint('status')"))
+            session.until("the hover card to go once the pointer leaves the map", lambda: not card()["open"], 3)
+            result.append(hover_under_window(session, me, card))
+            # A touch (a laptop with a touch screen) means the mouse is not being used: the card does not come
+            # back from where the mouse's pointer last rested.
+            hover(session, session.read("beingPoint(%d)" % FAKE_PLAYER))
+            session.until("the hover card over the player before a touch", lambda: card()["open"], 3)
+            session.js("document.body.dispatchEvent(new PointerEvent('pointerdown', {pointerType: 'touch', bubbles: true, "
+                       "clientX: 2, clientY: 2})); document.body.dispatchEvent(new PointerEvent('pointerup', "
+                       "{pointerType: 'touch', bubbles: true, clientX: 2, clientY: 2}))")
+            session.wait(0.6)
+            if card()["open"]:
+                raise Failure("after a touch the hover card came back where the mouse had rested: %r" % card())
+            result.append("a touch put the card away until the mouse moves")
+        finally:
+            session.desktop(False)
+        # A phone: a tap opens the player menu, which says the same facts under the name; no hover card.
+        tap_being(session, FAKE_PLAYER, lambda: session.read("playerMenu()")["open"], "the player menu")
+        menu = session.read("playerMenu()")
+        level = session.read("text('hover.level', {level: 7})")
+        if level not in (menu.get("facts") or "") or party not in (menu.get("facts") or ""):
+            raise Failure("the player menu says %r under the name, not its level and party" % menu.get("facts"))
+        if card()["open"]:
+            raise Failure("a tap brought up the hover card: %r" % card())
+        session.tap_control("closePlayerMenu")
+        result.append("phone menu: %s" % menu["facts"])
+        # A double tap on a player: the second tap must not land on a button of the menu that the first one opened
+        # under the finger. The menu takes no tap for a moment after it opens, as the trade window takes no key.
+        session.wait(0.4)
+        session.tap(session.read("beingPoint(%d)" % FAKE_PLAYER))
+        session.until("the player menu", lambda: session.read("playerMenu()")["open"], 2, step=0.02)
+        session.tap_control("playerMenuIgnore")
+        hit = session.read("playerMenu()")
+        if hit["ignored"]:
+            session.wait(PLAYER_MENU_DEAF_S)
+            if session.read("playerMenu()")["open"]:
+                session.tap_control("playerMenuIgnore")      # the fake name must not stay ignored on this device
+        session.wait(PLAYER_MENU_DEAF_S)
+        if session.read("playerMenu()")["open"]:
+            session.tap_control("closePlayerMenu")
+        if hit["ignored"] or not hit["open"]:
+            raise Failure("a tap right after the player menu opened pressed its button: %r" % hit)
+        result.append("a second tap right after the menu opened pressed nothing")
+    finally:
+        remove_fakes(session)
+        feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
+    # A floor item next to the player, tapped: the server refuses it (fed), and the notice names it.
+    me = session.read("player()")
+    near = next(((me["x"] + dx, me["y"] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                 if session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))), None)
+    if near:
+        feed(session, "SMSG_ITEM_VISIBLE", {"block id": FAKE_ITEM, "name id": item, "x": near[0], "y": near[1], "amount": 1})
+        try:
+            before = session.read("packetsSent()").get("CMSG_ITEM_PICKUP", 0)
+            session.wait(0.3)
+            session.tap(session.read("tilePoint(%d, %d)" % near))
+            session.until("the tap on the floor item to ask for it",
+                          lambda: session.read("packetsSent()").get("CMSG_ITEM_PICKUP", 0) > before, 3)
+            told = feed_for_notice(session, "the refusal of the pick-up", "SMSG_PLAYER_INVENTORY_ADD", {"pickup fail": 2})
+            if entry["n"] not in told:
+                raise Failure("the refused pick-up says %r, without the item's name %r" % (told, entry["n"]))
+            result.append("refused pick-up: %s" % told)
+            result.append(pick_up_answers(session, me, near, item, entry, index))
+        finally:
+            for floor_item in (FAKE_ITEM, FAKE_ITEM + 1):
+                feed(session, "SMSG_ITEM_REMOVE", {"block id": floor_item})
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+def step_damage_text(session, args):
+    """The floating text of a blow tells apart, as the Mana client does (being.cpp, takeDamage; the colors of
+    userpalette.cpp): the local player's hit on a monster, another player's, a hit on a player, a critical, the
+    local player's miss, another's miss and a dodge. A monster and a player that only this client sees are put
+    next to the local player and the blows are fed as the server's SMSG_BEING_ACTION."""
+    me = session.read("player()")
+    x, y = me["x"], me["y"]
+    try:
+        feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": FAKE_MONSTER_SPECIES, "speed": 150,
+                                             "pos": pos1(x + 1, y), "hp": 50, "max hp": 50})
+        add_fake_player(session, x - 1, y, "Hitter test")
+        session.until("the fake beings to be in view", lambda: {FAKE_MONSTER, FAKE_PLAYER} <= {
+            b["id"] for b in session.read("beings()")}, 3)
+        blows = [("hitByLocalPlayer", me["id"], FAKE_MONSTER, 5, 0), ("hitByOther", FAKE_PLAYER, FAKE_MONSTER, 6, 0),
+                 ("hitOnPlayer", FAKE_MONSTER, me["id"], 7, 0), ("critical", me["id"], FAKE_MONSTER, 9, 10),
+                 ("missByLocalPlayer", me["id"], FAKE_MONSTER, 0, 0), ("miss", FAKE_MONSTER, FAKE_PLAYER, 0, 0),
+                 ("dodge", FAKE_MONSTER, me["id"], 0, 11)]
+        seen = {}
+        for kind, source, struck, damage, damage_type in blows:
+            feed(session, "SMSG_BEING_ACTION", {"src id": source, "dst id": struck, "damage": damage,
+                                                "damage type": damage_type})
+            shown = session.read("floatingTexts()")
+            if not shown:
+                raise Failure("no floating text after a blow of kind %s" % kind)
+            last = shown[-1]
+            if last["kind"] != kind:
+                raise Failure("a blow meant as %s shows as %s (%r)" % (kind, last["kind"], last))
+            seen[kind] = last
+            session.wait(0.15)
+        colors = {kind: seen[kind]["color"] for kind in seen}
+        apart = [k for k in ("hitByLocalPlayer", "hitByOther", "hitOnPlayer", "critical", "missByLocalPlayer", "miss")]
+        if len({colors[k] for k in apart}) != len(apart):
+            raise Failure("two kinds share a color: %s" % colors)
+        if seen["dodge"]["text"] == seen["miss"]["text"] or seen["miss"]["text"].isdigit():
+            raise Failure("a dodge and a miss read %r and %r" % (seen["dodge"]["text"], seen["miss"]["text"]))
+    finally:
+        remove_fakes(session)
+    return ", ".join("%s %s %s" % (k, seen[k]["text"], colors[k]) for k in seen)
+
+
+def step_administrator_name(session, args):
+    """An administrator's name shows in green: the player packets carry its GM level ("gm bits": tmwAthena sends a
+    client of version 8 the public GM level, 0 for a player, and an older client 0x80 for a level of 60 or of 99
+    and above). Green follows the server's own rule for old clients: 60, or 99 and above; the lower levels it may
+    show (1, and the multiples of 10 below 99 but 60) are players' names. A player that only this client sees is announced with each
+    value."""
+    me = session.read("player()")
+    seen = {}
+    levels = (99, 0, 0x80, 60, 1, 10, 20, 30, 40, 50, 70, 80, 90, 100)
+    try:
+        for gm in levels:
+            green = gm == 60 or gm >= 99
+            add_fake_player(session, me["x"] - 1, me["y"], "GM level test", gm=gm)
+            drawn = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_PLAYER and b.get("nameColor")
+                                  and b.get("gm") == green and b["nameBox"]), None)
+            session.until("the name of the player with gm bits %d to be drawn" % gm, drawn, 3)
+            session.wait(0.3)              # the color is the one of the last frame drawn: let one come after
+            seen[gm] = drawn()["nameColor"]
+    finally:
+        remove_fakes(session)
+    administrators = {seen[gm] for gm in levels if gm == 60 or gm >= 99}
+    players = {seen[gm] for gm in levels if not (gm == 60 or gm >= 99)}
+    if len(administrators) != 1 or len(players) != 1 or administrators == players:
+        raise Failure("names by gm bits: %s; administrators (60, 99 and above) must share a color apart from the "
+                      "others'" % seen)
+    return "administrator (60, 99, 100, 0x80) %s; player (0, 1, 10 to 50, 70 to 90) %s" % (administrators.pop(), players.pop())
+
+
+# --- theme ----------------------------------------------------------------------------------------------
+
+# Roles every theme has (docs/theme.md): the neutral look must declare them in style.css.
+THEME_ROLES = ("--page-background", "--surface", "--surface-raised", "--surface-input", "--overlay", "--text",
+               "--text-muted", "--text-on-overlay", "--text-on-accent", "--accent", "--accent-strong",
+               "--highlight", "--danger", "--success", "--warning", "--border", "--shadow", "--radius",
+               "--font-ui", "--font-display", "--map-background", "--name-player")
+
+# Runs in a tab opened with ?theme=none. Reads style.css's :root block (the defaults), the game's theme sheet
+# (game.json's "style") and measures the main controls, including those of hidden screens: their computed
+# colors exist while hidden.
+NEUTRAL_PROBE = r"""(async () => {
+  const css = await (await fetch('style.css', { cache: 'no-store' })).text();
+  const block = (css.replace(/\/\*[\s\S]*?\*\//g, '').match(/:root\s*\{([\s\S]*?)\n\}/) || [])[1] || '';
+  const defaults = {};
+  for (const m of block.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) defaults[m[1]] = m[2].trim();
+  const resolve = (value, depth = 0) => depth > 8 ? value
+    : value.replace(/var\((--[\w-]+)\)/g, (_, name) => resolve(defaults[name] ?? '', depth + 1));
+  const squash = (v) => v.replace(/\s+/g, '').toLowerCase();
+  const root = getComputedStyle(document.documentElement);
+  const changed = Object.keys(defaults).filter((name) => !name.startsWith('--safe-')
+    && squash(root.getPropertyValue(name)) !== squash(resolve(defaults[name])))
+    .map((name) => `${name}: ${root.getPropertyValue(name).trim()} (default ${defaults[name]})`);
+  const sheets = [...document.styleSheets].map((s) => s.href).filter((h) => h && !h.endsWith('/style.css'));
+  // The game's colors: every color written in its theme sheet, as r,g,b (white and black are anyone's).
+  const game = await (await fetch('game.json', { cache: 'no-store' })).json().catch(() => ({}));
+  const gameSheet = game.style ? await (await fetch(`game/${game.style}`, { cache: 'no-store' })).text() : '';
+  const probe = document.createElement('canvas').getContext('2d');
+  const triplet = (text) => {
+    let m = text.match(/^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)/);
+    if (m) return [1, 2, 3].map((i) => Math.round(Number(m[i]) * 255)).join(',');
+    probe.fillStyle = '#010203'; probe.fillStyle = text;
+    const c = probe.fillStyle;
+    if (c === '#010203' && !/^#010203$/i.test(text)) return null;
+    m = c.match(/^#(..)(..)(..)$/);
+    if (m) return [1, 2, 3].map((i) => parseInt(m[i], 16)).join(',');
+    m = c.match(/rgba?\((\d+), (\d+), (\d+)/);
+    return m ? `${m[1]},${m[2]},${m[3]}` : null;
+  };
+  const colorsIn = (text) => (text.match(/#[0-9a-f]{3,8}\b|(?:rgba?|hsla?|color)\([^)]*\)/gi) || []).map(triplet).filter(Boolean);
+  const gameColors = new Set(colorsIn(gameSheet.replace(/\/\*[\s\S]*?\*\//g, '')).filter((c) => c !== '255,255,255' && c !== '0,0,0'));
+  const controls = ['body', '#login-screen', '#login-form', '#login-form h1', '.tagline', '#login-form label', '#user',
+    '#login-button', '#selection-form', '#selection-form button.secondary', '#creation-form', '#player-card',
+    '#hp-fill', '#coins', '#minimap', '#open-chat', '#open-quests', '#action-attack', '#action-pick-up', '#chat-history',
+    '#chat-form input', '#dialog', '#dialog-speaker', '#dialog-buttons', '#bag', '.item-slot', '#status', '#overlay',
+    '#trade', '#shop'];
+  const found = [];
+  for (const selector of controls) {
+    const element = document.querySelector(selector);
+    if (!element) continue;
+    const style = getComputedStyle(element);
+    for (const property of ['color', 'background-color', 'background-image', 'border-top-color', 'box-shadow']) {
+      for (const c of colorsIn(style.getPropertyValue(property))) {
+        if (gameColors.has(c)) found.push(`${selector} ${property} ${c}`);
+      }
+    }
+  }
+  // Contrast: text against what is behind it, its translucent layers composited down to the page background.
+  const rgba = (text) => {
+    let m = text.match(/^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)/);
+    if (m) return [Number(m[1]) * 255, Number(m[2]) * 255, Number(m[3]) * 255, m[4] === undefined ? 1 : Number(m[4])];
+    m = text.match(/rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : [0, 0, 0, 0];
+  };
+  const over = (top, below) => [0, 1, 2].map((i) => top[i] * top[3] + below[i] * (1 - top[3])).concat(1);
+  const backdrop = (element) => {
+    const layers = [];
+    for (let e = element; e; e = e.parentElement) {
+      const c = rgba(getComputedStyle(e).backgroundColor);
+      if (c[3] > 0) layers.push(c);
+      if (c[3] >= 1) break;
+    }
+    let color = rgba(getComputedStyle(document.documentElement).backgroundColor);
+    if (color[3] < 1) color = [255, 255, 255, 1];
+    for (const layer of layers.reverse()) color = over(layer, color);
+    return color;
+  };
+  const luminance = (c) => {
+    const [r, g, b] = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const pairs = ['#login-form h1', '.tagline', '#login-form label', '#user', '#login-button', '#login-status.error',
+    '#selection-form h1', '#selection-form button.secondary', '#selection-status.error', '#creation-form h1',
+    '#player-name', '#coins', '#hp-text', '#open-chat', '#open-quests', '#action-attack', '#action-pick-up',
+    '#chat-form input', '#chat-send', '#dialog-speaker', '#dialog-text', '#bag-empty', '#bag-item-description',
+    '.window h2', '#status-stat-points', '#overlay-text', '#overlay-button', '#close-bag'];
+  const contrast = [];
+  for (const selector of pairs) {
+    const [base, kind] = selector.split('.error');
+    const element = document.querySelector(base);
+    if (!element) { contrast.push({ selector, missing: true }); continue; }
+    const hadError = element.classList.contains('error');
+    if (selector.endsWith('.error')) element.classList.add('error');
+    const behind = backdrop(element);
+    const text = over(rgba(getComputedStyle(element).color), behind);
+    if (selector.endsWith('.error') && !hadError) element.classList.remove('error');
+    const [hi, lo] = [luminance(text), luminance(behind)].sort((a, b) => b - a);
+    contrast.push({ selector, ratio: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100 });
+  }
+  return { defaults: Object.keys(defaults), changed, sheets, gameColors: [...gameColors], found, contrast,
+    hasTheme: typeof window.webClient.theme === 'function' };
+})()"""
+
+
+def step_neutral_look(session, args):
+    """Without a game's theme the client keeps a neutral look of its own, and whole. A second tab opens the
+    client with ?theme=none (the game's style sheet is not loaded; nothing is logged in): every theme variable
+    has the default style.css declares, the roles of the theme contract are all there, no color written in the
+    game's theme sheet shows in the main controls of any screen (measured while hidden too), and the text of
+    each main control keeps a contrast of at least 4.5:1 with what is behind it (translucent layers over the
+    map are measured over the page background)."""
+    url = args.url + ("&" if "?" in args.url else "?") + "theme=none"
+    other = Session(args.cdp_port, url)
+    try:
+        step_page(other, args)
+        other.until("the game file read", lambda: other.js("!document.body.classList.contains('loading')"), 10)
+        probe = other.js(NEUTRAL_PROBE)
+    finally:
+        other.close()
+    problems = []
+    if not probe["hasTheme"]:
+        problems.append("the test API has no theme()")
+    missing = [role for role in THEME_ROLES if role not in probe["defaults"]]
+    if missing:
+        problems.append("style.css declares no default for %s" % ", ".join(missing))
+    if probe["sheets"]:
+        problems.append("with ?theme=none other style sheets still load: %s" % probe["sheets"])
+    if probe["changed"]:
+        problems.append("variables away from their defaults: %s" % "; ".join(probe["changed"][:6]))
+    if probe["found"]:
+        problems.append("the game's colors show without its theme: %s" % "; ".join(probe["found"][:6]))
+    low = [c for c in probe["contrast"] if c.get("missing") or c["ratio"] < 4.5]
+    if low:
+        problems.append("contrast under 4.5:1 or control missing: %s" % low)
+    if problems:
+        raise Failure("; ".join(problems))
+    worst = min(probe["contrast"], key=lambda c: c["ratio"])
+    return ("%d variables at their defaults, none of the theme's %d colors in the main controls, %d text "
+            "contrasts from %.2f (%s) up" % (len(probe["defaults"]), len(probe["gameColors"]),
+                                             len(probe["contrast"]), worst["ratio"], worst["selector"]))
+
+
+def step_theme_canvas(session, args):
+    """The map's drawing reads the theme: a theme variable changed while playing, as a game's style sheet that
+    loads late would change it, changes what the canvas draws. A player that only this client sees stands next
+    to the local player; its name is drawn in --name-player, and with that variable set to magenta the name's
+    pixels on screen turn magenta. The variable is put back at the end."""
+    me = session.read("player()")
+    magenta = lambda pixels: sum(1 for r, g, b in pixels if r > 200 and g < 70 and b > 200)
+    try:
+        add_fake_player(session, me["x"] - 1, me["y"], "Theme test")
+        named = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_PLAYER and b.get("nameBox")), None)
+        before = session.until("the fake player's name to be drawn", named, 3)
+        session.js("window.webClient.setThemeVariable('--name-player', '#ff00ff')")
+        session.until("the theme to read the new name color", lambda: session.read("theme()")["namePlayer"] == "#ff00ff", 3)
+        drawn = session.until("the name drawn in the new color", lambda: (named() or {}).get("nameColor") == "#ff00ff" and named(), 3)
+        box = drawn["nameBox"]
+        seen = magenta(session.pixels(box["x"], box["y"], max(1, box["width"]), max(1, box["height"])))
+        if seen < 10:
+            raise Failure("the name's color changed to %r in the test API but only %d magenta pixels show where it "
+                          "is drawn" % (drawn["nameColor"], seen))
+    finally:
+        session.js("window.webClient.setThemeVariable && window.webClient.setThemeVariable('--name-player', null)")
+    try:
+        back = session.until("the name color to come back", lambda: (named() or {}).get("nameColor") == before["nameColor"]
+                             and named(), 3)
+        box = back["nameBox"]
+        left = magenta(session.pixels(box["x"], box["y"], max(1, box["width"]), max(1, box["height"])))
+    finally:
+        remove_fakes(session)
+    if left:
+        raise Failure("%d magenta pixels are left after the variable was put back" % left)
+    return "a player's name drawn in %s, then %d magenta pixels with --name-player set to #ff00ff, then %s again" % (
+        before["nameColor"], seen, back["nameColor"])
+
+
+REPLACED_DIRECTIONS = {"": "all", "down": "down", "downall": "down", "up": "up", "upall": "up", "left": "left",
+                       "right": "right"}
+PROTOCOL_DIRECTIONS = {"down": 0, "left": 2, "up": 4, "right": 6}     # tmwa's DIR: S, W, N, E
+
+
+def hair_shown(replacements, hair_style, facing):
+    """The hair a piece's <replace> list leaves a player with (as the item index gives it), facing one way: the
+    Mana client's Being::updatePlayerSprites, for the hair only."""
+    shown = -hair_style
+    for sprite, direction, items in replacements:
+        if sprite not in ("hair", "") or REPLACED_DIRECTIONS.get(direction) not in ("all", facing):
+            continue
+        if not items:
+            shown = 0
+        for source, target in items:
+            if not source or shown == source:
+                shown = target
+    return shown
+
+
+def step_replacements(session, args):
+    """A worn piece can hide or change another (<replace> in the item's XML; the Mana client's
+    updatePlayerSprites): a hat over a hair style that changes it, and differently by the direction faced. A
+    player that only this client sees wears a hat of the item index whose replacements change the hair one way
+    in every direction and another way in some; what each slot shows is compared with those replacements."""
+    index = item_index(session)
+    with_hair = {}
+    for item, entry in index.items():
+        hair = [r for r in entry.get("r", []) if r[0] == "hair"]
+        if any(r[1] == "" and any(s for s, _ in r[2]) for r in hair) and any(r[1] for r in hair):
+            with_hair[int(item)] = hair
+    if not with_hair:
+        raise Skip("the item index has no piece that changes the hair by direction (a file server started "
+                   "before the index carried replacements: restart the file server)")
+    hat = min(with_hair)
+    replacements = with_hair[hat]
+    # A hair style changed in every direction, and one changed only facing some ways.
+    everywhere = next(-s for s, _ in next(r for r in replacements if r[1] == "")[2] if s)
+    by_direction = next((-s for r in replacements if r[1] for s, _ in r[2]
+                         if s and len({hair_shown(replacements, -s, f) for f in PROTOCOL_DIRECTIONS}) > 1), None)
+    me = session.read("player()")
+    checked = []
+    try:
+        for hair_style in [everywhere] + ([by_direction] if by_direction else []):
+            for facing, code in PROTOCOL_DIRECTIONS.items():
+                add_fake_player(session, me["x"] - 1, me["y"], "Hat test", direction=code,
+                                look={"hair style": hair_style, "head top": hat})
+                expected = hair_shown(replacements, hair_style, facing)
+                entry = session.until("the hat %d over hair style %d facing %s" % (hat, hair_style, facing), lambda: next(
+                    (b for b in session.read("beings()") if b["id"] == FAKE_PLAYER and b.get("dir") == facing
+                     and b.get("shown", {}).get("hat") == hat), None), 3)
+                if entry["shown"].get("head", 0) != expected:
+                    raise Failure("hair style %d under hat %d facing %s shows %r, not %r"
+                                  % (hair_style, hat, facing, entry["shown"].get("head"), expected))
+                checked.append("%d %s->%d" % (hair_style, facing, -expected))
+        add_fake_player(session, me["x"] - 1, me["y"], "Hat test", look={"hair style": everywhere})
+        bare = session.until("the hair without the hat", lambda: next(
+            (b for b in session.read("beings()") if b["id"] == FAKE_PLAYER and "hat" not in b.get("shown", {})), None), 3)
+        if bare["shown"].get("head") != -everywhere:
+            raise Failure("without the hat, hair style %d shows %r" % (everywhere, bare["shown"].get("head")))
+        session.until("the bare player to be drawn with body and head", lambda: next(
+            (b for b in session.read("beings()") if b["id"] == FAKE_PLAYER and b["sprites"] >= 2), None), 5)
+    finally:
+        remove_fakes(session)
+    return "hat %d: %s; without it the hair stays" % (hat, ", ".join(checked))
+
+
+CLIENT_DIRECTIONS = {"down": 1, "left": 2, "up": 4, "right": 8}     # the bits of CMSG_PLAYER_CHANGE_DIR
+
+
+def step_turning(session, args):
+    """Turning without walking: Alt + an arrow faces the local player that way and sends CMSG_PLAYER_CHANGE_DIR
+    (the Mana client's Alt + arrow); the client takes that chord from the browser, whose own Alt + Left and Right
+    go back and forward in the history. The other player sees the turn (SMSG_BEING_CHANGE_DIRECTION, which the
+    server sends the players around); without a second player that packet is fed for a player only this client
+    sees."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    other = args.second
+    me = session.read("player()")
+    start = (me["x"], me["y"])
+    if other:
+        close_chat(other)
+    result = []
+    order = ["left", "up", "right", "down"]
+    if me.get("dir") in order:      # never first the way it already faces: that turn sends nothing
+        at = order.index(me["dir"]) + 1
+        order = order[at:] + order[:at]
+    for facing in order:
+        sent_before = sent(session, "CMSG_PLAYER_CHANGE_DIR")
+        key = "Arrow" + facing.capitalize()
+        session.key(key, True, MODIFIERS["Alt"])
+        session.key(key, False, MODIFIERS["Alt"])
+        session.until("Alt + %s to face the player %s" % (key, facing), lambda: session.read("player()")["dir"] == facing, 3)
+        if sent(session, "CMSG_PLAYER_CHANGE_DIR") != sent_before + 1:
+            raise Failure("Alt + %s sent %d turns" % (key, sent(session, "CMSG_PLAYER_CHANGE_DIR") - sent_before))
+        if other:
+            other.until("the other player to see the turn %s" % facing, lambda: next(
+                (b for b in other.read("beings()") if b["name"] == me["name"] and b.get("dir") == facing), None), 4)
+        session.wait(0.4)
+    session.wait(0.6)
+    if (lambda p: (p["x"], p["y"]) != start or p["moving"])(session.read("player()")):
+        raise Failure("Alt + the arrows moved the player from %s to %s" % (start, position(session)))
+    if not cancels(session, "ArrowLeft", "ArrowLeft", altKey=True) or not cancels(session, "ArrowRight", "ArrowRight", altKey=True):
+        raise Failure("the client left Alt + Left or Right to the browser (history back and forward)")
+    if cancels(session, "ArrowLeft", "ArrowLeft", altKey=True, ctrlKey=True):
+        raise Failure("the client took Ctrl + Alt + Left from the browser")
+    result.append("Alt + each arrow turned the local player without moving it, sent one turn each%s, and the "
+                  "browser did not get Alt + Left or Right" % (" and the other player saw each turn" if other else ""))
+    if not other:
+        add_fake_player(session, me["x"] - 1, me["y"], "Turning test")
+        try:
+            for facing, bits in CLIENT_DIRECTIONS.items():
+                feed(session, "SMSG_BEING_CHANGE_DIRECTION", {"block id": FAKE_PLAYER, "client dir": bits})
+                session.until("a player to turn %s" % facing, lambda: next(
+                    (b for b in session.read("beings()") if b["id"] == FAKE_PLAYER and b.get("dir") == facing), None), 3)
+        finally:
+            remove_fakes(session)
+        result.append("a player turned by the server's packet faced each way (fed: no second player)")
+    return "; ".join(result)
+
+
+def change_password_now(url, user, current, new):
+    """Changes an account's password straight through the char server (CMSG_CHAR_PASSWORD_CHANGE), as the
+    client does: only to put a bot account back after a failed step. Returns the server's status (1: done), -1
+    when the login server refuses `current`, or -2 when neither the answer came nor the new password logs in."""
+    with urllib.request.urlopen(urllib.parse.urljoin(url, "config.json"), timeout=5) as answer:
+        config = json.load(answer)
+    for _ in range(5):
+        with socket.create_connection((config["gameHost"], config.get("gamePort", 6901)), timeout=10) as login:
+            login.sendall(struct.pack("<HI24s24sB", 0x64, 8, user.encode(), current.encode(), 0))
+            while True:
+                packet, = struct.unpack("<H", read_exactly(login, 2))
+                if packet != 0x63:
+                    break
+                length, = struct.unpack("<H", read_exactly(login, 2))
+                read_exactly(login, length - 4)
+            if packet == 0x6a:
+                return -1
+            if packet == 0x81:                           # one login every few seconds per address
+                read_exactly(login, 1)
+                time.sleep(6)
+                continue
+            if packet != 0x69:
+                raise Failure("the login server did not take the account (answer 0x%04x)" % packet)
+            length, = struct.unpack("<H", read_exactly(login, 2))
+            body = read_exactly(login, length - 4)
+            id1, account, id2 = struct.unpack_from("<III", body, 0)
+            sex, ip, (port,) = body[42], socket.inet_ntoa(body[43:47]), struct.unpack_from("<H", body, 47)
+            break
+    else:
+        raise Failure("the login server stayed busy while the test put the password back")
+    with socket.create_connection((ip, port), timeout=10) as char:
+        char.sendall(struct.pack("<HIIIHB", 0x65, account, id1, id2, 1, sex))
+        read_exactly(char, 4)
+        packet, = struct.unpack("<H", read_exactly(char, 2))
+        if packet != 0x6b:
+            raise Failure("the char server did not take the account (answer 0x%04x)" % packet)
+        length, = struct.unpack("<H", read_exactly(char, 2))
+        read_exactly(char, length - 4)
+        char.sendall(struct.pack("<H24s24s", 0x61, current.encode(), new.encode()))
+        try:
+            packet, = struct.unpack("<H", read_exactly(char, 2))
+        except socket.timeout:
+            packet = None
+        if packet is None:
+            # The char server sends the answer to the first connection of the account it finds, which may be the
+            # browser's: whether it changed is found out by logging in with the new password.
+            time.sleep(6)
+            try:
+                return 1 if list_characters(url, user, new) is not None else -2
+            except Failure:
+                return -2
+        if packet != 0x62:
+            raise Failure("the char server answered 0x%04x to the password change" % packet)
+        return read_exactly(char, 1)[0]
+
+
+def password_box(session):
+    return session.read("characterSelection()")["password"]
+
+
+def ask_password_change(session, current, new, repeat, typed=False):
+    """Types the three passwords in the character selection's password change and presses its button; returns
+    the status line once the change is no longer under way. The passwords reach the page as secrets; with
+    typed, the two new ones are typed into their fields as a keyboard would (so a field's own limit applies)."""
+    for name, value in (("current", current), ("new", new), ("repeat", repeat)):
+        session.hand_secret(name, value)
+    if typed:
+        session.js("window.webClient.setPasswordFields(%s, '', '')" % secret("current"))
+        for control, value in (("passwordNew", new), ("passwordRepeat", repeat)):
+            session.tap_control(control)
+            session.type(value)
+    else:
+        session.js("window.webClient.setPasswordFields(%s, %s, %s)" % (secret("current"), secret("new"), secret("repeat")))
+    session.tap_control("passwordConfirm")
+    session.wait(0.3)
+
+    def answered():
+        screen = selection(session)
+        box = screen["password"]
+        if box["status"]["busy"]:
+            return None
+        if box["open"]:                # still open: what it says (a refusal)
+            return box["status"] if box["status"]["text"] else None
+        return screen["status"] if screen["status"]["text"] else None     # done: the screen's status line
+    return session.until("the password change to answer", answered, 45)
+
+
+# For step_cancelled_login: every WebSocket the page opens is listed (window.smokeSockets), and while
+# window.smokeCorruptLogin is set, the next login request (CMSG_LOGIN_REGISTER, 0x0064, 55 bytes) goes out with
+# one bit of its password flipped, so the server refuses it as a wrong password (when: window.smokeCorruptedAt).
+WATCH_LOGINS = """(() => {
+  const Real = window.WebSocket;
+  window.smokeSockets = [];
+  window.WebSocket = function (url, protocols) {
+    const socket = protocols === undefined ? new Real(url) : new Real(url, protocols);
+    window.smokeSockets.push({ url: String(url), at: performance.now() });
+    const send = socket.send.bind(socket);
+    socket.send = (data) => {
+      const view = data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
+      if (window.smokeCorruptLogin && view && view.length === 55 && view[0] === 0x64 && view[1] === 0) {
+        const bytes = view.slice();
+        bytes[30] ^= 1;
+        window.smokeCorruptLogin = false;
+        window.smokeCorruptedAt = performance.now();
+        return send(bytes);
+      }
+      return send(data);
+    };
+    return socket;
+  };
+  window.WebSocket.prototype = Real.prototype;
+  Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
+})();"""
+
+
+def step_cancelled_login(session, args):
+    """A login of the session waiting before it tries another password (6 s, the server's spacing of logins
+    from one address) when the player goes back to the login screen: nothing more is sent, no connection is
+    opened afterwards, and the login screen is free at once. The second account plays it in a tab of its own:
+    a refused password change (a wrong current password) leaves its new password as an untested password, the game is
+    entered, the connection lost, and the reconnection's first login goes out with its password spoiled
+    (WATCH_LOGINS), so the client waits to try the untested one; then the test logs out."""
+    if not args.second_user:
+        raise Skip("no second player given (--second-user)")
+    password = os.environ["SMOKE_SECOND_PASSWORD"]
+    if not 8 <= len(password) <= 21 or not all(32 <= ord(c) <= 126 for c in password):
+        raise Skip("SMOKE_SECOND_PASSWORD is not 8 to 21 printable ASCII characters")
+    untested = password[:20] + "#c"               # never the account's: the change that names it is refused
+    other = Session(args.cdp_port, args.url, WATCH_LOGINS)
+    try:
+        step_page(other, args)
+        session.wait(6.0)                # the server takes one login every few seconds from the same address
+        log_in(other, args.second_user, password, args.second_character or args.second_user)
+        name = other.read("player()")["name"]
+        clear_windows(other)
+        change_character(other)
+        other.tap_control("selectionPassword")
+        other.until("the password change to open", lambda: password_box(other)["open"], 3)
+        said = ask_password_change(other, password + "?", untested, untested)
+        if not said["error"]:
+            raise Failure("a change with a wrong current password was not refused: %r" % said)
+        other.tap_control("passwordCancel")
+        enter_with(other, name)
+        other.until("the map connection", lambda: other.read("state()")["connected"], 15)
+        other.js("window.smokeCorruptLogin = true")
+        other.js("window.webClient.dropConnection()")
+        other.until("the reconnection's login to go out with its password spoiled",
+                    lambda: other.js("window.smokeCorruptedAt !== undefined"), 15, step=0.1)
+        other.wait(1.5)                  # refused by now: the client waits before it tries the untested one
+        opened = other.js("window.smokeSockets.length")
+        other.js("document.getElementById('log-out').click()")
+        if not other.read("windows()")["login"] or other.read("loginStatus()")["busy"]:
+            raise Failure("going back to the login screen did not free it at once: %r" % other.read("loginStatus()"))
+        other.wait(8.0)                  # longer than the 6 s the login waited
+        later = other.js("window.smokeSockets.length") - opened
+        if later:
+            raise Failure("after going back to the login screen the cancelled login still opened %d connection(s)"
+                          % later)
+        if not other.read("windows()")["login"] or other.read("windows()")["game"]:
+            raise Failure("the cancelled login took the player away from the login screen: %r" % other.read("windows()"))
+        if other.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(other.read("errors()")[:3]))
+        return "a reconnection waiting to try another password was cancelled by going back to the login " \
+               "screen: the screen free at once, nothing opened in the next 8 s"
+    finally:
+        other.close()
+
+
+def step_password_change(session, args):
+    """Changing the password, from the character selection (the Mana client has it there too): the current
+    password and the new one twice, with the rules of a new account, refused on the screen when they do not
+    hold and told in words when the server says no (a wrong current password), also with a stray answer waiting
+    on the connection. The change is made with its answer lost (fed through the test API): the client must find
+    out by logging in that it was made, keep the new password and say so; the game is entered and the connection
+    lost, and the reconnection must come back with the new password, kept in memory. A change whose request is
+    lost must be told as not made; one cut off with no way to log in (connections blocked), as not known. That
+    request is then made late (by the test, through the char server): the next login must find the session's
+    password refused, log in with the new one, kept as untested, and say "the new one". Then the password is
+    changed back with an answer, and a further change is refused (a wrong current password); the test changes
+    it behind the client's back to the one before, as if that answer had been another tab's, and the
+    reconnection must fall back on the previous password, which the refused change did not drop, and say so.
+    Last it is changed back again, so the bot account ends as it began; a failure in between says which
+    password the account was left with, after trying to put it back through the char server."""
+    user, original = args.user, os.environ["SMOKE_PASSWORD"]
+    # The change back must pass the new-password rules, and the probe original + "?" must still fit the
+    # 24-byte field with its NUL (a 23-character password would fill it, and the server would read 23 of 24).
+    if not 8 <= len(original) <= 22 or not all(32 <= ord(c) <= 126 for c in original):
+        raise Skip("SMOKE_PASSWORD is not 8 to 22 printable ASCII characters: changing it and back is not safe")
+    temporary = original[:21] + "!x"               # described, never printed: the bot password is a secret
+    temporary_words = "the bot password (SMOKE_PASSWORD) cut to 21 characters with '!x' added"
+    too_long = (temporary + "z" * 24)[:24]        # a field that cut it silently would send its first 23
+    refused_new = original[:20] + "#q"            # the new one of a change refused for a wrong current password
+    candidates = [temporary, too_long[:23], refused_new]    # what else the account may have been left with
+    left_with = "original"
+    result = []
+
+    name = session.read("player()")["name"]
+
+    def to_selection():
+        clear_windows(session)
+        close_chat(session)
+        change_character(session)
+        session.tap_control("selectionPassword")
+        session.until("the password change to open", lambda: password_box(session)["open"], 3)
+
+    def enter_again():
+        enter_with(session, name)
+        session.until("the map connection", lambda: session.read("state()")["connected"], 10)
+
+    def refused(current, new, repeat, what, typed=False):
+        """A change the client or the server must refuse with the box still open. Until it is seen refused, a
+        regressed client may have sent it and the server taken it: the password is not known."""
+        nonlocal left_with
+        left_with = "unknown"
+        said = ask_password_change(session, current, new, repeat, typed)
+        if not said["error"] or not password_box(session)["open"]:
+            raise Failure("%s was not refused in words with the box still open: %r" % (what, said))
+        left_with = "original"
+        result.append("%s: %r" % (what, said["text"]))
+
+    def lose(sent=(), received=()):
+        session.js("window.webClient.loseCharPackets(%s, %s)" % (json.dumps(list(sent)), json.dumps(list(received))))
+
+    def focus_back(when):
+        session.until("the focus back on the button that opens the password change %s" % when,
+                      lambda: not password_box(session)["open"] and session.read("focused()") == "selectionPassword", 3)
+
+    try:
+        to_selection()
+        # Escape cancels also from a button of the box, and the focus goes back to the button that opened it.
+        for _ in range(4):
+            press(session, "Tab")
+        if session.read("focused()") != "passwordCancel":
+            raise Failure("four Tabs from the current password reach %r, not the Cancel button" % session.read("focused()"))
+        press(session, "Escape")
+        focus_back("after Escape on its Cancel button")
+        session.tap_control("selectionPassword")
+        session.until("the password change to open again", lambda: password_box(session)["open"], 3)
+        result.append("Escape on Cancel closed it and gave the focus back")
+        # An answer nobody asked for waits on the connection (a late one, or one the char server meant for another
+        # connection of the account): the next change must not take it for its own.
+        session.js("window.webClient.receiveCharPacket('SMSG_CHAR_PASSWORD_RESPONSE', {status: 1})")
+        refused(original + "?", temporary, temporary, "wrong current password, after a stray 'changed'")
+        refused(original, temporary, temporary + "y", "two new passwords that differ")
+        refused(original, "short1", "short1", "a new password of 6 characters")
+        refused(original, too_long, too_long, "a new password of 24 characters typed", typed=True)
+        # The server changes it and its answer is lost: the client must find out by logging in, and keep the new one.
+        lose(received=["SMSG_CHAR_PASSWORD_RESPONSE"])
+        left_with = "unknown"                          # from the tap on, the server may have changed it
+        done = ask_password_change(session, original, temporary, temporary)
+        if done["error"]:
+            raise Failure("the change whose answer was lost was not found out as made: %r" % done["text"])
+        left_with = "temporary"
+        if password_box(session)["open"]:
+            raise Failure("the password change stayed open after the server took it")
+        result.append("answer lost, change made: %r" % done["text"])
+        enter_again()
+        comebacks = connection(session)["comebacks"]
+        session.js("window.webClient.dropConnection()")
+        session.until("the reconnection with the new password", lambda: connection(session)["status"] == "connected"
+                      and connection(session)["comebacks"] > comebacks and in_game(session), 75)
+        result.append("lost the connection and came back with the new password")
+        to_selection()
+        # The request is lost: the client must find out that nothing changed, and say so with the box open.
+        lose(sent=["CMSG_CHAR_PASSWORD_CHANGE"])
+        left_with = "unknown"
+        kept = ask_password_change(session, temporary, original, original)
+        if not kept["error"] or not password_box(session)["open"]:
+            raise Failure("a change whose request was lost was not told as not made: %r" % kept)
+        left_with = "temporary"
+        result.append("request lost, nothing changed: %r" % kept["text"])
+        # A mistyped current password and the answer lost: the server refused it, and the session's password,
+        # which differs from the one typed, still logs in: a definite "not changed", never "not known".
+        lose(received=["SMSG_CHAR_PASSWORD_RESPONSE"])
+        left_with = "unknown"
+        mistyped = ask_password_change(session, temporary[:-1] + "?", original, original)
+        if mistyped["text"] != session.read("text('password.checkedUnchanged')") or not password_box(session)["open"]:
+            raise Failure("a mistyped current password with the answer lost was told as %r" % mistyped["text"])
+        left_with = "temporary"
+        result.append("mistyped current password, answer lost: %r" % mistyped["text"])
+        # Lost, and the client cannot log in to find out (offline): it must say it does not know.
+        lose(sent=["CMSG_CHAR_PASSWORD_CHANGE"])
+        session.js("window.realWebSocket = window.WebSocket;"
+                   "window.WebSocket = function () { throw new Error('blocked by the test'); };")
+        try:
+            session.hand_secret("current", temporary)
+            session.hand_secret("new", original)
+            session.js("window.webClient.setPasswordFields(%s, %s, %s)" % (secret("current"), secret("new"), secret("new")))
+            session.tap_control("passwordConfirm")
+            session.wait(1.0)
+            session.js("window.webClient.dropCharConnection()")
+            unknown = session.until("the change cut off offline to answer", lambda: (lambda box: box["status"]
+                                    if box["open"] and not box["status"]["busy"] and box["status"]["text"] else None)(
+                                    password_box(session)), 30)
+        finally:
+            session.js("window.WebSocket = window.realWebSocket || window.WebSocket")
+        if not unknown["error"] or unknown["text"] != session.read("text('password.unknown')"):
+            raise Failure("a change that could not be checked was told as %r" % unknown["text"])
+        result.append("offline, not known: %r" % unknown["text"])
+        # The lost request arrives late after all (the test changes it through the char server): the session's
+        # password no longer works, and the next login must take the new one, kept as untested, and say so.
+        left_with = "unknown"
+        if change_password_now(args.url, user, temporary, original) != 1:
+            raise Failure("the test could not change the password behind the client's back")
+        left_with = "original"
+        healed = ask_password_change(session, original, temporary, temporary)
+        if healed["error"]:
+            raise Failure("after a late change, the next change was refused: %r" % healed["text"])
+        left_with = "temporary"
+        found = session.read("text('password.found.new')")
+        if found not in healed["text"]:
+            raise Failure("the login that found the new password working did not say so: %r" % healed["text"])
+        result.append("late change healed at the next login: %r" % healed["text"])
+        session.tap_control("selectionPassword")
+        session.until("the password change to open again", lambda: password_box(session)["open"], 3)
+        back = ask_password_change(session, temporary, original, original)
+        if back["error"]:
+            raise Failure("changing the password back was refused: %r" % back["text"])
+        left_with = "original"
+        focus_back("after the change")
+        if back["text"] != session.read("text('password.changed')"):
+            raise Failure("a change answered by the server was told as %r" % back["text"])
+        result.append("changed back: %r" % back["text"])
+        # Then a change refused (a wrong current password): its answer too may be another tab's, so its new
+        # password becomes an untested one, but the previous one, still untested after the answered change, must
+        # not be dropped for it.
+        session.tap_control("selectionPassword")
+        session.until("the password change to open again", lambda: password_box(session)["open"], 3)
+        refused(original + "?", refused_new, refused_new, "wrong current password after an answered change")
+        session.tap_control("passwordCancel")
+        focus_back("after Cancel")
+        enter_again()
+        result.append("entered the game")
+        # An answered change keeps the previous password as untested: if the answer was in fact another request's
+        # (another tab of the account; docs/deploying.md, "Known limits") and the password is still the earlier one, the
+        # next login must fall back on it and say so, even after the refused change above added its own. The test makes it so behind the client's back, and loses the
+        # connection: the reconnection must come back with the previous password and tell it in a notice.
+        left_with = "unknown"
+        if change_password_now(args.url, user, original, temporary) != 1:
+            raise Failure("the test could not change the password behind the client's back")
+        left_with = "temporary"
+        comebacks = connection(session)["comebacks"]
+        session.js("window.webClient.dropConnection()")
+        previous = session.read("text('password.found.previous')")
+        told = []
+        def back_and_told():
+            told.extend(n for n in session.read("notices()") if n == previous)
+            return connection(session)["status"] == "connected" and connection(session)["comebacks"] > comebacks \
+                and in_game(session) and told
+        session.until("the reconnection to fall back on the previous password and say so", back_and_told, 90)
+        result.append("reconnected with the previous password, kept as untested, and told: %r" % previous)
+        to_selection()
+        restored = ask_password_change(session, temporary, original, original)
+        if restored["error"]:
+            raise Failure("changing the password back again was refused: %r" % restored["text"])
+        left_with = "original"
+        enter_again()
+        result.append("changed back again and entered")
+    except BaseException as error:
+        words = {"original": "its original password (SMOKE_PASSWORD)",
+                 "temporary": "the TEMPORARY password: %s" % temporary_words,
+                 "unknown": "its original password, the temporary one (%s) or the first 23 characters of the "
+                            "temporary one with 'z' added up to 24" % temporary_words}[left_with]
+        try:
+            if left_with != "original":
+                try:
+                    statuses = []
+                    for candidate in dict.fromkeys(candidates):
+                        statuses.append(change_password_now(args.url, user, candidate, original))
+                        if statuses[-1] == 1:
+                            words = "its original password: the test put it back through the char server"
+                            break
+                    else:
+                        if left_with == "unknown" and all(status == -1 for status in statuses):
+                            words = "its original password (none of the others logs in)"
+                except Exception:          # whatever goes wrong putting it back, the account's state is told
+                    pass
+        finally:
+            if not isinstance(error, Failure):
+                print("NOTE  password change: the account %s is left with %s" % (user, words), flush=True)
+        if isinstance(error, Failure):
+            raise Failure("%s; the account %s is left with %s" % (error, user, words)) from None
+        raise
+    return "; ".join(result)
+
+
+def connection(session):
+    return session.read("connection()")
+
+
+def back_in_game(session, what, timeout=75):
+    """Waits for the client to come back by itself after a lost connection, watching that it never shows an
+    error meanwhile. Returns the highest attempt number seen."""
+    deadline, attempt = time.time() + timeout, 0
+    while time.time() < deadline:
+        state = connection(session)
+        attempt = max(attempt, state["attempt"])
+        if state["status"] == "connected":
+            return attempt
+        if state["error"] or state["status"] in ("given up", "kicked"):
+            raise Failure("%s: the client shows %r / %r (%s)" % (what, state["text"], state["detail"], state["status"]))
+        if session.read("windows()")["login"]:
+            raise Failure("%s: the client went back to the login screen: %r" % (what, session.read("loginStatus()")["text"]))
+        session.wait(0.25)
+    raise Failure("timed out waiting for the client to come back by itself (%s); it shows %r / %r"
+                  % (what, connection(session)["text"], connection(session)["detail"]))
+
+
+def plays_again(session, what):
+    """After coming back: in the game, no overlay, connected, and the player walks when the ground is tapped."""
+    windows = session.read("windows()")
+    if not windows["game"] or windows["overlay"]:
+        raise Failure("%s: back, but the game does not show clear of overlays: %r" % (what, windows))
+    if not session.read("state()")["connected"] or not session.read("state()")["canAct"]:
+        raise Failure("%s: back, but the client is not connected or does not accept actions" % what)
+    start = position(session)
+    for dx, dy in ((3, 0), (0, 3), (-3, 0), (0, -3)):
+        session.tap(session.read("tilePoint(%d, %d)" % (start[0] + dx, start[1] + dy)))
+        session.wait(2.0)
+        if position(session) != start:
+            return
+    raise Failure("%s: back, but tapping the ground does not move the player from %s" % (what, start))
+
+
+def step_connection_lost(session, args):
+    """The connection to the map server is lost mid-game. First the socket closes underneath, as the network
+    would: the client says so over the game, refuses actions, comes back by itself with the shop it had open
+    closed, and the player plays on. Then the connection goes silent (a phone that lost the network) and the
+    page comes back from the background: the client notices at once, waits out the earlier session that the
+    server still holds, and comes back without showing an error."""
+    result = []
+    # The PvP channel belongs to the server's session: a new connection starts without one, and the server says
+    # so on entering (SMSG_PVP_SET 0), so the PvP sign goes. The local player joins channel 1 with @pvp first.
+    send_chat(session, "@pvp")
+    close_chat(session)
+    session.until("the PvP sign after @pvp", lambda: session.read("state()")["pvpSign"], 6)
+
+    shop = False
+    if args.shopkeeper:
+        keeper = find_being(session, args.shopkeeper)
+        tap_being(session, keeper["id"], lambda: session.read("shop()"), "the shop of %s" % keeper["name"])
+        shop = True
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 6)
+    before = session.read("player()")
+    motd = lambda: [l for l in chat_lines(session) if l["kind"] == "messageOfTheDay"]
+    comebacks = connection(session)["comebacks"]
+
+    # 1. The socket closes underneath, and the network stays down for a moment: every new connection fails
+    # until the test lets them through again, so the player has time to try acting while lost.
+    session.js("window.smokeWebSocket = window.WebSocket; window.WebSocket = class { constructor() { "
+               "setTimeout(() => this.onerror && this.onerror(), 50); } close() {} }")
+    session.js("window.webClient.dropConnection()")
+    lost = session.until("the notice that the connection was lost",
+                         lambda: (lambda c: c if c["status"] != "connected" and c["text"] else None)(connection(session)),
+                         3, step=0.1)
+    if not session.read("windows()")["overlay"]:
+        raise Failure("the connection was lost and no overlay covers the game: %r" % lost)
+    if session.read("state()")["canAct"]:
+        raise Failure("the connection was lost and the client still accepts actions")
+    # A player keeps tapping and pressing keys: nothing happens, and nothing is left queued for later.
+    session.tap(session.read("tilePoint(%d, %d)" % (before["x"] + 3, before["y"])))
+    press(session, "ArrowLeft")
+    press(session, "s")
+    session.until("a first attempt to fail while the network is down",
+                  lambda: connection(session)["status"] == "waiting" and connection(session)["attempt"] >= 1, 10, step=0.1)
+    if connection(session)["error"]:
+        raise Failure("an attempt that failed shows as an error before the client gave up: %r" % connection(session))
+    session.js("window.WebSocket = window.smokeWebSocket")
+    attempts = back_in_game(session, "after the socket closed")
+    if connection(session)["comebacks"] != comebacks + 1:
+        raise Failure("back in the game, but the client does not count the reconnection: %r" % connection(session))
+    session.wait(1.0)
+    player = session.read("player()")
+    if (player["x"], player["y"]) != (before["x"], before["y"]) or player["moving"] or player["sitting"]:
+        raise Failure("back from (%d, %d) at (%d, %d)%s%s: an action taken while lost was carried out" % (
+            before["x"], before["y"], player["x"], player["y"], " walking" if player["moving"] else "",
+            " sitting" if player["sitting"] else ""))
+    if shop and (session.read("shop()") or session.read("windows()")["shop"]):
+        raise Failure("the shop that was open when the connection was lost is still open after coming back")
+    if session.read("windows()")["dialog"]:
+        raise Failure("a dialog shows after coming back")
+    session.until("the PvP sign to follow the new session's channel (none)", lambda: not session.read("state()")["pvpSign"]
+                  and session.read("player()")["pvpChannel"] == 0, 6)
+    plays_again(session, "after the socket closed")
+    result.append("socket closed: overlay %r, actions refused, a failed attempt while the network was down, back by itself in %d attempt(s)%s, walks again"
+                  % (lost["text"], attempts, ", shop closed" if shop else ""))
+    result.append("the PvP sign of @pvp went with the session")
+
+    # 2. Coming back to the page while all is well does nothing.
+    session.js("document.dispatchEvent(new Event('visibilitychange'))")
+    session.wait(6.0)
+    if connection(session)["status"] != "connected":
+        raise Failure("coming back to the page with a good connection lost it: %r" % connection(session))
+
+    # 3. The connection goes silent; the page comes back from the background.
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 6)
+    earlier = connection(session)["earlierSessions"]
+    session.js("window.webClient.dropConnection(true)")
+    session.wait(0.5)
+    started = time.time()
+    session.js("document.dispatchEvent(new Event('visibilitychange'))")
+    session.until("the client to notice the silent connection once the page came back",
+                  lambda: connection(session)["status"] != "connected", 8, step=0.1)
+    noticed = time.time() - started
+    attempts = back_in_game(session, "after the connection went silent")
+    # The silent socket is still open underneath: the server holds the earlier session until the account
+    # enters again, refuses that entry, and lets go of it a few seconds later.
+    if connection(session)["earlierSessions"] <= earlier:
+        raise Failure("after a silent connection the client never met the earlier session the server held")
+    plays_again(session, "after the connection went silent")
+    result.append("silent connection: noticed %.1f s after coming back to the page, back in %d attempt(s) "
+                  "waiting out the earlier session without an error, walks again" % (noticed, attempts))
+    if len(motd()) > 1:
+        raise Failure("the message of the day is %d times in the chat history after coming back" % len(motd()))
+    return "; ".join(result)
+
+
+# --- sound and settings ---------------------------------------------------------------------------------
+# A headless browser has no loudspeaker: what the test sees is what the client decoded and started, with the
+# volume it gave it (sound()), never what was heard.
+
+def sound(session):
+    return session.read("sound()")
+
+
+def played(session, since=0):
+    """The sounds the client started after the moment `since` (the page's clock, ms)."""
+    return [p for p in sound(session)["played"] if p["at"] > since]
+
+
+def page_clock(session):
+    return session.js("Math.round(performance.now())")
+
+
+def step_sound_unlock(session, args):
+    """Browsers keep a page silent until it is touched: a page nobody touched has not started its sound; the
+    first tap starts it. Played in a tab of its own, on the login screen."""
+    other = Session(args.cdp_port, args.url)
+    try:
+        step_page(other, args)
+        state = sound(other)
+        if not state["supported"]:
+            raise Failure("this browser cannot play the data's sounds (%r): the rest of the sound steps cannot run" % state)
+        if state["unlocked"]:
+            raise Failure("the sound started before the page was touched: %r" % state)
+        other.tap({"x": 20, "y": 20})
+        state = other.until("the first tap to start the sound", lambda: (lambda s: s["unlocked"] and s)(sound(other)), 3, step=0.1)
+    finally:
+        other.close()
+    return "silent until the first tap, then started (format %s)" % state["format"]
+
+
+def step_sound(session, args):
+    """Sound effects and music as the Mana client plays them: the sound of an effect, the sounds of a fight
+    (the player's blow, the monster's), a monster's sound quieter the farther it is, no pile of copies of one
+    sound, nothing while the page is hidden, and music that starts, fades out and stays silent when its file
+    is missing."""
+    if not sound(session)["unlocked"]:
+        session.tap(session.read("tilePoint(%d, %d)" % position(session)))
+        session.until("the sound to start after a tap", lambda: sound(session)["unlocked"], 3, step=0.1)
+    result = []
+    # The sound of an effect (effects.xml "audio"): level up.
+    start = page_clock(session)
+    session.js("window.webClient.playEffect(0)")
+    # Looked for by name: the fight of an earlier step may still be sounding (a critical hit's sound).
+    try:
+        first = session.until("the level-up effect's sound", lambda: [
+            p for p in played(session, start) if p["file"] == "system/levelup.ogg"], 5, step=0.1)[0]
+    except Failure:
+        raise Failure("the level-up effect did not play system/levelup.ogg; played: %r" % played(session, start))
+    if abs(first["volume"] - 120 / 128) > 0.01:
+        raise Failure("the level-up effect played %r, not at 120/128" % first)
+    # Asked for many times at once, a sound does not pile up.
+    start = page_clock(session)
+    session.js("for (let i = 0; i < 20; i++) window.webClient.playEffect(0)")
+    session.wait(1.0)
+    piled = [p for p in played(session, start) if p["file"] == first["file"]]
+    if len(piled) > 3:
+        raise Failure("20 level-up effects at once played the sound %d times" % len(piled))
+    result.append("the level-up effect sounded %s; 20 at once sounded %d time(s)" % (first["file"], len(piled)))
+
+    # A fight: the sounds come from the real hits. The summoner puts a monster next to the player.
+    if args.summoner:
+        monsters = lambda: [b for b in session.read("beings()") if b["type"] == "monster" and not b["dead"]]
+        npc = find_being(session, args.summoner)
+        tap_being(session, npc["id"], lambda: session.read("dialog()")["open"], "the dialog with %s" % npc["name"])
+        close_dialog(session)
+        monster = session.until("a monster next to the player", lambda: min(
+            monsters(), key=lambda m: max(abs(m["x"] - position(session)[0]), abs(m["y"] - position(session)[1])),
+            default=None), 6)
+        start = page_clock(session)
+        session.until("the attack button", lambda: session.read("controlPoint('attack')"), 6)
+        session.tap_control("attack")
+        heard = session.until("the sounds of the fight", lambda: (lambda p: len({x["file"] for x in p}) >= 2 and p)(
+            played(session, start)), 30, step=0.25)
+        session.key("Shift", True)
+        session.key("Shift", False)
+        result.append("the fight sounded %s" % ", ".join(sorted({p["file"] for p in heard})))
+        # The monster's own sound is quieter the farther it is (one step of 128 less every 4 pixels, as the Mana
+        # client's Sound::playSfx): the player walks a few tiles away and a miss of the monster is made by a packet.
+        x, y = position(session)
+        for dx, dy in ((5, 0), (-5, 0), (0, 5), (0, -5)):
+            session.tap(session.read("tilePoint(%d, %d)" % (x + dx, y + dy)))
+            session.wait(0.4)
+            session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+            if (lambda m: m and max(abs(m["x"] - position(session)[0]), abs(m["y"] - position(session)[1])) >= 3)(
+                    next((m for m in monsters() if m["id"] == monster["id"]), None)):
+                break
+        me = session.read("player()")
+        monster = next((m for m in monsters() if m["id"] == monster["id"]), None)
+        if not monster:
+            raise Failure("the monster of the fight is gone before its distance could be heard")
+        start = page_clock(session)
+        session.js("window.webClient.receivePacket('SMSG_BEING_ACTION', {'src id': %d, 'dst id': %d, 'damage': 0, "
+                   "'damage type': 0})" % (monster["id"], me["id"]))
+        miss = session.until("the monster's miss to sound", lambda: played(session, start), 3, step=0.1)[-1]
+        far = max(abs(monster["x"] - me["x"]), abs(monster["y"] - me["y"]))
+        expected = (120 - min(120, far * 32 // 4)) / 128
+        if far < 2 or abs(miss["volume"] - expected) > 0.07:
+            raise Failure("a miss of a monster %d tiles away sounded at %.3f, not about %.3f" % (far, miss["volume"], expected))
+        result.append("a miss of the monster %d tiles away sounded %s at %.2f of 1 (at its side: 0.94)"
+                      % (far, miss["file"], miss["volume"]))
+
+    # The page hidden: the sound pauses, and nothing new sounds; shown again, it goes on.
+    session.js("Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true}); "
+               "document.dispatchEvent(new Event('visibilitychange'))")
+    try:
+        session.until("the sound to pause with the page hidden", lambda: not sound(session)["running"], 3, step=0.1)
+        start = page_clock(session)
+        session.js("window.webClient.playEffect(0)")
+        session.wait(0.8)
+        if played(session, start):
+            raise Failure("a sound played while the page was hidden: %r" % played(session, start))
+    finally:
+        session.js("delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))")
+    session.until("the sound to go on with the page shown", lambda: sound(session)["running"], 3, step=0.1)
+    result.append("paused while the page was hidden")
+
+    # Music. The maps name none and the data has none, so a sound file of the data stands in for it.
+    session.js("window.webClient.playMusic('../sfx/system/levelup-long.ogg')")
+    session.until("the music to play", lambda: sound(session)["musicPlaying"], 8, step=0.2)
+    session.js("window.webClient.playMusic(null)")
+    session.until("the music to fade out and stop", lambda: not sound(session)["musicPlaying"], 4, step=0.2)
+    session.js("window.webClient.playMusic('no-such-music.ogg')")
+    session.until("the missing music to be given up", lambda: sound(session)["musicError"], 6, step=0.2)
+    session.js("window.webClient.playMusic(%s)" % json.dumps(session.read("state()")["music"]))
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    result.append("music played, faded out, and a missing file stayed silent without errors")
+    return "; ".join(result)
+
+
+# What a browser says it can play, made up for step_sound_fallback before the client loads: canPlayType()
+# answers as FORMATS says for Ogg ("ogg") and AAC in MP4 ("m4a"), and, with REFUSE_OGG, the decoding of a sound
+# whose bytes are Ogg fails (a browser that says it plays Ogg Vorbis but cannot decode it). The browser's real
+# answer for AAC is kept in window.smokeRealAac.
+FAKE_BROWSER = """(() => {
+  const answers = %s, refuseOgg = %s;
+  const real = HTMLMediaElement.prototype.canPlayType;
+  window.smokeRealAac = real.call(document.createElement('audio'), 'audio/mp4; codecs="mp4a.40.2"');
+  HTMLMediaElement.prototype.canPlayType = function (type) {
+    const kind = /ogg/i.test(type) ? 'ogg' : /mp4/i.test(type) ? 'm4a' : null;
+    return kind && kind in answers ? answers[kind] : real.call(this, type);
+  };
+  if (refuseOgg) {
+    const decode = BaseAudioContext.prototype.decodeAudioData;
+    BaseAudioContext.prototype.decodeAudioData = function (bytes, done, failed) {
+      if (bytes && bytes.byteLength >= 4 && String.fromCharCode(...new Uint8Array(bytes, 0, 4)) === 'OggS') {
+        const error = new DOMException('Ogg refused by the smoke test', 'EncodingError');
+        if (failed) setTimeout(() => failed(error));
+        const refused = Promise.reject(error);
+        refused.catch(() => {});
+        return refused;
+      }
+      return decode.call(this, bytes, done, failed);
+    };
+  }
+})();"""
+
+
+def fetched(session, ending):
+    """The requests of the page whose address ends with `ending`: [{status, type}] (resource timing)."""
+    return session.js("performance.getEntriesByType('resource').filter((e) => e.name.endsWith(%s))"
+                      ".map((e) => ({status: e.responseStatus, type: e.contentType || ''}))" % json.dumps(ending))
+
+
+def step_sound_fallback(session, args):
+    """Where a browser cannot play Ogg Vorbis, the client asks for the same sounds with the game's soundFallback
+    extension, and the settings window's note that the browser plays no sound shows only when it cannot play
+    that either. Each case is a tab of its own on the login screen, whose browser answers what FAKE_BROWSER
+    makes up: no Ogg but AAC; Ogg said but not decoded (one file, then a second); neither. Skipped if the game
+    names no soundFallback.
+    The file server must answer that file with an audio type and in parts (Range), which Safari's media
+    elements need. A browser without AAC (an open Chromium) cannot decode the .m4a itself: then the decoding
+    is left to whatever made the game's converted sounds, and the step says so."""
+    game = json.load(urllib.request.urlopen(urllib.parse.urljoin(args.url, "game.json"), timeout=10))
+    extension = game.get("soundFallback")
+    if not extension:
+        raise Skip("the game names no soundFallback")
+    sample = "system/levelup.ogg"
+    target = "data/sfx/" + sample[: -len("ogg")] + extension
+    result = []
+
+    def tab(answers, refuse_ogg=False):
+        other = Session(args.cdp_port, args.url, FAKE_BROWSER % (json.dumps(answers), json.dumps(refuse_ogg)))
+        step_page(other, args)
+        return other
+
+    def note_hidden(other):
+        return other.js("document.getElementById('settings-sound-note').hidden")
+
+    # 1. No Ogg Vorbis, but the fallback: asked for with its extension from the first sound.
+    other = tab({"ogg": "", "m4a": "probably"})
+    try:
+        state = sound(other)
+        if not state["supported"] or state["format"] != extension:
+            raise Failure("a browser without Ogg but with %s: the client chose %r" % (extension, state))
+        if not note_hidden(other):
+            raise Failure("the settings window says this browser plays no sound, though it plays %s" % extension)
+        other.tap({"x": 20, "y": 20})
+        other.until("the first tap to start the sound", lambda: sound(other)["unlocked"], 3, step=0.1)
+        start = page_clock(other)
+        other.js("window.webClient.playSound(%s)" % json.dumps(sample))
+        asked = other.until("the client to ask for " + target, lambda: fetched(other, target), 5, step=0.1)
+        if asked[0]["status"] != 200 or not asked[0]["type"].startswith("audio/"):
+            raise Failure("%s was answered %r, not 200 with an audio type" % (target, asked[0]))
+        if fetched(other, "data/sfx/" + sample):
+            raise Failure("the client also asked for the .ogg the browser cannot play")
+        if other.js("window.smokeRealAac"):
+            other.until("the %s sound to be decoded and started" % extension, lambda: played(other, start), 5, step=0.1)
+            result.append("no Ogg: asked for %s (200 %s), decoded and started it" % (target, asked[0]["type"]))
+        else:
+            result.append("no Ogg: asked for %s (200 %s); this browser has no AAC decoder, so the decoding was "
+                          "not checked here (check it where the game's sounds are converted)" % (target, asked[0]["type"]))
+        if other.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(other.read("errors()")[:3]))
+    finally:
+        other.close()
+
+    # The file server: the whole file with its audio type, and a part of it when asked (Range).
+    address = urllib.parse.urljoin(args.url, target)
+    with urllib.request.urlopen(address, timeout=10) as whole:
+        body, kind, ranges = whole.read(), whole.headers.get("Content-Type", ""), whole.headers.get("Accept-Ranges")
+    if not kind.startswith("audio/") or ranges != "bytes" or len(body) < 100:
+        raise Failure("%s: %s, Accept-Ranges %r, %d bytes" % (target, kind, ranges, len(body)))
+    if extension == "m4a" and body[4:8] != b"ftyp":
+        raise Failure("%s is not an MP4 file" % target)
+    request = urllib.request.Request(address, headers={"Range": "bytes=0-1"})
+    with urllib.request.urlopen(request, timeout=10) as part:
+        piece, status, span = part.read(), part.status, part.headers.get("Content-Range")
+    if status != 206 or piece != body[:2] or span != "bytes 0-1/%d" % len(body):
+        raise Failure("a Range request for %s got %d, %r, %d bytes" % (target, status, span, len(piece)))
+    result.append("served as %s, in parts too" % kind)
+
+    # 2. A browser that says it plays Ogg Vorbis but cannot decode it. One Ogg that does not decode is no proof
+    # (the file may be corrupt): that file is asked for in the fallback, and the session stays on Ogg. A second,
+    # different one that fails too switches the session to the fallback: from then on, no .ogg is asked for.
+    other = tab({"ogg": "probably", "m4a": "probably"}, refuse_ogg=True)
+    try:
+        if sound(other)["format"] != "ogg":
+            raise Failure("a browser that says it plays Ogg: the client chose %r" % sound(other))
+        other.tap({"x": 20, "y": 20})
+        other.until("the first tap to start the sound", lambda: sound(other)["unlocked"], 3, step=0.1)
+        second, third = "system/crit.ogg", "system/boom.ogg"
+        in_fallback = lambda name: "data/sfx/" + name[: -len("ogg")] + extension
+        other.js("window.webClient.playSound(%s)" % json.dumps(sample))
+        other.until("the client to ask for %s after the Ogg failed to decode" % target,
+                    lambda: fetched(other, target), 5, step=0.1)
+        other.wait(0.5)
+        if sound(other)["format"] != "ogg":
+            raise Failure("one Ogg that did not decode switched the whole session to %r" % sound(other)["format"])
+        other.js("window.webClient.playSound(%s)" % json.dumps(second))
+        other.until("the client to ask for %s after a second Ogg failed to decode" % in_fallback(second),
+                    lambda: fetched(other, in_fallback(second)), 5, step=0.1)
+        if not fetched(other, "data/sfx/" + second):
+            raise Failure("the second sound was asked for in the fallback without trying its Ogg first")
+        if sound(other)["format"] != extension:
+            raise Failure("after two different Oggs that did not decode, the client uses %r" % sound(other)["format"])
+        other.js("window.webClient.playSound(%s)" % json.dumps(third))
+        other.until("the client to ask for " + in_fallback(third), lambda: fetched(other, in_fallback(third)), 5, step=0.1)
+        if fetched(other, "data/sfx/" + third):
+            raise Failure("after the switch, the client still asked for the .ogg of %s" % third)
+        if other.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(other.read("errors()")[:3]))
+        result.append("one Ogg that did not decode got its %s and kept Ogg; a second switched it to %s"
+                      % (extension, extension))
+    finally:
+        other.close()
+
+    # 3. Neither: the note shows.
+    other = tab({"ogg": "", "m4a": ""})
+    try:
+        if sound(other)["supported"] or note_hidden(other):
+            raise Failure("a browser that plays neither Ogg nor %s: sound %r, note hidden %r"
+                          % (extension, sound(other), note_hidden(other)))
+        result.append("neither: the settings note shows")
+    finally:
+        other.close()
+    return "; ".join(result)
+
+
+def settings(session):
+    return session.read("settings()")
+
+
+def step_settings(session, args):
+    """The settings window, on a phone and on a computer: its button opens it, its switches change the sound,
+    the names and the speech bubbles at once, a volume reaches the sound, and the settings are kept in the
+    browser for the next visit."""
+    clear_windows(session)
+    close_chat(session)
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+        session.screenshot(args.screenshots / "phone-settings-button.png")
+    for name in ("quests", "status", "minimap"):
+        if boxes_overlap(session.read("controlBox('settings')"), session.read("controlBox(%s)" % json.dumps(name)) or
+                         {"x": -99, "y": -99, "width": 0, "height": 0}):
+            raise Failure("the settings button covers the control %s" % name)
+    session.tap_control("settings")
+    session.until("the settings window", lambda: window_open(session, "settings"), 4)
+    leftover = session.read("untranslated()")
+    if leftover:
+        raise Failure("untranslated text in the settings window: %s" % ", ".join(leftover[:5]))
+    for control in ("settingSound", "settingMusic", "settingEffects", "settingNames", "settingBubbles", "closeSettings"):
+        box = session.read("controlBox(%s)" % json.dumps(control))
+        if not box or box["x"] < 0 or box["x"] + box["width"] > PHONE["width"] or box["y"] + box["height"] > PHONE["height"]:
+            raise Failure("the control %s is not on a phone's screen: %r" % (control, box))
+        if box["height"] < 43.9:
+            raise Failure("the control %s is too small for a finger: %r" % (control, box))
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+        session.screenshot(args.screenshots / "phone-settings.png")
+    before = settings(session)
+    session.tap_control("settingSound")
+    session.until("the sound switch to silence the game", lambda: not sound(session)["volumes"]["on"]
+                  and not settings(session)["sound"], 3)
+    session.tap_control("settingSound")
+    session.until("the sound switch to bring it back", lambda: sound(session)["volumes"]["on"], 3)
+    session.js("window.webClient.setSetting('effects', 30)")
+    session.until("the effects volume to reach the sound", lambda: sound(session)["volumes"]["effects"] == 30, 3)
+    # Names: off, only the target's would show; the NPC in view loses its name.
+    session.tap_control("settingNames")
+    session.until("the names switch to hide the names", lambda: not settings(session)["names"], 3)
+    session.tap_control("closeSettings")
+    session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
+    session.wait(0.5)
+    named = [b["name"] for b in session.read("beings()") if b["nameBox"] and not b["target"]]
+    if named:
+        raise Failure("with the names off, names still show over %r" % named)
+    session.tap_control("settings")
+    session.until("the settings window again", lambda: window_open(session, "settings"), 4)
+    session.tap_control("settingNames")
+    session.tap_control("settingBubbles")
+    session.until("the bubbles switch", lambda: settings(session)["names"] and not settings(session)["bubbles"], 3)
+    me = session.read("player()")
+    session.js("window.webClient.receivePacket('SMSG_BEING_CHAT', {'block id': %d}, %s)"
+               % (me["id"], json.dumps("%s : %s globo" % (me["name"], token()))))
+    session.wait(0.5)
+    if session.read("player()")["speechBox"]:
+        raise Failure("with the speech bubbles off, a bubble shows over the player")
+    session.tap_control("settingBubbles")
+    # Kept in the browser: a page that loads now reads them.
+    kept = session.js("import('./js/settings.js').then((m) => JSON.stringify(new m.Settings().all()))")
+    if json.loads(kept)["effects"] != 30:
+        raise Failure("the settings kept in the browser are %s" % kept)
+    session.js("window.webClient.setSetting('effects', %d)" % before["effects"])
+    session.until("the settings as they were", lambda: settings(session) == before, 3)
+    session.tap_control("closeSettings")
+    session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
+    result = "the button opened it; sound off and on, effects at 30, names and bubbles off hid them; kept in the browser"
+    # A computer: F9, as in the Mana client, and Escape.
+    session.desktop(True)
+    try:
+        press(session, "F9")
+        session.until("F9 to open the settings", lambda: window_open(session, "settings"), 4)
+        if args.screenshots:
+            session.wait(0.3)
+            session.screenshot(args.screenshots / "desktop-settings.png")
+        press(session, "Escape")
+        session.until("Escape to close the settings", lambda: not window_open(session, "settings"), 4)
+    finally:
+        session.desktop(False)
+    if not any("F9" in row["keys"] for row in session.read("keys()")):
+        raise Failure("the keys window does not list F9")
+    return result + "; F9 opened it on a computer and Escape closed it"
+
+
+LICENSE_CONTROLS = ("closeLicense", "licenseBody")
+
+
+def fetch(url, path):
+    """A file the client's server serves, as bytes (raises on an error status)."""
+    with urllib.request.urlopen(urllib.parse.urljoin(url, path), timeout=15) as answer:
+        return answer.read()
+
+
+def client_source(url):
+    """Where the client says its own source is published (CLIENT_SOURCE in js/main.js): what the license notice
+    links to when the game file names no address."""
+    found = re.search(r"^const CLIENT_SOURCE = '([^']+)';", fetch(url, "js/main.js").decode("utf-8"), re.M)
+    if not found:
+        raise Failure("js/main.js names no CLIENT_SOURCE")
+    return found.group(1)
+
+
+def check_license(session, opener, where, screenshot=None):
+    """Opens the license notice from the control `opener` and checks what it says and how it behaves."""
+    session.tap_control(opener)
+    session.until("the license notice to open from the %s" % where,
+                  lambda: session.read("windows()")["license"] and session.read("license()")["ready"], 6)
+    if screenshot:
+        screenshot.parent.mkdir(parents=True, exist_ok=True)
+        session.screenshot(screenshot)
+    shown = session.read("license()")
+    problems = []
+    for key in ("license.program", "license.notice", "license.warranty"):
+        if session.read("text(%s)" % json.dumps(key)) not in shown["text"]:
+            problems.append("it does not say %s" % key)
+    credits = fetch(session.url, "CREDITS.md").decode("utf-8")
+    copyright_lines = [line.strip() for line in credits.splitlines() if line.startswith("Copyright")]
+    if not copyright_lines or any(line not in shown["copyright"] for line in copyright_lines):
+        problems.append("the copyright %r is not the one of CREDITS.md %r" % (shown["copyright"], copyright_lines))
+    if not shown["license"] or not fetch(session.url, shown["license"]).lstrip().startswith(b"GNU AFFERO GENERAL PUBLIC LICENSE"):
+        problems.append("the link to the full license (%r) does not give the AGPL" % shown["license"])
+    derived = re.findall(r"^\| `([^`]+)`", credits, re.M)
+    if not derived or any(not any(name in shown_credit for shown_credit in shown["credits"]) for name in derived):
+        problems.append("the credits show %r, CREDITS.md lists %r" % (shown["credits"], derived))
+    game = json.loads(fetch(session.url, "game.json") or b"{}")
+    wanted = [entry if isinstance(entry, str) else entry.get("text") for entry in game.get("credits", [])]
+    if [c["text"] for c in shown["gameCredits"]] != wanted:
+        problems.append("the game's credits show %r, game.json has %r" % (shown["gameCredits"], wanted))
+    source = game.get("sourceUrl") or client_source(session.url)
+    if shown["sourceUrl"] != source:
+        problems.append("the source address shows as %r, not %r (game.json, or else the client's own)"
+                        % (shown["sourceUrl"], source))
+    leftover = session.read("untranslated()")
+    if leftover:
+        problems.append("untranslated texts: %s" % ", ".join(leftover[:5]))
+    if session.read("focused()") not in LICENSE_CONTROLS:
+        problems.append("the focus is on %r, not in the notice" % session.read("focused()"))
+    # On a phone: the close button a finger high and on screen, the notice inside the screen, its text scrolls.
+    close = session.read("controlBox('closeLicense')")
+    body = session.read("controlBox('licenseBody')")
+    if not close or close["height"] < 43.9 or close["width"] < 43.9 or close["x"] + close["width"] > PHONE["width"]:
+        problems.append("the close button is not a finger's size on screen: %r" % close)
+    if not body or body["y"] + body["height"] > PHONE["height"] + 1 or body["x"] < 0:
+        problems.append("the notice does not fit the phone's screen: %r" % body)
+    scrolled = session.js("(() => { const e = document.getElementById('license-body'); e.scrollTop = 200; "
+                          "const moved = e.scrollTop; e.scrollTop = 0; return moved; })()")
+    if not scrolled:
+        problems.append("the notice's text does not scroll")
+    if problems:
+        raise Failure("%s: %s" % (where, "; ".join(problems)))
+    # By keyboard: Tab stays inside, Escape closes it and gives the focus back.
+    session.desktop(True)
+    try:
+        for _ in range(6):
+            press(session, "Tab")
+            if not session.js("!!document.activeElement.closest('#license')"):
+                raise Failure("%s: Tab took the focus out of the license notice" % where)
+        press(session, "Escape")
+        session.until("Escape to close the license notice (%s)" % where, lambda: not session.read("windows()")["license"], 3)
+        if session.read("focused()") != opener:
+            raise Failure("%s: after Escape the focus is on %r, not on %s" % (where, session.read("focused()"), opener))
+    finally:
+        session.desktop(False)
+    # And by finger: open again, close with the button.
+    session.tap_control(opener)
+    session.until("the license notice to open again (%s)" % where, lambda: session.read("windows()")["license"], 4)
+    session.tap_control("closeLicense")
+    session.until("its close button to close it (%s)" % where, lambda: not session.read("windows()")["license"], 3)
+    return shown
+
+
+# For step_license: the game file arrives 4 s late, and the first request for CREDITS.md fails as on a bad
+# network; everything else goes through.
+SLOW_GAME_FILE = """(() => {
+  const real = window.fetch;
+  let creditsFailed = false;
+  window.fetch = function (input, init) {
+    const url = String((input && input.url) || input);
+    if (/(^|\\/)game\\.json$/.test(url)) return new Promise((r) => setTimeout(r, 4000)).then(() => real.call(this, input, init));
+    if (/(^|\\/)CREDITS\\.md$/.test(url) && !creditsFailed) {
+      creditsFailed = true;
+      return Promise.reject(new TypeError('failed by the smoke test'));
+    }
+    return real.call(this, input, init);
+  };
+})();"""
+
+
+def check_license_early(args):
+    """The license notice opened before the game file arrived, with the credits failing to load the first time:
+    it must wait for the game file (the game's credits and source address shown), say the credits could not be
+    loaded, and load them when it is opened again."""
+    other = Session(args.cdp_port, args.url, SLOW_GAME_FILE)
+    try:
+        other.until("the page and its test API", lambda: other.js("typeof window.webClient === 'object'"), 15)
+        if not other.js("document.body.classList.contains('loading')"):
+            raise Failure("the game file was not late: the test could not open the notice before it")
+        other.js("document.getElementById('login-license').click()")
+        # Read each time: the words are in the game's language once its file has arrived.
+        words = lambda: other.read("text('license.unavailable', {detail: '@@'})").split("@@")[0].strip()
+        shown = other.until("the license notice opened early to be filled", lambda: (lambda shown: shown if (
+            words() in shown["text"] or shown["ready"]) else None)(other.read("license()")), 15)
+        unavailable = words()
+        game = json.loads(fetch(other.url, "game.json") or b"{}")
+        wanted = [entry if isinstance(entry, str) else entry.get("text") for entry in game.get("credits", [])]
+        source = game.get("sourceUrl") or client_source(other.url)
+        if [c["text"] for c in shown["gameCredits"]] != wanted or shown["sourceUrl"] != source:
+            raise Failure("opened before the game file arrived, the notice shows the game's credits %r and source "
+                          "%r, not %r and %r" % (shown["gameCredits"], shown["sourceUrl"], wanted, source))
+        if unavailable not in shown["text"]:
+            raise Failure("the credits failed to load and the notice does not say so")
+        other.js("document.getElementById('close-license').click()")
+        other.until("the notice to close", lambda: not other.read("windows()")["license"], 3)
+        other.js("document.getElementById('login-license').click()")
+        again = other.until("the credits to load when the notice is opened again", lambda: (lambda shown: shown if (
+            shown["credits"]) else None)(other.read("license()")), 10)
+        if unavailable in again["text"]:
+            raise Failure("opened again, the notice still says the credits could not be loaded")
+        return "opened before the game file: waited for it (%d game credits), said the credits failed, loaded " \
+               "them on the next opening" % len(wanted)
+    finally:
+        other.close()
+
+
+def step_license(session, args):
+    """The license notice: the client is under the GNU AGPL and is served to whoever plays, who must be able to
+    read its license and get its source. A link on the login screen and a button in the settings open it. It
+    names the program and its copyright (as CREDITS.md has it), says it is under the AGPL version 3 or later
+    with no warranty, links to the full license text the server serves, shows the credits (every file
+    CREDITS.md lists as derived from another project), the game's own credit lines (game.json) and the address
+    of the source: the one the game file names, or else where the client itself is published. By keyboard it takes
+    the focus, keeps Tab inside and closes with Escape, giving the focus back; on a phone its close button is a
+    finger's size and its text scrolls. In English (a login screen tab with ?lang=en) and in the game's
+    language (the settings). And opened before the game file arrives with the credits failing once
+    (check_license_early)."""
+    result = []
+    other = Session(args.cdp_port, args.url + ("&" if "?" in args.url else "?") + "lang=en")
+    try:
+        step_page(other, args)
+        other.until("the game file read", lambda: other.js("!document.body.classList.contains('loading')"), 10)
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            other.screenshot(args.screenshots / "phone-login-license-link.png")
+        shown = check_license(other, "loginLicense", "login screen, in English",
+                              args.screenshots and args.screenshots / "phone-license-en.png")
+        result.append("from the login screen (English): %d credits of the client, %d of the game"
+                      % (len(shown["credits"]), len(shown["gameCredits"])))
+    finally:
+        other.close()
+    clear_windows(session)
+    close_chat(session)
+    session.tap_control("settings")
+    session.until("the settings window", lambda: window_open(session, "settings"), 4)
+    try:
+        check_license(session, "settingsLicense", "settings, in the game's language",
+                      args.screenshots and args.screenshots / "phone-license-game.png")
+    finally:
+        if window_open(session, "settings"):
+            session.tap_control("closeSettings")
+    result.append("from the settings (game's language); keyboard and finger")
+    result.append(check_license_early(args))
+    return "; ".join(result)
+
+
+def step_health(session, args):
+    state = session.read("state()")
+    if not state["connected"]:
+        raise Failure("the map connection closed during the test")
+    errors = session.read("errors()")
+    if errors:
+        raise Failure("JavaScript errors during the session: %s" % "; ".join(errors[:3]))
+    return "still connected, no JavaScript errors"
+
+
+LAST_SHARED_STEP = "trade confirming"      # the last step the second player takes part in; its tab closes after it
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Smoke test for the web client.")
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--user", required=True)
+    parser.add_argument("--character", help="the name of --user's character: with it, an account the server "
+                        "does not know yet is created, and so is its character (a world just installed)")
+    parser.add_argument("--account-prefix", required=True,
+                        help="every account given must start with this: the test account names, never a person's")
+    parser.add_argument("--cdp-port", type=int, default=9333)
+    parser.add_argument("--npc")
+    parser.add_argument("--layered-npc")
+    parser.add_argument("--layered-npc-sprites", type=int)
+    parser.add_argument("--layered-npc-color")
+    parser.add_argument("--prompt-npc")
+    parser.add_argument("--shopkeeper")
+    parser.add_argument("--summoner")
+    parser.add_argument("--announcer")
+    parser.add_argument("--fight", nargs="?", const=True, default=False, metavar="X,Y")
+    parser.add_argument("--portal", metavar="X,Y", help="a portal of the map played, for the map change step")
+    parser.add_argument("--portal-back", metavar="X,Y", help="the portal back, on the map --portal leads to")
+    parser.add_argument("--second-user")
+    parser.add_argument("--second-character")
+    parser.add_argument("--creation-user")
+    parser.add_argument("--creation-character")
+    parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--only", action="append", metavar="STEP",
+                        help="run only this step (and the page and login steps); may be repeated")
+    args = parser.parse_args()
+    # Only test accounts: the test logs in with these, creates characters on them and deletes some. Anything
+    # else (a person's account) is refused before anything is done.
+    for option, account in (("--user", args.user), ("--second-user", args.second_user),
+                            ("--creation-user", args.creation_user)):
+        if account is not None and not account.startswith(args.account_prefix):
+            print("FAIL: %s %s: the smoke test only uses accounts whose name starts with %r (--account-prefix)"
+                  % (option, account, args.account_prefix))
+            return 1
+    args.second = None             # the second player's session, once it is in the game
+    args.second_session = None
+    if "SMOKE_PASSWORD" not in os.environ:
+        print("FAIL: set the account password in the SMOKE_PASSWORD environment variable")
+        return 1
+
+    steps = [("page", step_page), ("login", step_login), ("walk by touch", step_touch_walk),
+             ("walk by keyboard", step_keyboard_walk), ("windows", step_windows), ("sit", step_sit),
+             ("particles", step_effect), ("server notices", step_server_notices),
+             ("pick-up refusals", step_pickup_refusals), ("silent refusals", step_silent_refusals),
+             ("status effects", step_status_effects), ("leaving mid-effect", step_leaving_mid_effect),
+             ("damage text", step_damage_text), ("projectiles", step_projectiles),
+             ("animated tiles", step_animated_tiles), ("wide tiles", step_wide_tiles), ("map effects", step_map_effects), ("layer masks", step_layer_masks), ("viewed map", step_viewed_map), ("map memory", step_map_memory), ("ambient layers", step_ambient_layers),
+             ("fighting between players", step_player_fight), ("map change", step_map_change),
+             ("administrator name", step_administrator_name),
+             ("name overlap", step_name_overlap), ("hover card", step_hover_card),
+             ("neutral look", step_neutral_look), ("theme on canvas", step_theme_canvas),
+             ("replacements", step_replacements),
+             ("stall", step_stall),
+             ("screen changes", step_screen_changes),
+             ("second player", step_second_player),
+             ("players meet", step_players_meet), ("chat", step_chat), ("whisper", step_whisper),
+             ("who is online", step_who), ("chat commands", step_commands), ("chat recall", step_chat_recall),
+             ("name completion", step_name_completion), ("ignore", step_ignore), ("emotes", step_emotes), ("turning", step_turning),
+             ("pvp channel", step_pvp_channel), ("trade", step_trade),
+             ("trade unasked answer", step_trade_unasked_answer), ("trade request swap", step_trade_request_swap),
+             ("trade broken off", step_trade_broken_off), ("trade pacing", step_trade_pacing),
+             ("trade confirming", step_trade_confirming),
+             ("character creation", step_character_creation), ("several characters", step_characters),
+             ("new account password", step_new_password),
+             ("desktop keys", step_desktop_keys)]
+    if args.npc:
+        steps.append(("npc dialog", step_npc))
+        steps.append(("keys talk", step_keys_talk))
+    if args.layered_npc:
+        if not args.layered_npc_sprites or not args.layered_npc_color:
+            parser.error("--layered-npc needs --layered-npc-sprites and --layered-npc-color")
+        steps.append(("layered npc", step_layered_npc))
+    if args.prompt_npc:
+        steps.append(("prompts and dialog shop", step_prompt))
+        steps.append(("dialog keys", step_dialog_keys))
+    if args.shopkeeper:
+        steps.append(("shop", step_shop))
+        steps.append(("item facts", step_item_facts))
+    steps.append(("shortcut bar", step_shortcuts))
+    if args.summoner:
+        steps.append(("keys fight", step_keys_fight))
+    if args.fight:
+        steps.append(("fight", step_fight))
+    steps.append(("sound unlock", step_sound_unlock))
+    steps.append(("sound", step_sound))
+    steps.append(("sound fallback", step_sound_fallback))
+    steps.append(("settings", step_settings))
+    steps.append(("license notice", step_license))
+    steps.append(("connection lost", step_connection_lost))
+    steps.append(("cancelled login", step_cancelled_login))
+    steps.append(("password change", step_password_change))
+    steps.append(("health", step_health))
+    if args.only:
+        unknown = [name for name in args.only if name not in dict(steps)]
+        if unknown:
+            print("FAIL: no step called %s; the steps are: %s" % (", ".join(unknown), ", ".join(n for n, _ in steps)))
+            return 1
+        steps = [(name, step) for name, step in steps if name in ("page", "login") or name in args.only]
+
+    run_started = time.time()
+    session = Session(args.cdp_port, args.url)
+    failed = skipped = 0
+    try:
+        for name, step in steps:
+            started = time.time()
+            took = lambda: "%5.1fs" % (time.time() - started)
+            try:
+                result = step(session, args)
+                print("PASS  %-24s %s  %s" % (name, took(), result), flush=True)
+            except Skip as reason:
+                skipped += 1
+                print("SKIP  %-24s %s  %s" % (name, took(), reason), flush=True)
+            except (Failure, SystemExit, KeyError, TypeError, OSError) as error:
+                failed += 1
+                if isinstance(error, (KeyError, TypeError, OSError)):
+                    # A mistake of the test itself, or an answer it did not get or expect: say where.
+                    import traceback
+                    here = [f for f in traceback.extract_tb(error.__traceback__) if f.filename == __file__]
+                    error = "%s (%s)" % (error, " > ".join("%s:%d" % (f.name, f.lineno) for f in here[-4:]))
+                print("FAIL  %-24s %s  %s" % (name, took(), error), flush=True)
+                if args.screenshots:
+                    args.screenshots.mkdir(parents=True, exist_ok=True)
+                    file = "fail-%s" % name.replace(" ", "-")
+                    session.screenshot(args.screenshots / (file + ".png"))
+                    if args.second_session:
+                        args.second_session.screenshot(args.screenshots / (file + "-second.png"))
+                if name in ("page", "login"):
+                    break            # nothing else can run without a session in the game
+                for player in (session, args.second):    # a chat or a trade left open would hide the other controls
+                    try:
+                        if player:
+                            close_chat(player)
+                            leave_trade(player)
+                    except (Failure, SystemExit, KeyError, TypeError):
+                        pass
+            if name == LAST_SHARED_STEP and args.second_session:
+                args.second_session.close()      # the rest is for one player
+                args.second = args.second_session = None
+    finally:
+        if args.second_session:
+            args.second_session.close()
+        session.close()
+    print("RESULT: %s (%d of %d steps failed%s) in %.0f s" % ("FAIL" if failed else "PASS", failed, len(steps),
+                                                            ", %d skipped" % skipped if skipped else "",
+                                                            time.time() - run_started))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
