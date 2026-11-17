@@ -1,0 +1,1092 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+   Copyright © 2026 Daniel Pérez and contributors */
+/* The web client's look. Designed first for a phone held upright: one hand, thumb, no physical keyboard.
+   Every color, font, radius and shadow comes from the theme variables of this first rule: their values here are
+   the neutral look; a game's theme (game.json, "style") redefines them and nothing else. docs/theme.md,
+   lists them; tools/validate.py fails on a color written anywhere else in this sheet. */
+:root {
+  /* page and surfaces */
+  --page-background: #1c2027;
+  --screen-background: linear-gradient(#2a313b, var(--page-background));
+  --map-background: #111418;
+  --surface: #f6f7f9;
+  --surface-raised: #ffffff;
+  --surface-input: #ffffff;
+  --surface-pressed: #e3e7ed;
+  --surface-selected: #e8f0fa;
+  --surface-tinted: #e5e9ef;
+  --preview-background: #dde3ea;
+  --border: #cbd2db;
+  --border-strong: #8d98a8;
+  /* text */
+  --text: #1b1f27;
+  --text-secondary: #465061;
+  --text-muted: #576174;
+  --text-on-accent: #ffffff;
+  --text-on-overlay: #ffffff;
+  --text-on-highlight: #1b1f27;
+  /* accent, highlight and states */
+  --accent: #2d62a6;
+  --accent-strong: #1e4577;
+  --accent-surface: #dfe9f6;
+  --highlight: #f0b72f;
+  --highlight-surface: #fff3c7;
+  --danger: #b42318;
+  --danger-strong: #8b1a12;
+  --danger-surface: #fdeceb;
+  --danger-border: #edb7b2;
+  --danger-on-overlay: #ff958a;
+  --danger-on-overlay-soft: #ffcbc5;
+  --price-unaffordable: var(--danger);
+  --success: #2b7a3d;
+  --success-border: #67a674;
+  --success-surface: #ebf5ed;
+  --warning: #b54708;
+  --warning-surface: #fdebd4;
+  --warning-text: #7a2e0b;
+  /* over the map */
+  --overlay: #12161c;
+  --overlay-hud: color-mix(in srgb, var(--overlay) 72%, transparent);
+  --overlay-panel: color-mix(in srgb, var(--overlay) 86%, transparent);
+  --overlay-cover: rgb(10 12 16 / 78%);
+  --callout: #1a1f27;
+  --outline: #000000;
+  --text-shadow: 0 1px 1px color-mix(in srgb, var(--outline) 60%, transparent);
+  --action: var(--accent);
+  --action-pick-up: var(--success);
+  --hp: #c93c3c;
+  --experience: var(--highlight);
+  --pvp-sign: var(--danger);
+  --text-on-pvp-sign: var(--text-on-accent);
+  /* chat lines, over the map and in the history */
+  --chat-speaker: #ffd580;
+  --chat-local-speaker: var(--text-on-overlay);
+  --chat-npc-speaker: var(--name-npc);
+  --chat-whisper: #ffd6cf;
+  --chat-whisper-speaker: #ffa79c;
+  --chat-server: #e3e8ef;
+  --chat-announcement: var(--highlight);
+  /* drawn on the canvas (js/theme.js reads these) */
+  --name-player: #ffffff;
+  --name-npc: #cfe3ff;
+  --name-monster: #ffd0c8;
+  --name-administrator: #00ff00;
+  --name-outline: color-mix(in srgb, var(--outline) 75%, transparent);
+  --bar-backdrop: color-mix(in srgb, var(--outline) 70%, transparent);
+  --quest-new: var(--highlight);
+  --quest-active: #e4e8ee;
+  --quest-mark: var(--text-on-highlight);
+  --speech-bubble: color-mix(in srgb, var(--overlay) 82%, transparent);
+  --speech-text: var(--text-on-overlay);
+  --target-ring: #fff3b0;
+  --target-ring-attacking: #ff6b5e;
+  --walk-marker: #ffffff;
+  --floor-item: #e8c36a;
+  --being-placeholder: #4d7fd1;
+  --being-placeholder-monster: #c25a4a;
+  --minimap-npc: #ffd34d;
+  --minimap-monster: #ff6b5e;
+  --minimap-player: #7fd4ff;
+  --minimap-self: #ffffff;
+  --damage-hit-by-local-player: #00ff00;
+  --damage-hit-by-other: #0064ff;
+  --damage-hit-on-player: #ff3232;
+  --damage-critical: rainbow;
+  --damage-dodge: rainbow;
+  --damage-miss-by-local-player: #00ffa6;
+  --damage-miss: #ffff00;
+  /* type, shapes and shadows */
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: var(--font-ui);
+  --radius-small: 8px;
+  --radius: 10px;
+  --radius-large: 14px;
+  --radius-panel: 14px;
+  --shadow: 0 6px 24px rgb(0 0 0 / 35%);
+  /* the phone's safe areas (not part of a theme) */
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+  font: 16px/1.4 var(--font-ui);
+  color: var(--text);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--page-background);
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
+
+[hidden] { display: none !important; }
+
+.screen { position: fixed; inset: 0; }
+/* Until the game file is read (its language, its name), the login form is not shown: see init() in main.js. */
+body.loading #login-form { visibility: hidden; }
+
+button, input, select { font: inherit; color: inherit; }
+
+button {
+  min-height: 48px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-weight: 600;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+button:active { background: var(--accent-strong); }
+button:disabled { opacity: 0.6; }
+
+/* --- login --- */
+#login-screen {
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow: auto;
+  background: var(--screen-background);
+}
+
+#login-form {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 360px);
+  padding: 24px 20px;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+#login-form h1 { margin: 0; font-size: 28px; text-align: center; font-family: var(--font-display); }
+.tagline { margin: 0 0 8px; text-align: center; color: var(--text-muted); font-size: 14px; }
+#login-form label { font-size: 14px; font-weight: 600; margin-top: 4px; }
+
+#login-form input[type="text"], #login-form input[type="password"] {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 2px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-input);
+}
+
+#login-form input:focus { outline: 0; border-color: var(--accent); }
+.checkbox { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 400 !important; }
+.checkbox input { width: 22px; height: 22px; accent-color: var(--accent); }
+#login-button { margin-top: 8px; }
+#login-status { min-height: 1.4em; margin: 4px 0 0; text-align: center; font-size: 14px; }
+#login-status.error { color: var(--danger); font-weight: 600; }
+
+/* --- character creation --- */
+#creation-screen {
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow: auto;
+  background: var(--screen-background);
+}
+
+#creation-form {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 360px);
+  padding: 20px;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+#creation-form h1 { margin: 0; font-size: 22px; text-align: center; font-family: var(--font-display); }
+#creation-form label, .creation-label { font-size: 14px; font-weight: 600; margin-top: 4px; }
+
+/* The preview is drawn at the sprite's own size and enlarged by whole pixels. */
+#creation-preview {
+  justify-self: center;
+  width: 160px;
+  height: 160px;
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--preview-background);
+  image-rendering: pixelated;
+}
+
+#creation-name {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 2px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-input);
+}
+
+#creation-name:focus { outline: 0; border-color: var(--accent); }
+.creation-row { display: flex; align-items: center; gap: 8px; }
+.creation-row .creation-label { flex: 1; margin: 0; }
+.creation-row button, #creation-back { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#creation-style-count { min-width: 4em; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+#creation-colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
+
+#creation-colors button {
+  min-height: 44px;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+#creation-colors button[aria-pressed="true"] { border-color: var(--text); box-shadow: inset 0 0 0 3px var(--surface-raised); }
+#creation-create { margin-top: 8px; }
+#creation-status { min-height: 1.4em; margin: 4px 0 0; text-align: center; font-size: 14px; }
+#creation-status.error { color: var(--danger); font-weight: 600; }
+
+/* --- character selection: a card per character, a finger wide, two on a phone and three on a wide screen --- */
+#selection-screen {
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow: auto;
+  background: var(--screen-background);
+}
+
+#selection-form {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 560px);
+  padding: 20px;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+#selection-form h1 { margin: 0; font-size: 22px; text-align: center; font-family: var(--font-display); }
+#selection-account { margin: 0 0 4px; }
+#selection-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+
+.character-card {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-height: 0;
+  padding: 8px 6px 10px;
+  border: 2px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-weight: 400;
+}
+
+.character-card:active { background: var(--surface-pressed); }
+.character-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); background: var(--surface-selected); }
+.character-card canvas { width: 96px; height: 96px; border-radius: 8px; background: var(--preview-background); image-rendering: pixelated; }
+.character-card strong { max-width: 100%; overflow-wrap: anywhere; font-size: 15px; }
+.character-card small { color: var(--text-muted); font-size: 13px; }
+#selection-empty, #selection-places { margin: 0; color: var(--text-muted); font-size: 14px; text-align: center; }
+.selection-row { display: flex; gap: 8px; }
+.selection-row button { flex: 1 1 0; }
+#selection-form button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+button.danger { background: var(--danger); }
+button.danger:active { background: var(--danger-strong); }
+#selection-delete-box { display: grid; gap: 8px; padding: 10px; border: 2px solid var(--danger-border); border-radius: var(--radius); background: var(--danger-surface); }
+#selection-delete-text { font-size: 14px; font-weight: 600; }
+#selection-delete-name {
+  width: 100%; min-height: 48px; padding: 0 12px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input);
+}
+#selection-password-box { display: grid; gap: 6px; padding: 10px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+#selection-password-box label { font-size: 14px; font-weight: 600; }
+#selection-password-box input {
+  width: 100%; min-height: 48px; padding: 0 12px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input);
+}
+#selection-password-status { min-height: 1.4em; margin: 2px 0; font-size: 14px; }
+#selection-password-status.error { color: var(--danger); font-weight: 600; }
+#selection-status { min-height: 1.4em; margin: 4px 0 0; text-align: center; font-size: 14px; }
+#selection-status.error { color: var(--danger); font-weight: 600; }
+
+/* --- game --- */
+#game-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  image-rendering: pixelated;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#game-screen { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+
+#hud {
+  position: absolute;
+  top: calc(8px + var(--safe-top));
+  left: 8px;
+  right: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+
+#player-card, #coins, #chat-log li, .notice {
+  background: var(--overlay-hud);
+  color: var(--text-on-overlay);
+  border-radius: var(--radius-small);
+  text-shadow: var(--text-shadow);
+}
+
+#player-card { position: relative; display: block; padding: 6px 10px 8px; min-width: 150px; min-height: 0; text-align: left; font-weight: 400; pointer-events: auto; }
+#player-card:active { background: color-mix(in srgb, var(--overlay) 85%, transparent); }
+#hp-bar, #experience-bar { display: block; }
+#experience-bar { height: 4px; margin-top: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text-on-overlay) 20%, transparent); overflow: hidden; }
+#experience-fill { display: block; height: 100%; width: 0; background: var(--experience); transition: width 0.2s; }
+#stat-points-badge {
+  position: absolute; top: -6px; right: -6px; min-width: 22px; padding: 0 6px; border-radius: 11px;
+  background: var(--highlight); color: var(--text-on-highlight); font: 700 13px/22px var(--font-ui); text-align: center; text-shadow: none;
+}
+#player-title { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+#player-name { display: block; font-size: 14px; }
+/* The local player's status effects: one animated icon each (its sprite, as tall as the name's line), after the
+   name. Clear of the stat points badge when it shows. */
+#status-icons { display: flex; align-items: flex-end; gap: 3px; margin-left: auto; }
+#status-icons canvas { display: block; height: 20px; width: auto; image-rendering: pixelated; }
+#player-card:has(#stat-points-badge:not([hidden])) #status-icons { margin-right: 12px; }
+/* The PvP sign: while the local player can fight other players (a PvP map or channel), before the status icons. */
+#pvp-sign {
+  margin-left: auto; padding: 0 5px; border-radius: 4px; background: var(--pvp-sign); color: var(--text-on-pvp-sign);
+  font: 700 11px/18px var(--font-ui); letter-spacing: 0.04em; text-shadow: none; white-space: nowrap;
+}
+#pvp-sign:not([hidden]) + #status-icons { margin-left: 0; }
+#player-card:has(#stat-points-badge:not([hidden])) #pvp-sign:has(+ #status-icons[hidden]) { margin-right: 12px; }
+
+#hp-bar {
+  position: relative;
+  height: 16px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-on-overlay) 20%, transparent);
+  overflow: hidden;
+}
+
+#hp-fill { position: absolute; inset: 0 auto 0 0; width: 100%; background: var(--hp); transition: width 0.2s; }
+#hp-text { position: absolute; inset: 0; font: 600 11px/16px var(--font-ui); text-align: center; }
+#coins { padding: 6px 12px; font-weight: 600; font-size: 14px; }
+#coins::before { content: "● "; color: var(--highlight); }
+
+/* --- minimap: small, it shows the surroundings; tapped, it grows and shows the whole map --- */
+#minimap {
+  position: absolute;
+  top: calc(52px + var(--safe-top));
+  right: 8px;
+  width: 112px;
+  height: 112px;
+  min-height: 0;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: var(--overlay-hud);
+  overflow: hidden;
+}
+
+#minimap:active { background: var(--overlay-hud); }
+#minimap-canvas { display: block; width: 100%; height: 100%; border-radius: 9px; image-rendering: pixelated; }
+#minimap-title { display: none; }
+
+#minimap.large {
+  top: 50%;
+  left: 50%;
+  right: auto;
+  width: min(92vw, 70vh, 640px);
+  height: auto;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  box-shadow: var(--shadow);
+}
+
+#minimap.large #minimap-title {
+  display: block;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  color: var(--text-on-overlay);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+  text-shadow: 0 1px 2px var(--outline), 0 0 4px var(--outline);
+  pointer-events: none;
+}
+
+#notices {
+  position: absolute;
+  top: calc(76px + var(--safe-top));
+  left: 0;
+  right: 0;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.notice { padding: 6px 14px; font-weight: 600; animation: notice 2.6s forwards; }
+
+/* The hover card: what lies under a computer's resting pointer (a being's name, a player's party and level, a
+   floor item's name). Placed by the code next to the pointer; it never takes the pointer itself. */
+#hover-card {
+  position: absolute;
+  z-index: 5;
+  max-width: 260px;
+  padding: 5px 10px;
+  border-radius: var(--radius-small);
+  background: var(--overlay-panel);
+  color: var(--text-on-overlay);
+  text-shadow: var(--text-shadow);
+  font-size: 13px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+#hover-card strong { display: block; font-size: 14px; }
+#hover-card span { display: block; }
+
+/* A notice that carries a button: it takes touches, and stays long enough to be read and tapped. While one
+   shows, the notices go under the minimap, where they cover no other control. */
+#notices:has(.notice.action) { top: calc(172px + var(--safe-top)); }
+
+.notice.action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 16px);
+  padding: 6px 6px 6px 14px;
+  pointer-events: auto;
+  animation: notice-action 6.9s forwards;
+}
+
+.notice.action button { flex: none; min-height: 44px; padding: 6px 12px; }
+
+@keyframes notice {
+  0% { opacity: 0; transform: translateY(8px); }
+  12%, 80% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-8px); }
+}
+
+@keyframes notice-action {
+  0% { opacity: 0; transform: translateY(8px); }
+  5%, 92% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-8px); }
+}
+
+/* --- announcements: what the server tells every player, apart from chat. On a phone, under the minimap; on a
+   wide screen, at the top between the player card and the minimap. --- */
+#announcements {
+  position: absolute;
+  top: calc(172px + var(--safe-top));
+  left: 8px;
+  right: 8px;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.announcement {
+  max-width: min(100%, 520px);
+  padding: 8px 14px 9px;
+  border: 2px solid var(--highlight);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--callout) 90%, transparent);
+  color: var(--text-on-overlay);
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+  text-shadow: var(--text-shadow);
+  box-shadow: var(--shadow);
+  animation: announcement 6s forwards;
+}
+
+.announcement b { display: block; color: var(--highlight); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
+
+@keyframes announcement {
+  0% { opacity: 0; transform: translateY(-8px); }
+  5%, 92% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
+
+/* While an announcement shows on a phone, a notice with a button goes under it. */
+#announcements:not(:empty) ~ #notices:has(.notice.action) { top: calc(250px + var(--safe-top)); }
+
+@media (min-width: 700px) {
+  #announcements { top: calc(8px + var(--safe-top)); left: 220px; right: 220px; }
+  #announcements:not(:empty) ~ #notices:has(.notice.action) { top: calc(172px + var(--safe-top)); }
+}
+
+#chat-log {
+  position: absolute;
+  left: 8px;
+  bottom: calc(68px + var(--safe-bottom));
+  right: 112px;                  /* clear of the action buttons on the right */
+  max-width: 420px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  pointer-events: none;
+}
+
+/* --- shortcut bar: a plain row over the bottom buttons, clear of the action buttons on the right. Provisional
+   until the interface design is chosen. The chat log moves up while the bar shows. --- */
+#shortcut-bar {
+  position: absolute;
+  left: 8px;
+  bottom: calc(66px + var(--safe-bottom));
+  display: flex;
+  gap: 5px;
+}
+
+#shortcut-bar:not([hidden]) ~ #chat-log { bottom: calc(120px + var(--safe-bottom)); }
+
+.shortcut {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 46px;                   /* five of them end 10 px short of the widest action button on a 390 px phone */
+  height: 46px;
+  min-height: 0;
+  padding: 0;
+  border-radius: var(--radius-small);
+  background: var(--overlay-hud);
+}
+
+.shortcut:active { background: color-mix(in srgb, var(--overlay) 90%, transparent); }
+/* An empty place before a shortcut: an outline that holds the later ones where they were. */
+.shortcut.empty { background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-on-overlay) 22%, transparent); }
+.shortcut canvas { width: 32px; height: 32px; image-rendering: pixelated; pointer-events: none; }
+.shortcut.out canvas { opacity: 0.3; }
+.shortcut.equipped { box-shadow: inset 0 0 0 2px var(--highlight); }
+
+.shortcut .amount {
+  position: absolute;
+  right: 4px;
+  bottom: 1px;
+  font-size: 12px;
+  font-weight: 700;
+  text-shadow: 0 0 2px var(--outline), 0 0 2px var(--outline);
+  pointer-events: none;
+}
+
+.shortcut.out .amount { color: var(--danger-on-overlay); }
+
+.shortcut.equipped::after {
+  content: attr(data-label);
+  position: absolute;
+  top: 1px;
+  left: 0;
+  right: 0;
+  color: var(--highlight);
+  font-size: 8px;
+  font-weight: 700;
+  text-align: center;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+/* The number key of each shortcut, where there is a keyboard. */
+@media (hover: hover) and (pointer: fine) {
+  .shortcut::before {
+    content: attr(data-key);
+    position: absolute;
+    left: 4px;
+    bottom: 1px;
+    font-size: 10px;
+    font-weight: 400;
+    opacity: 0.7;
+    pointer-events: none;
+  }
+}
+
+#chat-log li { padding: 4px 10px; font-size: 13px; overflow-wrap: anywhere; animation: chat-log 14s forwards; }
+@keyframes chat-log { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
+
+#open-chat, #bottom-right {
+  position: absolute;
+  bottom: calc(10px + var(--safe-bottom));
+}
+
+#open-chat, #open-bag, #action-sit { background: var(--overlay-hud); }
+#bottom-right { right: 8px; display: flex; gap: 8px; }
+
+/* Action buttons: provisional until the interface design is chosen. */
+#action-sit { padding: 0 14px; }
+#open-quests {
+  position: absolute; top: calc(80px + var(--safe-top)); left: 8px; min-height: 36px; padding: 0 12px;
+  background: var(--overlay-hud); font-size: 14px;
+}
+#open-settings {
+  position: absolute; top: calc(124px + var(--safe-top)); left: 8px; min-height: 36px; padding: 0 12px;
+  background: var(--overlay-hud); font-size: 14px;
+}
+#actions {
+  position: absolute; right: 8px; bottom: calc(66px + var(--safe-bottom)); display: grid; gap: 8px; justify-items: end;
+}
+#actions button { min-width: 92px; background: color-mix(in srgb, var(--action) 88%, transparent); }
+#action-pick-up { background: color-mix(in srgb, var(--action-pick-up) 88%, transparent) !important; }
+
+#open-chat { left: 8px; }
+
+/* --- open chat: the history, who the next line goes to, and the field --- */
+#chat {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(10px + var(--safe-bottom));
+  max-width: 560px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+#chat-history, #chat-online {
+  margin: 0;
+  padding: 4px 0;
+  border-radius: var(--radius-small);
+  background: var(--overlay-panel);
+  color: var(--text-on-overlay);
+  font-size: 14px;
+}
+
+#chat-history {
+  max-height: 26vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  list-style: none;
+}
+
+#chat-history:empty { display: none; }
+#chat-history li { padding: 5px 10px; overflow-wrap: anywhere; }
+#chat-history li[data-name] { min-height: 36px; padding: 8px 10px; cursor: pointer; }
+#chat-history li[data-name]:active { background: color-mix(in srgb, var(--text-on-overlay) 14%, transparent); }
+#chat-history time { margin-right: 6px; color: color-mix(in srgb, var(--text-on-overlay) 55%, transparent); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* Who speaks tells the kinds of line apart, in the over-map log and in the history. */
+:is(#chat-log, #chat-history) li b { color: var(--chat-speaker); }
+:is(#chat-log, #chat-history) .chat-local b { color: var(--chat-local-speaker); }
+:is(#chat-log, #chat-history) .chat-npc b { color: var(--chat-npc-speaker); }
+:is(#chat-log, #chat-history) :is(.chat-whisper, .chat-whisperSent) { color: var(--chat-whisper); }
+:is(#chat-log, #chat-history) :is(.chat-whisper, .chat-whisperSent) b { color: var(--chat-whisper-speaker); }
+:is(#chat-log, #chat-history) .chat-whisperSent.failed { text-decoration: line-through color-mix(in srgb, var(--text-on-overlay) 45%, transparent); }
+:is(#chat-log, #chat-history) .chat-announcement { color: var(--chat-announcement); font-weight: 700; }
+#chat-history .chat-announcement { border-left: 3px solid var(--chat-announcement); padding-left: 8px; background: color-mix(in srgb, var(--chat-announcement) 10%, transparent); }
+#chat-history .chat-announcement b { color: var(--chat-announcement); text-transform: uppercase; font-size: 0.85em; }
+#chat-history .chat-messageOfTheDay { color: color-mix(in srgb, var(--text-on-overlay) 65%, transparent); font-size: 0.9em; }
+:is(#chat-log, #chat-history) :is(.chat-server, .chat-script) { color: var(--chat-server); font-style: italic; }
+:is(#chat-log, #chat-history) .chat-info { color: color-mix(in srgb, var(--text-on-overlay) 70%, transparent); }
+
+/* --- emote picker: in the chat window, in place of the history --- */
+#emote-picker { border-radius: var(--radius-small); background: var(--overlay-panel); color: var(--text-on-overlay); font-size: 14px; }
+#emote-picker header { display: flex; justify-content: space-between; align-items: center; padding: 0 0 0 10px; }
+#close-emotes { min-height: 44px; padding: 0 14px; background: none; }
+#emote-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 4px;
+  max-height: 26vh; overflow-y: auto; padding: 2px 8px 8px; touch-action: pan-y; overscroll-behavior: contain;
+}
+#emote-list button { position: relative; display: grid; place-items: center; min-height: 48px; padding: 0; background: color-mix(in srgb, var(--text-on-overlay) 10%, transparent); }
+#emote-list button:active { background: color-mix(in srgb, var(--text-on-overlay) 24%, transparent); }
+#emote-list canvas { width: 30px; height: 32px; image-rendering: pixelated; pointer-events: none; }
+/* Where there is a keyboard, the Alt key of each of the first twelve. */
+.keyboard-first #emote-list button[data-key]::before {
+  content: "Alt " attr(data-key); position: absolute; left: 3px; top: 1px; font-size: 9px; font-weight: 400; opacity: 0.7;
+}
+#chat-emotes { flex: none; min-width: 48px; padding: 0 10px; background: var(--overlay-panel); font-size: 22px; }
+#chat-emotes[aria-pressed="true"] { background: var(--accent); }
+#chat-online header { display: flex; justify-content: space-between; align-items: center; padding: 0 0 0 10px; }
+#close-chat-online { min-height: 44px; padding: 0 14px; background: none; }
+#chat-online-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 22vh; overflow-y: auto; padding: 2px 8px 6px; touch-action: pan-y; }
+#chat-online-list button { min-height: 44px; padding: 0 14px; background: color-mix(in srgb, var(--text-on-overlay) 16%, transparent); font-weight: 600; }
+#chat-online-list button small { margin-left: 6px; font-weight: 400; opacity: 0.75; }
+
+#chat-recipient { display: flex; gap: 6px; }
+#chat-recipient button {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  overflow: hidden;
+  background: var(--overlay-panel);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#chat-recipient button[aria-pressed="true"] { background: var(--accent); }
+#chat-who { margin-left: auto; flex: none; }
+#chat-recipient #chat-to-everyone { flex: none; }
+#chat-recipient #chat-ignore { flex: none; min-width: 44px; padding: 0 10px; font-size: 20px; }
+#chat-recipient #chat-ignore[aria-pressed="true"] { background: var(--text-muted); }
+
+#chat-form { display: flex; gap: 6px; }
+
+#chat-form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+#chat-send { padding: 0 16px; }
+#close-chat { padding: 0 14px; background: var(--overlay-panel); }
+
+#dialog, #bag, #shop, #trade, .window {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(10px + var(--safe-bottom));
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 14px 16px 16px;
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#dialog-speaker, #bag h2, #shop h2, .window h2 { margin: 0 0 6px; font-size: 15px; color: var(--accent-strong); }
+
+/* --- bag --- */
+#bag, #shop { user-select: none; -webkit-user-select: none; }
+#bag header, #shop header { display: flex; justify-content: space-between; align-items: center; }
+#close-bag, #close-shop { min-height: 44px; margin: -8px -8px 0 0; padding: 0 14px; background: none; color: var(--text); }
+#bag-empty, #shop-empty { margin: 4px 0 8px; color: var(--text-muted); }
+
+#bag-slots, #shop-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 6px;
+  max-height: 30vh;
+  overflow: auto;
+  padding: 2px;
+}
+
+.item-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  min-height: 56px;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-raised);
+}
+
+.item-slot:active { background: var(--surface-pressed); }
+.item-slot canvas { width: 40px; height: 40px; image-rendering: pixelated; }
+.item-slot.equipped { background: var(--surface-tinted); border-color: var(--border-strong); }
+.item-slot.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+
+.item-slot .amount {
+  position: absolute;
+  right: 3px;
+  bottom: 1px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  text-shadow: 0 0 2px var(--surface-raised), 0 0 2px var(--surface-raised);
+}
+
+.item-slot.equipped::after {
+  content: attr(data-label);
+  position: absolute;
+  top: 1px;
+  left: 0;
+  right: 0;
+  color: var(--accent-strong);
+  font-size: 9px;
+  font-weight: 700;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+#bag-detail, #shop-detail { margin-top: 10px; padding-top: 8px; border-top: 2px solid var(--border); }
+#bag-item-name, #shop-item-name { font-size: 16px; }
+#bag-item-description, #shop-item-description { margin: 2px 0 0; font-size: 14px; color: var(--text-secondary); }
+/* What an item does: small labels under its description, as the changes of a dialog. */
+.item-facts { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.item-facts:empty { display: none; }
+.item-facts li { padding: 2px 9px; border-radius: 999px; background: var(--surface-tinted); font-size: 13px; font-weight: 600; }
+.item-facts li.minus { background: var(--accent-surface); color: var(--accent-strong); }
+.item-facts li[data-fact="weight"], .item-facts li[data-fact="effect"] { background: none; border: 1px solid var(--border); font-weight: 400; }
+#bag-buttons, #shop-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+#bag-buttons button, #shop-buttons button { flex: 1 1 auto; }
+#bag-buttons button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+
+/* --- status and quests --- */
+.window { user-select: none; -webkit-user-select: none; max-height: 78vh; overflow: auto; }
+.window header { display: flex; justify-content: space-between; align-items: center; }
+.window .close { min-height: 44px; margin: -8px -8px 0 0; padding: 0 14px; background: none; color: var(--text); }
+#status-bars, #status-derived { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 4px 0 10px; }
+#status-bars dt, #status-derived dt { color: var(--text-secondary); }
+#status-bars dd, #status-derived dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+#status-derived { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); padding-top: 8px; border-top: 2px solid var(--border); }
+#status-derived div { display: flex; justify-content: space-between; gap: 8px; }
+#status-stat-points { margin: 0 0 8px; font-weight: 700; color: var(--accent-strong); }
+#status-stats { display: grid; gap: 6px; margin-bottom: 10px; }
+.stat { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; }
+.stat strong { display: block; }
+.stat small { display: block; color: var(--text-secondary); font-size: 13px; }
+.stat output { min-width: 2.5em; font-size: 18px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.stat button { min-width: 64px; min-height: 44px; padding: 0 10px; }
+/* --- settings: one row per control, each a finger high --- */
+#settings label { display: flex; align-items: center; gap: 12px; min-height: 48px; border-top: 1px solid var(--border); }
+#settings label > span { flex: 1 1 auto; }
+#settings input[type="checkbox"] { width: 26px; height: 26px; margin: 0 4px 0 0; accent-color: var(--accent); }
+#settings label.setting-volume { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 170px) 3.2em; }
+#settings input[type="range"] { width: 100%; height: 44px; margin: 0; accent-color: var(--accent); }
+#settings input:disabled { opacity: 0.4; }
+#settings output { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+#settings-sound-note { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--accent-surface); color: var(--accent-strong); font-size: 14px; }
+.settings-help { margin: 8px 0 0; color: var(--text-muted); font-size: 13px; }
+#settings-session { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 2px solid var(--border); }
+#settings-session button { flex: 1 1 auto; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+/* --- player menu --- */
+#player-menu { max-width: 420px; }
+#player-menu-facts { margin: -4px 0 12px; color: var(--text-secondary); }
+#player-menu-buttons { display: grid; gap: 8px; }
+#player-menu-buttons button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#keys-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 4px 0 4px; align-items: baseline; }
+#keys-list dt { white-space: nowrap; }
+#keys-list dd { margin: 0; }
+#keys-list kbd {
+  display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 2px solid var(--border); border-bottom-width: 3px;
+  border-radius: 6px; background: var(--surface-raised); font: 600 13px var(--font-ui); text-align: center;
+}
+#quests-empty { margin: 4px 0 8px; color: var(--text-muted); }
+#quests-list { display: grid; gap: 8px; }
+#quests-list h3 { margin: 6px 0 0; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.quest { border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-raised); }
+.quest summary { min-height: 44px; padding: 10px 12px; font-weight: 700; cursor: pointer; }
+.quest.finished summary { font-weight: 500; color: var(--text-secondary); }
+.quest div { padding: 0 12px 12px; display: grid; gap: 6px; font-size: 15px; }
+.quest p { margin: 0; }
+.quest .info { color: var(--text-secondary); font-size: 14px; }
+
+/* --- trade: the request, under the minimap, and the window, from the bottom. The other player's offer comes
+   first; the buttons stay at the bottom, under the thumb. --- */
+#trade-request {
+  position: absolute;
+  top: calc(172px + var(--safe-top));
+  left: 8px;
+  right: 8px;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 10px 12px 12px;
+  border: 2px solid var(--highlight);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--callout) 92%, transparent);
+  color: var(--text-on-overlay);
+  box-shadow: var(--shadow);
+  z-index: 5;
+}
+
+#trade-request p { margin: 0 0 8px; font-weight: 600; text-align: center; }
+#trade-request div { display: flex; gap: 8px; }
+#trade-request button { flex: 1 1 0; min-height: 44px; }
+#trade-request button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
+
+#trade {
+  max-width: 640px;
+  max-height: calc(100% - 20px - var(--safe-top) - var(--safe-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#trade header { display: flex; justify-content: space-between; align-items: center; }
+#trade h2 { margin: 0; font-size: 15px; color: var(--accent-strong); }
+#close-trade { min-height: 44px; margin: -8px -8px 0 0; padding: 0 14px; background: none; color: var(--text); }
+#trade h3 { margin: 0 0 4px; font-size: 14px; }
+#trade h3 small { display: block; font-weight: 400; color: var(--text-muted); }
+#trade-offers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
+.trade-offer { padding: 8px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+.trade-offer.confirmed { border-color: var(--success-border); background: var(--success-surface); }
+.trade-offer.confirmed h3 small { color: var(--success); font-weight: 700; }
+.trade-offer ul { display: grid; gap: 2px; max-height: 24vh; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.trade-offer li { position: relative; display: flex; align-items: center; gap: 6px; min-height: 32px; font-size: 14px; overflow-wrap: anywhere; }
+.trade-offer li canvas { flex: none; width: 32px; height: 32px; image-rendering: pixelated; }
+.trade-offer li b { margin-left: auto; white-space: nowrap; }
+.trade-offer li.coins { padding-left: 2px; font-weight: 700; color: var(--accent-strong); }
+.trade-offer li.late { background: var(--highlight-surface); border-radius: 6px; }
+.trade-offer li.late::after {
+  content: attr(data-label); flex: none; margin-left: auto; white-space: nowrap; padding: 0 5px; border-radius: 999px; background: var(--warning); color: var(--text-on-accent);
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+}
+#trade-warning { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--warning-surface); color: var(--warning-text); font-size: 14px; font-weight: 700; }
+#trade-summary { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-tinted); font-size: 15px; font-weight: 600; }
+#trade-pick { margin-top: 8px; padding-top: 8px; border-top: 2px solid var(--border); }
+#trade-bag-empty { margin: 0 0 6px; color: var(--text-muted); font-size: 14px; }
+#trade-bag {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; max-height: 22vh; overflow: auto; padding: 2px;
+}
+#trade-bag .item-slot { min-height: 52px; }
+#trade-pick-detail { margin-top: 8px; }
+#trade-pick-name { font-size: 15px; }
+#trade-amount, #trade-coins-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+#trade-amount button:not(#trade-add), #trade-coins-form button {
+  min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border);
+}
+#trade-add { flex: 1 1 auto; min-height: 44px; }
+#trade-count { min-width: 2em; font-size: 18px; font-weight: 700; text-align: center; }
+#trade-coins-form label { font-size: 14px; font-weight: 600; }
+#trade-coins-input { flex: 1 1 6em; min-width: 0; min-height: 44px; padding: 0 10px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input); font-size: 16px; }
+#trade-buttons { position: sticky; bottom: -16px; display: flex; gap: 8px; margin: 10px -16px -16px; padding: 10px 16px 16px; background: var(--surface); }
+#trade-buttons button { flex: 1 1 0; }
+#trade-buttons button.secondary { flex: 0 1 auto; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#trade-buttons button:disabled { opacity: 0.55; }
+#trade-agree:not(:disabled) { background: var(--success); }
+
+/* --- shop --- */
+#shop-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 10px; }
+#shop-modes button { min-height: 44px; padding: 0 16px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#shop-modes button[aria-selected="true"] { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
+#shop-coins { margin-left: auto; font-weight: 700; color: var(--accent-strong); white-space: nowrap; }
+#shop-slots { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
+#shop-slots .item-slot { aspect-ratio: auto; padding: 4px 0 18px; }
+.item-slot .price {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.item-slot.unaffordable .price { color: var(--price-unaffordable); }
+#shop-slots .item-slot .amount { top: 1px; bottom: auto; }
+#shop-amount { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+#shop-amount button { min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#shop-count { min-width: 2.5em; font-size: 18px; font-weight: 700; text-align: center; }
+#shop-buttons button:disabled { opacity: 0.5; }
+#dialog-text { font-size: 17px; line-height: 1.45; max-height: 40vh; overflow: auto; }
+#dialog-text p { margin: 0 0 8px; }
+#dialog-changes { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+#dialog-changes:empty { display: none; }
+
+#dialog-changes li {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-tinted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#dialog-buttons { display: grid; gap: 8px; margin-top: 10px; }
+#dialog-buttons button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#dialog-buttons button.leave { border-style: dashed; color: var(--text-muted); }
+/* The option of a choice that Enter or Space would pick: shown where there is a keyboard, or once an arrow
+   was pressed. On a computer's screen each option also shows its number key. */
+:is(.keyboard-first, #dialog.keyboard) #dialog-buttons button.highlighted { outline: 3px solid var(--text); outline-offset: 2px; }
+@media (min-width: 700px) {
+  .keyboard-first #dialog-buttons button[data-key]::before {
+    content: attr(data-key);
+    display: inline-block;
+    min-width: 1.6em;
+    margin-right: 10px;
+    padding: 0 4px;
+    border: 2px solid currentColor;
+    border-radius: 6px;
+    font-size: 13px;
+    line-height: 1.4;
+    opacity: 0.75;
+  }
+}
+#dialog-input { min-height: 48px; padding: 0 12px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface-input); font-size: 18px; }
+
+#overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+  background: var(--overlay-cover);
+  color: var(--text-on-overlay);
+  text-align: center;
+  font-size: 18px;
+  z-index: 10;                   /* over every window: while it shows, nothing else takes a touch */
+}
+
+#overlay p { margin: 0; max-width: 34em; }
+#overlay-detail { font-size: 15px; color: color-mix(in srgb, var(--text-on-overlay) 80%, transparent); min-height: 1.4em; }
+#overlay-detail.error { color: var(--danger-on-overlay-soft); }
+#overlay-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+#overlay-buttons button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
+
+/* --- license notice: over any screen; its text scrolls inside it --- */
+button.link {
+  min-height: 44px;
+  padding: 0 8px;
+  background: none;
+  color: var(--accent-strong);
+  font-weight: 400;
+  font-size: 14px;
+  text-decoration: underline;
+}
+button.link:active { background: var(--surface-pressed); }
+#login-license { justify-self: center; }
+#settings-license { display: block; margin: 8px auto 0; }
+#license {
+  width: min(100% - 16px, 640px);
+  max-width: none;
+  max-height: calc(100% - 16px - var(--safe-top) - var(--safe-bottom));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-family: var(--font-ui);
+}
+#license[open] { display: flex; flex-direction: column; }
+#license::backdrop { background: var(--overlay-cover); }
+#license header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--border); }
+#license h2 { margin: 0; font-size: 17px; color: var(--accent-strong); }
+#license .close { min-width: 44px; min-height: 44px; padding: 0 14px; background: none; color: var(--text); }
+#license-body {
+  overflow-y: auto;
+  padding: 4px 16px 16px;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#license-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#license-body p { margin: 8px 0; }
+#license-body h3 { margin: 16px 0 4px; font-size: 15px; color: var(--accent-strong); }
+#license-body a { color: var(--accent-strong); }
+#license-body small { color: var(--text-secondary); }
+.license-warranty { color: var(--text-secondary); }
+.license-credit { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--surface-raised); }
+.license-credit h4 { margin: 0 0 4px; font-size: 14px; }
+.license-credit dl { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 2px 10px; margin: 0; }
+.license-credit dt { color: var(--text-secondary); }
+.license-credit dd { margin: 0; }
+#license-game-credits { margin: 4px 0; padding-left: 20px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .notice, #chat-log li { animation-duration: 0.01s; animation-delay: 2.5s; }
+  .announcement { animation: none; }
+  .notice.action { animation-duration: 0.01s; animation-delay: 6.8s; }
+  #hp-fill { transition: none; }
+}

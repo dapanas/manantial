@@ -1,0 +1,4335 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright © 2026 Daniel Pérez and contributors
+// Entry point: the login and character creation screens, the drawing loop, touches and the interface over the map.
+import { log, enable } from './diagnostics.js';
+import { t, applyTexts, configureTexts, currentLanguage } from './texts.js';
+import {
+  login, backToCharacters, startingStats, isRefusal, isCancelled, isNewPassword, MAX_CHARACTERS, NEW_PASSWORD_MIN,
+} from './session.js';
+import { Reconnection } from './reconnection.js';
+import { Resources } from './resources.js';
+import { GameData } from './data.js';
+import { GameMap, TILE } from './map.js';
+import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS } from './world.js';
+import { build } from './net.js';
+import { Particles } from './particles.js';
+import { loadSprite, Sprite } from './sprites.js';
+import { ShortcutBar, SHORTCUTS } from './shortcuts.js';
+import { IgnoreList } from './ignored.js';
+import { Sound } from './audio.js';
+import { Settings } from './settings.js';
+import { theme, readTheme, rainbow } from './theme.js';
+
+const $ = (id) => document.getElementById(id);
+const TILES_ON_SHORT_SIDE = 11;  // how many tiles should be visible along the short side of the screen
+const MIN_TOUCH_SIZE = 44;       // minimum side, in screen points, of anything that can be tapped
+
+let config = null;
+let resources = null;
+let data = null;
+let world = null;
+let particles = null;            // particle engine (effects on beings)
+let viewedMap = null;            // while the test API's viewMap draws another map: {map, x, y}, the one played
+// {being, roots: [{root, dx, dy}], lasting}: effects that travel with a being. A lasting one (a status effect's)
+// has no end of its own: it is switched off when its being leaves the world.
+const attachedEffects = [];
+let canvas = null;
+let ctx = null;
+let zoom = 2;                    // real pixels per art pixel
+let camera = { x: 0, y: 0 };
+let walkMarker = null;           // "heading there" sign: {x, y, age}
+let selectedSlot = null;         // bag slot being looked at (inventory index)
+let shortcutBar = null;          // the items of the shortcut bar, for the character being played
+let ignored = null;              // the players the account ignores (ignored.js)
+let lastFrameTime = 0;
+let configReady = null;          // promise of the configuration: the login waits for it before connecting
+let newCharacterStats = startingStats(null);   // the stats a new character starts with (the game file may set them)
+// The account of the session, {user, password}, to log in again after a lost connection. Only in memory: never
+// in the browser's storage nor in the address, and forgotten on going back to the login screen.
+let account = null;
+// Aborts when the player goes back to the login screen (forgetAccount): every login of the session under way
+// (the login form's, a reconnection's, a change of character's, the character selection's) stops sending and
+// its waits end at once (session.js, Cancelled). A new one is made for the next session.
+let leaving = new AbortController();
+let looping = false;             // the drawing loop is running (it is started once per page)
+const settings = new Settings(); // the settings of this device (settings window)
+let sound = new Sound();         // music and sound effects; made again once the game file is read
+// Where this client's source is published: what the license notice links to when the game file names no
+// address of its own (a game that changes the client must name where its changed source is).
+const CLIENT_SOURCE = 'https://github.com/dapanas/manantial';
+let gameLicense = { sourceUrl: CLIENT_SOURCE, credits: [] };   // what the game file says for the license notice
+let gameReady = Promise.resolve();   // the game file read (or given up): set by init()
+
+// --- configuration ---------------------------------------------------------------------------------------
+
+async function loadConfig() {
+  let c = {};
+  try {
+    const r = await fetch('config.json', { cache: 'no-store' });
+    if (r.ok) c = await r.json();
+  } catch { /* no file: the defaults apply */ }
+  const gameHost = c.gameHost || location.hostname;
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  return {
+    gameHost,
+    gamePort: c.gamePort || 6901,
+    // bridgeHere: the page's server passes WebSocket connections on to the bridge, so everything goes through
+    // one port. Otherwise the bridge is looked for on its own port of the same machine.
+    bridge: c.bridge || (c.bridgeHere ? `${scheme}://${location.host}/`
+      : `${scheme}://${location.hostname}:${c.bridgePort || 8092}/`),
+    data: c.data || 'data/',
+    log: c.log || null,
+    // Trading between players, on unless the server's configuration turns it off ("trade": false): then the
+    // player menu offers no trade and requests are declined.
+    trade: c.trade !== false,
+  };
+}
+
+/**
+ * What belongs to the game that uses this client (game.json, optional): name, language, the texts it changes,
+ * its theme's style sheet and the stats its new characters start with. Without that file the client works with
+ * its default texts and its neutral look. ?theme=none in the address leaves the theme out, for testing.
+ */
+async function loadGame() {
+  let game = {};
+  try {
+    const r = await fetch('game.json', { cache: 'no-store' });
+    if (r.ok) game = await r.json();
+  } catch { /* no file */ }
+  configureTexts({ language: game.language, texts: game.texts });
+  if (game.startingStats !== undefined) {
+    newCharacterStats = startingStats(game.startingStats);
+    if (String(newCharacterStats) !== String(game.startingStats)) {
+      console.warn('game.json: startingStats must be six whole numbers from 1 to 9 that add up to 30; using the default');
+    }
+  }
+  if (game.name) {
+    document.title = game.name;
+    $('game-name').textContent = game.name;
+    document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', game.shortName || game.name);
+  }
+  if (typeof game.soundFallback === 'string') sound = new Sound({ fallback: game.soundFallback.toLowerCase() });
+  applySoundSettings();
+  $('settings-sound-note').hidden = sound.supported;
+  gameLicense = readGameLicense(game);
+  if (game.themeColor) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', game.themeColor);
+  const withTheme = new URLSearchParams(location.search).get('theme') !== 'none';
+  if (withTheme && game.style && /^[\w./-]+\.css$/.test(game.style) && !game.style.includes('..')) {
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = `game/${game.style}`;
+    // The login screen waits for the theme (it stays hidden while the body is "loading"), so that it never shows
+    // the neutral look for an instant; the drawing reads the theme again once it is there.
+    await new Promise((resolve) => {
+      sheet.addEventListener('load', resolve);
+      sheet.addEventListener('error', () => { console.warn(`game.json: the style sheet ${game.style} did not load`); resolve(); });
+      document.head.append(sheet);
+    });
+    readTheme();
+  }
+}
+
+// --- login -----------------------------------------------------------------------------------------------
+
+function setLoginStatus(text, isError = false) {
+  const e = $('login-status');
+  e.textContent = text;
+  e.classList.toggle('error', isError);
+}
+
+function setUpLogin() {
+  // The password is never read from the address; if it got there (an old link), it is removed from the bar
+  // and from the history. The form has method="post" so that, if this code failed to load, the browser does
+  // not put it in the address either.
+  const params = new URLSearchParams(location.search);
+  if (params.has('password')) {
+    params.delete('password');
+    const rest = params.toString();
+    history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : ''));
+  }
+  let remembered = '';
+  try { remembered = localStorage.getItem('user') || ''; } catch { /* storage blocked */ }
+  $('user').value = params.get('user') || remembered;
+  $('new-account').addEventListener('change', () => {
+    $('login-button').textContent = t($('new-account').checked ? 'login.next' : 'login.enter');
+    $('password').autocomplete = $('new-account').checked ? 'new-password' : 'current-password';
+  });
+  $('login-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const user = $('user').value.trim();
+    const isNew = $('new-account').checked;
+    $('login-button').disabled = true;
+    const password = $('password').value;
+    try {
+      log(`login attempt: ${user}${isNew ? ' (new account)' : ''}`);
+      await configReady;
+      log(`connecting through ${config.bridge} to ${config.gameHost}:${config.gamePort}`);
+      const result = await login(config, { user, password, isNew },
+        (text) => { log(`step: ${text}`); setLoginStatus(text); }, { signal: leaving.signal });
+      if (result.characters) {
+        log(`login: ${user} has ${result.characters.list.length} characters`);
+        setLoginStatus('');
+        await openCharacters(result.characters, user);
+      } else {
+        log(`login ok: ${user} on ${result.mapName} (${result.x}, ${result.y})`);
+        account = { user, password };
+        await startGame(result, user, setLoginStatus);
+      }
+    } catch (error) {
+      log(`login failed: ${error.stack || error.message}`);
+      if (!isCancelled(error)) setLoginStatus(error.message, true);
+    } finally {
+      $('login-button').disabled = false;
+    }
+  });
+}
+
+// --- character creation ----------------------------------------------------------------------------------
+// The screen an account without a character gets after the login: a name, a hair style and a hair color, with
+// a preview that is a being like those of the map, dressed and drawn by the same code. No gender is asked:
+// the server gives none to a new character, and the preview has the body the game will draw for it.
+
+const PREVIEW_FEET = { x: 32, y: 58 };   // where the previewed being stands inside its 64 x 64 canvas
+const PREVIEW_CONTEXT = { willReadFrequently: true };   // a small canvas kept in memory: reading it back is cheap
+const creation = {
+  pending: null,                 // session.js's Characters while the screen shows
+  user: '',
+  fromSelection: false,          // it was opened from the character selection, where "Back" returns
+  choices: null,                 // {hairStyles: [number], hairColors: [{id, swatch}]} from the client data
+  look: { hairStyle: 0, hairColor: 0 },
+  being: null,                   // the previewed being
+  ready: false,                  // the preview shows the look chosen (its sprites have loaded)
+  ticket: 0,                     // counts the looks asked for: only the last one to load marks the preview ready
+  busy: false,
+  lastFrame: 0,
+};
+
+function setCreationStatus(text, isError = false) {
+  const e = $('creation-status');
+  e.textContent = text;
+  e.classList.toggle('error', isError);
+}
+
+async function loadData() {
+  if (!data) {
+    const loading = new GameData(resources);
+    await loading.load();
+    data = loading;
+  }
+}
+
+function showScreen(id) {
+  for (const screen of ['login-screen', 'selection-screen', 'creation-screen', 'game-screen']) $(screen).hidden = screen !== id;
+}
+
+/** What login() returned for an account it did not enter with: the character creation when it has no
+ *  character, the character selection otherwise. */
+async function openCharacters(pending, user) {
+  if (pending.list.length) await openSelection(pending, user);
+  else await openCreation(pending, user);
+}
+
+/** Shows the character creation screen: for an account without a character, or from the character selection. */
+async function openCreation(pending, user, fromSelection = false) {
+  creation.pending = pending;
+  creation.user = user;
+  creation.fromSelection = fromSelection;
+  creation.choices = null;
+  creation.ready = false;
+  $('creation-name').value = '';
+  $('creation-colors').replaceChildren();
+  showScreen('creation-screen');
+  drawCreation();
+  setCreationStatus(t('creation.loading'));
+  try {
+    await loadData();
+    creation.choices = await data.creationChoices();
+  } catch (error) {
+    log(`character creation: ${error.stack || error.message}`);
+    setCreationStatus(t('creation.unavailable', { detail: error.message }), true);
+    return;
+  }
+  // Like the Mana client, the screen opens on a hair style and a hair color picked at random.
+  const any = (list) => list[Math.floor(Math.random() * list.length)];
+  creation.look = {
+    hairStyle: any(creation.choices.hairStyles) ?? 0,
+    hairColor: any(creation.choices.hairColors)?.id ?? 0,
+  };
+  $('creation-colors').replaceChildren(...creation.choices.hairColors.map((color, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.style.background = color.swatch;
+    button.setAttribute('aria-label', t('creation.hairColorNumber', { n: index + 1 }));
+    button.addEventListener('click', () => changeLook({ hairColor: color.id }));
+    return button;
+  }));
+  creation.being = new Being(0, 'player', 0, 0, 0);
+  creation.being.gender = pending.gender;      // the body the game will draw for the new character
+  setCreationStatus('');
+  changeLook({});
+  creation.lastFrame = performance.now();
+  requestAnimationFrame(drawPreview);
+}
+
+/** Changes part of the look and dresses the preview again. */
+function changeLook(change) {
+  if (creation.busy || !creation.choices) return;
+  Object.assign(creation.look, change);
+  Object.assign(creation.being, creation.look);
+  creation.ready = false;
+  const ticket = ++creation.ticket;
+  dressBeing(creation.being, data, resources).then(() => { if (ticket === creation.ticket) creation.ready = true; });
+  drawCreation();
+}
+
+function stepHairStyle(by) {
+  const styles = creation.choices ? creation.choices.hairStyles : [];
+  if (!styles.length) return;
+  const index = styles.indexOf(creation.look.hairStyle);
+  changeLook({ hairStyle: styles[(index + by + styles.length) % styles.length] });   // goes round, as in the Mana client
+}
+
+/** Puts the controls in line with the look chosen. */
+function drawCreation() {
+  const styles = creation.choices ? creation.choices.hairStyles : [];
+  $('creation-style-count').textContent = styles.length
+    ? t('creation.styleCount', { n: styles.indexOf(creation.look.hairStyle) + 1, total: styles.length }) : '';
+  const colors = creation.choices ? creation.choices.hairColors : [];
+  [...$('creation-colors').children].forEach((button, index) => {
+    button.setAttribute('aria-pressed', String(colors[index].id === creation.look.hairColor));
+    button.disabled = creation.busy;
+  });
+  for (const id of ['creation-previous-style', 'creation-next-style']) $(id).disabled = creation.busy || styles.length < 2;
+  $('creation-create').disabled = creation.busy || !creation.choices;
+  $('creation-back').disabled = creation.busy;
+}
+
+function drawPreview(now) {
+  if ($('creation-screen').hidden || !creation.being) return;
+  requestAnimationFrame(drawPreview);
+  const being = creation.being;
+  being.update(Math.min(100, now - creation.lastFrame));
+  creation.lastFrame = now;
+  const preview = $('creation-preview');
+  const previewCtx = preview.getContext('2d', PREVIEW_CONTEXT);
+  previewCtx.setTransform(1, 0, 0, 1, 0, 0);
+  previewCtx.clearRect(0, 0, preview.width, preview.height);
+  if (!being.sprite) return;
+  previewCtx.imageSmoothingEnabled = false;
+  previewCtx.setTransform(1, 0, 0, 1, PREVIEW_FEET.x - being.px, PREVIEW_FEET.y - being.py);
+  being.draw(previewCtx);
+}
+
+async function submitCreation() {
+  if (creation.busy || !creation.choices) return;
+  const name = $('creation-name').value.trim().replace(/\s+/g, ' ');
+  creation.busy = true;
+  drawCreation();
+  try {
+    log(`character creation: ${creation.user} asks for "${name}" (hair style ${creation.look.hairStyle}, hair color ${creation.look.hairColor})`);
+    const session = await creation.pending.create({ name, ...creation.look, stats: newCharacterStats },
+      (text) => { log(`step: ${text}`); setCreationStatus(text); });
+    log(`character created: ${creation.user} on ${session.mapName} (${session.x}, ${session.y})`);
+    account = creation.pending.form;    // with the untested password, if a change left one (session.js)
+    const found = foundPassword(account);
+    await startGame(session, creation.user, setCreationStatus);
+    if (found && world) showNotice(found);
+    creation.pending = null;
+    creation.being = null;
+    setCreationStatus('');
+  } catch (error) {
+    log(`character creation failed: ${error.stack || error.message}`);
+    setCreationStatus(error.message, true);
+  } finally {
+    creation.busy = false;
+    drawCreation();
+  }
+}
+
+function setUpCreation() {
+  $('creation-form').addEventListener('submit', (event) => { event.preventDefault(); submitCreation(); });
+  $('creation-previous-style').addEventListener('click', () => stepHairStyle(-1));
+  $('creation-next-style').addEventListener('click', () => stepHairStyle(1));
+  $('creation-back').addEventListener('click', () => {
+    if (creation.busy) return;
+    const { pending, user, fromSelection } = creation;
+    creation.pending = null;
+    creation.being = null;
+    setCreationStatus('');
+    if (fromSelection) { openSelection(pending, user); return; }
+    pending.cancel();
+    backToLogin('');
+  });
+}
+
+// --- character selection ---------------------------------------------------------------------------------
+// The screen of an account with several characters, as the Mana client's (gui/charselectdialog.cpp): each
+// character with its name, level and look, drawn by the same code as the beings of the map; enter with one,
+// create another in a free character number, or delete one after typing its name. An account with exactly
+// one character goes past it; the settings window's change of character brings it back.
+
+const choosing = {
+  pending: null,                 // session.js's Characters while the screen shows
+  user: '',
+  cards: [],                     // [{character, being, canvas, button, ready}], in character number order
+  selected: 0,                   // index of cards
+  lastId: null,                  // the character played last: selected when the screen opens
+  deleting: null,                // the character whose deletion is being asked, while it is
+  password: false,               // the password change shows
+  busy: false,
+  lastFrame: 0,
+};
+
+function setSelectionStatus(text, isError = false) {
+  const e = $('selection-status');
+  e.textContent = text;
+  e.classList.toggle('error', isError);
+}
+
+/** After a password change whose outcome was in doubt, the words that tell which password a login found to work
+ *  ("the new one", "the previous one"; never the password), once; '' when there is nothing to tell. */
+function foundPassword(form) {
+  if (!form || !form.found) return '';
+  const words = t(`password.found.${form.found}`);
+  form.found = null;
+  return words;
+}
+
+/** Puts words first on the character selection's status line (what foundPassword says), before the rest. */
+function joinWords(...parts) { return parts.filter(Boolean).join(' '); }
+
+/** Shows the character selection for an account's characters (session.js's Characters). */
+async function openSelection(pending, user) {
+  choosing.pending = pending;
+  choosing.user = user;
+  choosing.deleting = null;
+  closePassword();
+  choosing.busy = true;
+  choosing.cards = [];
+  $('selection-list').replaceChildren();
+  $('selection-account').textContent = t('selection.account', { user });
+  showScreen('selection-screen');
+  setSelectionStatus(t('selection.loading'));
+  drawSelection();
+  try {
+    await loadData();
+  } catch (error) {
+    log(`character selection: ${error.stack || error.message}`);
+    setSelectionStatus(error.message, true);
+    return;
+  } finally {
+    choosing.busy = false;
+  }
+  setSelectionStatus(foundPassword(pending.form));
+  buildSelectionCards();
+  choosing.lastFrame = performance.now();
+  requestAnimationFrame(drawSelectionPreviews);
+}
+
+/** A card per character: its preview, name and level. */
+function buildSelectionCards() {
+  const list = choosing.pending.list.slice().sort((a, b) => a.number - b.number);
+  choosing.cards = list.map((character, index) => {
+    const being = new Being(0, 'player', 0, 0, 0);
+    // The body the map draws it with: its own gender once a script set one, else the account's.
+    being.gender = character.gender === 0 || character.gender === 1 ? character.gender : choosing.pending.gender;
+    being.hairStyle = character.hairStyle;
+    being.hairColor = character.hairColor;
+    being.look = Object.fromEntries(Object.entries(character.look).filter(([, item]) => item > 0));
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const button = createButton('', () => { choosing.selected = index; choosing.deleting = null; drawSelection(); }, 'character-card');
+    const name = document.createElement('strong');
+    name.textContent = character.name;
+    const level = document.createElement('small');
+    level.textContent = t('selection.level', { level: character.level });
+    button.append(canvas, name, level);
+    button.setAttribute('aria-label', t('selection.card', { name: character.name, level: character.level }));
+    const card = { character, being, canvas, button, ready: false };
+    dressBeing(being, data, resources).then(() => { card.ready = true; });
+    return card;
+  });
+  const last = choosing.cards.findIndex((card) => card.character.id === choosing.lastId);
+  choosing.selected = last >= 0 ? last : Math.min(choosing.selected, Math.max(0, choosing.cards.length - 1));
+  $('selection-list').replaceChildren(...choosing.cards.map((card) => card.button));
+  drawSelection();
+}
+
+/** Puts the controls in line with the state of the screen. */
+function drawSelection() {
+  const { cards, busy, deleting, pending, password } = choosing;
+  const none = !cards.length;
+  cards.forEach((card, i) => {
+    card.button.setAttribute('aria-pressed', String(i === choosing.selected));
+    card.button.disabled = busy;
+  });
+  $('selection-empty').hidden = !pending || !none;
+  $('selection-places').textContent = pending ? t('selection.places', { n: pending.list.length, total: MAX_CHARACTERS }) : '';
+  $('selection-enter').disabled = busy || none || !!deleting || password;
+  $('selection-new').disabled = busy || !pending || pending.freeNumber() < 0 || !!deleting || password;
+  $('selection-delete').disabled = busy || none || !!deleting || password;
+  $('selection-back').disabled = busy;
+  $('selection-password').hidden = password;
+  $('selection-password').disabled = busy || !pending || !!deleting;
+  $('selection-password-box').hidden = !password;
+  $('selection-password-confirm').disabled = busy;
+  $('selection-password-cancel').disabled = busy;
+  $('selection-delete-box').hidden = !deleting;
+  if (deleting) {
+    $('selection-delete-text').textContent = t('selection.deleteAsk', { name: deleting.name });
+    $('selection-delete-confirm').disabled = busy || $('selection-delete-name').value.trim() !== deleting.name;
+    $('selection-delete-cancel').disabled = busy;
+  }
+}
+
+function drawSelectionPreviews(now) {
+  if ($('selection-screen').hidden) return;
+  requestAnimationFrame(drawSelectionPreviews);
+  const ms = Math.min(100, now - choosing.lastFrame);
+  choosing.lastFrame = now;
+  for (const card of choosing.cards) {
+    const being = card.being;
+    being.update(ms);
+    const c = card.canvas.getContext('2d', PREVIEW_CONTEXT);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, card.canvas.width, card.canvas.height);
+    if (!being.sprite) continue;
+    c.imageSmoothingEnabled = false;
+    c.setTransform(1, 0, 0, 1, PREVIEW_FEET.x - being.px, PREVIEW_FEET.y - being.py);
+    being.draw(c);
+  }
+}
+
+async function enterSelected() {
+  const card = choosing.cards[choosing.selected];
+  if (choosing.busy || !card || choosing.deleting || choosing.password) return;
+  choosing.busy = true;
+  drawSelection();
+  const { pending, user } = choosing;
+  try {
+    log(`character selection: ${user} enters with "${card.character.name}"`);
+    const session = await pending.enter(card.character, (text) => { log(`step: ${text}`); setSelectionStatus(text); });
+    account = pending.form;        // with the untested password, if a change left one (session.js)
+    choosing.lastId = card.character.id;
+    choosing.pending = null;       // it holds the password: not kept while playing
+    choosing.cards = [];
+    const found = foundPassword(account);
+    await startGame(session, user, setSelectionStatus);
+    if (found && world) showNotice(found);
+  } catch (error) {
+    log(`entering failed: ${error.stack || error.message}`);
+    if (isCancelled(error)) return;            // back on the login screen: the account is forgotten
+    if (!world) choosing.pending = pending;    // still on this screen: the characters stay
+    setSelectionStatus(joinWords(foundPassword(pending.form), error.message), true);
+  } finally {
+    choosing.busy = false;
+    drawSelection();
+  }
+}
+
+/** Asks for the name of the character to delete before deleting it. */
+function askDelete() {
+  const card = choosing.cards[choosing.selected];
+  if (choosing.busy || !card) return;
+  choosing.deleting = card.character;
+  $('selection-delete-name').value = '';
+  setSelectionStatus('');
+  drawSelection();
+  $('selection-delete-name').focus();
+}
+
+async function confirmDelete() {
+  const character = choosing.deleting;
+  if (choosing.busy || !character || $('selection-delete-name').value.trim() !== character.name) return;
+  choosing.busy = true;
+  drawSelection();
+  try {
+    log(`character selection: ${choosing.user} deletes "${character.name}"`);
+    await choosing.pending.delete(character, (text) => setSelectionStatus(text));
+    choosing.deleting = null;
+    setSelectionStatus(joinWords(foundPassword(choosing.pending.form), t('selection.deleted', { name: character.name })));
+    choosing.busy = false;
+    buildSelectionCards();
+  } catch (error) {
+    log(`deleting failed: ${error.stack || error.message}`);
+    setSelectionStatus(joinWords(foundPassword(choosing.pending && choosing.pending.form), error.message), true);
+  } finally {
+    choosing.busy = false;
+    drawSelection();
+  }
+}
+
+// --- password change -------------------------------------------------------------------------------------
+// From the character selection, as in the Mana client (its character selection's "Change password"): the char
+// server takes it only there, on the connection the screen keeps (session.js, Characters.changePassword). The
+// same rules as a new account's password; what the server says is told in words. Afterwards the session's
+// password is the new one: entering, a reconnection and a change of character use it.
+
+const PASSWORD_FIELDS = ['selection-password-current', 'selection-password-new', 'selection-password-repeat'];
+
+function setPasswordStatus(text, isError = false) {
+  const e = $('selection-password-status');
+  e.textContent = text;
+  e.classList.toggle('error', isError);
+}
+
+function openPassword() {
+  if (choosing.busy || !choosing.pending || choosing.deleting) return;
+  choosing.password = true;
+  for (const id of PASSWORD_FIELDS) $(id).value = '';
+  $('selection-password-user').value = choosing.user;
+  setPasswordStatus('');
+  setSelectionStatus('');
+  drawSelection();
+  $('selection-password-current').focus();
+}
+
+/** Closes the password change and forgets what was typed in it. */
+function closePassword() {
+  choosing.password = false;
+  for (const id of PASSWORD_FIELDS) $(id).value = '';
+  setPasswordStatus('');
+}
+
+/** The person closes the password change (Cancel, Escape): the focus goes back to the button that opened it. */
+function cancelPassword() {
+  if (choosing.busy || !choosing.password) return;
+  closePassword();
+  drawSelection();
+  $('selection-password').focus();
+}
+
+async function confirmPassword() {
+  if (choosing.busy || !choosing.password || !choosing.pending) return;
+  const [current, replacement, repeated] = PASSWORD_FIELDS.map((id) => $(id).value);
+  const problem = !current ? t('password.currentMissing')
+    : !isNewPassword(replacement) ? t('password.rules', { min: NEW_PASSWORD_MIN })
+      : replacement !== repeated ? t('password.mismatch')
+        : replacement === current ? t('password.same') : null;
+  if (problem) { setPasswordStatus(problem, true); return; }
+  choosing.busy = true;
+  drawSelection();
+  const { pending } = choosing;
+  const listed = pending.list;
+  let done = false;
+  try {
+    log(`character selection: ${choosing.user} changes the password`);    // never the passwords themselves
+    const words = await pending.changePassword(current, replacement, (text) => setPasswordStatus(text));
+    log(`password change: ${words}`);
+    closePassword();
+    setSelectionStatus(joinWords(foundPassword(pending.form), words));
+    done = true;
+  } catch (error) {
+    log(`password change failed: ${error.message}`);
+    setPasswordStatus(error.message, true);
+    // A login on the way (the char server had closed the connection) may have found which password works.
+    const found = foundPassword(pending.form);
+    if (found) setSelectionStatus(found);
+  } finally {
+    choosing.busy = false;
+    // A login on the way (the char server had closed the connection) read the list again: new cards.
+    if (choosing.pending === pending && pending.list !== listed) buildSelectionCards();
+    drawSelection();
+    if (done) $('selection-password').focus();     // the box closed: back to the button that opened it
+  }
+}
+
+function setUpSelection() {
+  $('selection-password').addEventListener('click', openPassword);
+  $('selection-password-confirm').addEventListener('click', confirmPassword);
+  $('selection-password-cancel').addEventListener('click', cancelPassword);
+  // Enter goes to the next field and, on the last, changes it (never the form's "Enter"); Escape cancels,
+  // from a field or from a button of the box.
+  PASSWORD_FIELDS.forEach((id, i) => $(id).addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (i < PASSWORD_FIELDS.length - 1) $(PASSWORD_FIELDS[i + 1]).focus(); else confirmPassword();
+    }
+  }));
+  $('selection-password-box').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !choosing.busy) {
+      e.preventDefault();
+      cancelPassword();
+    }
+  });
+  $('selection-form').addEventListener('submit', (event) => { event.preventDefault(); enterSelected(); });
+  $('selection-new').addEventListener('click', () => {
+    if (choosing.busy || !choosing.pending) return;
+    const pending = choosing.pending;
+    choosing.pending = null;       // the creation screen holds it now, and gives it back on "Back"
+    choosing.cards = [];
+    openCreation(pending, choosing.user, true);
+  });
+  $('selection-delete').addEventListener('click', askDelete);
+  $('selection-delete-confirm').addEventListener('click', confirmDelete);
+  $('selection-delete-cancel').addEventListener('click', () => { choosing.deleting = null; drawSelection(); });
+  $('selection-delete-name').addEventListener('input', drawSelection);
+  $('selection-delete-name').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); confirmDelete(); }     // never the form's "Enter"
+    else if (e.key === 'Escape') { e.preventDefault(); choosing.deleting = null; drawSelection(); }
+  });
+  $('selection-back').addEventListener('click', () => {
+    if (choosing.busy) return;
+    setSelectionStatus('');
+    backToLogin('');
+  });
+  // The arrows go through the characters; Enter enters with the one selected (the form's button).
+  $('selection-form').addEventListener('keydown', (e) => {
+    if (e.target instanceof Element && e.target.closest('input')) return;
+    const by = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (!by || !choosing.cards.length || choosing.busy) return;
+    e.preventDefault();
+    choosing.selected = (choosing.selected + by + choosing.cards.length) % choosing.cards.length;
+    choosing.deleting = null;
+    drawSelection();
+    choosing.cards[choosing.selected].button.focus();
+  });
+}
+
+// --- game ------------------------------------------------------------------------------------------------
+
+/** Enters the game with what login() or the character creation returned. say: where to tell the progress. */
+async function startGame(session, user, say) {
+  say(t('login.loadingMap'));
+  await loadData();
+  const map = await GameMap.load(resources, session.mapName.replace(/\.gat$/, ''));
+  shortcutBar = new ShortcutBar(`${config.gameHost}:${config.gamePort}`, session.character.id);
+  ignored = new IgnoreList(`${config.gameHost}:${config.gamePort}`, user);
+  world = new World({ resources, data, map, session, trading: config.trade, events: {
+    dialog: onDialog,
+    change: drawHud,
+    shop: drawShop,
+    quest: onQuestChange,
+    effect: onEffect,
+    statusEffect: onStatusEffect,
+    missile: onMissile,
+    pvp: () => { drawPvpSign(); if (!$('player-menu').hidden) drawPlayerMenu(); },
+    statusEffectsCleared: onStatusEffectsCleared,
+    emote: (being, id) => { const emote = data.emote(id); if (emote && data.effects.has(emote.effect)) onEffect(being, emote.effect); },
+    notice: showNotice,
+    chat: onChat,
+    ignores: (name) => !!ignored && ignored.has(name),
+    announcement: showAnnouncement,
+    blow: onBlow,
+    beingDied: onBeingDied,
+    online: onOnlineList,
+    trade: onTrade,
+    died: () => showOverlay(t('game.dead'), t('game.respawn'), () => world.respawn()),
+    mapChange: onMapChange,
+    disconnected: onConnectionLost,
+  } });
+  try { localStorage.setItem('user', user); } catch { /* storage blocked */ }
+  $('password').value = '';
+  showScreen('game-screen');
+  say('');
+  resizeCanvas();
+  drawHud();
+  world.start();
+  sound.playMusic(map.music);
+  lastFrameTime = performance.now();
+  if (!looping) { looping = true; requestAnimationFrame(frame); }
+  log(`game started: canvas ${canvas.width}x${canvas.height} zoom ${zoom} map ${map.width}x${map.height}`);
+  // For the first seconds a heartbeat is logged: if drawing freezes or the page dies, it shows how far it got.
+  let beats = 0;
+  const heartbeat = setInterval(() => {
+    if (!world) { clearInterval(heartbeat); return; }
+    log(`heartbeat ${++beats}: ${frameCount} frames, ${world.beings.size} beings, bag ${world.inventory.size}`);
+    if (beats >= 10) clearInterval(heartbeat);
+  }, 1000);
+}
+
+// --- lost connection and reconnection -------------------------------------------------------------------
+// When the connection to the map server is lost, an overlay says so over the game (which stops taking actions)
+// and the client logs in again by itself with the account of the session (reconnection.js has the waits). A
+// refusal sends the player to the login screen with the reason; when another session took the account, the
+// client does not try by itself, or the two would keep throwing each other out.
+
+const reconnection = new Reconnection({
+  attempt: comeBack,
+  isRefusal: (error) => isRefusal(error) || error.refusal === true,
+  onChange: drawReconnection,
+  onRefused: (error) => {
+    log(`reconnection refused: ${error.message}`);
+    backToLogin(error.message);
+  },
+});
+let takenOver = null;            // the server said another session took the account: its text, while it shows
+let earlierSessions = 0;         // how many times a reconnection met an earlier session and waited it out
+
+function onConnectionLost({ takenOver: taken, code }) {
+  log(`map connection lost: ${JSON.stringify(world.connection.closeInfo || { silent: true })} code ${code} after ${frameCount} frames`);
+  finger = null;
+  pressedKeys.clear();
+  attackHeld = false;
+  closeChat();
+  hideWindows();
+  if ($('minimap').classList.contains('large')) $('minimap').click();
+  if (taken) {
+    takenOver = t(`reconnect.takenOver.${code}`);
+    drawReconnection();
+    return;
+  }
+  takenOver = null;
+  reconnection.start();
+}
+
+/** One attempt: logs in again and enters with the same character, where the server puts it. */
+async function comeBack(onProgress) {
+  const playing = world;
+  // With the same character, also on an account that has several: login() refuses when it is gone.
+  // The session's account itself: a login that finds its password refused tries the untested one, and keeps the
+  // one that works (session.js, authenticateForm).
+  const form = account;
+  const result = await login(config, form, (text) => {
+    log(`reconnection step: ${text}`);
+    if (text === t('session.earlierSession')) earlierSessions++;
+    onProgress(text);
+  }, { characterId: playing.characterId, signal: leaving.signal });
+  const stale = () => world !== playing || !playing.offline;
+  if (result.characters) {
+    result.characters.cancel();
+    if (stale()) return;
+    throw Object.assign(new Error(t('reconnect.noCharacter')), { refusal: true });
+  }
+  try {
+    if (stale()) throw new Error('the session ended while coming back');
+    const name = result.mapName.replace(/\.gat$/, '');
+    const current = playedMap();
+    const map = name === current.name ? current : await GameMap.load(resources, name);
+    if (stale()) throw new Error('the session ended while coming back');
+    releaseMaps(map);
+    viewedMap = null;             // a map the test API was drawing is forgotten: the game goes on where the server says
+    playing.reattach(result, map);
+    clearOldMapParticles();       // the beings around are announced anew, maybe on another map
+    sound.playMusic(map.music);
+  } catch (error) {
+    result.connection.close();
+    throw error;
+  }
+  takenOver = null;
+  $('overlay').hidden = true;
+  log(`reconnected: ${result.mapName} (${result.x}, ${result.y}) at attempt ${reconnection.attempt}`);
+  const found = foundPassword(form);
+  if (found) showNotice(found);
+}
+
+/** Puts the overlay in line with the reconnection: what happened, what is being done, and what can be done. */
+function drawReconnection() {
+  if (!world || !world.offline) return;
+  const r = reconnection;
+  const counter = { n: r.attempt, total: r.attempts };
+  if (takenOver) {
+    showOverlay(takenOver, t('reconnect.enterAgain'), () => { takenOver = null; reconnection.start(); },
+      { detail: t('reconnect.takenOverHelp'), second: { text: t('reconnect.toLogin'), action: () => backToLogin('') } });
+  } else if (r.status === 'waiting') {
+    showOverlay(t('reconnect.lost'), t('reconnect.tryNow'), () => reconnection.tryNow(), {
+      detail: r.attempt === 0 ? t('reconnect.soon') : t('reconnect.waiting', { seconds: r.secondsLeft, ...counter }) });
+  } else if (r.status === 'trying') {
+    showOverlay(t('reconnect.lost'), null, null,
+      { detail: `${t('reconnect.trying', counter)}${r.progress ? ` ${r.progress}` : ''}` });
+  } else if (r.status === 'given up') {
+    showOverlay(t('reconnect.gaveUp'), t('reconnect.tryAgain'), () => reconnection.tryNow(), {
+      detail: r.lastError ? r.lastError.message : '', error: true,
+      second: { text: t('reconnect.toLogin'), action: () => backToLogin('') } });
+  }
+}
+
+/** Leaves the game: the world, its windows and what shows over the map go. */
+function leaveGame() {
+  reconnection.stop();
+  takenOver = null;
+  chatRecipient = null;          // a shared device: the next account does not whisper to this one's partner
+  chatPartner = null;
+  onlineShown = false;
+  playerMenuFor = null;
+  releaseMaps(null);
+  if (world) world.close();
+  world = null;
+  viewedMap = null;
+  startMapEffects(null);
+  sound.playMusic(null);
+  closeChat();
+  hideWindows();
+  for (const id of ['overlay', 'dialog', 'shop', 'trade', 'trade-request']) $(id).hidden = true;
+  $('chat-log').replaceChildren();
+  $('notices').replaceChildren();
+  statusIcons.clear();
+  $('status-icons').replaceChildren();
+  $('status-icons').hidden = true;
+  $('pvp-sign').hidden = true;
+  $('announcements').replaceChildren();
+}
+
+/** Forgets the account of the session: its password, what was typed, who it ignores, its characters. */
+function forgetAccount() {
+  leaving.abort();               // a login under way stops at once and sends nothing more
+  leaving = new AbortController();
+  account = null;
+  typedLines.length = 0;         // a shared device: the next account does not recall what this one typed
+  ignored = null;
+  if (choosing.pending) choosing.pending.cancel();
+  choosing.pending = null;       // it holds the password, to log in again
+  choosing.cards = [];
+  choosing.deleting = null;
+  closePassword();
+  if (creation.pending && creation.pending !== choosing.pending) creation.pending.cancel();
+  creation.pending = null;
+  creation.being = null;
+}
+
+/** Leaves the game (if in it) for the login screen, forgetting the account; reason, if any, goes on its status
+ *  line. Every way to the login screen goes through here. */
+function backToLogin(reason) {
+  leaveGame();
+  forgetAccount();
+  showScreen('login-screen');
+  setLoginStatus(reason, !!reason);
+}
+
+/**
+ * The change of character, from the settings window: the map server lets the character go and the char server
+ * lists the account's characters again, without the password (the Mana client's way); if that does not work,
+ * the account logs in again with the password of the session, kept in memory. The character selection shows
+ * even for an account with one character, so that it can create another.
+ */
+let changingCharacter = false;
+async function changeCharacter() {
+  if (!world || world.offline || changingCharacter) return;
+  changingCharacter = true;
+  const playing = world;
+  const form = account;           // with the untested password, if a change left one (session.js)
+  hideWindows();
+  showOverlay(t('characters.leaving'), null, null);
+  let answered;
+  try {
+    answered = await playing.leaveForCharacterSelection();
+  } catch (error) {
+    // The server said no: back to the game as it was, the death notice included if the character died meanwhile.
+    if (playing.localPlayer.dead) showOverlay(t('game.dead'), t('game.respawn'), () => playing.respawn());
+    else $('overlay').hidden = true;
+    changingCharacter = false;
+    showNotice(error.message);
+    return;
+  }
+  log(`change of character: the map server ${answered ? 'let the character go' : 'did not answer'}`);
+  choosing.lastId = playing.characterId;
+  leaveGame();
+  account = null;
+  choosing.pending = null;
+  choosing.cards = [];
+  choosing.busy = true;
+  $('selection-list').replaceChildren();
+  showScreen('selection-screen');
+  drawSelection();
+  try {
+    const result = await backToCharacters(config, form, answered ? playing.account : null,
+      (text) => { log(`step: ${text}`); setSelectionStatus(text); }, leaving.signal);
+    choosing.busy = false;
+    await openSelection(result.characters, form.user);
+  } catch (error) {
+    log(`change of character failed: ${error.stack || error.message}`);
+    choosing.busy = false;
+    if (!isCancelled(error)) backToLogin(error.message);
+  } finally {
+    changingCharacter = false;
+  }
+}
+
+/** "Log out", from the settings window: back to the login screen. The server lets the character go when the
+ *  connection closes. */
+function logOut() {
+  if (changingCharacter) return;
+  backToLogin('');
+}
+
+/** Back to the page (a phone unlocked, a tab shown again) or back on the network: the connection is checked at
+ *  once, and a reconnection that waits tries now. */
+function onBackToPage() {
+  if (!world || document.visibilityState === 'hidden') return;
+  if (!world.offline) world.probe();
+  else if (!takenOver && (reconnection.status === 'waiting' || reconnection.status === 'given up')) reconnection.tryNow();
+}
+
+// --- particle effects ------------------------------------------------------------------------------------
+// An effect starts at the centre of the being's tile and travels with it while it lasts.
+
+/** blow: the hit effect of a blow, which the particle engine may refuse (Particles.roomForFleeting). */
+async function onEffect(being, number, blow = false) {
+  // Its sound, if it names one: with no place, at full volume, as the Mana client's EffectManager::trigger.
+  sound.play(data.effectSounds.get(number));
+  const file = data.effects.get(number);
+  if (file) await attachEffect(being, file, false, blow);
+}
+
+/** Starts an effect file on a being, travelling with it; returns its root particles (none if the game ended or
+ *  changed while the file loaded). fleeting: started by a blow (Particles.addEffect). */
+async function attachEffect(being, file, lasting = false, fleeting = false) {
+  if (!particles) particles = new Particles(resources);
+  const playing = world;
+  const x = being.px, y = being.py - TILE / 2;
+  const roots = await particles.addEffect(file, x, y, 0, fleeting);
+  if (world !== playing) { particles.remove(roots); return []; }
+  if (roots.length) {
+    attachedEffects.push({ being, lasting, roots: roots.map((root) => ({ root, dx: root.x - x, dy: root.y - y })) });
+  }
+  return roots;
+}
+
+// --- the map's effects ----------------------------------------------------------------------------------
+// As the Mana client's Map::initializeParticleEffects: the effects a map places at spots of itself and the portal
+// marker on each of its portals play while it is the map shown; on a map change they go at once. The Mana
+// client keeps every one spawning wherever it is; here one farther than MAP_EFFECT_MARGIN off screen spawns
+// nothing until it comes near (what it spawned before fades out): the particles alive are capped at 500, and a
+// map of many fires would otherwise spend them on what nobody sees.
+
+const MAP_EFFECT_MARGIN = 4 * TILE;
+let mapEffects = { map: null, list: [] };    // the map whose effects play, and [{effect, file, roots}]
+
+/** Starts the effects of the map shown when it changed, and lets spawn only those near the screen. */
+function updateMapEffects() {
+  if (mapEffects.map !== world.map) startMapEffects(world.map);
+  if (!mapEffects.list.length) return;
+  const x0 = camera.x - MAP_EFFECT_MARGIN, y0 = camera.y - MAP_EFFECT_MARGIN;
+  const x1 = camera.x + canvas.width / zoom + MAP_EFFECT_MARGIN, y1 = camera.y + canvas.height / zoom + MAP_EFFECT_MARGIN;
+  for (const { effect, roots } of mapEffects.list) {
+    const near = effect.x + effect.width >= x0 && effect.x <= x1 && effect.y + effect.height >= y0 && effect.y <= y1;
+    for (const root of roots) root.paused = !near;
+  }
+}
+
+/** Takes away the effects of the map shown before, if any, and starts those of `map` (null: none). */
+function startMapEffects(map) {
+  if (particles) particles.remove(mapEffects.list.flatMap((entry) => entry.roots));
+  const shown = { map, list: [] };
+  mapEffects = shown;
+  if (!map || !map.effects.length) return;
+  if (!particles) particles = new Particles(resources);
+  for (const effect of map.effects) {
+    const file = effect.portal ? data.portalEffect : effect.file;
+    if (!file) continue;
+    const entry = { effect, file, roots: [] };
+    shown.list.push(entry);
+    particles.addEffect(file, effect.x, effect.y).then((roots) => {
+      if (mapEffects !== shown) { particles.remove(roots); return; }
+      // The object's size is the area of the effect's last root particle's emitters, as there.
+      if (roots.length && effect.width > 0 && effect.height > 0) roots[roots.length - 1].adjustEmitterSize(effect.width, effect.height);
+      entry.roots = roots;
+    });
+  }
+}
+
+// --- missiles -------------------------------------------------------------------------------------------
+// A ranged attack's particle flies from the attacker to the victim and follows the victim while it walks
+// (particles.js, addMissile, as the Mana client's Being::fireMissile).
+
+const missiles = [];             // {missile, roots, from, to, file}: the missiles started, until their particle is gone
+let missilesArrived = 0;         // how many reached their victim (the test API reports it)
+let missilesLost = 0;            // how many ended otherwise (their 9 s ran out)
+
+async function onMissile(attacker, victim, file) {
+  if (!particles) particles = new Particles(resources);
+  const playing = world;
+  const at = (being) => ({ x: being.px, y: being.py - TILE / 2 });
+  const fired = await particles.addMissile(file, at(attacker), at(victim));
+  if (!fired) return;
+  // The game ended, or the victim left (a map change), while the file loaded: no missile.
+  if (world !== playing || world.beings.get(victim.id) !== victim) { particles.remove(fired.roots); return; }
+  // The victim carries the target, as the Mana client's controlParticle: the missile turns to follow it.
+  attachedEffects.push({ being: victim, lasting: false, roots: [{ root: fired.target, dx: 0, dy: 0 }] });
+  missiles.push({ missile: fired.missile, roots: fired.roots, from: attacker.id, to: victim.id, file });
+}
+
+/**
+ * On a map change, what the old map's particles were goes at once: missiles in flight and their targets, hit
+ * effects, effects started on beings that are gone, a death effect left on the ground. What stays: the effects
+ * on the local player (status effects, a level up) and the map's own effects, which updateMapEffects replaces
+ * with the new map's (or keeps, on the same map).
+ */
+function clearOldMapParticles() {
+  if (!particles) return;
+  const missileRoots = new Set(missiles.flatMap((m) => m.roots));
+  const kept = new Set(mapEffects.list.flatMap((entry) => entry.roots));
+  for (const attached of attachedEffects) {
+    if (attached.being !== world.localPlayer) continue;
+    for (const { root } of attached.roots) if (!missileRoots.has(root)) kept.add(root);
+  }
+  particles.keepOnly(kept);
+}
+
+/** Forgets the missiles whose particle is gone, counting how each one ended. */
+function updateMissiles() {
+  for (let i = missiles.length - 1; i >= 0; i--) {
+    const m = missiles[i].missile;
+    if (m.isAlive()) continue;
+    if (m.diedOf === 8) missilesArrived++; else missilesLost++;    // 8: DEAD_IMPACT, it reached its target
+    missiles.splice(i, 1);
+  }
+}
+
+// --- status effects --------------------------------------------------------------------------------------
+// As the Mana client (being.cpp setStatusEffect, updateStatusEffect; gui/ministatuswindow.cpp): on any being,
+// the particle of the effect's start while it lasts, and its end's when it ends; for the local player also an
+// icon by the player card, the start and end message (a notice) and their sound. An effect the data does not
+// know shows nothing.
+
+const statusIcons = new Map();   // id -> {canvas, sprite, frame}: the local player's icons, in order of start
+
+/** Switches off the particle a being shows for a status effect, if any. */
+function killStatusParticle(being, id) {
+  const shown = being.statusParticles && being.statusParticles.get(id);
+  if (!shown) return;
+  being.statusParticles.delete(id);
+  shown.cancelled = true;
+  for (const root of shown.roots) root.kill();
+}
+
+async function onStatusEffect(being, id, active) {
+  const effect = data.statusEffects.get(id);
+  if (!effect) return;
+  // The new particle takes the place of the one before (the start's, or a quick end's), as there.
+  killStatusParticle(being, id);
+  const file = active ? effect.start.particle : effect.end.particle;
+  if (file) {
+    being.statusParticles ||= new Map();
+    const shown = { roots: [], cancelled: false };
+    being.statusParticles.set(id, shown);
+    const playing = world;
+    const roots = await attachEffect(being, file, true);
+    if (world !== playing) return;                               // the game ended while the file loaded
+    if (shown.cancelled) roots.forEach((root) => root.kill());   // it ended while the file loaded
+    else shown.roots = roots;
+  }
+  if (being !== world.localPlayer) return;
+  const said = active ? effect.start : effect.end;
+  if (said.message && world.statusMessageWanted(id, active)) showNotice(said.message);
+  sound.play(said.audio || null);
+  if (!active) {
+    statusIcons.get(id)?.canvas.remove();
+    statusIcons.delete(id);
+  } else if (effect.icon && !statusIcons.has(id)) {
+    const entry = { canvas: document.createElement('canvas'), sprite: null, frame: null };
+    entry.canvas.title = effect.name;
+    entry.canvas.dataset.effect = String(id);
+    statusIcons.set(id, entry);
+    $('status-icons').append(entry.canvas);
+    loadSprite(resources, effect.icon).then((def) => { entry.sprite = new Sprite(def); })
+      .catch((error) => console.warn(`status icon ${effect.icon}: ${error.message}`));
+  }
+  $('status-icons').hidden = !statusIcons.size;
+}
+
+/** The local player's effects ended without a word (a new connection): icons and particles go. */
+function onStatusEffectsCleared(being) {
+  for (const id of [...(being.statusParticles?.keys() || [])]) killStatusParticle(being, id);
+  if (being !== world.localPlayer) return;
+  for (const entry of statusIcons.values()) entry.canvas.remove();
+  statusIcons.clear();
+  $('status-icons').hidden = true;
+}
+
+/** Animates the status icons: each frame of its sprite drawn whole, its offsets kept within the icon. */
+function drawStatusIcons(ms) {
+  for (const entry of statusIcons.values()) {
+    const sprite = entry.sprite;
+    if (!sprite || !sprite.anim) continue;
+    sprite.update(Math.min(ms, MAX_FRAME_MS));
+    const frame = sprite.anim.frames[sprite.frame];
+    if (entry.frame === frame) continue;
+    const set = sprite.def.imagesets.get(frame.imageset);
+    if (!set) continue;
+    entry.frame = frame;
+    const dxs = sprite.anim.frames.map((f) => f.dx), dys = sprite.anim.frames.map((f) => f.dy);
+    const minX = Math.min(...dxs), minY = Math.min(...dys);
+    const width = set.width + Math.max(...dxs) - minX, height = set.height + Math.max(...dys) - minY;
+    const c = entry.canvas;
+    if (c.width !== width || c.height !== height) { c.width = width; c.height = height; }
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, width, height);
+    g.drawImage(set.image, (frame.index % set.columns) * set.width, Math.floor(frame.index / set.columns) * set.height,
+      set.width, set.height, frame.dx - minX, frame.dy - minY, set.width, set.height);
+  }
+}
+
+// --- sound ------------------------------------------------------------------------------------------------
+// The sounds the Mana client gives a fight (being.cpp): the attacker's blow, the struck monster's groan and a
+// monster's death, each quieter the farther from the local player. A player's blow is its weapon's sound
+// ("hit", or "strike" for a miss), or without a weapon the body's (item -100); a monster's, its own "hit" or
+// "miss". The groan sounds where the attacker is, as there.
+
+const WHISPER_SOUND = 'system/newmessage.ogg';
+const pick = (files) => (files && files.length ? files[Math.floor(Math.random() * files.length)] : null);
+const placeOf = (being) => (being ? { x: being.px, y: being.py } : null);
+
+function playSoundAt(files, being) {
+  if (!world) return;
+  const at = placeOf(being);
+  sound.play(pick(files), at, at && placeOf(world.localPlayer));
+}
+
+function onBlow(attacker, struck, damage) {
+  if (attacker && attacker.type === 'player') {
+    const weapon = attacker.look.weapon ? data.item(attacker.look.weapon).sounds : null;
+    const event = damage > 0 ? 'hit' : 'strike';
+    playSoundAt(weapon && weapon[event] ? weapon[event] : data.raceSounds[event], attacker);
+  } else if (attacker && attacker.type === 'monster') {
+    playSoundAt(data.monster(attacker.species)?.sounds[damage > 0 ? 'hit' : 'miss'], attacker);
+  }
+  if (damage > 0 && struck.type === 'monster') {
+    playSoundAt(data.monster(struck.species)?.sounds.hurt, attacker);
+  }
+}
+
+function onBeingDied(being) {
+  if (being.type === 'monster') playSoundAt(data.monster(being.species)?.sounds.die, being);
+}
+
+/** The settings of the sound, given to the sound engine. */
+function applySoundSettings() {
+  sound.setVolumes({ on: settings.get('sound'), music: settings.get('music'), effects: settings.get('effects') });
+}
+
+function setUpSound() {
+  // Browsers let a page sound only after a touch or a key: the first one starts the sound.
+  const unlock = () => sound.unlock();
+  for (const kind of ['pointerdown', 'touchend', 'keydown']) window.addEventListener(kind, unlock, { capture: true, passive: true });
+  const hidden = () => sound.setHidden(document.visibilityState === 'hidden');
+  document.addEventListener('visibilitychange', hidden);
+  window.addEventListener('pagehide', () => sound.setHidden(true));
+  window.addEventListener('pageshow', hidden);
+}
+
+function updateEffects(ms) {
+  if (!particles) return;
+  for (let i = attachedEffects.length - 1; i >= 0; i--) {
+    const attached = attachedEffects[i];
+    // A lasting effect of a being that left the world (removed, a map change) ends with it.
+    if (attached.lasting && world.beings.get(attached.being.id) !== attached.being) {
+      for (const { root } of attached.roots) root.kill();
+      attached.lasting = false;
+    }
+    attached.roots = attached.roots.filter(({ root }) => particles.particles.includes(root));
+    if (!attached.roots.length) { attachedEffects.splice(i, 1); continue; }
+    for (const { root, dx, dy } of attached.roots) root.moveTo(attached.being.px + dx, attached.being.py - TILE / 2 + dy);
+  }
+  particles.update(ms);
+}
+
+/** The map played: the world's, or the one kept while the test API's viewMap draws another. */
+function playedMap() { return viewedMap ? viewedMap.map : world.map; }
+
+/** Gives back what the maps of the world (the one played, and one viewed) held, but `next`, the map that stays
+ *  (null: none), and what it uses. */
+function releaseMaps(next) {
+  if (!world) return;
+  for (const map of new Set([world.map, playedMap()])) if (map !== next) map.release(next);
+}
+
+async function onMapChange(name, x, y) {
+  const playing = world;
+  // While the map loads the connection may be lost, or the player may go to the login screen: then this map
+  // change no longer applies.
+  const gone = () => world !== playing || playing.offline;
+  try {
+    const current = playedMap();
+    const map = name === current.name ? current : await GameMap.load(resources, name);
+    if (gone()) return;
+    releaseMaps(map);
+    viewedMap = null;             // a map the test API was drawing is forgotten: viewMap(null) changes nothing now
+    // Before relocate: what waited for the new map (a death sent with the map change) may show the overlay again.
+    $('overlay').hidden = true;
+    playing.relocate(map, x, y);
+    clearOldMapParticles();
+    sound.playMusic(map.music);
+  } catch (error) {
+    if (gone()) return;
+    showOverlay(t('error.map', { map: name, detail: error.message }), t('game.reconnect'), () => location.reload());
+  }
+}
+
+function resizeCanvas() {
+  if (!canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  const width = Math.round(canvas.clientWidth * dpr);
+  const height = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  zoom = Math.max(1, Math.round(Math.min(width, height) / (TILES_ON_SHORT_SIDE * TILE)));
+}
+
+let frameCount = 0;
+const FRAME_COSTS_KEPT = 60;     // the last frames measured, for the test API
+const frameCosts = [];           // {work, particles}: ms of the page's own work in each of the last frames
+let worstFrame = 0;              // ms of the page's own work in the slowest frame since the test API asked
+let particleWork = 0;            // ms the particles took so far in this frame
+
+// After a stall (a slow phone, a tab in the background) the beings catch up at once with all the time that
+// passed, so they are where the server has them; what only looks (animations, particles, the walk marker)
+// moves on at most this much per frame.
+const MAX_FRAME_MS = 100;
+
+function frame(now) {
+  const elapsed = Math.max(0, now - lastFrameTime);
+  const ms = Math.min(MAX_FRAME_MS, elapsed);
+  lastFrameTime = now;
+  // The next frame is requested first: an error while drawing one must not leave the screen frozen.
+  requestAnimationFrame(frame);
+  if (world) {
+    // The screen can change without a resize event (a window taken to a screen of another density, a turned
+    // phone whose layout settles later): the drawing follows it every frame.
+    resizeCanvas();
+    followFinger(now);
+    followKeys(now);
+    world.update(elapsed);
+    world.map.update(ms);
+    const particlesStart = performance.now();
+    updateMapEffects();
+    updateEffects(ms);
+    updateMissiles();
+    particleWork += performance.now() - particlesStart;
+    drawStatusIcons(ms);
+    draw(ms);
+    drawMinimap(now);
+    drawActions(now);
+    updateHoverCard(now);
+    frameCount++;
+    // What this frame cost the page, and its particles' part (updating them here, drawing them in draw()).
+    frameCosts.push({ work: performance.now() - now, particles: particleWork });
+    worstFrame = Math.max(worstFrame, frameCosts[frameCosts.length - 1].work);
+    if (frameCosts.length > FRAME_COSTS_KEPT) frameCosts.shift();
+    particleWork = 0;
+  }
+}
+
+/**
+ * Names that would overlap are stacked, as the Mana client moves a text that would cover another
+ * (textmanager.cpp, TextManager::place). Each name keeps its place under its being's feet unless a name placed
+ * before it is there; then it goes just below the lowest one in its way, never sideways, so it stays under its
+ * own being. Names are placed in the order of the beings' ids, which never changes: what is drawn depends only
+ * on where the beings are, so a name moves only when it starts or stops being in the way of another, never back
+ * and forth from frame to frame. names: [{being, x, y, width, height}] in canvas pixels; returns them placed.
+ */
+function placeNames(names, dpr) {
+  const pad = 2 * dpr;               // the outline, and a little air between two names
+  const placed = [];
+  names.sort((a, b) => a.being.id - b.being.id);
+  for (const box of names) {
+    const across = placed.filter((other) => other.x < box.x + box.width + pad && box.x < other.x + other.width + pad);
+    // Below each name in the way until a place is free: the wanted one or the first one under it.
+    for (let moved = true; moved;) {
+      moved = false;
+      for (const other of across) {
+        if (other.y < box.y + box.height + pad && box.y < other.y + other.height + pad) {
+          box.y = other.y + other.height + pad;
+          moved = true;
+        }
+      }
+    }
+    placed.push(box);
+  }
+  return placed;
+}
+
+function draw(ms) {
+  const map = world.map;
+  const viewWidth = canvas.width / zoom;
+  const viewHeight = canvas.height / zoom;
+  // The camera follows the character and does not leave the map (if the map is smaller than the view, it is
+  // centred).
+  const clamp = (v, total, view) => (
+    total <= view ? (total - view) / 2 : Math.max(0, Math.min(total - view, v)));
+  camera.x = Math.round(clamp(world.localPlayer.px - viewWidth / 2, map.width * TILE, viewWidth) * zoom) / zoom;
+  camera.y = Math.round(clamp(world.localPlayer.py - TILE / 2 - viewHeight / 2, map.height * TILE, viewHeight) * zoom) / zoom;
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = theme.mapBackground;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = false;
+  // The map's ambient layers: those under it first, those over it after the particles (the Mana client's
+  // particles are under them too).
+  map.updateAmbient(ms, camera.x, camera.y);
+  map.drawAmbient(ctx, 'background', viewWidth, viewHeight, zoom);
+  ctx.setTransform(zoom, 0, 0, zoom, -camera.x * zoom, -camera.y * zoom);
+
+  const view = {
+    x0: Math.max(0, Math.floor(camera.x / TILE)), y0: Math.max(0, Math.floor(camera.y / TILE)),
+    x1: Math.min(map.width - 1, Math.floor((camera.x + viewWidth) / TILE)),
+    y1: Math.min(map.height - 1, Math.floor((camera.y + viewHeight) / TILE)),
+  };
+
+  // Beings and floor items grouped by row, so that what is lower down covers what is above.
+  const rows = new Map();
+  const toRow = (row, thing) => { if (!rows.has(row)) rows.set(row, []); rows.get(row).push(thing); };
+  for (const [, item] of world.floorItems) toRow(item.y, { floorItem: item, order: (item.y + 1) * TILE - 1 });
+  for (const being of world.beings.values()) toRow(Math.floor((being.py - 1) / TILE), { being, order: being.py });
+
+  let markerDrawn = false;
+  const target = world.beings.get(world.target);
+  let targetDrawn = !target || target.dead || target === world.localPlayer;
+  map.draw(ctx, view, (row) => {
+    if (walkMarker && !markerDrawn && row >= walkMarker.y) { drawWalkMarker(ms); markerDrawn = true; }
+    if (!targetDrawn && row >= Math.floor((target.py - 1) / TILE)) { drawTargetMarker(target); targetDrawn = true; }
+    const list = rows.get(row);
+    if (!list) return;
+    list.sort((a, b) => a.order - b.order);
+    for (const thing of list) {
+      if (thing.floorItem) drawFloorItem(thing.floorItem);
+      else if (thing.being.sprite) thing.being.draw(ctx);
+      else drawWithoutSprite(thing.being);
+    }
+  });
+
+  const particlesDrawn = performance.now();
+  if (particles) particles.draw(ctx);       // for now always above the beings
+  particleWork += performance.now() - particlesDrawn;
+  map.drawAmbient(ctx, 'overlay', viewWidth, viewHeight, zoom);
+
+  // Texts: in real pixels, so the lettering stays sharp at any zoom.
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const dpr = window.devicePixelRatio || 1;
+  const toScreen = (x, y) => [(x - camera.x) * zoom, (y - camera.y) * zoom];
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.lineJoin = 'round';
+  const nameSize = Math.round(12 * dpr);
+  ctx.font = `600 ${nameSize}px ${theme.fontUi}`;
+  const names = [];
+  for (const being of world.beings.values()) {
+    being.nameBox = null;
+    if (!being.name || being === world.localPlayer || being.dead) continue;
+    if (being.type === 'monster' && being.id !== world.target) continue;
+    if (!settings.get('names') && being.id !== world.target) continue;     // names off: only the target's
+    const [x, y] = toScreen(being.px, being.py);
+    const width = ctx.measureText(being.name).width;
+    names.push({ being, x: x - width / 2, y: y + 2 * dpr, width, height: nameSize });
+  }
+  for (const box of placeNames(names, dpr)) {
+    const { being } = box;
+    // An administrator's name in green (the Mana client's GM color, userpalette.cpp).
+    const color = being.type === 'npc' ? theme.nameNpc : being.type === 'monster' ? theme.nameMonster
+      : being.gm ? theme.nameAdministrator : theme.namePlayer;
+    outlinedText(being.name, box.x + box.width / 2, box.y, color, dpr);
+    being.nameColor = color;
+    // Where it was drawn, in screen points, through the canvas's real size on screen: the test API reports it.
+    being.nameBox = { x: box.x, y: box.y, width: box.width, height: box.height };
+  }
+  // HP bar of wounded or targeted monsters, and quest marker over NPCs.
+  for (const being of world.beings.values()) {
+    if (being.dead) continue;
+    const box = being.sprite ? being.sprite.bounds() : { y: -32, height: 32 };
+    const [x, top] = toScreen(being.px, being.py + box.y);
+    if (being.type === 'monster' && being.maxHp && (being.hp < being.maxHp || being.id === world.target)) {
+      const width = 34 * dpr, height = 5 * dpr, y = top - 9 * dpr;
+      ctx.fillStyle = theme.barBackdrop;
+      ctx.fillRect(x - width / 2 - dpr, y - dpr, width + 2 * dpr, height + 2 * dpr);
+      ctx.fillStyle = theme.hp;
+      ctx.fillRect(x - width / 2, y, width * Math.max(0, Math.min(1, being.hp / being.maxHp)), height);
+    } else if (being.type === 'npc') {
+      const marker = data.questMarker(map.name, being.species, world.quests);
+      if (marker) {
+        const radius = 11 * dpr, y = top - 16 * dpr + Math.sin(performance.now() / 300) * 2 * dpr;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = marker === 'new' ? theme.questNew : theme.questActive;
+        ctx.fill();
+        ctx.lineWidth = 2 * dpr;
+        ctx.strokeStyle = theme.nameOutline;
+        ctx.stroke();
+        ctx.fillStyle = theme.questMark;
+        ctx.font = `800 ${Math.round(15 * dpr)}px ${theme.fontUi}`;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(marker === 'new' ? '!' : '?', x, y + dpr);
+        ctx.textBaseline = 'top';
+      }
+    }
+  }
+  const now = performance.now();
+  for (const being of world.beings.values()) drawSpeech(being, now, dpr, toScreen);
+  ctx.textAlign = 'center';
+  ctx.font = `700 ${Math.round(15 * dpr)}px ${theme.fontUi}`;
+  ctx.textBaseline = 'bottom';
+  for (const f of world.floatingTexts) {
+    const [x, y] = toScreen(f.x, f.y);
+    ctx.globalAlpha = Math.max(0, 1 - f.age / 1100);
+    outlinedText(f.text, x, y, damageColor(f.kind, f.age), dpr);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// --- speech bubbles --------------------------------------------------------------------------------------
+// What a being says in map chat stays over its head for a few seconds, as in the Mana client (being.cpp,
+// setSpeech and drawSpeech; its bubble wraps at 130 pixels). For a phone: short lines, a dark box that reads
+// over any ground, always clear of the being's own drawing.
+
+const SPEECH_WIDTH = 168;        // widest line of a bubble, in screen points
+const SPEECH_LINES = 4;          // a longer text ends in an ellipsis
+const SPEECH_FADE_MS = 300;
+
+/** Breaks a text into lines no wider than `width` (with the font already set on ctx); long words are split. */
+function wrapSpeech(text, width) {
+  const lines = [];
+  let line = '';
+  const push = (piece) => {
+    const joined = line ? `${line} ${piece}` : piece;
+    if (ctx.measureText(joined).width <= width) { line = joined; return; }
+    if (line) { lines.push(line); line = ''; }
+    for (const letter of piece) {
+      if (line && ctx.measureText(line + letter).width > width) { lines.push(line); line = ''; }
+      line += letter;
+    }
+  };
+  for (const word of text.split(/\s+/).filter(Boolean)) push(word);
+  if (line) lines.push(line);
+  if (lines.length > SPEECH_LINES) {
+    lines.length = SPEECH_LINES;
+    let last = lines[SPEECH_LINES - 1];
+    while (last && ctx.measureText(`${last}…`).width > width) last = last.slice(0, -1);
+    lines[SPEECH_LINES - 1] = `${last.trimEnd()}…`;
+  }
+  return lines;
+}
+
+function drawSpeech(being, now, dpr, toScreen) {
+  const speech = being.dead || !settings.get('bubbles') ? null : being.currentSpeech(now);
+  if (!speech) { being.speechBox = null; return; }
+  const size = Math.round(13 * dpr);
+  const lineHeight = Math.round(17 * dpr);
+  ctx.font = `600 ${size}px ${theme.fontUi}`;
+  if (speech.wrappedAt !== dpr) {
+    speech.lines = wrapSpeech(speech.text, SPEECH_WIDTH * dpr);
+    speech.width = Math.max(...speech.lines.map((line) => ctx.measureText(line).width));
+    speech.wrappedAt = dpr;
+  }
+  const padX = 8 * dpr, padY = 5 * dpr, tail = 5 * dpr, margin = 4 * dpr;
+  const width = Math.ceil(speech.width + 2 * padX);
+  const height = speech.lines.length * lineHeight + 2 * padY;
+  // Over the head: the top of the sprite, but no more than two tiles above the feet (a frame with a raised
+  // weapon must not make the bubble jump), and above what is already drawn there (HP bar, quest marker).
+  const box = being.sprite ? being.sprite.bounds() : { y: -TILE };
+  const [cx, top] = toScreen(being.px, being.py + Math.max(box.y, -2 * TILE));
+  let gap = 6 * dpr;
+  if (being.type === 'monster' && being.maxHp) gap = 16 * dpr;
+  else if (being.type === 'npc' && data.questMarker(world.map.name, being.species, world.quests)) gap = 32 * dpr;
+  const x = Math.round(Math.max(margin, Math.min(canvas.width - width - margin, cx - width / 2)));
+  let y = Math.round(top - gap - tail - height);
+  let below = false;
+  if (y < margin) {              // no room above (the being is at the top of the screen): under its name
+    below = true;
+    y = Math.round(toScreen(being.px, being.py)[1] + 22 * dpr + tail);
+  }
+  const age = now - speech.since;
+  ctx.globalAlpha = Math.max(0, Math.min(1, (speech.duration - age) / SPEECH_FADE_MS));
+  ctx.fillStyle = theme.speechBubble;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, width, height, 8 * dpr); else ctx.rect(x, y, width, height);
+  const tipX = Math.max(x + 12 * dpr, Math.min(x + width - 12 * dpr, cx));
+  const edge = below ? y : y + height;
+  ctx.moveTo(tipX - tail, edge);
+  ctx.lineTo(tipX, edge + (below ? -tail : tail));
+  ctx.lineTo(tipX + tail, edge);
+  ctx.fill();
+  ctx.fillStyle = theme.speechText;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  speech.lines.forEach((line, i) => ctx.fillText(line, x + width / 2, y + padY + lineHeight * (i + 0.5)));
+  ctx.globalAlpha = 1;
+  // Where it was drawn, in screen points: the test API reports it.
+  const screen = canvas.getBoundingClientRect();
+  being.speechBox = { x: screen.left + x / dpr, y: screen.top + y / dpr, width: width / dpr, height: height / dpr,
+    lines: speech.lines.slice() };
+}
+
+/** Mark on the floor under the target: red while attacking it, light when only picked with a key. Drawn
+ *  before the being, so that it stays underneath. */
+function drawTargetMarker(being) {
+  ctx.strokeStyle = world.attacking ? theme.targetRingAttacking : theme.targetRing;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(being.px, being.py - 3, 15, 7, 0, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+/** The color of a blow's floating text by its kind, from the theme; "rainbow" goes through the hues while it
+ *  rises, as the Mana client's critical. */
+function damageColor(kind, age) {
+  const color = theme[kind] || theme.miss;
+  return color === 'rainbow' ? rainbow(age) : color;
+}
+
+function outlinedText(text, x, y, color, dpr) {
+  ctx.lineWidth = 3 * dpr;
+  ctx.strokeStyle = theme.nameOutline;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+function drawWalkMarker(ms) {
+  walkMarker.age += ms;
+  if (walkMarker.age > 600) { walkMarker = null; return; }
+  const f = walkMarker.age / 600;
+  ctx.globalAlpha = 1 - f;
+  ctx.strokeStyle = theme.walkMarker;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(walkMarker.x * TILE + TILE / 2, walkMarker.y * TILE + TILE / 2 + 4, 6 + 10 * f, 3 + 5 * f, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+function drawFloorItem(item) {
+  const x = item.x * TILE, y = item.y * TILE;
+  if (item.icon) {
+    const [width, height] = imageSize(item.icon);
+    ctx.drawImage(item.icon, x + (TILE - width) / 2, y + (TILE - height) / 2);
+  } else {
+    ctx.fillStyle = theme.floorItem;
+    ctx.fillRect(x + 12, y + 14, 8, 8);
+  }
+}
+
+/** Width and height of an image or of a canvas (a dyed icon arrives as a canvas). */
+function imageSize(image) {
+  return [image.naturalWidth || image.width, image.naturalHeight || image.height];
+}
+
+function drawWithoutSprite(being) {
+  ctx.fillStyle = being.type === 'monster' ? theme.beingPlaceholderMonster : theme.beingPlaceholder;
+  ctx.beginPath();
+  ctx.ellipse(being.px, being.py - 12, 8, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// --- keyboard --------------------------------------------------------------------------------------------
+// The Mana client's keys (keyboardconfig.cpp, its factory ones) for the actions this client has. The arrows move
+// the character while held; two at once go diagonally; on release, the character stops at the next tile. No key
+// plays while a text field has the focus (there Escape only leaves the chat), and the browser keeps every chord
+// with Cmd or Alt and, with Ctrl, all but the arrows: Left Ctrl alone attacks, and it walks with the arrows.
+
+const ARROWS = { arrowup: [0, -1], arrowleft: [-1, 0], arrowdown: [0, 1], arrowright: [1, 0] };
+const KEYS_AHEAD = 3;            // tiles requested ahead: the walk does not break between one and the next
+const ATTACK_HELD_MS = 400;      // how often Left Ctrl held asks to attack again when no attack is under way
+const pressedKeys = new Set();   // arrows held down
+let keysRequested = null;        // last tile requested with the keyboard, "x,y"
+let keysNextTime = 0;
+let attackHeld = false;          // Left Ctrl is held down
+let attackNextTime = 0;
+
+// What each key does while playing. An action that returns false did nothing, and the browser keeps the key.
+// Game actions follow what touches allow: none while a dialog or a shop is open, or while dead.
+const KEY_ACTIONS = {
+  a: () => { world.targetNearest('monster'); },
+  n: () => { world.targetNearest('npc'); },
+  q: () => { world.targetNearest('player'); },
+  x: () => { if (world.canAct()) world.attackNearest(true); },
+  t: () => { if (world.canAct()) world.talkToTarget(); },
+  z: () => { if (world.canAct()) world.pickUpNearest(); },
+  s: () => { world.toggleSit(); },
+  h: () => { hideWindows(); },
+  enter: () => typeInChat(),
+  escape: () => closeTopWindow(),
+  ' ': () => pressDialogButton(),
+  f1: () => toggleWindow('keys', drawKeys),
+  f2: () => toggleWindow('status', drawStatus),
+  f3: () => toggleWindow('bag', drawBag),
+  f9: () => toggleWindow('settings', drawSettings),
+  f6: () => { if ($('minimap').hidden) return false; $('minimap').click(); return true; },
+  f7: () => toggleChat(),
+};
+
+// The Mana client's emote keys (keyboardconfig.cpp, EmoteShortcut1 to 12) and the emote each one shows by default
+// (emoteshortcut.cpp: the first twelve of emotes.xml).
+const EMOTE_KEYS = Object.fromEntries([...'1234567890'].map((d, i) => [`Digit${d}`, i]).concat([['Minus', 10], ['Equal', 11]]));
+const EMOTE_KEY_NAMES = [...'1234567890', '-', '='];
+
+// The keys window: each row, the keys (a text key, or the key's own name) and what they do.
+const KEYS_HELP = [
+  [['keys.arrows'], 'keys.walk'], [['keys.leftCtrl', 'X'], 'keys.attack'], [['A'], 'keys.targetMonster'],
+  [['N'], 'keys.targetNpc'], [['Q'], 'keys.targetPlayer'], [['T'], 'keys.talk'], [['Z'], 'keys.pickUp'],
+  [['S'], 'keys.sit'], [['keys.leftShift'], 'keys.stopAttack'], [[`1 – ${SHORTCUTS}`], 'keys.shortcuts'],
+  [['keys.enter'], 'keys.chat'], [['keys.space'], 'keys.dialog'], [['keys.upDown'], 'keys.dialogChoose'],
+  [['1 – 9'], 'keys.dialogNumber'], [['keys.escape'], 'keys.closeWindow'],
+  [['H'], 'keys.hide'], [['F1'], 'keys.help'], [['F2'], 'keys.status'], [['F3'], 'keys.bag'],
+  [['F9'], 'keys.settings'], [['F6'], 'keys.minimap'], [['F7'], 'keys.chatWindow'], [['Alt + 1 – 0', '-', '='], 'keys.emotes'],
+  [['keys.altArrows'], 'keys.turn'],
+];
+
+function keysHelp() {
+  return KEYS_HELP.map(([keys, action]) => ({
+    keys: keys.map((key) => (key.startsWith('keys.') ? t(key) : key)),
+    action: t(action, { next: t('dialog.next'), close: t('dialog.close'), leave: t('dialog.leave') }),
+  }));
+}
+
+function drawKeys() {
+  $('keys-list').replaceChildren(...keysHelp().flatMap((row) => {
+    const dt = document.createElement('dt');
+    row.keys.forEach((key, i) => {
+      if (i) dt.append(' ');
+      const kbd = document.createElement('kbd');
+      kbd.textContent = key;
+      dt.append(kbd);
+    });
+    const dd = document.createElement('dd');
+    dd.textContent = row.action;
+    return [dt, dd];
+  }));
+}
+
+/** A window from its key: opens it in place of the one open, or closes it if it is open. Not over a dialog,
+ *  a shop or an overlay, as the buttons that open them. */
+function toggleWindow(id, draw) {
+  if (panelInTheWay()) return false;
+  if (!$(id).hidden) {
+    $(id).hidden = true;
+    updateButtons();
+    return true;
+  }
+  if (!$('chat').hidden) closeChat();
+  openWindow(id, draw);
+  return true;
+}
+
+function toggleChat() {
+  if (!$('chat').hidden) { closeChat(); return true; }
+  return typeInChat();
+}
+
+/** Enter: opens the chat, in place of the window open, with the focus in its field. */
+function typeInChat() {
+  if (panelInTheWay()) return false;
+  hideWindows();
+  openChat();
+  return true;
+}
+
+/** A dialog, a shop, the trade window or an overlay shows: the other windows do not open over it. */
+function panelInTheWay() {
+  return !$('dialog').hidden || !$('shop').hidden || !$('trade').hidden || !$('overlay').hidden;
+}
+
+/** H, as in the Mana client: closes the windows (not the chat, a dialog or a shop). */
+function hideWindows() {
+  for (const id of WINDOWS) $(id).hidden = true;
+  updateButtons();
+}
+
+/** Escape: closes the window on top, the chat, the shop or the enlarged minimap, in that order. */
+function closeTopWindow() {
+  if (!$('trade').hidden) return false;    // the trade window's own keys (tradeKeys) handle it
+  const open = WINDOWS.find((id) => !$(id).hidden);
+  if (open) { $(open).hidden = true; updateButtons(); return true; }
+  if (!$('chat').hidden) { closeChat(); return true; }
+  if (world.shop) { world.shopClose(); return true; }
+  if ($('minimap').classList.contains('large')) { $('minimap').click(); return true; }
+  return false;
+}
+
+/** Space: presses the dialog's main button (Next or Close), when that is what the dialog waits for. */
+function pressDialogButton() {
+  if ($('dialog').hidden || !talk.mainButton || !talk.mainButton.isConnected) return false;
+  talk.mainButton.click();
+  return true;
+}
+
+/**
+ * The keys of a dialog. In a choice, Up and Down move the highlight (going round), Enter or Space picks it, a
+ * number key picks that option and Escape leaves the choice; on Next or Close, Enter does what Space does and
+ * Escape presses Close; on a prompt, Enter puts the focus in its field. While a dialog shows, the number keys
+ * do nothing else. Returns whether the key was the dialog's.
+ */
+function dialogKeys(e, key) {
+  if ($('dialog').hidden) return false;
+  const digit = /^[1-9]$/.test(key);
+  if (talk.choice && talk.choice[0].isConnected) {
+    const count = talk.choice.length;
+    if (key === 'arrowdown' || key === 'arrowup') {
+      $('dialog').classList.add('keyboard');
+      highlightOption((talk.highlight + (key === 'arrowdown' ? 1 : -1) + count) % count);
+      talk.choice[talk.highlight].scrollIntoView({ block: 'nearest' });
+      return true;
+    }
+    if (e.repeat && (key === 'enter' || key === ' ' || digit)) return true;
+    if (key === 'enter' || key === ' ') { talk.choice[talk.highlight].click(); return true; }
+    if (digit) {
+      const option = talk.choice[Number(key) - 1];
+      if (option && option !== talk.leaveButton) option.click();
+      return true;
+    }
+    if (key === 'escape') { talk.leaveButton.click(); return true; }
+    return false;
+  }
+  if (talk.mainButton && talk.mainButton.isConnected) {
+    if (key === 'enter' || key === ' ') { if (!e.repeat) talk.mainButton.click(); return true; }
+    if (key === 'escape' && talk.mainButton.textContent === t('dialog.close')) { talk.mainButton.click(); return true; }
+  }
+  if (key === 'enter' && talk.field && talk.field.isConnected) { talk.field.focus(); return true; }
+  return digit;
+}
+
+/** The keys of a shop: the arrows go through the list (Up and Down by rows), Enter presses the button that buys
+ *  or sells what is selected. Escape closes it (closeTopWindow). Returns whether the key was the shop's. */
+function shopKeys(e, key) {
+  if (!world.shop || $('shop').hidden) return false;
+  const slots = [...$('shop-slots').children];
+  if (ARROWS[key]) {
+    if (!slots.length) return true;
+    const current = slots.findIndex((b) => b.classList.contains('selected'));
+    const columns = Math.max(1, slots.filter((b) => b.offsetTop === slots[0].offsetTop).length);
+    const step = { arrowleft: -1, arrowright: 1, arrowup: -columns, arrowdown: columns }[key];
+    const next = current < 0 ? 0 : Math.max(0, Math.min(slots.length - 1, current + step));
+    if (next !== current) slots[next].click();
+    $('shop-slots').querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+  if (key === 'enter') {
+    const confirm = $('shop-buttons').querySelector('button');
+    if (confirm && !confirm.disabled && !e.repeat) confirm.click();
+    return true;
+  }
+  return /^[1-9]$/.test(key);
+}
+
+/** The keys of the trade window: Enter presses its main button (confirm, or agree), Escape cancels the trade,
+ *  as closing the Mana client's trade window does. A trade request takes no key: whatever the player is doing
+ *  keeps them. Returns whether the key was the trade window's. */
+function tradeKeys(e, key) {
+  if ($('trade').hidden || !$('overlay').hidden) return false;
+  // Right after the window opens, Enter and Escape were meant for something else (a chat line just sent).
+  const fresh = performance.now() - tradeOpenedAt < TRADE_KEYS_AFTER_MS;
+  if (key === 'escape') { if (!e.repeat && !fresh) world.trade.cancel(); return true; }
+  if (key === 'enter') {
+    if (fresh) return true;
+    const main = [$('trade-agree'), $('trade-confirm')].find((b) => !b.hidden && !b.disabled);
+    if (main && !e.repeat) main.click();
+    return true;
+  }
+  return /^[1-9]$/.test(key) || !!ARROWS[key];
+}
+
+function onKeyDown(e) {
+  if (!e.ctrlKey) attackHeld = false;       // a release that was missed (the page had lost the focus)
+  if ($('license').open) return;            // the license notice takes the keys (Tab, Escape) while it shows
+  if (e.target instanceof Element && e.target.closest('input, textarea, select')) {
+    if (e.key === 'Escape' && e.target === $('chat-input')) { e.preventDefault(); closeChat(); }
+    return;
+  }
+  if (!world || $('game-screen').hidden) return;
+  // Alt + a number key, - or =: an emote, as in the Mana client. Only those Alt chords: the others stay the
+  // browser's. By the key's place (code), since Alt changes the letter a key types on a Mac.
+  if (e.altKey && !e.ctrlKey && !e.metaKey && Object.hasOwn(EMOTE_KEYS, e.code)) {
+    e.preventDefault();
+    if (!e.repeat && $('overlay').hidden) sendEmote(EMOTE_KEYS[e.code]);
+    return;
+  }
+  // Alt + an arrow: turn without walking, as in the Mana client. Browsers go back and forward in the history with
+  // Alt + Left and Right: cancelled, like the emote chords, so the game is not left by mistake.
+  if (e.altKey && !e.ctrlKey && !e.metaKey && ARROWS[e.key.toLowerCase()]) {
+    e.preventDefault();
+    if (!e.repeat && $('overlay').hidden) world.turn(e.key.slice(5).toLowerCase());
+    return;
+  }
+  if (e.metaKey || e.altKey) return;
+  // Enter and Space on a button reached with Tab press that button, as on any page.
+  if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof Element
+    && e.target.closest('button, [role="button"]') && e.target.matches(':focus-visible')) return;
+  if (e.code === 'ControlLeft') {
+    if (!e.repeat) {
+      attackHeld = true;
+      attackNextTime = performance.now() + ATTACK_HELD_MS;
+      world.attackRefused = false;   // pressed anew: one more try, even after "equip arrows first"
+      if (world.canAct() && !pressedKeys.size) world.attackNearest(true);
+    }
+    return;
+  }
+  if (e.code === 'ShiftLeft') {
+    if (!e.repeat) world.stopAttack();
+    return;
+  }
+  const key = e.key.toLowerCase();
+  if (!e.ctrlKey && (dialogKeys(e, key) || shopKeys(e, key) || tradeKeys(e, key))) {
+    e.preventDefault();
+    return;
+  }
+  if (ARROWS[key]) {
+    pressedKeys.add(key);
+    e.preventDefault();          // so the arrows do not scroll the page
+    return;
+  }
+  if (e.ctrlKey) return;         // Ctrl + anything else is the browser's
+  // The number keys trigger the shortcuts, as in the Mana client, while the shortcut bar is on screen.
+  if (/^[1-9]$/.test(key) && Number(key) <= SHORTCUTS && !$('shortcut-bar').hidden) {
+    if (!e.repeat) triggerShortcut(Number(key) - 1);
+    e.preventDefault();
+    return;
+  }
+  if (!Object.hasOwn(KEY_ACTIONS, key)) return;
+  if (e.repeat || KEY_ACTIONS[key]() !== false) e.preventDefault();
+}
+
+function setUpKeyboard() {
+  window.addEventListener('keydown', onKeyDown);
+  const release = () => {
+    keysRequested = null;
+    if (world) world.stop();
+  };
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'ControlLeft') attackHeld = false;
+    if (pressedKeys.delete(e.key.toLowerCase()) && !pressedKeys.size) release();
+  });
+  window.addEventListener('blur', () => {
+    attackHeld = false;
+    if (pressedKeys.size) { pressedKeys.clear(); release(); }
+  });
+  $('close-keys').addEventListener('click', () => { $('keys').hidden = true; updateButtons(); });
+}
+
+/** Called every frame: with arrows held, requests a path towards a few tiles ahead; with Left Ctrl held, attacks. */
+function followKeys(now) {
+  // Left Ctrl held and no arrow: when no attack is under way (the monster died, an arrow walked away), it
+  // attacks again; not after the server refused the attack for want of arrows, which it would at every try.
+  if (attackHeld && !pressedKeys.size && now >= attackNextTime && world.canAct() && !world.attackUnderWay()
+    && !world.attackRefused) {
+    attackNextTime = now + ATTACK_HELD_MS;
+    world.attackNearest(true);
+  }
+  if (!pressedKeys.size || now < keysNextTime || !world.canAct()) return;
+  keysNextTime = now + 80;
+  let dx = 0, dy = 0;
+  for (const key of pressedKeys) { dx += ARROWS[key][0]; dy += ARROWS[key][1]; }
+  dx = Math.sign(dx);
+  dy = Math.sign(dy);
+  if (!dx && !dy) return;
+  const from = world.localPlayer.tile();
+  const advance = (px, py) => {
+    let x = from.x, y = from.y;
+    for (let i = 0; i < KEYS_AHEAD && world.map.walkable(x + px, y + py); i++) { x += px; y += py; }
+    return { x, y };
+  };
+  let goal = advance(dx, dy);
+  // A diagonal against a wall slides along whichever side is free.
+  if (goal.x === from.x && goal.y === from.y && dx && dy) {
+    goal = advance(dx, 0);
+    if (goal.x === from.x) goal = advance(0, dy);
+  }
+  const request = `${goal.x},${goal.y}`;
+  if (request === keysRequested || (goal.x === from.x && goal.y === from.y)) return;
+  keysRequested = request;
+  world.goTo(goal.x, goal.y);
+}
+
+// --- minimap ---------------------------------------------------------------------------------------------
+// Small, it shows the character's surroundings; tapped, it grows and shows the whole map. The terrain comes
+// from GameMap.minimapImage() (one pixel per tile) and dots go on top: oneself, NPCs, monsters and other players.
+
+const MINI_RADIUS = 22;          // tiles visible to each side in the small minimap
+const MINI_EVERY_MS = 150;       // no need to redraw it every frame
+const MINI_COLOR = { npc: 'minimapNpc', monster: 'minimapMonster', player: 'minimapPlayer' };   // names in theme
+let miniNextTime = 0;
+
+function drawMinimap(now) {
+  if (now < miniNextTime) return;
+  miniNextTime = now + MINI_EVERY_MS;
+  const button = $('minimap');
+  const miniCanvas = $('minimap-canvas');
+  const side = Math.round(miniCanvas.clientWidth * (window.devicePixelRatio || 1));
+  if (!side) return;
+  if (miniCanvas.width !== side) miniCanvas.width = miniCanvas.height = side;
+  const map = world.map;
+  const large = button.classList.contains('large');
+  // Part of the map shown, in tiles: the whole map, or a square around the character.
+  const tiles = large ? Math.max(map.width, map.height) : MINI_RADIUS * 2 + 1;
+  const x0 = large ? (map.width - tiles) / 2 : world.localPlayer.px / TILE - tiles / 2;
+  const y0 = large ? (map.height - tiles) / 2 : world.localPlayer.py / TILE - tiles / 2;
+  const scale = side / tiles;
+  const c = miniCanvas.getContext('2d');
+  c.imageSmoothingEnabled = false;
+  c.fillStyle = theme.mapBackground;
+  c.fillRect(0, 0, side, side);
+  c.drawImage(map.minimapImage(), -x0 * scale, -y0 * scale, map.width * scale, map.height * scale);
+  const dot = (px, py, color, radius) => {
+    const x = (px / TILE - x0) * scale, y = (py / TILE - 0.5 - y0) * scale;
+    if (x < 0 || y < 0 || x > side || y > side) return;
+    c.beginPath();
+    c.arc(x, y, radius, 0, Math.PI * 2);
+    c.fillStyle = color;
+    c.fill();
+    c.lineWidth = Math.max(1, radius / 3);
+    c.strokeStyle = theme.barBackdrop;
+    c.stroke();
+  };
+  const radius = large ? Math.max(3, side / 110) : Math.max(2, side / 45);
+  for (const being of world.beings.values()) {
+    if (being === world.localPlayer || being.dead) continue;
+    dot(being.px, being.py, theme[MINI_COLOR[being.type]] || theme.minimapSelf, radius);
+  }
+  dot(world.localPlayer.px, world.localPlayer.py, theme.minimapSelf, radius * 1.5);
+  $('minimap-title').textContent = map.title;
+}
+
+function setUpMinimap() {
+  $('minimap').addEventListener('click', () => {
+    const large = $('minimap').classList.toggle('large');
+    $('minimap').setAttribute('aria-expanded', String(large));
+    miniNextTime = 0;
+  });
+}
+
+// --- touches ---------------------------------------------------------------------------------------------
+
+// A short tap picks: someone, a floor item or a point to walk to. With the finger (or the button) held, the
+// character walks towards where the finger is and follows it if it moves, until it is released.
+const HOLD_MS = 250;             // from here on a tap is no longer short and starts guiding the character
+const HOLD_STEP_MS = 150;        // how often to look again at where the finger is going
+let finger = null;               // {id, x0, y0, x, y, t0, guiding, next, last}
+
+function setUpTouches() {
+  canvas.addEventListener('pointerdown', (e) => {
+    if (finger || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    finger = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
+      t0: performance.now(), guiding: false, next: 0, last: null };
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* no capture: it is followed while over the map */ }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!finger || finger.id !== e.pointerId) return;
+    finger.x = e.clientX;
+    finger.y = e.clientY;
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    if (!finger || finger.id !== e.pointerId) return;
+    const wasGuiding = finger.guiding;
+    finger = null;
+    if (!wasGuiding) onTap(e.clientX, e.clientY);
+  });
+  canvas.addEventListener('pointercancel', (e) => { if (finger && finger.id === e.pointerId) finger = null; });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+/** Point of the map, in pixels, that lies under a point of the screen. */
+function toMap(clientX, clientY) {
+  const box = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  return {
+    x: camera.x + ((clientX - box.left) * dpr) / zoom,
+    y: camera.y + ((clientY - box.top) * dpr) / zoom,
+  };
+}
+
+/** Called every frame: while the finger stays down, leads the character towards it. */
+function followFinger(now) {
+  if (!finger) return;
+  if (!finger.guiding) {
+    const far = Math.hypot(finger.x - finger.x0, finger.y - finger.y0) > 14;
+    if (!far && now - finger.t0 < HOLD_MS) return;
+    finger.guiding = true;
+  }
+  if (now < finger.next) return;
+  finger.next = now + HOLD_STEP_MS;
+  const point = toMap(finger.x, finger.y);
+  const tile = `${Math.floor(point.x / TILE)},${Math.floor(point.y / TILE)}`;
+  // Since the camera follows the character, a still finger keeps pointing at new tiles: only then is a path
+  // requested.
+  if (tile === finger.last) return;
+  finger.last = tile;
+  world.goTo(Math.floor(point.x / TILE), Math.floor(point.y / TILE));
+}
+
+/**
+ * What lies under a point of the screen: {being}, {floorItem: id} or null. A being wins over a floor item; among
+ * beings, the one whose centre is closest. minimum: the least side, in map pixels, that a being or a floor item
+ * takes (a finger needs more than the drawing); self: whether the local player counts.
+ */
+function thingAt(clientX, clientY, minimum, self = false) {
+  const { x, y } = toMap(clientX, clientY);
+  let chosen = null;
+  let distance = Infinity;
+  for (const being of world.beings.values()) {
+    if ((being === world.localPlayer && !self) || being.dead) continue;
+    const c = being.sprite ? being.sprite.bounds() : { x: -16, y: -32, width: 32, height: 32 };
+    const width = Math.max(c.width, minimum), height = Math.max(c.height, minimum);
+    const cx = being.px + c.x + c.width / 2, cy = being.py + c.y + c.height / 2;
+    if (Math.abs(x - cx) <= width / 2 && Math.abs(y - cy) <= height / 2) {
+      const d = Math.hypot(x - cx, y - cy);
+      if (d < distance) { chosen = being; distance = d; }
+    }
+  }
+  if (chosen) return { being: chosen };
+  for (const [id, item] of world.floorItems) {
+    const cx = item.x * TILE + TILE / 2, cy = item.y * TILE + TILE / 2;
+    if (Math.abs(x - cx) <= Math.max(TILE, minimum) / 2 && Math.abs(y - cy) <= Math.max(TILE, minimum) / 2) {
+      return { floorItem: id };
+    }
+  }
+  return null;
+}
+
+function onTap(clientX, clientY) {
+  if (!world || !world.canAct()) return;
+  const dpr = window.devicePixelRatio || 1;
+  const minimum = (MIN_TOUCH_SIZE * dpr) / zoom;  // minimum side of anything tappable, in map pixels
+  const thing = thingAt(clientX, clientY, minimum);
+  // Someone: another player opens the player menu (what can be done with it); an NPC talks, a monster is
+  // attacked. A floor item is picked up. Otherwise, walk there.
+  if (thing && thing.being) {
+    if (thing.being.type === 'player') openPlayerMenu(thing.being);
+    else world.tapBeing(thing.being);
+    return;
+  }
+  if (thing) { world.tapFloorItem(thing.floorItem); return; }
+  const { x, y } = toMap(clientX, clientY);
+  const destination = world.goTo(Math.floor(x / TILE), Math.floor(y / TILE));
+  if (destination) walkMarker = { x: destination.x, y: destination.y, age: 0 };
+}
+
+// --- hover card ------------------------------------------------------------------------------------------
+// On a computer, resting the pointer on a being or a floor item shows what it is, as the Mana client's being
+// popup (gui/beingpopup.cpp, from Viewport::mouseMoved): the name, and a player's party and level (above 1); a
+// floor item's name and amount. Only a mouse's pointer: a finger has no resting place (the player menu carries
+// the same facts). It is looked at again while the pointer rests, since the beings walk under it.
+
+const HOVER_EVERY_MS = 100;
+let hoverPoint = null;           // {x, y}: where a mouse's pointer rests over the map, or null
+let hoverNextTime = 0;
+
+/** A player's facts beyond its name: its party, its level and its PvP channel (1 or more), those the server told. */
+function playerFacts(being) {
+  const level = being === world.localPlayer ? world.status.level : being.level;
+  const channel = being === world.localPlayer ? 0 : world.pvpChannels.get(being.id) || 0;
+  return [being.party ? t('hover.party', { party: being.party }) : '', level > 1 ? t('hover.level', { level }) : '',
+    channel >= 1 ? t('pvp.fact', { channel }) : ''].filter(Boolean);
+}
+
+/** The hover card's lines for what lies under the pointer; [] for nothing (or a being with no name yet). */
+function hoverLines(thing) {
+  if (!thing) return [];
+  if (thing.being) {
+    if (!thing.being.name) return [];
+    return [thing.being.name, ...(thing.being.type === 'player' ? playerFacts(thing.being) : [])];
+  }
+  const item = world.floorItems.get(thing.floorItem);
+  return item ? [item.amount > 1 ? `${data.item(item.item).name} x${item.amount}` : data.item(item.item).name] : [];
+}
+
+function hideHoverCard() {
+  $('hover-card').hidden = true;
+  $('hover-card').dataset.lines = '';
+}
+
+function updateHoverCard(now, force = false) {
+  if (!force && now < hoverNextTime) return;
+  hoverNextTime = now + HOVER_EVERY_MS;
+  const card = $('hover-card');
+  if (!hoverPoint || finger || !world || world.offline || !$('overlay').hidden) { hideHoverCard(); return; }
+  const lines = hoverLines(thingAt(hoverPoint.x, hoverPoint.y, 0, true));
+  if (!lines.length) { hideHoverCard(); return; }
+  const key = lines.join('\n');
+  if (card.dataset.lines !== key) {
+    const title = document.createElement('strong');
+    title.textContent = lines[0];
+    card.replaceChildren(title, ...lines.slice(1).map((line) => {
+      const span = document.createElement('span');
+      span.textContent = line;
+      return span;
+    }));
+    card.dataset.lines = key;
+  }
+  card.hidden = false;
+  // Below and to the right of the pointer, as the Mana client places it, and always inside the screen.
+  const screen = $('game-screen').getBoundingClientRect();
+  const x = Math.min(hoverPoint.x - screen.left + 14, screen.width - card.offsetWidth - 4);
+  const y = hoverPoint.y - screen.top + 18 + card.offsetHeight > screen.height
+    ? hoverPoint.y - screen.top - card.offsetHeight - 8 : hoverPoint.y - screen.top + 18;
+  card.style.left = `${Math.max(4, x)}px`;
+  card.style.top = `${Math.max(4, y)}px`;
+}
+
+function setUpHoverCard() {
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    hoverPoint = { x: e.clientX, y: e.clientY };
+    updateHoverCard(performance.now(), true);
+  });
+  canvas.addEventListener('pointerleave', () => { hoverPoint = null; hideHoverCard(); });
+  canvas.addEventListener('pointerdown', () => hideHoverCard());
+  // A touch or a pen anywhere (a laptop with a touch screen) means the mouse is not in use: the card does not come
+  // back from where its pointer last rested until the mouse moves again.
+  window.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    hoverPoint = null;
+    hideHoverCard();
+  }, { capture: true, passive: true });
+}
+
+// --- interface over the map ------------------------------------------------------------------------------
+
+/**
+ * The PvP sign on the player card, beside the status icons: while the local player can fight other players, on a
+ * PvP map or in a PvP channel of 1 or more, as the server last told. The server keeps the channel for the whole
+ * session and tells it again on every map entered (clif_spawnpc), so the sign comes back after a map change and
+ * a respawn; a new connection is a new session, without one.
+ */
+function drawPvpSign() {
+  if (!world) return;
+  const channel = world.pvpChannels.get(world.localPlayer.id) || 0;
+  const label = world.pvpMap ? t('pvp.signMap') : channel >= 1 ? t('pvp.signChannel', { channel }) : '';
+  const sign = $('pvp-sign');
+  sign.hidden = !label;
+  sign.textContent = t('pvp.sign');
+  sign.title = label;
+  sign.setAttribute('aria-label', label);
+  // The card is one button: its own name carries the sign's words.
+  $('player-card').setAttribute('aria-label', label ? `${t('hud.status')}. ${label}` : t('hud.status'));
+}
+
+function drawHud() {
+  const s = world.status;
+  $('player-name').textContent = t('hud.nameLevel', { name: s.name, level: s.level });
+  $('hp-fill').style.width = `${s.maxHp ? Math.max(0, Math.min(100, (100 * s.hp) / s.maxHp)) : 0}%`;
+  $('hp-text').textContent = `${s.hp} / ${s.maxHp}`;
+  $('coins').textContent = s.coins.toLocaleString(currentLanguage());
+  const progress = s.nextExperience ? Math.max(0, Math.min(100, (100 * s.experience) / s.nextExperience)) : 0;
+  $('experience-fill').style.width = `${progress}%`;
+  $('stat-points-badge').hidden = !canRaiseAny();
+  $('stat-points-badge').textContent = '+';
+  $('action-sit').textContent = t(world.localPlayer.sitting ? 'hud.stand' : 'hud.sit');
+  drawPvpSign();
+  if (!$('status').hidden) drawStatus();
+  drawBag();
+  drawShortcuts();
+  if (world.shop) drawShop();          // the coins or the bag changed with the shop open
+  if (!$('trade').hidden) drawTrade();
+}
+
+// --- bag -------------------------------------------------------------------------------------------------
+
+function createButton(text, action, className = '') {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = text;
+  b.className = className;
+  b.onclick = action;
+  return b;
+}
+
+/** Chat and Bag can be opened when no other panel is taking up the bottom of the screen. */
+function updateButtons() {
+  const free = $('dialog').hidden && $('chat').hidden && $('shop').hidden && $('trade').hidden
+    && WINDOWS.every((id) => $(id).hidden);
+  for (const id of ['open-chat', 'bottom-right', 'open-quests', 'open-settings', 'actions', 'minimap']) {
+    $(id).hidden = !free;
+  }
+  $('shortcut-bar').hidden = !free || !shortcutBar || !shortcutBar.length;
+}
+
+// --- one-tap actions -------------------------------------------------------------------------------------
+// "Attack" and "Pick up" appear only when there is someone or something for them: they spare aiming the finger
+// at something small.
+
+let actionsNextTime = 0;
+
+function drawActions(now) {
+  if (now < actionsNextTime) return;
+  actionsNextTime = now + 250;
+  const canAct = world.canAct();
+  $('action-attack').hidden = !canAct || !world.nearestMonster();
+  $('action-pick-up').hidden = !canAct || world.nearestFloorItem() === null;
+}
+
+function setUpActions() {
+  $('action-attack').addEventListener('click', () => world.attackNearest());
+  $('action-pick-up').addEventListener('click', () => world.pickUpNearest());
+  $('action-sit').addEventListener('click', () => world.toggleSit());
+}
+
+// --- character status ------------------------------------------------------------------------------------
+
+function canRaiseAny() {
+  const s = world.status;
+  return STATS.some((stat) => s.stats[stat].cost > 0 && s.statPoints >= s.stats[stat].cost);
+}
+
+function drawStatus() {
+  const s = world.status;
+  $('status-title').textContent = t('hud.nameLevel', { name: s.name, level: s.level });
+  const row = (name, value) => {
+    const dt = document.createElement('dt');
+    dt.textContent = name;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    return [dt, dd];
+  };
+  $('status-bars').replaceChildren(
+    ...row(t('status.hp'), `${s.hp} / ${s.maxHp}`),
+    ...(s.maxMana ? row(t('status.mana'), `${s.mana} / ${s.maxMana}`) : []),
+    ...row(t('status.experience'), s.nextExperience ? `${s.experience} / ${s.nextExperience}` : String(s.experience)),
+    ...(s.maxWeight ? row(t('status.weight'), `${s.weight} / ${s.maxWeight}`) : []),
+  );
+  $('status-stat-points').textContent = s.statPoints > 0 ? t('status.statPoints', { n: s.statPoints }) : t('status.noStatPoints');
+  $('status-stats').replaceChildren(...STATS.map((name) => {
+    const stat = s.stats[name];
+    const div = document.createElement('div');
+    div.className = 'stat';
+    const text = document.createElement('span');
+    const title = document.createElement('strong');
+    title.textContent = t(`stat.${name}`);
+    const help = document.createElement('small');
+    help.textContent = t(`stat.${name}.help`);
+    text.append(title, help);
+    const value = document.createElement('output');
+    value.textContent = stat.bonus ? `${stat.base}+${stat.bonus}` : String(stat.base);
+    const plus = createButton(stat.cost ? `+1 · ${stat.cost}` : '+1', () => world.raiseStat(name));
+    plus.disabled = !stat.cost || s.statPoints < stat.cost;
+    plus.setAttribute('aria-label', t('status.raise', { stat: t(`stat.${name}`), n: stat.cost }));
+    div.append(text, value, plus);
+    return div;
+  }));
+  $('status-derived').replaceChildren(...[
+    [t('status.attack'), s.attack], [t('status.defense'), s.defense], [t('status.accuracy'), s.accuracy],
+    [t('status.evasion'), s.evasion], [t('status.critical'), s.critical],
+  ].map(([name, value]) => {
+    const div = document.createElement('div');
+    div.append(...row(name, value));
+    return div;
+  }));
+}
+
+// The windows that take each other's place.
+const WINDOWS = ['bag', 'status', 'quests', 'keys', 'settings', 'player-menu'];
+
+function openWindow(id, draw) {
+  for (const other of WINDOWS) $(other).hidden = other !== id;
+  updateButtons();
+  draw();
+}
+
+function setUpStatus() {
+  $('player-card').addEventListener('click', () => { if (world && !panelInTheWay()) openWindow('status', drawStatus); });
+  $('close-status').addEventListener('click', () => { $('status').hidden = true; updateButtons(); });
+}
+
+// --- settings --------------------------------------------------------------------------------------------
+// The settings of this device: sound, the two volumes, and the names and speech bubbles over the map. Each
+// control takes effect at once and is kept (settings.js).
+
+const SETTING_INPUTS = { sound: 'setting-sound-input', music: 'setting-music-input', effects: 'setting-effects-input',
+  names: 'setting-names-input', bubbles: 'setting-bubbles-input' };
+
+function drawSettings() {
+  for (const [name, id] of Object.entries(SETTING_INPUTS)) {
+    const input = $(id);
+    if (input.type === 'checkbox') input.checked = settings.get(name);
+    else input.value = String(settings.get(name));
+  }
+  for (const name of ['music', 'effects']) {
+    $(`setting-${name}-value`).textContent = t('settings.volume', { n: settings.get(name) });
+    $(SETTING_INPUTS[name]).disabled = !settings.get('sound');
+  }
+  $('settings-sound-note').hidden = sound.supported;
+}
+
+/** Changes a setting as its control would, and applies it. */
+function changeSetting(name, value) {
+  settings.set(name, value);
+  if (['sound', 'music', 'effects'].includes(name)) applySoundSettings();
+  drawSettings();
+}
+
+function setUpSettings() {
+  for (const [name, id] of Object.entries(SETTING_INPUTS)) {
+    const input = $(id);
+    input.addEventListener(input.type === 'checkbox' ? 'change' : 'input',
+      () => changeSetting(name, input.type === 'checkbox' ? input.checked : Number(input.value)));
+  }
+  $('open-settings').addEventListener('click', () => {
+    if (world && !panelInTheWay()) openWindow('settings', drawSettings);
+  });
+  $('close-settings').addEventListener('click', () => { $('settings').hidden = true; updateButtons(); });
+  $('change-character').addEventListener('click', changeCharacter);
+  $('log-out').addEventListener('click', logOut);
+}
+
+// --- license notice ------------------------------------------------------------------------------------
+// The client is under the GNU AGPL, version 3 or later, and is served to whoever plays: the login screen and the
+// settings open a notice with its name and copyright, the license with its "no warranty" and its full text, the
+// credits (CREDITS.md: what derives from which project) and how to get the source. The game adds its own credit
+// lines and the address where it publishes the client's source as it runs it (game.json: credits, sourceUrl);
+// without one, the notice links to where the client itself is published (CLIENT_SOURCE).
+
+const WEB_ADDRESS = /^https?:\/\/[^\s"<>]+$/;
+
+/** The license notice's part of the game file: sourceUrl (an http or https address; CLIENT_SOURCE without one)
+ *  and credits (texts, or {text, url}). What does not fit is left out, with a warning. */
+function readGameLicense(game) {
+  const sourceUrl = typeof game.sourceUrl === 'string' && WEB_ADDRESS.test(game.sourceUrl) ? game.sourceUrl : CLIENT_SOURCE;
+  if (game.sourceUrl !== undefined && sourceUrl !== game.sourceUrl) console.warn('game.json: sourceUrl must be an http or https address');
+  const credits = (Array.isArray(game.credits) ? game.credits : []).map((entry) => {
+    const credit = typeof entry === 'string' ? { text: entry, url: null } : entry && typeof entry.text === 'string'
+      ? { text: entry.text, url: typeof entry.url === 'string' && WEB_ADDRESS.test(entry.url) ? entry.url : null } : null;
+    if (!credit) console.warn('game.json: each of credits must be a text or {"text", "url"}');
+    return credit;
+  }).filter(Boolean);
+  return { sourceUrl, credits };
+}
+
+/** Text with `code` and web addresses, as CREDITS.md writes it, turned into nodes (never into HTML). */
+function markdownInline(text) {
+  const nodes = [];
+  for (const piece of text.split(/(`[^`]+`|https?:\/\/[^\s|)]+)/)) {
+    if (!piece) continue;
+    if (piece.startsWith('`')) {
+      const code = document.createElement('code');
+      code.textContent = piece.slice(1, -1);
+      nodes.push(code);
+    } else if (/^https?:\/\//.test(piece)) {
+      const link = document.createElement('a');
+      link.href = piece;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = piece;
+      nodes.push(link);
+    } else nodes.push(document.createTextNode(piece));
+  }
+  return nodes;
+}
+
+/**
+ * CREDITS.md as the notice shows it: its copyright lines apart, its paragraphs as paragraphs and each row of its
+ * table as a box with the first cell as title and the others under their column's name. The file is the one
+ * source of the credits: what it says is what the notice says.
+ */
+function renderCredits(markdown) {
+  const copyright = [];
+  const blocks = [];
+  let header = null;
+  for (const line of markdown.split('\n').map((l) => l.trim())) {
+    if (!line || line.startsWith('# ')) continue;
+    if (line.startsWith('Copyright')) { copyright.push(line); continue; }
+    if (line.startsWith('|')) {
+      const cells = line.slice(1, line.endsWith('|') ? -1 : undefined).split('|').map((c) => c.trim());
+      if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+      if (!header) { header = cells; continue; }
+      const box = document.createElement('article');
+      box.className = 'license-credit';
+      const title = document.createElement('h4');
+      title.append(...markdownInline(cells[0]));
+      const list = document.createElement('dl');
+      cells.slice(1).forEach((cell, i) => {
+        const term = document.createElement('dt');
+        term.textContent = header[i + 1] || '';
+        const value = document.createElement('dd');
+        value.append(...markdownInline(cell));
+        list.append(term, value);
+      });
+      box.append(title, list);
+      blocks.push(box);
+      continue;
+    }
+    header = null;
+    const paragraph = document.createElement(line.startsWith('#') ? 'h4' : 'p');
+    paragraph.append(...markdownInline(line.replace(/^#+\s*/, '')));
+    blocks.push(paragraph);
+  }
+  return { copyright, blocks };
+}
+
+let licenseReady = null;         // promise: the notice filled (once per page, unless it failed: see fillLicense)
+let licenseOpener = null;        // the control that opened it: the focus goes back there
+
+/** Fills the license notice: after the game file is read (its credits and source address), once per page; a
+ *  fill whose credits could not be loaded is tried again at the next opening. */
+function fillLicense() {
+  if (!licenseReady) {
+    const filling = (async () => {
+      await gameReady;
+      const { sourceUrl, credits } = gameLicense;
+      $('license-source-url').href = sourceUrl;
+      $('license-source-url').textContent = sourceUrl;
+      $('license-game-title').hidden = $('license-game-credits').hidden = !credits.length;
+      $('license-game-credits').replaceChildren(...credits.map(({ text, url }) => {
+        const item = document.createElement('li');
+        if (url) {
+          const link = document.createElement('a');
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.textContent = text;
+          item.append(link);
+        } else item.textContent = text;
+        return item;
+      }));
+      // A failure to load the credits is tried again at the next opening.
+      const credited = await fetch('CREDITS.md', { cache: 'no-cache' })
+        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((value) => ({ value }), (error) => ({ error }));
+      if (credited.error) {
+        const note = document.createElement('p');
+        note.textContent = t('license.unavailable', { detail: credited.error.message });
+        $('license-credits').replaceChildren(note);
+      } else {
+        const { copyright, blocks } = renderCredits(credited.value);
+        $('license-copyright').textContent = copyright.join(' ');
+        $('license-credits').replaceChildren(...blocks);
+      }
+      return !credited.error;
+    })();
+    licenseReady = filling;
+    filling.then((complete) => { if (!complete && licenseReady === filling) licenseReady = null; },
+      () => { if (licenseReady === filling) licenseReady = null; });
+  }
+  return licenseReady;
+}
+
+async function openLicense(opener) {
+  if ($('license').open) return;
+  licenseOpener = opener;
+  $('license').showModal();
+  $('license-body').scrollTop = 0;
+  $('close-license').focus();
+  await fillLicense();
+}
+
+function setUpLicense() {
+  $('login-license').addEventListener('click', () => openLicense($('login-license')));
+  $('settings-license').addEventListener('click', () => openLicense($('settings-license')));
+  $('close-license').addEventListener('click', () => $('license').close());
+  // Escape closes it (the browser's own "cancel" of a dialog); however it closes, the focus goes back.
+  $('license').addEventListener('close', () => {
+    if (licenseOpener && licenseOpener.isConnected && !licenseOpener.closest('[hidden]')) licenseOpener.focus();
+    licenseOpener = null;
+  });
+}
+
+// --- quests ----------------------------------------------------------------------------------------------
+
+function onQuestChange(id, value, previous) {
+  if (id !== null) {
+    const current = data.questState(id, value);
+    if (current) {
+      const before = data.questState(id, previous);
+      // The Mana client plays an effect (and its sound) on the local player when a quest starts or is done.
+      const effect = current.complete && !before?.complete ? data.questEffects.done : !before ? data.questEffects.new : null;
+      if (effect !== null) onEffect(world.localPlayer, effect);
+      showNotice(t(current.complete ? 'quests.done' : before ? 'quests.progress' : 'quests.new',
+        { name: current.name }));
+    }
+  }
+  drawQuests();
+}
+
+function drawQuests() {
+  const list = [];
+  for (const [id, value] of world.quests) {
+    const state = data.questState(id, value);
+    if (state) list.push(state);
+  }
+  const ongoing = list.filter((q) => !q.complete);
+  $('open-quests').textContent = ongoing.length ? t('hud.questsCount', { n: ongoing.length }) : t('hud.quests');
+  if ($('quests').hidden) return;
+  $('quests-empty').hidden = list.length > 0;
+  const group = (title, quests, open) => {
+    if (!quests.length) return [];
+    const h = document.createElement('h3');
+    h.textContent = title;
+    return [h, ...quests.map((q) => {
+      const box = document.createElement('details');
+      box.className = `quest${q.complete ? ' finished' : ''}`;
+      box.open = open;
+      const summary = document.createElement('summary');
+      summary.textContent = q.name;
+      const body = document.createElement('div');
+      for (const f of q.rows) {
+        if (f.type === 'name' || !f.text) continue;
+        const paragraph = document.createElement('p');
+        const label = { questgiver: 'quests.giver', giver: 'quests.giver', coordinates: 'quests.where',
+          reward: 'quests.reward' }[f.type];
+        if (label) paragraph.className = 'info';
+        paragraph.textContent = label ? t(label, { text: f.text }) : f.text;
+        body.append(paragraph);
+      }
+      box.append(summary, body);
+      return box;
+    })];
+  };
+  $('quests-list').replaceChildren(...group(t('quests.inProgress'), ongoing, true),
+    ...group(t('quests.finished'), list.filter((q) => q.complete), false));
+}
+
+function setUpQuests() {
+  $('open-quests').addEventListener('click', () => openWindow('quests', drawQuests));
+  $('close-quests').addEventListener('click', () => { $('quests').hidden = true; updateButtons(); });
+}
+
+/** An item's icon, on a canvas of its own. */
+function createIcon(item) {
+  const icon = document.createElement('canvas');
+  icon.width = icon.height = 32;
+  data.icon(item).then((image) => {
+    if (!image) return;
+    const [width, height] = imageSize(image);
+    icon.getContext('2d').drawImage(image, (32 - width) / 2, (32 - height) / 2);
+  });
+  return icon;
+}
+
+/** Slot with an item's icon and, if there are several, how many. Used by the bag and the shop. */
+function createSlot(item, amount, onSelect, classes = '') {
+  const b = createButton('', onSelect, `item-slot${classes}`);
+  b.append(createIcon(item));
+  if (amount > 1) {
+    const count = document.createElement('span');
+    count.className = 'amount';
+    count.textContent = amount;
+    b.append(count);
+  }
+  return b;
+}
+
+function drawBag() {
+  // Equipped items first; then in the order the server keeps them.
+  const entries = [...world.inventory].sort(([ia, a], [ib, b]) => (b.equipped ? 1 : 0) - (a.equipped ? 1 : 0) || ia - ib);
+  $('open-bag').textContent = entries.length ? t('hud.bagCount', { n: entries.length }) : t('hud.bag');
+  if ($('bag').hidden) return;
+  if (!world.inventory.has(selectedSlot)) selectedSlot = null;
+  $('bag-empty').hidden = entries.length > 0;
+  $('bag-slots').replaceChildren(...entries.map(([index, entry]) => {
+    const name = data.item(entry.item).name;
+    const b = createSlot(entry.item, entry.amount, () => { selectedSlot = index; drawBag(); },
+      `${entry.equipped ? ' equipped' : ''}${index === selectedSlot ? ' selected' : ''}`);
+    b.setAttribute('aria-label', `${name}${entry.amount > 1 ? ` × ${entry.amount}` : ''}${entry.equipped ? `, ${t('bag.equipped')}` : ''}`);
+    if (entry.equipped) b.dataset.label = t('bag.equipped');
+    b.dataset.index = index;
+    return b;
+  }));
+  const entry = world.inventory.get(selectedSlot);
+  $('bag-detail').hidden = !entry;
+  if (!entry) return;
+  const item = data.item(entry.item);
+  const action = mainAction(selectedSlot);
+  const index = selectedSlot;
+  $('bag-item-name').textContent = item.name + (entry.amount > 1 ? ` × ${entry.amount}` : '');
+  $('bag-item-description').textContent = item.description;
+  drawFacts($('bag-item-facts'), entry.item);
+  // The shortcut button: for what can be used or equipped, and for whatever is on the shortcut bar already.
+  const onBar = shortcutBar.has(entry.item);
+  const shortcut = (action || onBar)
+    && createButton(t(onBar ? 'bag.removeShortcut' : 'bag.addShortcut'), () => toggleShortcut(entry.item), 'secondary');
+  if (shortcut) shortcut.id = 'bag-shortcut';
+  $('bag-buttons').replaceChildren(...[
+    action && createButton(t(ITEM_ACTIONS[action].text), () => ITEM_ACTIONS[action].run(index)),
+    shortcut,
+    !entry.equipped && createButton(t('bag.drop'), () => world.dropItem(index, 1), 'secondary'),
+    !entry.equipped && entry.amount > 1
+      && createButton(t('bag.dropAll'), () => world.dropItem(index, entry.amount), 'secondary'),
+  ].filter(Boolean));
+}
+
+// --- what an item does ----------------------------------------------------------------------------------
+// The facts the Mana client's item popup shows (gui/itempopup.cpp, from resources/itemdb.cpp's fields[]): what
+// a piece of equipment adds (attack, defence, stats), what it needs, what a usable item heals, the free text of
+// its effect and its weight. They come from the client data through /index/items.json.
+
+// The attributes whose value the Mana client shows with its sign (+2); the others are plain numbers.
+const UNSIGNED_FACTS = new Set(['attack-range', 'level', 'req-str', 'req-agi', 'req-vit', 'req-int', 'req-dex', 'req-luk']);
+
+/** What an item does, in order: [{name, value, text}], name being the client data's attribute, 'effect' or
+ *  'weight'. A usable item that gives HP or mana says that it heals that much. */
+function itemFacts(id) {
+  const item = data.item(id);
+  const facts = item.facts.map(([name, raw]) => {
+    const value = UNSIGNED_FACTS.has(name) || /^[+-]/.test(raw) ? raw : `+${raw}`;
+    const heals = item.type === 'usable' && (name === 'hp' || name === 'mp') && !value.startsWith('-');
+    return { name, value, text: t(heals ? `item.heals.${name}` : `item.fact.${name}`, { value: heals ? raw.replace(/^\+/, '') : value }) };
+  });
+  if (item.effect) facts.push({ name: 'effect', value: item.effect, text: item.effect });
+  if (item.weight) facts.push({ name: 'weight', value: String(item.weight), text: t('item.weight', { value: item.weight }) });
+  return facts;
+}
+
+/** Puts an item's facts in a list of the page (the bag's or the shop's detail). */
+function drawFacts(list, id) {
+  list.replaceChildren(...itemFacts(id).map((fact) => {
+    const li = document.createElement('li');
+    li.textContent = fact.text;
+    li.dataset.fact = fact.name;
+    if (fact.value.startsWith('-')) li.className = 'minus';
+    return li;
+  }));
+}
+
+// What the bag's main button does with an item, which is also what its shortcut does.
+const ITEM_ACTIONS = {
+  use: { text: 'bag.use', run: (slot) => world.useItem(slot) },
+  equip: { text: 'bag.equip', run: (slot) => world.equipItem(slot) },
+  unequip: { text: 'bag.unequip', run: (slot) => world.unequipItem(slot) },
+};
+
+/** The main thing to do with what is in an inventory slot: 'use', 'equip', 'unequip', or null for nothing. */
+function mainAction(slot) {
+  const options = world.itemOptions(slot);
+  return options.use ? 'use' : options.equip ? 'equip' : options.unequip ? 'unequip' : null;
+}
+
+// --- shortcut bar ----------------------------------------------------------------------------------------
+// A row of the HUD with the items the player put there from the bag. Tapping a shortcut does what the bag's
+// main button would do for its item: use it, equip it, or unequip it if it is worn. As in the Mana client
+// (itemshortcut.cpp, itemshortcutcontainer.cpp) a shortcut is set to an item, not to a slot, and stays set,
+// dimmed, when the character has none left; and it keeps its place and its number key when another one is
+// removed. The bar shows only while it has shortcuts, and an empty place only before a shortcut.
+
+let shortcutsDrawn = '';         // what the bar shows: it is rebuilt only when this changes
+
+/** A shortcut's item against the inventory: how many there are, whether one is worn, and what a tap does. */
+function shortcutState(item) {
+  let amount = 0, first = null, worn = null;
+  for (const [slot, entry] of world.inventory) {
+    if (entry.item !== item) continue;
+    amount += entry.amount;
+    if (first === null) first = slot;
+    if (entry.equipped && worn === null) worn = slot;
+  }
+  const info = data.item(item);
+  // With several pieces of the same equipment, the one that is worn is the one a tap takes off.
+  const slot = worn !== null ? worn : first;
+  const action = slot === null ? null : mainAction(slot);
+  const held = slot === null ? null : world.inventory.get(slot);
+  return {
+    item, name: info.name, amount, equipped: worn !== null, slot, action,
+    usable: held ? action === 'use' : info.type === 'usable',
+    stacks: held ? !held.isEquipment : !info.type.startsWith('equip'),
+  };
+}
+
+function drawShortcuts() {
+  const bar = $('shortcut-bar');
+  if (!shortcutBar) return;
+  const states = shortcutBar.places.slice(0, shortcutBar.length).map((item) => (item === null ? null : shortcutState(item)));
+  const drawn = JSON.stringify(states.map((s) => s && [s.item, s.amount, s.equipped, s.stacks]));
+  if (drawn !== shortcutsDrawn) {
+    shortcutsDrawn = drawn;
+    bar.replaceChildren(...states.map((state, place) => {
+      if (!state) {
+        // An empty place before a shortcut: it only keeps the later ones where they were.
+        const gap = document.createElement('div');
+        gap.className = 'shortcut empty';
+        gap.dataset.place = place;
+        gap.setAttribute('aria-hidden', 'true');
+        return gap;
+      }
+      const b = createButton('', () => triggerShortcut(place),
+        `shortcut${state.amount ? '' : ' out'}${state.equipped ? ' equipped' : ''}`);
+      b.append(createIcon(state.item));
+      // The amount, for what stacks; and always a 0 for what ran out.
+      if (state.stacks || state.amount !== 1) {
+        const count = document.createElement('span');
+        count.className = 'amount';
+        count.textContent = state.amount;
+        b.append(count);
+      }
+      if (state.equipped) b.dataset.label = t('bag.equipped');
+      b.dataset.place = place;
+      b.dataset.key = place + 1;
+      b.setAttribute('aria-label', t('shortcuts.shortcut', { n: place + 1, name: state.name, amount: state.amount })
+        + (state.equipped ? `, ${t('bag.equipped')}` : ''));
+      // A long touch is no gesture here: without this, a phone would answer it with its own menu.
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+      return b;
+    }));
+  }
+  updateButtons();
+}
+
+/** What a tap on a shortcut, or the number key of its place, does. An empty place does nothing. */
+function triggerShortcut(place) {
+  const item = shortcutBar.places[place];
+  if (item == null) return;
+  const state = shortcutState(item);
+  // Out of the item, the bag no longer shows it: the notice is where the shortcut can be removed.
+  if (!state.amount) {
+    showNotice(t('shortcuts.out', { name: state.name }),
+      { text: t('shortcuts.remove'), run: () => removeShortcut(item) });
+  } else if (state.action) ITEM_ACTIONS[state.action].run(state.slot);
+}
+
+function removeShortcut(item) {
+  if (!shortcutBar.remove(item)) return;
+  showNotice(t('shortcuts.removed', { name: data.item(item).name }));
+  drawHud();
+}
+
+/** The bag's shortcut button: puts the item on the first empty place of the shortcut bar, or removes it if it is there. */
+function toggleShortcut(item) {
+  if (shortcutBar.has(item)) shortcutBar.remove(item);
+  else if (!shortcutBar.add(item)) showNotice(t('shortcuts.full', { n: SHORTCUTS }));
+  drawHud();
+}
+
+// --- shop ------------------------------------------------------------------------------------------------
+// A window with two tabs: what the shopkeeper sells and what it buys from the bag. One thing is picked, then
+// how many, and a button says how much it costs (or how much it pays) before accepting.
+
+const shopSelection = { key: null, amount: 1 };   // key: item (when buying) or bag slot (when selling)
+const MAX_BUY = 99;
+
+function coins(n) { return t('coin', { n }); }
+
+/** What the shopkeeper buys from the inventory: [slot, price per unit] pairs; what is equipped is left out. */
+function sellable(shop) {
+  return [...shop.prices].filter(([index]) => world.inventory.has(index) && !world.inventory.get(index).equipped);
+}
+
+function drawShop() {
+  const shop = world.shop;
+  const box = $('shop');
+  if (!shop) {
+    if (!box.hidden) { box.hidden = true; updateButtons(); }
+    return;
+  }
+  if (box.hidden) {
+    box.hidden = false;
+    $('bag').hidden = true;
+    shopSelection.key = null;
+    updateButtons();
+    world.shopRequest('buy');               // it opens showing what there is to buy
+  }
+  const shopkeeper = world.beings.get(shop.npc);
+  const name = shopkeeper && shopkeeper.name && !shopkeeper.name.startsWith('#') ? shopkeeper.name : t('shop.title');
+  $('shop-title').textContent = name;
+  const owned = world.status.coins;
+  $('shop-coins').textContent = coins(owned);
+  const selling = shop.mode === 'sell';
+  $('shop-buy').setAttribute('aria-selected', String(shop.mode === 'buy'));
+  $('shop-sell').setAttribute('aria-selected', String(selling));
+
+  // What is offered in this tab: {key, item, price, limit (how many at most), owned}.
+  let offers = [];
+  if (selling) {
+    offers = sellable(shop).map(([index, price]) => {
+      const entry = world.inventory.get(index);
+      return { key: index, item: entry.item, price, limit: entry.amount, owned: entry.amount };
+    });
+  } else if (shop.mode === 'buy') {
+    offers = shop.offer.map(({ item, price }) => (
+      { key: item, item, price, limit: Math.min(MAX_BUY, price > 0 ? Math.floor(owned / price) : MAX_BUY), owned: 0 }));
+  }
+  const empty = $('shop-empty');
+  empty.hidden = offers.length > 0 || shop.mode === 'choose';
+  empty.textContent = t(selling ? 'shop.nothingToSell' : 'shop.nothingForSale');
+
+  const chosen = offers.find((o) => o.key === shopSelection.key) || null;
+  if (!chosen) shopSelection.key = null;
+  $('shop-slots').replaceChildren(...offers.map((o) => {
+    const b = createSlot(o.item, o.owned, () => { shopSelection.key = o.key; shopSelection.amount = 1; drawShop(); },
+      `${o.key === shopSelection.key ? ' selected' : ''}${!selling && o.limit < 1 ? ' unaffordable' : ''}`);
+    const price = document.createElement('span');
+    price.className = 'price';
+    price.textContent = o.price;
+    b.append(price);
+    b.setAttribute('aria-label', t('shop.price', { name: data.item(o.item).name, total: coins(o.price) }));
+    return b;
+  }));
+
+  $('shop-detail').hidden = !chosen;
+  if (!chosen) return;
+  const item = data.item(chosen.item);
+  shopSelection.amount = Math.max(1, Math.min(shopSelection.amount, Math.max(1, chosen.limit)));
+  const amount = shopSelection.amount;
+  const total = amount * chosen.price;
+  $('shop-item-name').textContent = `${item.name} · ${coins(chosen.price)}`;
+  $('shop-item-description').textContent = item.description;
+  drawFacts($('shop-item-facts'), chosen.item);
+  $('shop-count').textContent = amount;
+  $('shop-less').disabled = amount <= 1;
+  $('shop-more').disabled = amount >= chosen.limit;
+  $('shop-max').disabled = amount >= chosen.limit;
+  $('shop-less').onclick = () => { shopSelection.amount = amount - 1; drawShop(); };
+  $('shop-more').onclick = () => { shopSelection.amount = amount + 1; drawShop(); };
+  $('shop-max').onclick = () => { shopSelection.amount = chosen.limit; drawShop(); };
+  const button = selling
+    ? createButton(t('shop.sellCount', { n: amount, total: coins(total) }), () => world.shopSell(chosen.key, amount))
+    : createButton(chosen.limit < 1 ? t('shop.short', { total: coins(chosen.price - owned) })
+      : t('shop.buyCount', { n: amount, total: coins(total) }),
+      () => world.shopBuy(chosen.key, amount));
+  button.disabled = chosen.limit < 1;
+  $('shop-buttons').replaceChildren(button);
+}
+
+function setUpShop() {
+  $('shop-buy').addEventListener('click', () => { shopSelection.key = null; world.shopRequest('buy'); });
+  $('shop-sell').addEventListener('click', () => { shopSelection.key = null; world.shopRequest('sell'); });
+  $('close-shop').addEventListener('click', () => world.shopClose());
+}
+
+// --- player menu -----------------------------------------------------------------------------------------
+// Tapping (or clicking) another player on the map opens it: what can be done with that player, as the Mana
+// client's menu of a being (gui/popupmenu.cpp): trade, whisper, ignore.
+
+let playerMenuFor = null;        // {id, name} of the player the menu is about
+// The menu opens under the finger that tapped the player: the second tap of a double tap would press the button
+// it finds there. Right after opening it takes no tap, as the trade window takes no key.
+const PLAYER_MENU_TAPS_AFTER_MS = 500;
+let playerMenuOpenedAt = 0;
+
+function openPlayerMenu(being) {
+  playerMenuFor = { id: being.id, name: being.name };
+  if (!$('chat').hidden) closeChat();
+  if ($('player-menu').hidden) playerMenuOpenedAt = performance.now();
+  openWindow('player-menu', drawPlayerMenu);
+}
+
+function closePlayerMenu() {
+  $('player-menu').hidden = true;
+  updateButtons();
+}
+
+function drawPlayerMenu() {
+  if (!playerMenuFor || !world) return;
+  const { name } = playerMenuFor;
+  $('player-menu-name').textContent = name;
+  $('player-menu').setAttribute('aria-label', t('playerMenu.title', { name }));
+  // What the hover card says of a player on a computer, under its name: a phone has no hover card.
+  const being = world.beings.get(playerMenuFor.id);
+  const facts = being && being.name === name ? playerFacts(being) : [];
+  $('player-menu-facts').textContent = facts.join(' · ');
+  $('player-menu-facts').hidden = !facts.length;
+  const isIgnored = !!ignored && ignored.has(name);
+  $('player-menu-ignore').textContent = t(isIgnored ? 'playerMenu.unignore' : 'playerMenu.ignore');
+  $('player-menu-ignore').setAttribute('aria-pressed', String(isIgnored));
+  // Attack only where the server allows it (a PvP map, or the same PvP channel): elsewhere it does not show.
+  $('player-menu-attack').hidden = !world.canAttackPlayer(being && being.name === name ? being : null);
+  $('player-menu-trade').hidden = !world.trade.enabled;
+  $('player-menu-trade').disabled = !!world.trade.current;
+}
+
+function setUpPlayerMenu() {
+  $('player-menu').addEventListener('click', (e) => {
+    if (performance.now() - playerMenuOpenedAt >= PLAYER_MENU_TAPS_AFTER_MS) return;
+    e.stopPropagation();
+    e.preventDefault();
+  }, { capture: true });
+  $('close-player-menu').addEventListener('click', closePlayerMenu);
+  $('player-menu-trade').addEventListener('click', () => {
+    const being = playerMenuFor && world.beings.get(playerMenuFor.id);
+    closePlayerMenu();
+    // The id must still be the player the menu names (an id is reused once its player leaves the sight).
+    if (!being || being.dead || being.type !== 'player' || being.name !== playerMenuFor.name) showNotice(t('trade.notNear', { name: playerMenuFor ? playerMenuFor.name : '' }));
+    else world.trade.request(being);
+  });
+  $('player-menu-attack').addEventListener('click', () => {
+    const being = playerMenuFor && world.beings.get(playerMenuFor.id);
+    closePlayerMenu();
+    if (!being || being.name !== playerMenuFor.name || !world.attackPlayer(being)) {
+      showNotice(t('playerMenu.cannotAttack', { name: playerMenuFor ? playerMenuFor.name : '' }));
+    }
+  });
+  $('player-menu-whisper').addEventListener('click', () => {
+    if (!playerMenuFor) return;
+    closePlayerMenu();
+    setChatRecipient(playerMenuFor.name);
+    openChat();
+  });
+  $('player-menu-ignore').addEventListener('click', () => {
+    if (!playerMenuFor || !ignored) return;
+    setIgnored(playerMenuFor.name, !ignored.has(playerMenuFor.name));
+    drawPlayerMenu();
+  });
+}
+
+// --- trade -----------------------------------------------------------------------------------------------
+// A trade request shows as a card under the minimap, with no focus taken from what the player is doing (a
+// dialog, a shop, the chat); its buttons answer it. The trade window shows the other player's offer first,
+// then the local player's, the bag to pick from, and the buttons. Once both offers are confirmed it says, in
+// words, what each side gives, and marks what the other player changed after the local player confirmed.
+
+const tradePick = { slot: null, amount: 1 };   // the bag slot picked to offer, and how many
+const TRADE_KEYS_AFTER_MS = 500; // the trade window's keys wait this long after it opens
+let tradeOpenedAt = 0;
+
+function onTrade() {
+  drawTrade();
+  if (!$('player-menu').hidden) drawPlayerMenu();
+  updateButtons();
+}
+
+/** "2 Manzana, Sombrero y 10 monedas", or "nada". */
+function offerWords(offer) {
+  const parts = offer.items.map((i) => (i.amount > 1 ? t('trade.itemAmount', { n: i.amount, name: data.item(i.item).name })
+    : data.item(i.item).name));
+  if (offer.coins) parts.push(coins(offer.coins));
+  if (!parts.length) return t('trade.nothingWord');
+  return parts.length === 1 ? parts[0] : t('trade.listAnd', { list: parts.slice(0, -1).join(', '), last: parts[parts.length - 1] });
+}
+
+/** The rows of an offer: icon, name, amount; what came after the local player confirmed is marked. */
+function drawOffer(list, offer) {
+  const rows = offer.items.map((i) => {
+    const li = document.createElement('li');
+    li.append(createIcon(i.item));
+    const name = document.createElement('span');
+    name.textContent = data.item(i.item).name;
+    li.append(name);
+    if (i.amount > 1) {
+      const amount = document.createElement('b');
+      amount.textContent = `× ${i.amount}`;
+      li.append(amount);
+    }
+    if (i.late) { li.classList.add('late'); li.dataset.label = t('trade.late'); }
+    return li;
+  });
+  const money = document.createElement('li');
+  money.className = `coins${offer.coinsLate ? ' late' : ''}`;
+  if (offer.coinsLate) money.dataset.label = t('trade.late');
+  money.textContent = offer.coins ? coins(offer.coins) : t('trade.noCoins');
+  if (!offer.items.length && !offer.coins) money.textContent = t('trade.nothing');
+  list.replaceChildren(...rows, money);
+}
+
+function drawTradeRequest(c) {
+  const show = !!c && c.state !== 'open';
+  $('trade-request').hidden = !show;
+  if (!show) return;
+  const asked = c.state === 'asked';
+  $('trade-request-text').textContent = t(asked ? 'trade.asks' : 'trade.waiting', { name: c.partner });
+  $('trade-accept').hidden = !asked;
+  $('trade-accept').disabled = !!c.accepted;
+  $('trade-decline').hidden = !asked;
+  $('trade-request-cancel').hidden = asked;
+}
+
+/** What of the bag can go into the offer: what is not worn nor already in it, in slot order. */
+function tradeBag(c) {
+  return [...world.inventory].filter(([slot, entry]) => !entry.equipped
+    && !c.mine.items.some((i) => i.slot === slot) && !c.adding.some((a) => a.slot === slot))
+    .sort(([a], [b]) => a - b);
+}
+
+function drawTrade() {
+  const c = world ? world.trade.current : null;
+  drawTradeRequest(c);
+  const box = $('trade');
+  if (!c || c.state !== 'open') {
+    if (!box.hidden) { box.hidden = true; tradePick.slot = null; updateButtons(); }
+    return;
+  }
+  if (box.hidden) {
+    hideWindows();
+    closeChat();
+    box.hidden = false;
+    tradeOpenedAt = performance.now();
+    tradePick.slot = null;
+    $('trade-coins-input').value = '';
+    updateButtons();
+  }
+  const name = c.partner;
+  const both = c.mine.confirmed && c.theirs.confirmed;
+  $('trade-title').textContent = t('trade.title', { name });
+  $('trade-theirs-title').textContent = t('trade.theyOffer', { name });
+  $('trade-mine-title').textContent = t('trade.youOffer');
+  for (const [side, offer] of [['theirs', c.theirs], ['mine', c.mine]]) {
+    $(`trade-${side}`).classList.toggle('confirmed', offer.confirmed);
+    $(`trade-${side}-state`).textContent = t(offer.confirmed ? 'trade.confirmedState' : 'trade.openState');
+    drawOffer($(`trade-${side}-items`), offer);
+  }
+  $('trade-warning').hidden = !c.changedAfterConfirm;
+  $('trade-warning').textContent = t('trade.changedAfterConfirm', { name });
+  $('trade-summary').hidden = !both;
+  $('trade-summary').textContent = both ? t('trade.summary', { give: offerWords(c.mine), get: offerWords(c.theirs) }) : '';
+
+  // Picking what to offer, until the local player taps "Confirm".
+  const frozen = c.mine.confirmed || c.confirming;
+  $('trade-pick').hidden = frozen;
+  if (!frozen) {
+    const bag = tradeBag(c);
+    if (!bag.some(([slot]) => slot === tradePick.slot)) tradePick.slot = null;
+    $('trade-bag-empty').hidden = bag.length > 0;
+    $('trade-bag').replaceChildren(...bag.map(([slot, entry]) => {
+      const b = createSlot(entry.item, entry.amount, () => { tradePick.slot = slot; tradePick.amount = 1; drawTrade(); },
+        slot === tradePick.slot ? ' selected' : '');
+      b.dataset.slot = slot;
+      b.setAttribute('aria-label', `${data.item(entry.item).name}${entry.amount > 1 ? ` × ${entry.amount}` : ''}`);
+      return b;
+    }));
+    const entry = world.inventory.get(tradePick.slot);
+    $('trade-pick-detail').hidden = !entry;
+    if (entry) {
+      tradePick.amount = Math.max(1, Math.min(tradePick.amount, entry.amount));
+      $('trade-pick-name').textContent = data.item(entry.item).name;
+      $('trade-count').textContent = tradePick.amount;
+      $('trade-less').disabled = tradePick.amount <= 1;
+      $('trade-more').disabled = tradePick.amount >= entry.amount;
+      $('trade-all').disabled = tradePick.amount >= entry.amount;
+      $('trade-add').textContent = t('trade.add', { n: tradePick.amount });
+    }
+    $('trade-coins-input').placeholder = t('trade.coinsHave', { n: world.status.coins });
+    $('trade-coins-input').max = String(world.status.coins);
+  }
+
+  // The main button: confirm, wait for the other, agree, wait again.
+  const confirm = $('trade-confirm'), agree = $('trade-agree');
+  confirm.hidden = both;
+  agree.hidden = !both;
+  if (c.confirming) {
+    confirm.textContent = t('trade.confirming');
+    confirm.disabled = true;
+  } else if (!c.mine.confirmed) {
+    confirm.textContent = t('trade.confirm');
+    confirm.disabled = c.adding.length > 0;
+  } else if (!c.theirs.confirmed) {
+    confirm.textContent = t('trade.waitingConfirm', { name });
+    confirm.disabled = true;
+  }
+  agree.textContent = c.agreed ? t('trade.agreed', { name }) : t('trade.agree');
+  agree.disabled = !world.trade.canAgree();
+}
+
+/** Tells the reason a trade action could not be done, if there is one. */
+function tradeRefusal(reason) { if (reason) showNotice(t(reason)); }
+
+function setUpTrade() {
+  $('trade-accept').addEventListener('click', () => world.trade.respond(true));
+  $('trade-decline').addEventListener('click', () => world.trade.respond(false));
+  $('trade-request-cancel').addEventListener('click', () => world.trade.cancel());
+  $('close-trade').addEventListener('click', () => world.trade.cancel());
+  $('trade-cancel').addEventListener('click', () => world.trade.cancel());
+  $('trade-confirm').addEventListener('click', () => world.trade.confirm());
+  $('trade-agree').addEventListener('click', () => world.trade.agree());
+  $('trade-less').addEventListener('click', () => { tradePick.amount--; drawTrade(); });
+  $('trade-more').addEventListener('click', () => { tradePick.amount++; drawTrade(); });
+  $('trade-all').addEventListener('click', () => {
+    const entry = world.inventory.get(tradePick.slot);
+    if (entry) { tradePick.amount = entry.amount; drawTrade(); }
+  });
+  $('trade-add').addEventListener('click', () => {
+    if (tradePick.slot === null) return;
+    const reason = world.trade.addItem(tradePick.slot, tradePick.amount);
+    tradeRefusal(reason);
+    if (!reason) tradePick.slot = null;
+  });
+  $('trade-coins-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    tradeRefusal(world.trade.setCoins($('trade-coins-input').value));
+    $('trade-coins-input').blur();
+  });
+}
+
+function setUpBag() {
+  $('open-bag').addEventListener('click', () => openWindow('bag', drawBag));
+  $('close-bag').addEventListener('click', () => {
+    $('bag').hidden = true;
+    updateButtons();
+  });
+}
+
+// Notices (coins, experience, items) appear at the top for a few seconds. If a dialog is open, or opens right
+// after, they are also written inside it: that is where the player is looking when an NPC pays.
+// A notice may carry one action, { text, run }: it then shows a button with that text, stays long enough to be
+// read and tapped, and leaves when the button is tapped. Only one such notice shows at a time.
+const NOTICE_MS = 2700;
+const NOTICE_ACTION_MS = 7000;
+const recentNotices = [];
+
+function showNotice(text, action = null) {
+  recentNotices.push({ text, time: performance.now() });
+  while (recentNotices.length > 8) recentNotices.shift();
+  if (!$('dialog').hidden) {
+    talk.changes = mergeNotices([...talk.changes, text]);
+    drawChanges();
+  }
+  const div = document.createElement('div');
+  div.className = 'notice';
+  if (action) {
+    for (const earlier of $('notices').querySelectorAll('.notice.action')) earlier.remove();
+    div.classList.add('action');
+    const words = document.createElement('span');
+    words.textContent = text;
+    const button = createButton(action.text, () => { div.remove(); action.run(); });
+    button.id = 'notice-button';
+    div.append(words, button);
+  } else {
+    div.textContent = text;
+  }
+  $('notices').append(div);
+  setTimeout(() => div.remove(), action ? NOTICE_ACTION_MS : NOTICE_MS);
+}
+
+// --- announcements ---------------------------------------------------------------------------------------
+// What the server tells every player shows apart from chat: a band at the top for a few seconds, whether the
+// chat is open or not, besides its line in the chat history. Not in the chat log over the map.
+
+const ANNOUNCEMENT_MS = 6000;           // on screen; a long one stays longer, up to ANNOUNCEMENT_MAX_MS
+const ANNOUNCEMENT_MAX_MS = 12000;
+const ANNOUNCEMENT_MS_PER_LETTER = 60;  // beyond the first 40 letters
+const ANNOUNCEMENTS_SHOWN = 2;          // at most on screen at once; a new one pushes out the oldest
+
+function announcedBy(line) { return line.speaker ? t('announcement.from', { name: line.speaker }) : t('announcement.title'); }
+
+function showAnnouncement(line) {
+  const box = $('announcements');
+  while (box.children.length >= ANNOUNCEMENTS_SHOWN) box.firstChild.remove();
+  const div = document.createElement('div');
+  div.className = 'announcement';
+  if (line.speaker) div.dataset.from = line.speaker;
+  const label = document.createElement('b');
+  label.textContent = announcedBy(line);
+  const text = document.createElement('span');
+  text.className = 'announcement-text';
+  text.textContent = line.text;
+  div.append(label, text);
+  box.append(div);
+  const ms = Math.min(ANNOUNCEMENT_MAX_MS,
+    ANNOUNCEMENT_MS + Math.max(0, Array.from(line.text).length - 40) * ANNOUNCEMENT_MS_PER_LETTER);
+  div.style.animationDuration = `${ms}ms`;
+  setTimeout(() => div.remove(), ms);
+}
+
+// --- chat ------------------------------------------------------------------------------------------------
+// Over the map, the last few lines show for a while and fade. The chat window shows the whole history
+// (world.chatHistory), who the next line goes to, and the field. A line that starts with "/" is a command of
+// the client; one that starts with "@" is a command of the server and travels as it is.
+
+const CHAT_LOG_LINES = 5;        // lines over the map
+const CHAT_LOG_MS = 15000;       // how long each one stays
+let chatRecipient = null;        // name of the player the next lines are whispered to; null: everyone nearby
+let chatPartner = null;          // the last player chosen as recipient: stays one tap away
+let onlineShown = false;         // the chat window shows who is online in place of the history
+
+/** One line of chat as a list item: time (in the history), who, and the text. */
+function createChatLine(line, withTime) {
+  const li = document.createElement('li');
+  li.className = `chat-${line.kind}${line.status === 'failed' ? ' failed' : ''}`;
+  if (withTime) {
+    const time = document.createElement('time');
+    const date = new Date(line.time);
+    time.dateTime = date.toISOString();
+    time.textContent = date.toLocaleTimeString(currentLanguage(), { hour: '2-digit', minute: '2-digit' });
+    li.append(time);
+  }
+  const who = line.kind === 'whisper' ? t('hud.whisper', { name: line.speaker })
+    : line.kind === 'whisperSent' ? t('chat.toName', { name: line.to })
+      : line.kind === 'announcement' ? announcedBy(line)
+        : line.kind === 'messageOfTheDay' ? t('chat.server') : line.speaker;
+  if (who) {
+    const b = document.createElement('b');
+    b.textContent = `${who}: `;
+    li.append(b);
+  }
+  li.append(line.text);
+  if (line.status === 'failed') li.title = t('chat.notDelivered');
+  // A line that came from a player (or went to one) can be tapped to write to that player.
+  const name = line.kind === 'whisperSent' ? line.to : ['player', 'whisper'].includes(line.kind) ? line.speaker : '';
+  if (withTime && name) {
+    li.dataset.name = name;
+    li.tabIndex = 0;
+    li.setAttribute('role', 'button');
+    li.setAttribute('aria-label', `${li.textContent} · ${t('chat.writeTo', { name })}`);
+  }
+  return li;
+}
+
+/** A new line of the history (or, with null, a history that changed in another way). */
+function onChat(line) {
+  // A whisper that arrives sounds, as in the Mana client (chattab.cpp, playNotification), unless the person is
+  // typing in the chat.
+  if (line && line.kind === 'whisper' && document.activeElement !== $('chat-input')) sound.play(WHISPER_SOUND);
+  if (!line) $('chat-log').replaceChildren(...[...$('chat-log').children].filter((li) => world.chatHistory.includes(li.line)));
+  else if (!['info', 'announcement', 'messageOfTheDay'].includes(line.kind)) {
+    // An announcement shows apart (showAnnouncement); the message of the day stays in the history only.
+    const li = createChatLine(line, false);
+    li.line = line;
+    $('chat-log').append(li);
+    while ($('chat-log').children.length > CHAT_LOG_LINES) $('chat-log').firstChild.remove();
+    setTimeout(() => li.remove(), CHAT_LOG_MS);
+  }
+  if (!$('chat').hidden) drawChatHistory(!line || line.kind === 'local' || line.kind === 'whisperSent' || line.kind === 'info');
+}
+
+/** Draws the history. It stays at the newest line if it was there (or if toEnd says so). */
+function drawChatHistory(toEnd = false) {
+  const list = $('chat-history');
+  const atEnd = toEnd || list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+  list.replaceChildren(...world.chatHistory.map((line) => createChatLine(line, true)));
+  if (atEnd) list.scrollTop = list.scrollHeight;
+}
+
+function drawChatRecipient() {
+  $('chat-to-everyone').setAttribute('aria-pressed', String(chatRecipient === null));
+  $('chat-to-player').hidden = chatPartner === null;
+  $('chat-to-player').textContent = chatPartner === null ? '' : t('chat.toName', { name: chatPartner });
+  $('chat-to-player').setAttribute('aria-pressed', String(chatRecipient !== null));
+  $('chat-input').placeholder = chatRecipient === null ? t('hud.chatInput') : t('chat.inputTo', { name: chatRecipient });
+  // The player chosen (by tapping a line or a name) can be ignored from here, without typing.
+  const ignore = $('chat-ignore');
+  ignore.hidden = chatRecipient === null;
+  if (chatRecipient !== null && ignored) {
+    const isIgnored = ignored.has(chatRecipient);
+    // A sign rather than a word: the row also holds "Everyone", the player and "Online" on a phone's width.
+    ignore.setAttribute('aria-pressed', String(isIgnored));
+    ignore.setAttribute('aria-label', t(isIgnored ? 'chat.unignoreName' : 'chat.ignoreName', { name: chatRecipient }));
+    ignore.title = ignore.getAttribute('aria-label');
+  }
+}
+
+/** Who the next lines go to: a player's name, or null for everyone nearby. */
+function setChatRecipient(name) {
+  chatRecipient = name;
+  if (name !== null) chatPartner = name;
+  drawChatRecipient();
+}
+
+function showOnline(shown) {
+  onlineShown = shown;
+  if (shown) showEmotes(false);
+  $('chat-online').hidden = !shown;
+  $('chat-history').hidden = shown;
+  if (!shown) drawChatHistory(true);
+}
+
+/** The server's answer to "who is online": names to tap, in the chat window. */
+function onOnlineList(players) {
+  if ($('chat').hidden) return;
+  $('chat-online-title').textContent = t('chat.online', { n: players.length });
+  $('chat-online-list').replaceChildren(...players.map((player) => {
+    const b = createButton(player.name, () => {
+      setChatRecipient(player.name);
+      showOnline(false);
+      $('chat-input').focus();
+    });
+    const level = document.createElement('small');
+    level.textContent = t('chat.level', { level: player.level });
+    b.append(level);
+    b.disabled = player.name === world.status.name;      // nobody whispers to themselves
+    return b;
+  }));
+  showOnline(true);
+}
+
+// --- emotes ---------------------------------------------------------------------------------------------
+// The Mana client's emotes (emotes.xml): Alt + a number key on a computer; on a phone, the emote picker of the
+// chat, which shows them all. An emote is played over the being as the effect emotes.xml names for it.
+
+function sendEmote(id) { return world.sendEmote(id); }
+
+/** The emote a being shows now, or null. */
+function currentEmote(being) {
+  if (!being.emote || performance.now() - being.emote.since >= EMOTE_MS) return null;
+  const emote = data.emote(being.emote.id);
+  return { id: being.emote.id, name: emote ? emote.name : String(being.emote.id) };
+}
+
+let emotesDrawn = false;
+
+/** The emote picker, in the chat window in place of the history. */
+function showEmotes(shown) {
+  $('emote-picker').hidden = !shown;
+  $('chat-emotes').setAttribute('aria-pressed', String(shown));
+  if (!shown) {
+    if (!onlineShown) $('chat-history').hidden = false;
+    return;
+  }
+  if (onlineShown) showOnline(false);
+  $('chat-history').hidden = true;
+  if (emotesDrawn) return;
+  emotesDrawn = true;
+  $('emote-list').replaceChildren(...data.emotes.map((emote, i) => {
+    const b = createButton('', () => { if (world.sendEmote(emote.id)) closeChat(); }, 'emote');
+    const picture = document.createElement('canvas');
+    picture.width = emote.width || 32;
+    picture.height = emote.height || 32;
+    if (emote.image) {
+      resources.dyedImage(emote.image, '').then((image) => {
+        picture.getContext('2d').drawImage(image, 0, 0, picture.width, picture.height, 0, 0, picture.width, picture.height);
+      }).catch(() => {});
+    }
+    b.append(picture);
+    b.setAttribute('aria-label', emote.name);
+    b.title = emote.name;
+    if (i < EMOTE_KEY_NAMES.length) b.dataset.key = EMOTE_KEY_NAMES[i];
+    return b;
+  }));
+}
+
+function openChat() {
+  $('chat').hidden = false;
+  $('chat-log').hidden = true;
+  showOnline(false);
+  showEmotes(false);
+  drawChatRecipient();
+  updateButtons();
+  $('chat-input').focus();
+}
+
+function closeChat() {
+  $('chat').hidden = true;
+  $('chat-log').hidden = false;
+  updateButtons();
+  $('chat-input').blur();
+}
+
+/** A line for everyone nearby. The chat closes so the map and the bubble are seen; a whisper leaves it open,
+ *  since a whisper has no bubble and its answer comes to the history. */
+function sayToEveryone(text) {
+  world.say(text);
+  closeChat();
+}
+
+/** "name text" or '"name with spaces" text', as the Mana client reads it (commandhandler.cpp, handleMsg). */
+function parseWhisper(args) {
+  if (args.startsWith('"')) {
+    const end = args.indexOf('"', 1);
+    if (end > 0) return { name: args.slice(1, end).trim(), text: args.slice(end + 1).trim() };
+  }
+  const space = args.indexOf(' ');
+  return space < 0 ? { name: args, text: '' } : { name: args.slice(0, space), text: args.slice(space + 1).trim() };
+}
+
+// The client's commands, by the word after the "/". The Mana client's names for them (commandhandler.cpp).
+const CHAT_COMMANDS = {
+  w: (args) => {
+    const { name, text } = parseWhisper(args);
+    if (!name) showNotice(t('chat.whisperNoName'));
+    else if (text) world.whisper(name, text);
+    else if (name.toLowerCase() === world.status.name.toLowerCase()) showNotice(t('chat.whisperSelf'));
+    else setChatRecipient(name);                           // a name alone: the next lines go to that player
+  },
+  who: () => world.requestOnlineList(),
+  // An action, as the Mana client sends it: the text between asterisks, in map chat.
+  me: (args) => { if (args) sayToEveryone(`*${args}*`); },
+  clear: () => world.clearChat(),
+  // Ignoring a player, as the Mana client does (commandhandler.cpp, handleIgnore): kept by this client only.
+  ignore: (args) => {
+    const name = parseName(args);
+    if (!name) { world.chatInfo(ignored.list().length ? t('chat.ignoredList', { names: ignored.list().join(', ') }) : t('chat.ignoredNobody')); return; }
+    setIgnored(name, true);
+  },
+  unignore: (args) => {
+    const name = parseName(args);
+    if (!name) showNotice(t('chat.ignoreNoName'));
+    else setIgnored(name, false);
+  },
+  // Not one of the Mana client's commands (it trades from the menu of a player): asks a player in sight.
+  trade: (args) => {
+    const name = parseName(args);
+    if (!name) { showNotice(t('trade.noName')); return; }
+    const being = playerInSight(name);
+    if (!being) { showNotice(t('trade.notNear', { name })); return; }
+    closeChat();
+    world.trade.request(being);
+  },
+  help: () => {
+    for (const name of ['title', 'w', 'who', 'me', 'trade', 'ignore', 'unignore', 'clear', 'help']) world.chatInfo(t(`chat.help.${name}`));
+  },
+};
+CHAT_COMMANDS.whisper = CHAT_COMMANDS.w;
+CHAT_COMMANDS.msg = CHAT_COMMANDS.w;
+
+/** The player of that name in sight (without regard to case), or null. */
+function playerInSight(name) {
+  const lower = name.toLowerCase();
+  for (const being of world.beings.values()) {
+    if (being.type === 'player' && being !== world.localPlayer && being.name.toLowerCase() === lower) return being;
+  }
+  return null;
+}
+
+/** A name alone, as a command takes it: 'name' or '"name with spaces"'. */
+function parseName(args) {
+  const text = args.trim();
+  return (text.startsWith('"') && text.endsWith('"') && text.length > 1 ? text.slice(1, -1) : text).trim();
+}
+
+/** Ignores a player, or stops ignoring it, and says so in the chat history. */
+function setIgnored(name, ignore) {
+  if (ignore && name.toLowerCase() === world.status.name.toLowerCase()) { showNotice(t('chat.ignoreSelf')); return; }
+  const changed = ignore ? ignored.add(name) : ignored.remove(name);
+  world.chatInfo(t(ignore ? (changed ? 'chat.ignoring' : 'chat.alreadyIgnored') : (changed ? 'chat.unignored' : 'chat.notIgnored'), { name }));
+  if (ignore && changed) world.forgetSpeechOf(name);
+  drawChatRecipient();
+}
+
+// --- what was typed, and completing a word ---------------------------------------------------------------
+// As in the Mana client (gui/widgets/textfield.cpp): Up and Down in the chat field go through the lines typed
+// in this session (kept only in memory), and Tab completes the word before the caret. Here Tab completes the
+// names of the players and NPCs in sight and of whoever was heard in the chat, and after a "/" at the start, the
+// commands; a second Tab goes to the next match (the Mana client completes to what the matches share).
+
+const TYPED_LINES = 50;          // lines kept to recall
+const typedLines = [];           // oldest first
+let recall = null;               // while going through them: {index, draft}
+let completion = null;           // after a Tab: {start, matches, index, text} to go on with the next one
+
+function rememberTyped(text) {
+  if (text && typedLines[typedLines.length - 1] !== text) typedLines.push(text);
+  while (typedLines.length > TYPED_LINES) typedLines.shift();
+  recall = null;
+}
+
+function recallTyped(by) {
+  const field = $('chat-input');
+  if (!recall) {
+    if (by > 0 || !typedLines.length) return;
+    recall = { index: typedLines.length, draft: field.value };
+  }
+  const index = Math.max(0, Math.min(typedLines.length, recall.index + by));
+  recall.index = index;
+  field.value = index === typedLines.length ? recall.draft : typedLines[index];
+  if (index === typedLines.length) recall = null;
+  field.setSelectionRange(field.value.length, field.value.length);
+}
+
+/** The names Tab can complete: players and NPCs in sight and the speakers of the chat history. */
+function completableNames() {
+  const names = new Set();
+  for (const being of world.beings.values()) {
+    if (being !== world.localPlayer && being.name && being.type !== 'monster') names.add(being.name.replace(/#.*$/, '').trim());
+  }
+  for (const line of world.chatHistory) {
+    for (const name of [line.speaker, line.to]) if (name && name !== world.status.name && line.kind !== 'announcement') names.add(name);
+  }
+  names.delete('');
+  return [...names];
+}
+
+function completeWord() {
+  const field = $('chat-input');
+  const text = field.value;
+  if (completion && completion.text === text && completion.matches.length > 1) {
+    completion.index = (completion.index + 1) % completion.matches.length;
+  } else {
+    const caret = field.selectionStart ?? text.length;
+    const before = text.slice(0, caret);
+    const start = before.search(/\S*$/);
+    const word = before.slice(start);
+    if (!word) return;
+    const command = start === 0 && word.startsWith('/');
+    const lower = (command ? word.slice(1) : word).toLowerCase();
+    const pool = command ? Object.keys(CHAT_COMMANDS).map((c) => `/${c}`) : completableNames();
+    const matches = pool.filter((option) => (command ? option.slice(1) : option).toLowerCase().startsWith(lower))
+      .sort((a, b) => a.localeCompare(b));
+    if (!matches.length) return;
+    completion = { start, end: caret, after: text.slice(caret), matches, index: 0, text: '', command: text.startsWith('/') };
+  }
+  const c = completion;
+  let chosen = c.matches[c.index];
+  if (!chosen.startsWith('/') && c.command && /\s/.test(chosen)) chosen = `"${chosen}"`;
+  const head = `${field.value.slice(0, c.start)}${chosen} `;
+  field.value = head + c.after.replace(/^ /, '');
+  field.setSelectionRange(head.length, head.length);
+  c.text = field.value;
+}
+
+/** Keys in the chat field: Up and Down recall, Tab completes. */
+function onChatFieldKey(e) {
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    recallTyped(e.key === 'ArrowUp' ? -1 : 1);
+  } else if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    completeWord();
+  }
+}
+
+/** What the player wrote in the chat field: a command, or a line for the current recipient. */
+function submitChat(typed) {
+  const text = typed.trim();
+  if (!text) return;
+  rememberTyped(text);
+  if (text.startsWith('/')) {
+    const space = text.indexOf(' ');
+    const command = (space < 0 ? text.slice(1) : text.slice(1, space)).toLowerCase();
+    const run = Object.hasOwn(CHAT_COMMANDS, command) ? CHAT_COMMANDS[command] : null;
+    if (run) run(space < 0 ? '' : text.slice(space + 1).trim());
+    else showNotice(t('chat.unknownCommand', { command: `/${command}` }));
+  } else if (chatRecipient !== null && !text.startsWith('@')) world.whisper(chatRecipient, text);
+  else sayToEveryone(text);
+}
+
+/** The overlay: a text, a main button (none with null), and optionally a detail line under the text (with
+ *  error, shown as one) and a second button. */
+function showOverlay(text, buttonText, action, { detail = '', error = false, second = null } = {}) {
+  $('overlay-text').textContent = text;
+  $('overlay-detail').textContent = detail;
+  $('overlay-detail').hidden = !detail;
+  $('overlay-detail').classList.toggle('error', error);
+  $('overlay-button').hidden = !buttonText;
+  $('overlay-button').textContent = buttonText || '';
+  $('overlay-button').onclick = action;
+  $('overlay-second-button').hidden = !second;
+  $('overlay-second-button').textContent = second ? second.text : '';
+  $('overlay-second-button').onclick = second ? second.action : null;
+  $('overlay').hidden = false;
+}
+
+// Dialog with an NPC. The server sends loose lines and then says what it expects: "next", a choice or the
+// close.
+// mainButton: Next or Close, for Space and Enter. choice: the buttons of a choice, its options and then "Leave"
+// (leaveButton); highlight: the one Enter or Space picks. field: a prompt's input.
+const talk = { lines: [], changes: [], clearOnNext: false, mainButton: null, choice: null, leaveButton: null,
+  highlight: 0, field: null };
+
+/** Whether the screen is used with a mouse and a keyboard rather than a finger: its main pointer is a mouse or
+ *  a touchpad, or it has no touch pointer at all. body has the class "keyboard-first" while it is. */
+const FINE_POINTER = matchMedia('(pointer: fine)');
+const TOUCH_POINTER = matchMedia('(any-pointer: coarse)');
+function keyboardFirst() { return FINE_POINTER.matches || !TOUCH_POINTER.matches; }
+function markKeyboardFirst() { document.body.classList.toggle('keyboard-first', keyboardFirst()); }
+
+/** Marks the button of a choice that Enter or Space would pick. */
+function highlightOption(index) {
+  talk.highlight = index;
+  talk.choice.forEach((b, i) => b.classList.toggle('highlighted', i === index));
+}
+
+/** Of several "you reached level N" in a row only the last one stays. */
+function mergeNotices(texts) {
+  // The level notice is recognised by the fixed part of its text, whatever the language.
+  const fixed = t('notice.levelUp', { level: '\u0000' }).split('\u0000')[0];
+  const isLevel = (text) => fixed.length > 0 && text.startsWith(fixed);
+  const last = texts.findLast(isLevel);
+  return texts.filter((text) => !isLevel(text) || text === last);
+}
+
+function drawChanges() {
+  $('dialog-changes').replaceChildren(...talk.changes.map((text) => {
+    const li = document.createElement('li');
+    li.textContent = text;
+    return li;
+  }));
+}
+
+function onDialog(event) {
+  const box = $('dialog');
+  if (event.type === 'end') {
+    // The server dropped the dialog without notice (fainting, map change): it is closed without answering.
+    talk.lines = [];
+    talk.changes = [];
+    drawChanges();
+    $('dialog-speaker').textContent = '';
+    $('dialog-buttons').replaceChildren();
+    box.hidden = true;
+    updateButtons();
+    return;
+  }
+  if (event.type === 'clear') {
+    talk.lines = [];
+    $('dialog-text').replaceChildren();
+    return;
+  }
+  if (event.type === 'text') {
+    if (talk.clearOnNext) { talk.lines = []; talk.clearOnNext = false; }
+    const text = cleanText(event.text).trim();
+    const speaker = /^\[(.+)\]$/.exec(text);     // the "[Name]" line that the script's mesn command writes
+    if (speaker) $('dialog-speaker').textContent = speaker[1];
+    else if (text) talk.lines.push(text);
+    $('dialog-text').replaceChildren(...talk.lines.map((line) => {
+      const p = document.createElement('p');
+      p.textContent = line;
+      return p;
+    }));
+    $('dialog-buttons').replaceChildren();
+    if (box.hidden) {
+      // The script pays before speaking: what was received just before the dialog opened is shown in it too.
+      const now = performance.now();
+      talk.changes = mergeNotices(recentNotices.filter((n) => now - n.time < 1500).map((n) => n.text));
+      drawChanges();
+    }
+    box.hidden = false;
+    $('bag').hidden = true;
+    updateButtons();
+    return;
+  }
+  const button = createButton;
+  talk.mainButton = null;
+  talk.choice = null;
+  talk.leaveButton = null;
+  talk.field = null;
+  if (event.type === 'next') {
+    talk.mainButton = button(t('dialog.next'), () => {
+      talk.clearOnNext = true;
+      $('dialog-buttons').replaceChildren();
+      world.dialogNext();
+    });
+    $('dialog-buttons').replaceChildren(talk.mainButton);
+  } else if (event.type === 'choice') {
+    // Up and Down move the highlight through the options (and "Leave"); Enter or Space picks it; the number
+    // keys pick an option directly, and on a computer's screen each option shows its number.
+    const options = event.options.map((option, i) => {
+      const b = button(cleanText(option), () => {
+        talk.clearOnNext = true;
+        $('dialog-buttons').replaceChildren();
+        world.dialogChoose(i);
+      }, i === 0 ? '' : 'secondary');
+      if (i < 9) b.dataset.key = i + 1;
+      return b;
+    });
+    talk.leaveButton = button(t('dialog.leave'), () => world.dialogCancel(), 'secondary leave');
+    talk.choice = [...options, talk.leaveButton];
+    $('dialog-buttons').replaceChildren(...talk.choice);
+    highlightOption(0);
+  } else if (event.type === 'numberPrompt' || event.type === 'textPrompt') {
+    // The script asks for a value: a field and a button. Enter in the field counts as "Accept".
+    const isNumber = event.type === 'numberPrompt';
+    const field = document.createElement('input');
+    field.id = 'dialog-input';
+    field.type = isNumber ? 'number' : 'text';
+    field.inputMode = isNumber ? 'numeric' : 'text';
+    field.maxLength = 100;
+    field.autocomplete = 'off';
+    field.setAttribute('aria-label', t(isNumber ? 'dialog.number' : 'dialog.answer'));
+    if (isNumber) field.value = '0';
+    const accept = () => {
+      talk.clearOnNext = true;
+      $('dialog-buttons').replaceChildren();
+      if (isNumber) world.dialogNumber(field.value); else world.dialogText(field.value);
+    };
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); accept(); } });
+    $('dialog-buttons').replaceChildren(field, button(t('dialog.accept'), accept));
+    talk.field = field;
+    // On a computer the field takes the focus, so the answer is typed and sent with Enter at once. Not on a
+    // touch screen: there the focus would raise the on-screen keyboard before the player chose to answer.
+    if (keyboardFirst()) { field.focus(); field.select(); }
+  } else if (event.type === 'close') {
+    talk.mainButton = button(t('dialog.close'), () => {
+      world.dialogClose();
+      talk.lines = [];
+      talk.changes = [];
+      drawChanges();
+      $('dialog-speaker').textContent = '';
+      box.hidden = true;
+      updateButtons();
+    });
+    $('dialog-buttons').replaceChildren(talk.mainButton);
+  }
+  box.hidden = false;
+  $('bag').hidden = true;
+  updateButtons();
+}
+
+function setUpChat() {
+  $('open-chat').addEventListener('click', openChat);
+  $('close-chat').addEventListener('click', closeChat);
+  $('chat-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitChat($('chat-input').value);
+    $('chat-input').value = '';
+  });
+  $('chat-to-everyone').addEventListener('click', () => setChatRecipient(null));
+  $('chat-to-player').addEventListener('click', () => setChatRecipient(chatPartner));
+  $('chat-who').addEventListener('click', () => world.requestOnlineList());
+  $('chat-ignore').addEventListener('click', () => {
+    if (chatRecipient !== null) setIgnored(chatRecipient, !ignored.has(chatRecipient));
+  });
+  $('chat-input').addEventListener('keydown', onChatFieldKey);
+  $('chat-emotes').addEventListener('click', () => showEmotes($('emote-picker').hidden));
+  $('close-emotes').addEventListener('click', () => showEmotes(false));
+  $('chat-input').addEventListener('input', () => { recall = null; });
+  $('close-chat-online').addEventListener('click', () => showOnline(false));
+  const choose = (e) => {
+    const li = e.target instanceof Element && e.target.closest('li[data-name]');
+    if (!li) return;
+    setChatRecipient(li.dataset.name);
+    $('chat-input').focus();
+  };
+  $('chat-history').addEventListener('click', choose);
+  $('chat-history').addEventListener('keydown', (e) => { if (e.key === 'Enter') choose(e); });
+}
+
+// --- start-up --------------------------------------------------------------------------------------------
+
+function init() {
+  canvas = $('game-canvas');
+  ctx = canvas.getContext('2d', { alpha: false });
+  readTheme();
+  // The form is hooked up before any wait: that way it is never submitted on its own.
+  setUpLogin();
+  setUpSelection();
+  setUpCreation();
+  applyTexts();
+  // The login screen stays hidden until the game file has said its language and name, so a game never
+  // shows the client's own wording for an instant.
+  gameReady = loadGame().catch((error) => console.warn(`game file: ${error.message}`));
+  gameReady.finally(() => document.body.classList.remove('loading'));
+  configReady = loadConfig().then((c) => { config = c; resources = new Resources(c.data); enable(c.log); });
+  setUpTouches();
+  setUpHoverCard();
+  setUpKeyboard();
+  setUpSound();
+  setUpSettings();
+  setUpLicense();
+  markKeyboardFirst();
+  FINE_POINTER.addEventListener('change', markKeyboardFirst);
+  TOUCH_POINTER.addEventListener('change', markKeyboardFirst);
+  setUpChat();
+  setUpBag();
+  setUpShop();
+  setUpTrade();
+  setUpPlayerMenu();
+  setUpMinimap();
+  setUpActions();
+  setUpStatus();
+  setUpQuests();
+  window.addEventListener('resize', resizeCanvas);
+  window.addEventListener('orientationchange', resizeCanvas);
+  document.addEventListener('visibilitychange', onBackToPage);
+  window.addEventListener('pageshow', onBackToPage);
+  window.addEventListener('online', onBackToPage);
+  // For automated tests: minimal state in view of whoever inspects the page.
+  window.webClientDebug = { get world() { return world; }, get zoom() { return zoom; }, get camera() { return camera; },
+    get data() { return data; }, get creation() { return creation; }, effect: (being, number) => onEffect(being, number) };
+}
+
+init();
+
+// --- test API --------------------------------------------------------------------------------------------
+// A small, stable surface for automated tests (tools/smoke_test.py). It describes the game in plain terms
+// and says where things are on screen, so a test can read state and tap like a player would without knowing
+// the names used inside the client. Keep its shape unchanged when the internals are renamed or refactored.
+
+const TEST_TYPES = { player: 'player', npc: 'npc', monster: 'monster' };
+const TEST_CONTROLS = {
+  bag: 'open-bag', closeBag: 'close-bag', status: 'player-card', closeStatus: 'close-status', statusIcons: 'status-icons',
+  quests: 'open-quests', closeQuests: 'close-quests', chat: 'open-chat', sit: 'action-sit',
+  attack: 'action-attack', pickUp: 'action-pick-up', minimap: 'minimap', closeShop: 'close-shop',
+  shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', overlayButton: 'overlay-button',
+  settings: 'open-settings', closeSettings: 'close-settings', settingSound: 'setting-sound',
+  settingMusic: 'setting-music-input', settingEffects: 'setting-effects-input', settingNames: 'setting-names',
+  settingBubbles: 'setting-bubbles', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatToEveryone: 'chat-to-everyone',
+  chatToPlayer: 'chat-to-player', chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
+  creationName: 'creation-name', creationPreviousStyle: 'creation-previous-style', creationNextStyle: 'creation-next-style',
+  creationCreate: 'creation-create', creationBack: 'creation-back', bagShortcut: 'bag-shortcut',
+  noticeButton: 'notice-button', closeKeys: 'close-keys', overlaySecondButton: 'overlay-second-button',
+  changeCharacter: 'change-character', logOut: 'log-out', loginLicense: 'login-license',
+  settingsLicense: 'settings-license', closeLicense: 'close-license', licenseBody: 'license-body', newAccount: 'new-account', loginPassword: 'password',
+  loginButton: 'login-button',
+  selectionEnter: 'selection-enter', selectionNew: 'selection-new', selectionDelete: 'selection-delete',
+  selectionBack: 'selection-back', deleteName: 'selection-delete-name', deleteConfirm: 'selection-delete-confirm',
+  deleteCancel: 'selection-delete-cancel', selectionPassword: 'selection-password',
+  passwordCurrent: 'selection-password-current', passwordNew: 'selection-password-new',
+  passwordRepeat: 'selection-password-repeat', passwordConfirm: 'selection-password-confirm',
+  passwordCancel: 'selection-password-cancel',
+  playerMenuTrade: 'player-menu-trade', playerMenuWhisper: 'player-menu-whisper', playerMenuIgnore: 'player-menu-ignore',
+  playerMenuAttack: 'player-menu-attack',
+  closePlayerMenu: 'close-player-menu', tradeAccept: 'trade-accept', tradeDecline: 'trade-decline',
+  tradeRequestCancel: 'trade-request-cancel', tradeLess: 'trade-less', tradeMore: 'trade-more', tradeAll: 'trade-all',
+  tradeAdd: 'trade-add', tradeCoins: 'trade-coins-input', tradeCoinsSet: 'trade-coins-set', tradeConfirm: 'trade-confirm',
+  tradeAgree: 'trade-agree', tradeCancel: 'trade-cancel', closeTrade: 'close-trade', tradeRequestText: 'trade-request-text',
+  keysWindow: 'keys',
+};
+const TEST_LISTS = {
+  dialogButton: '#dialog-buttons button', shopItem: '#shop-slots button', shopConfirm: '#shop-buttons button',
+  bagItem: '#bag-slots button', statButton: '.stat button', notice: '#notices .notice',
+  chatLine: '#chat-history li', emote: '#emote-list button', onlinePlayer: '#chat-online-list button', creationColor: '#creation-colors button',
+  characterCard: '#selection-list button', tradeBagItem: '#trade-bag button',
+};
+const testErrors = [];
+window.addEventListener('error', (e) => testErrors.push(String(e.message)));
+window.addEventListener('unhandledrejection', (e) => testErrors.push(String((e.reason && e.reason.message) || e.reason)));
+
+function testElement(name) {
+  const [kind, index] = name.split(':');
+  // shortcut:N is the place N of the shortcut bar, whether it holds a shortcut or is drawn empty.
+  if (kind === 'announcement') return document.querySelector('#announcements .announcement:last-child');
+  if (kind === 'shortcut') return document.querySelector(`#shortcut-bar [data-place="${Number(index) || 0}"]`);
+  if (TEST_LISTS[kind]) return document.querySelectorAll(TEST_LISTS[kind])[Number(index) || 0] || null;
+  return TEST_CONTROLS[kind] ? $(TEST_CONTROLS[kind]) : null;
+}
+
+function testVisible(element) {
+  if (!element) return false;
+  for (let e = element; e; e = e.parentElement) if (e.hidden) return false;
+  const box = element.getBoundingClientRect();
+  return box.width > 0 && box.height > 0;
+}
+
+function testSpeech(being) {
+  const speech = being.currentSpeech();
+  return speech ? speech.text : null;
+}
+
+/** Where a being's speech bubble was last drawn, in screen points, with its lines; null if it shows none. */
+function testSpeechBox(being) { return being.currentSpeech() && being.speechBox ? being.speechBox : null; }
+
+/** The look of a player as the tests read it: gender 'F', 'M' or null when the server gives neither. */
+function testLook(being) {
+  return { gender: testGender(being.gender), hairStyle: being.hairStyle ?? null, hairColor: being.hairColor ?? null };
+}
+
+/** What a player's equipment slots show once the pieces that hide or change others are applied, by slot, only
+ *  those that show something: an item id, or a hair style as its negative. Also the direction it faces. */
+function testShown(being) {
+  return { dir: being.dir, shown: Object.fromEntries(Object.entries(shownLook(being, data)).filter(([, id]) => id)) };
+}
+
+/** A being's status effects as the tests read them: [{id, particle}], particle: whether its particle shows now. */
+function testStatusEffects(being) {
+  return [...being.statusEffects].map((id) => {
+    const shown = being.statusParticles && being.statusParticles.get(id);
+    return { id, particle: !!shown && shown.roots.some((root) => root.isAlive()) };
+  });
+}
+
+/** What the tests may change of a status effect of the data, and the values it had before (null puts one back). */
+const TEST_STATUS_FIELDS = { startMessage: ['start', 'message'], endMessage: ['end', 'message'],
+  startAudio: ['start', 'audio'], endAudio: ['end', 'audio'] };
+const testStatusOriginals = new Map();
+
+function testGender(gender) { return gender === 0 ? 'F' : gender === 1 ? 'M' : null; }
+
+/** A number that changes when the pixels of the preview change. */
+function testPreviewChecksum() { return testCanvasChecksum($('creation-preview')); }
+
+/** A number that changes when the pixels of a canvas change (0 for a blank one). */
+function testCanvasChecksum(preview) {
+  const pixels = preview.getContext('2d', PREVIEW_CONTEXT).getImageData(0, 0, preview.width, preview.height).data;
+  if (!pixels.some((v) => v !== 0)) return 0;
+  let sum = 0;
+  for (let i = 0; i < pixels.length; i++) sum = (Math.imul(sum, 31) + pixels[i]) >>> 0;
+  return sum;
+}
+
+/** An inventory entry as the tests read it. usable: its main button uses it; equipment: it equips or unequips it. */
+function testInventoryEntry(slot, entry) {
+  const action = mainAction(slot);
+  return { slot, item: entry.item, name: data.item(entry.item).name, amount: entry.amount, equipped: !!entry.equipped,
+    usable: action === 'use', equipment: action === 'equip' || action === 'unequip', facts: testFacts('bag-item-facts', slot === selectedSlot) };
+}
+
+/** The facts an item's detail shows (in a list of the page), as {name, value, text}; [] when it shows none. */
+function testFacts(list, shown) {
+  if (!shown || !testVisible($(list))) return [];
+  const id = list === 'bag-item-facts' ? world.inventory.get(selectedSlot)?.item : null;
+  const facts = id != null ? itemFacts(id) : null;
+  return [...$(list).children].map((li, i) => ({ name: li.dataset.fact, value: facts ? facts[i].value : '', text: li.textContent }));
+}
+
+/** A rectangle in the canvas's own pixels as the screen shows it, in CSS pixels (null stays null). */
+function testCanvasBox(box) {
+  if (!box) return null;
+  const screen = canvas.getBoundingClientRect();
+  const sx = screen.width / canvas.width, sy = screen.height / canvas.height;
+  return { x: screen.left + box.x * sx, y: screen.top + box.y * sy, width: box.width * sx, height: box.height * sy };
+}
+
+function testScreenPoint(px, py) {
+  const box = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  return { x: box.left + ((px - camera.x) * zoom) / dpr, y: box.top + ((py - camera.y) * zoom) / dpr };
+}
+
+window.webClient = {
+  /** True once the player is inside the game world. */
+  ready: () => !!world,
+  state: () => ({
+    map: world.map.name, music: world.map.music, frames: frameCount, connected: !world.offline && !world.connection.closed, canAct: world.canAct(),
+    language: currentLanguage(), title: document.title, particles: particles ? particles.particleCount : 0,
+    particleRoots: particles ? particles.particles.length : 0, blowRoots: particles ? particles.fleeting.size : 0,
+    pvpMap: world.pvpMap,
+    pvpSign: $('pvp-sign').hidden ? null : { text: $('pvp-sign').textContent, label: $('pvp-sign').getAttribute('aria-label') },
+    frameMs: frameCosts.length ? frameCosts.reduce((sum, c) => sum + c.work, 0) / frameCosts.length : 0,
+    particleMs: frameCosts.length ? frameCosts.reduce((sum, c) => sum + c.particles, 0) / frameCosts.length : 0,
+    loginStatus: $('login-status').textContent,
+  }),
+  player: () => {
+    const s = world.status, me = world.localPlayer;
+    return { id: me.id, ...testLook(me), ...testShown(me), emote: currentEmote(me), speech: testSpeech(me), speechBox: testSpeechBox(me), name: s.name, x: me.x, y: me.y, hp: s.hp, maxHp: s.maxHp, level: s.level, coins: s.coins,
+      experience: s.experience, statPoints: s.statPoints, sitting: me.sitting, moving: me.isMoving(),
+      statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0,
+      weight: s.weight, maxWeight: s.maxWeight,
+      stats: Object.fromEntries(Object.entries(s.stats).map(([name, stat]) => [name, stat.base])) };
+  },
+  beings: () => [...world.beings.values()].filter((b) => b !== world.localPlayer).map((b) => ({
+    id: b.id, type: TEST_TYPES[b.type] || b.type, name: b.name, x: b.x, y: b.y, hp: b.hp, maxHp: b.maxHp,
+    dead: b.dead, sitting: b.sitting, target: b.id === world.target, attacked: b.id === world.target && world.attacking,
+    sprites: (b.sprite ? 1 : 0) + b.extras.length, nameBox: testCanvasBox(b.nameBox),
+    nameColor: b.nameBox ? b.nameColor : null,
+    ...(b.type === 'player' ? { ...testLook(b), ...testShown(b), gm: !!b.gm, pvpChannel: world.pvpChannels.get(b.id) || 0 } : {}), emote: currentEmote(b), speech: testSpeech(b), speechBox: testSpeechBox(b),
+    statusEffects: testStatusEffects(b) })),
+  /** The missiles: those in `flying` ({from, to: the beings' ids, file, x, y, z where it is, frame: the picture a
+   *  rotation particle shows, as its index in the sheet, or null}), how many `arrived` at their victim and how
+   *  many were `lost` (their time ran out). */
+  missiles: () => ({
+    flying: missiles.filter((m) => m.missile.isAlive()).map((m) => ({ from: m.from, to: m.to, file: m.file,
+      x: Math.round(m.missile.x), y: Math.round(m.missile.y), z: Math.round(m.missile.z),
+      frame: m.missile.rotationFrame() })),
+    arrived: missilesArrived, lost: missilesLost }),
+  /** The local player's status icons by the player card, in order: the effect's id and name, and whether its
+   *  sprite is drawn (its pixels are not blank). */
+  statusIcons: () => [...statusIcons].map(([id, entry]) => ({ id, name: data.statusEffects.get(id)?.name ?? '',
+    drawn: testVisible(entry.canvas) && entry.canvas.width > 0 && testCanvasChecksum(entry.canvas) !== 0 })),
+  /** Gives a status effect of the client data what a game's data could give it, to test what is said and heard:
+   *  {startMessage, endMessage, startAudio, endAudio} (a file under sfx/); null puts the data's own back. */
+  setStatusEffectData: (id, changes) => {
+    const effect = data.statusEffects.get(id);
+    if (!effect) return false;
+    for (const [name, value] of Object.entries(changes)) {
+      const field = TEST_STATUS_FIELDS[name];
+      if (!field) continue;
+      const key = `${id}:${name}`;
+      if (!testStatusOriginals.has(key)) testStatusOriginals.set(key, effect[field[0]][field[1]]);
+      effect[field[0]][field[1]] = value === null ? testStatusOriginals.get(key) : String(value);
+    }
+    return true;
+  },
+  /** The floating texts rising now, oldest first: text, kind (hitByLocalPlayer, hitByOther, hitOnPlayer,
+   *  critical, dodge, missByLocalPlayer, miss) and color ('#rrggbb', or 'rainbow' for one that cycles the hues). */
+  floatingTexts: () => world.floatingTexts.map((f) => ({ text: f.text, kind: f.kind || null, color: theme[f.kind] || null })),
+  floorItems: () => [...world.floorItems].map(([id, item]) => ({ id, item: item.item, x: item.x, y: item.y })),
+  inventory: () => [...world.inventory].map(([slot, entry]) => testInventoryEntry(slot, entry)),
+  /** The bag window: whether it is open, what it lists (in the order of bagItem:N), the entry selected (or
+   *  null) and what the bagShortcut control offers for it: 'add', 'remove', or null when it is not there. */
+  bag: () => {
+    const open = !$('bag').hidden;
+    const items = open ? [...document.querySelectorAll(TEST_LISTS.bagItem)].map((b) => Number(b.dataset.index))
+      .filter((slot) => world.inventory.has(slot)).map((slot) => testInventoryEntry(slot, world.inventory.get(slot))) : [];
+    const selected = open && world.inventory.has(selectedSlot)
+      ? testInventoryEntry(selectedSlot, world.inventory.get(selectedSlot)) : null;
+    return { open, items, selected,
+      shortcut: selected && $('bag-shortcut') ? (shortcutBar.has(selected.item) ? 'remove' : 'add') : null };
+  },
+  /** The shortcut bar: always one entry per place, in the order of shortcut:N, null for an empty place. Per
+   *  shortcut its item and name, how many the character has (0: it ran out and the shortcut stays), whether
+   *  one is equipped, and whether a tap uses the item (true) or equips and unequips it (false). */
+  shortcuts: () => (shortcutBar ? shortcutBar.places : new Array(SHORTCUTS).fill(null)).map((item) => {
+    if (item === null) return null;
+    const s = shortcutState(item);
+    return { item: s.item, name: s.name, amount: s.amount, equipped: s.equipped, usable: s.usable };
+  }),
+  quests: () => [...world.quests].map(([id, value]) => ({ id, value })),
+  dialog: () => ({
+    open: !$('dialog').hidden, speaker: $('dialog-speaker').textContent, text: $('dialog-text').innerText,
+    buttons: [...document.querySelectorAll(TEST_LISTS.dialogButton)].map((b) => b.textContent),
+    input: $('dialog-input') ? $('dialog-input').type : null,
+    inputFocused: !!$('dialog-input') && document.activeElement === $('dialog-input'),
+    highlighted: talk.choice && talk.choice[0].isConnected ? talk.highlight : null,
+    optionKeys: [...document.querySelectorAll(TEST_LISTS.dialogButton)].map((b) => getComputedStyle(b, '::before').content)
+      .filter((content) => content && content !== 'none' && content !== 'normal').map((content) => content.replace(/"/g, '')) }),
+  /** Types into the dialog's input field (number or text prompts). */
+  setDialogInput: (value) => { if ($('dialog-input')) $('dialog-input').value = String(value); },
+  /** The open shop. items are what the current tab lists, in the order of shopItem:N: the offer, or when
+   *  selling, what the shopkeeper buys from the inventory. */
+  shop: () => {
+    if (!world.shop) return null;
+    const list = world.shop.mode === 'sell'
+      ? sellable(world.shop).map(([index, price]) => ({ item: world.inventory.get(index).item, price }))
+      : world.shop.offer;
+    const selected = [...document.querySelectorAll(TEST_LISTS.shopItem)].findIndex((b) => b.classList.contains('selected'));
+    const chosen = selected < 0 ? null : list[selected];
+    const facts = chosen && testVisible($('shop-item-facts')) ? itemFacts(chosen.item) : [];
+    const shown = [...$('shop-item-facts').children].map((li) => li.textContent);
+    return { mode: world.shop.mode, selected: selected < 0 ? null : selected,
+      facts: facts.filter((f, i) => shown[i] === f.text),
+      items: list.map((o) => ({ item: o.item, name: data.item(o.item).name, price: o.price,
+        usable: data.item(o.item).type === 'usable' })) };
+  },
+  /** The chat: whether its window is open, who the next line goes to (null: everyone nearby), the history
+   *  (oldest first, in the order of chatLine:N) and, while the window lists who is online, that list (in the
+   *  order of onlinePlayer:N). kind: local, player, npc, whisper, whisperSent, announcement, messageOfTheDay,
+   *  server, script, info. speaker is who said it (of an announcement, the administrator, or ''); to, the recipient of a whisper sent; status, of a whisper sent: sent,
+   *  delivered or failed. log is what shows over the map right now. */
+  chat: () => ({
+    open: !$('chat').hidden, recipient: chatRecipient, input: $('chat-input').value,
+    typing: document.activeElement === $('chat-input'),
+    lines: world.chatHistory.map((line) => ({ kind: line.kind, speaker: line.speaker, to: line.to || null,
+      text: line.text, time: line.time, status: line.status || null })),
+    online: onlineShown && world.online ? world.online.map((p) => ({ name: p.name, level: p.level })) : null,
+    ignored: ignored ? ignored.list() : [],
+    log: $('chat-log').hidden ? [] : [...$('chat-log').children].map((li) => li.textContent),
+  }),
+  /** The emote picker: whether it shows, and the emotes it offers, in the order of emote:N. */
+  emotes: () => ({ open: !$('emote-picker').hidden && !$('chat').hidden,
+    emotes: data.emotes.map((e) => ({ id: e.id, name: e.name })) }),
+  /** Writes in the chat field, as typing would leave it (the focus does not move). */
+  setChatInput: (text) => { $('chat-input').value = String(text); },
+  /** How many packets of each name the client has sent to the map server, as {name: count}: lets a test see
+   *  that something sent nothing. */
+  packetsSent: () => ({ ...world.connection.sent }),
+  /** The texts of the notices on screen right now, oldest first. The button a notice may carry is the
+   *  control noticeButton. */
+  notices: () => [...$('notices').children].map((e) => (e.querySelector('span') || e).textContent),
+  windows: () => ({
+    login: !$('login-screen').hidden, characterCreation: !$('creation-screen').hidden,
+    game: !$('game-screen').hidden, dialog: !$('dialog').hidden, bag: !$('bag').hidden,
+    status: !$('status').hidden, quests: !$('quests').hidden, shop: !$('shop').hidden, chat: !$('chat').hidden,
+    overlay: !$('overlay').hidden, minimapLarge: $('minimap').classList.contains('large'), keys: !$('keys').hidden,
+    settings: !$('settings').hidden, characterSelection: !$('selection-screen').hidden, trade: !$('trade').hidden,
+    tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open }),
+  /** The license notice: whether it is filled (`ready`), all its text, the copyright, the address of the full
+   *  license, the source address it links to, the
+   *  titles of the credits' boxes and the game's credit lines ({text, url}). */
+  license: () => ({
+    ready: !!licenseReady && $('license-credits').childElementCount > 0, text: $('license-body').textContent,
+    copyright: $('license-copyright').textContent, license: $('license-text').href,
+    sourceUrl: $('license-source-url').textContent || null,
+    credits: [...document.querySelectorAll('#license-credits .license-credit h4')].map((e) => e.textContent),
+    gameCredits: [...$('license-game-credits').children].map((e) => ({ text: e.textContent, url: e.querySelector('a')?.href ?? null })),
+  }),
+  /** What the keys window lists, whether it shows or not: per row, the keys (as written there) and the action. */
+  keys: () => keysHelp(),
+  /** Screen position (CSS pixels) of the centre of a map tile, of a being, or of a named control. */
+  tilePoint: (x, y) => testScreenPoint(x * TILE + TILE / 2, y * TILE + TILE / 2),
+  /** Whether a being can stand on a tile of the current map. */
+  walkable: (x, y) => world.map.walkable(x, y),
+  beingPoint: (id) => { const b = world.beings.get(id); return b ? testScreenPoint(b.px, b.py - 14) : null; },
+  controlPoint: (name) => {
+    const element = testElement(name);
+    if (!testVisible(element)) return null;
+    const box = element.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  },
+  /** The rectangle a named control takes on screen (CSS pixels), or null if it does not show. */
+  controlBox: (name) => {
+    const element = testElement(name);
+    if (!testVisible(element)) return null;
+    const box = element.getBoundingClientRect();
+    return { x: box.left, y: box.top, width: box.width, height: box.height };
+  },
+  controlText: (name) => { const element = testElement(name); return element ? element.textContent : null; },
+  /** A text as the page shows it now, in its language and with the game's changes: text('password.unknown'). */
+  text: (key, values = {}) => t(key, values),
+  /** Raw keys still visible on the page: a text that was never translated shows up as "group.key". */
+  untranslated: () => [...document.querySelectorAll('body *')]
+    .filter((e) => e.children.length === 0 && /^[a-z]+(\.[a-zA-Z0-9#]+)+$/.test(e.textContent.trim()))
+    .map((e) => e.textContent.trim()),
+  /** The login screen's status line: its text, whether it reports an error, and whether a login is under way. */
+  loginStatus: () => ({ text: $('login-status').textContent, error: $('login-status').classList.contains('error'),
+    busy: $('login-button').disabled }),
+  /** Fills the login form as a player with an account would ("new account" not ticked) and submits it. */
+  login: (user, password) => {
+    $('user').value = user;
+    $('password').value = password;
+    if ($('new-account').checked) $('new-account').click();
+    $('login-form').requestSubmit();
+  },
+  /** Fills the form as a new player would (ticks "new account") and submits it. */
+  createAccount: (user, password) => {
+    $('user').value = user;
+    $('password').value = password;
+    if (!$('new-account').checked) $('new-account').click();
+    $('login-form').requestSubmit();
+  },
+  /** The character creation screen: whether it shows, the name typed, the look chosen, what there is to choose
+   *  from (hairStyles in the order the previous and next controls go through, hairColors in the order of
+   *  creationColor:N), its status line (text, whether it reports an error, whether a creation is under way)
+   *  and the preview: whether it shows the look chosen, a checksum of its pixels, and the gender of the body
+   *  it draws, as player() reports it ('F', 'M' or null). */
+  characterCreation: () => ({
+    open: !$('creation-screen').hidden, name: $('creation-name').value,
+    hairStyle: creation.look.hairStyle, hairColor: creation.look.hairColor,
+    hairStyles: creation.choices ? creation.choices.hairStyles.slice() : [],
+    hairColors: creation.choices ? creation.choices.hairColors.map((color) => color.id) : [],
+    status: { text: $('creation-status').textContent, error: $('creation-status').classList.contains('error'),
+      busy: creation.busy },
+    preview: { ready: creation.ready, checksum: testPreviewChecksum(),
+      gender: creation.being ? testGender(creation.being.gender) : null },
+  }),
+  /** Writes the character's name in the character creation screen. */
+  setCreationName: (name) => { $('creation-name').value = String(name); },
+  /** The character selection: whether it shows, its characters in the order of characterCard:N (name, level,
+   *  character number, whether it is the selected one, and its preview: whether it shows the look and a
+   *  checksum of its pixels), the index selected, the name of the character whose deletion is being asked
+   *  (or null) and whether the name typed lets it be deleted (canDelete), how many more the account can
+   *  hold (free), and its status line. */
+  characterSelection: () => ({
+    open: !$('selection-screen').hidden,
+    characters: choosing.cards.map((card, i) => ({ name: card.character.name, level: card.character.level,
+      number: card.character.number, selected: i === choosing.selected,
+      preview: { ready: card.ready && !!card.being.sprite, checksum: testCanvasChecksum(card.canvas) } })),
+    selected: choosing.cards.length ? choosing.selected : null,
+    deleting: choosing.deleting ? choosing.deleting.name : null,
+    canDelete: !!choosing.deleting && !$('selection-delete-confirm').disabled,
+    free: choosing.pending ? MAX_CHARACTERS - choosing.pending.list.length : 0,
+    password: { open: !$('selection-password-box').hidden, status: { text: $('selection-password-status').textContent,
+      error: $('selection-password-status').classList.contains('error'), busy: choosing.busy } },
+    status: { text: $('selection-status').textContent, error: $('selection-status').classList.contains('error'),
+      busy: choosing.busy },
+  }),
+  /** Types the password change's three fields (current, new, new again), as the person would, and clears its
+   *  status line. */
+  setPasswordFields: (current, replacement, repeated) => {
+    [current, replacement, repeated].forEach((value, i) => { $(PASSWORD_FIELDS[i]).value = String(value); });
+    setPasswordStatus('');
+  },
+  /** Feeds the char server connection of the character selection a packet, as if the char server had sent it:
+   *  an answer that comes when nobody asked (a late one, or one meant for another connection of the account). */
+  receiveCharPacket: (name, values = {}) => choosing.pending.char.receive(build(name, values)),
+  /** Packets of those names are lost on the way on the char server connection of the character selection, as
+   *  on a bad network: sent ones never reach the server, received ones never reach the client. Until that
+   *  connection closes; [] and [] end it. */
+  loseCharPackets: (sent = [], received = []) => { choosing.pending.char.lost = { sent, received }; },
+  /** The same for the map server's connection of the game played: a test feeds a map change (SMSG_PLAYER_WARP)
+   *  without the server hearing the client's CMSG_MAP_LOADED (which it would refuse, closing the connection). */
+  loseMapPackets: (sent = [], received = []) => { world.connection.lost = { sent, received }; },
+  /** Closes the socket of the character selection's char server connection underneath, as the network would. */
+  dropCharConnection: () => choosing.pending.char.dropUnderneath(),
+  /** The named control (of controlPoint) that has the focus, or null when none of them has it. */
+  focused: () => Object.keys(TEST_CONTROLS).find((name) => $(TEST_CONTROLS[name]) === document.activeElement) ?? null,
+  /** Types in the field that asks for the name of the character to delete. */
+  setDeleteName: (text) => {
+    $('selection-delete-name').value = String(text);
+    $('selection-delete-name').dispatchEvent(new Event('input'));
+  },
+  /** The player menu: whether it shows and the player it is about. */
+  playerMenu: () => ({ open: !$('player-menu').hidden, name: playerMenuFor ? playerMenuFor.name : null,
+    facts: $('player-menu-facts').hidden ? '' : $('player-menu-facts').textContent,
+    attack: !$('player-menu').hidden && !$('player-menu-attack').hidden,
+    ignored: $('player-menu-ignore').getAttribute('aria-pressed') === 'true' }),
+  /** The hover card: whether it shows and its lines (the name first; a player's party and level after). */
+  hoverCard: () => ({ open: !$('hover-card').hidden,
+    lines: $('hover-card').hidden ? [] : [...$('hover-card').children].map((e) => e.textContent) }),
+  /** The trade, or null when there is none: state 'requested' (the local player asked and waits), 'asked'
+   *  (another player asks: the request shows) or 'open' (the trade window); the partner's name; each offer
+   *  (mine: items with their inventory slot; theirs: items with late, true for what came after the local
+   *  player confirmed), its coins and whether it is confirmed; whether the local player agreed; whether the
+   *  other changed its offer after the local player confirmed; whether the button to agree can be pressed;
+   *  what the window's bag offers, in the order of tradeBagItem:N; the slot picked and how many. */
+  trade: () => {
+    const c = world && world.trade.current;
+    if (!c) return null;
+    const items = (list) => list.map((i) => ({ slot: i.slot ?? null, item: i.item, name: data.item(i.item).name,
+      amount: i.amount, late: !!i.late }));
+    return {
+      state: c.state, partner: c.partner,
+      mine: { items: items(c.mine.items), coins: c.mine.coins, confirmed: c.mine.confirmed },
+      theirs: { items: items(c.theirs.items), coins: c.theirs.coins, confirmed: c.theirs.confirmed },
+      agreed: c.agreed, changedAfterConfirm: c.changedAfterConfirm, canAgree: world.trade.canAgree(),
+      bag: c.state === 'open' ? tradeBag(c).map(([slot, entry]) => ({ slot, item: entry.item, amount: entry.amount })) : [],
+      picked: tradePick.slot, amount: tradePick.amount,
+    };
+  },
+  /** Sends a packet to the map server as is (fields by name): lets a test play a client that does what this
+   *  one never does. */
+  sendPacket: (name, values = {}) => world.connection.send(name, values),
+  /** What the trade keeps between trades: tainted, while the server may still hold an offer of a trade that
+   *  ended without its cancel; cleaning, while the client clears that before a request. */
+  tradeSafety: () => ({ tainted: !!(world && world.trade.taint), cleaning: !!(world && world.trade.current && world.trade.current.cleaning) }),
+  /** How many typed lines the chat field can bring back (they are forgotten with the account). */
+  typedLines: () => typedLines.length,
+  /** Writes in the trade window's coins field. */
+  setTradeCoins: (n) => { $('trade-coins-input').value = String(n); },
+  /** The connection to the map server as the player sees it: status 'connected', 'waiting' (for the next
+   *  attempt to come back), 'trying', 'given up' or 'kicked' (another session took the account: no attempt
+   *  by itself); attempt, of attempts, in the current round; the overlay's text and detail, and whether it
+   *  shows them as an error; comebacks, how many reconnections succeeded in this session, and
+   *  earlierSessions, how many times one met an earlier session of the account and waited it out. */
+  connection: () => ({
+    status: !world.offline ? 'connected' : takenOver ? 'kicked' : reconnection.status,
+    attempt: reconnection.attempt, attempts: reconnection.attempts,
+    text: $('overlay').hidden ? '' : $('overlay-text').textContent,
+    detail: $('overlay').hidden ? '' : $('overlay-detail').textContent,
+    error: !$('overlay').hidden && $('overlay-detail').classList.contains('error'), comebacks: reconnection.comebacks,
+    earlierSessions }),
+  /** Loses the connection to the map server as the network would: closes the socket underneath, or with
+   *  silently, leaves it open and lets nothing more arrive or leave (a phone that lost the network). */
+  dropConnection: (silently = false) => {
+    if (silently) world.connection.goSilent(); else world.connection.dropUnderneath();
+  },
+  /** Feeds the client a packet as if the map server had sent it (fields by name, tail: the text of a
+   *  variable-length packet): lets a test show what only the server or an administrator can cause. */
+  receivePacket: (name, values = {}, tail = null) => world.connection.receive(build(name, values, tail)),
+  /** The announcements on screen right now, oldest first: their text and who announced them (null when
+   *  the server does not say). The newest is the control announcement. */
+  announcements: () => [...document.querySelectorAll('#announcements .announcement')].map((e) => ({
+    text: e.querySelector('.announcement-text').textContent, from: e.dataset.from || null })),
+  /** How the map is drawn: the real pixels of the drawing (width, height), the screen density it was made
+   *  for, and the zoom. */
+  view: () => ({ width: canvas.width, height: canvas.height, density: window.devicePixelRatio || 1, zoom }),
+  /**
+   * Draws another map of the client data in place of the one played, with the local player put on (x, y),
+   * without telling the server: to see and measure what a map shows (animated tiles, its particles) on maps
+   * the server does not have. viewMap(null) brings back the map played and the player's place. Resolves to
+   * the name of the map drawn. Only a drawing test: meanwhile the client takes no game action, and a real map
+   * change or a reconnection forgets the map viewed.
+   */
+  /** Whether the client data has the file at `path` (as "maps/name.tmx"): a test can skip what this deployment
+   *  does not serve. */
+  dataHas: async (path) => {
+    const response = await fetch(resources.base + path);
+    response.body?.cancel();
+    return response.ok;
+  },
+  viewMap: async (name, x = 0, y = 0) => {
+    if (name === null) {
+      if (viewedMap) {
+        world.map.release(viewedMap.map);
+        world.view(viewedMap.map, viewedMap.x, viewedMap.y, false);
+        viewedMap = null;
+      }
+      return world.map.name;
+    }
+    if (viewedMap && name === world.map.name) {       // the same map viewed again: only the place changes
+      world.view(world.map, x, y);
+      return name;
+    }
+    const map = await GameMap.load(resources, name);
+    if (viewedMap) world.map.release(map);            // the map viewed before goes; the one played stays
+    else viewedMap = { map: world.map, x: world.localPlayer.x, y: world.localPlayer.y };
+    world.view(map, x, y);
+    return map.name;
+  },
+  /** The files of the client data read and kept for the page (texts, XML and images, dyed ones apart), by path. */
+  dataKept: () => [...new Set([...resources.cache.keys()].filter((key) => /^[txi]:/.test(key)).map((key) => key.slice(2)))],
+  /** Starts again the measures of mapDrawing() that keep the worst so far: chunksMost and worstFrameMs. */
+  resetMapDrawing: () => { worstFrame = 0; world.map.stats.most = world.map.kept; },
+  /** The effects of the map shown (its effect objects, and the portal marker of each portal): the `file`, whether
+   *  it is a `portal`, its place and size in pixels (`x`, `y`, `width`, `height`), whether its emitters spawn now
+   *  (`running`: not when far off screen) and how many `particles` it spawned are alive. */
+  mapEffects: () => mapEffects.list.map(({ effect, file, roots }) => ({ file, portal: effect.portal, x: effect.x,
+    y: effect.y, width: effect.width, height: effect.height, running: roots.length > 0 && !roots[0].paused,
+    particles: roots.reduce((sum, root) => sum + root.liveCount() - (root.isAlive() ? 1 : 0), 0) })),
+  /** How the current map is drawn: its `width` and `height` in tiles, its animated tiles (`animatedTiles`, the
+   *  tiles of its tilesets that have an animation; `animationStamp`, how many updates changed a frame), the
+   *  `chunks` painted and kept (`chunkPixels`, their pixels; `chunksPainted`, `chunksFreed`, `chunksMost` kept at
+   *  once, the `chunkBudget`, `chunksNear` the view, which it never frees), the slowest frame's work
+   *  (`worstFrameMs`), the map's
+   *  `mask`, its drawn `layers` in order ({name, mask, shown}) and its `ambientLayers` ({kind: 'overlay' or
+   *  'background', image, mask, shown, loaded, keepRatio, x, y: how far it slid within its image}). */
+  mapDrawing: () => {
+    const map = world.map;
+    const chunks = [...map.chunks.values()].filter(Boolean);
+    return { map: map.name, width: map.width, height: map.height, animatedTiles: map.animations.size,
+      animationStamp: map.animationStamp, chunks: chunks.length, animatedInChunks: chunks.reduce((sum, c) => sum + c.animated.length, 0),
+      chunkPixels: chunks.reduce((sum, c) => sum + c.canvas.width * c.canvas.height, 0),
+      chunksPainted: map.stats.painted, chunksFreed: map.stats.freed, chunksMost: map.stats.most,
+      chunkBudget: map.chunkBudget ?? null, chunksNear: map.chunksNear ? map.chunksNear() : null, worstFrameMs: worstFrame,
+      mask: map.mask, layers: map.layers(),
+      ambientLayers: map.ambientLayers.map((l) => ({ kind: l.kind, image: l.path, mask: l.mask,
+        shown: (l.mask & map.mask) !== 0, loaded: !!l.image, keepRatio: l.keepRatio, x: l.x, y: l.y })) };
+  },
+  /** How many pixels of the area of tiles x0..x1, y0..y1 of the map shown the kept chunks draw differently from its
+   *  tiles painted one by one ({lower, upper}: the layers under and over the beings); 0 when the chunks are right. */
+  chunkMismatch: (x0, y0, x1, y1) => world.map.chunkMismatch(x0, y0, x1, y1),
+  /** The theme as the drawing uses it now (js/theme.js): colors by name ("#rrggbb", "rgb(r g b / a)" or, for a
+   *  damage kind, "rainbow") and fontUi. */
+  theme: () => ({ ...theme }),
+  /** Sets a theme variable on the page (setThemeVariable('--name-player', '#ff00ff')), or removes what this set
+   *  with null, and has the drawing read the theme again, as when a game's style sheet loads. */
+  setThemeVariable: (name, value) => {
+    if (value === null) document.documentElement.style.removeProperty(name);
+    else document.documentElement.style.setProperty(name, value);
+    return { ...readTheme() };
+  },
+  /** The sound: whether this browser can play the data's sounds (supported, and the format it gets: "ogg" or the
+   *  game's soundFallback extension; playableFallback: that extension when the browser says it can play it), whether
+   *  the first touch or key started it (unlocked) and it runs now (running: not while the page is hidden), the
+   *  volumes it applies ({on, music, effects}), the music asked for (music: a file of the music folder, or
+   *  null), whether it plays and whether its file could not be had (musicError), the sound effects playing,
+   *  and the last ones started (played: {file, volume from 0 to 1 before the volumes of the settings, at: the
+   *  page's clock in ms}). */
+  sound: () => sound.state(),
+  /** Plays the music FILE of the data's music folder (null: none), as entering a map that names it would. */
+  playMusic: (file) => sound.playMusic(file),
+  /** Plays the sound FILE of the data's sfx folder at full volume, as an effect's sound: what it played is in
+   *  sound().played. Works on the login screen too, once the page was touched. */
+  playSound: (file) => sound.play(file),
+  /** The settings of this device: {sound, music, effects, names, bubbles}. */
+  settings: () => settings.all(),
+  /** Changes a setting as moving its control would (a volume from 0 to 100, or a switch). */
+  setSetting: (name, value) => {
+    const input = $(SETTING_INPUTS[name]);
+    if (!input) return;
+    if (input.type === 'checkbox') input.checked = !!value; else input.value = String(value);
+    input.dispatchEvent(new Event(input.type === 'checkbox' ? 'change' : 'input'));
+  },
+  /** Starts effect number N (effects.xml) on the player: lets a test see the particle engine work. */
+  playEffect: (number) => onEffect(world.localPlayer, number),
+  errors: () => testErrors.slice(),
+};

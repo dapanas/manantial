@@ -1,0 +1,12 @@
+{
+  "name": "Web client",
+  "short_name": "Web client",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1c2027",
+  "theme_color": "#1c2027",
+  "icons": []
+}

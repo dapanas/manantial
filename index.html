@@ -1,0 +1,373 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     Copyright © 2026 Daniel Pérez and contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#1c2027">
+<!-- To "install" it: Add to Home Screen (iPhone) or Install app (Android).
+     It opens without the browser's bars. -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Web client">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Web client</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="loading">
+
+<main id="login-screen" class="screen">
+  <form id="login-form" autocomplete="on" method="post">
+    <h1 id="game-name">Web client</h1>
+    <p class="tagline" data-t="login.tagline">Web client</p>
+    <label for="user" data-t="login.user">Username</label>
+    <input id="user" name="user" type="text" required minlength="4" maxlength="23" autocomplete="username"
+           autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next">
+    <label for="password" data-t="login.password">Password</label>
+    <!-- No maxlength on a password field: a longer password is refused in words (js/session.js), never cut. -->
+    <input id="password" name="password" type="password" required minlength="4"
+           autocomplete="current-password" enterkeyhint="go">
+    <label class="checkbox"><input id="new-account" type="checkbox"> <span data-t="login.newAccount">I'm new: create the account</span></label>
+    <button id="login-button" type="submit" data-t="login.enter">Log in</button>
+    <p id="login-status" role="status" aria-live="polite"></p>
+    <button id="login-license" type="button" class="link" aria-haspopup="dialog" data-t="license.open">License and source</button>
+  </form>
+</main>
+
+<main id="selection-screen" class="screen" hidden>
+  <form id="selection-form" autocomplete="off" method="post">
+    <h1 data-t="selection.title">Choose your character</h1>
+    <p id="selection-account" class="tagline"></p>
+    <div id="selection-list" role="group" data-t-aria="selection.list"></div>
+    <p id="selection-empty" hidden data-t="selection.empty">This account has no characters yet.</p>
+    <p id="selection-places"></p>
+    <button id="selection-enter" type="submit" data-t="selection.enter">Enter</button>
+    <div class="selection-row">
+      <button id="selection-new" type="button" class="secondary" data-t="selection.new">New character</button>
+      <button id="selection-delete" type="button" class="secondary" data-t="selection.delete">Delete</button>
+    </div>
+    <div id="selection-delete-box" hidden>
+      <label id="selection-delete-text" for="selection-delete-name"></label>
+      <input id="selection-delete-name" type="text" maxlength="23" autocomplete="off" autocapitalize="off"
+             autocorrect="off" spellcheck="false" enterkeyhint="done">
+      <div class="selection-row">
+        <button id="selection-delete-confirm" type="button" class="danger" data-t="selection.deleteConfirm">Delete forever</button>
+        <button id="selection-delete-cancel" type="button" class="secondary" data-t="selection.deleteCancel">Keep it</button>
+      </div>
+    </div>
+    <button id="selection-password" type="button" class="secondary" data-t="password.open">Change password</button>
+    <div id="selection-password-box" hidden>
+      <input id="selection-password-user" type="text" autocomplete="username" hidden>
+      <label for="selection-password-current" data-t="password.current">Current password</label>
+      <input id="selection-password-current" type="password" autocomplete="current-password"
+             autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next">
+      <label for="selection-password-new" data-t="password.new">New password</label>
+      <input id="selection-password-new" type="password" autocomplete="new-password"
+             autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="next">
+      <label for="selection-password-repeat" data-t="password.repeat">New password again</label>
+      <input id="selection-password-repeat" type="password" autocomplete="new-password"
+             autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+      <p id="selection-password-status" role="status" aria-live="polite"></p>
+      <div class="selection-row">
+        <button id="selection-password-confirm" type="button" data-t="password.confirm">Change it</button>
+        <button id="selection-password-cancel" type="button" class="secondary" data-t="password.cancel">Cancel</button>
+      </div>
+    </div>
+    <button id="selection-back" type="button" class="secondary" data-t="selection.back">Log out</button>
+    <p id="selection-status" role="status" aria-live="polite"></p>
+  </form>
+</main>
+
+<main id="creation-screen" class="screen" hidden>
+  <form id="creation-form" autocomplete="off" method="post">
+    <h1 data-t="creation.title">Create your character</h1>
+    <canvas id="creation-preview" width="64" height="64" role="img" data-t-aria="creation.preview"></canvas>
+    <label for="creation-name" data-t="creation.name">Character name</label>
+    <input id="creation-name" type="text" required minlength="4" maxlength="23" autocapitalize="words"
+           autocorrect="off" spellcheck="false" autocomplete="off" enterkeyhint="done">
+    <div class="creation-row" role="group" data-t-aria="creation.hairStyle">
+      <span class="creation-label" data-t="creation.hairStyle">Hair style</span>
+      <button id="creation-previous-style" type="button" data-t-aria="creation.previousHairStyle">◀</button>
+      <output id="creation-style-count" aria-live="polite"></output>
+      <button id="creation-next-style" type="button" data-t-aria="creation.nextHairStyle">▶</button>
+    </div>
+    <span class="creation-label" data-t="creation.hairColor">Hair color</span>
+    <div id="creation-colors" role="group" data-t-aria="creation.hairColor"></div>
+    <button id="creation-create" type="submit" data-t="creation.create">Create and enter</button>
+    <button id="creation-back" type="button" data-t="creation.back">Back</button>
+    <p id="creation-status" role="status" aria-live="polite"></p>
+  </form>
+</main>
+
+<main id="game-screen" class="screen" hidden>
+  <canvas id="game-canvas"></canvas>
+
+  <button id="minimap" type="button" data-t-aria="hud.minimap" aria-expanded="false">
+    <canvas id="minimap-canvas"></canvas>
+    <span id="minimap-title"></span>
+  </button>
+
+  <header id="hud">
+    <button id="player-card" type="button" data-t-aria="hud.status">
+      <span id="player-title"><strong id="player-name"></strong><span id="pvp-sign" role="img" hidden></span><span id="status-icons" hidden></span></span>
+      <span id="hp-bar" role="progressbar" data-t-aria="hud.hp">
+        <span id="hp-fill"></span><em id="hp-text"></em>
+      </span>
+      <span id="experience-bar" role="progressbar" data-t-aria="hud.experience"><span id="experience-fill"></span></span>
+      <span id="stat-points-badge" hidden></span>
+    </button>
+    <div id="coins" data-t-aria="hud.coins"></div>
+  </header>
+
+  <div id="announcements" role="log" aria-live="assertive"></div>
+  <div id="notices" aria-live="polite"></div>
+  <div id="hover-card" role="tooltip" hidden></div>
+  <div id="shortcut-bar" role="group" data-t-aria="shortcuts.title" hidden></div>
+  <ol id="chat-log" data-t-aria="hud.chatLog"></ol>
+
+  <button id="open-chat" type="button" data-t-aria="hud.chatOpen" data-t="hud.chat">Chat</button>
+  <div id="bottom-right">
+    <button id="action-sit" type="button" data-t="hud.sit">Sit</button>
+    <button id="open-bag" type="button" data-t="hud.bag">Bag</button>
+  </div>
+  <button id="open-quests" type="button" data-t="hud.quests">Quests</button>
+  <button id="open-settings" type="button" data-t="hud.settings">Settings</button>
+  <div id="actions">
+    <button id="action-pick-up" type="button" hidden data-t="hud.pickUp">Pick up</button>
+    <button id="action-attack" type="button" hidden data-t="hud.attack">Attack</button>
+  </div>
+  <section id="chat" hidden data-t-aria="hud.chatLog">
+    <ol id="chat-history" data-t-aria="chat.history"></ol>
+    <div id="chat-online" hidden>
+      <header>
+        <strong id="chat-online-title"></strong>
+        <button id="close-chat-online" type="button" data-t-aria="chat.onlineClose">✕</button>
+      </header>
+      <div id="chat-online-list"></div>
+    </div>
+    <div id="emote-picker" hidden>
+      <header>
+        <strong data-t="emote.title">Emotes</strong>
+        <button id="close-emotes" type="button" data-t-aria="emote.close">✕</button>
+      </header>
+      <div id="emote-list"></div>
+    </div>
+    <div id="chat-recipient" role="group" data-t-aria="chat.recipient">
+      <button id="chat-to-everyone" type="button" aria-pressed="true" data-t="chat.everyone">Everyone</button>
+      <button id="chat-to-player" type="button" aria-pressed="false" hidden></button>
+      <button id="chat-ignore" type="button" aria-pressed="false" hidden data-t-aria="chat.ignore">⊘</button>
+      <button id="chat-who" type="button" data-t="chat.who" data-t-aria="chat.whoAsk">Online</button>
+    </div>
+    <form id="chat-form">
+      <button id="chat-emotes" type="button" aria-pressed="false" data-t-aria="emote.open">☺</button>
+      <input id="chat-input" type="text" maxlength="200" data-t-placeholder="hud.chatInput" autocomplete="off"
+             autocapitalize="sentences" enterkeyhint="send">
+      <button id="chat-send" type="submit" data-t="hud.chatSend">Send</button>
+      <button id="close-chat" type="button" data-t-aria="hud.chatClose">✕</button>
+    </form>
+  </section>
+
+  <section id="bag" hidden data-t-aria="bag.title">
+    <header>
+      <h2 data-t="bag.title">Bag</h2>
+      <button id="close-bag" type="button" data-t-aria="bag.close">✕</button>
+    </header>
+    <p id="bag-empty" data-t="bag.empty">You are not carrying anything yet.</p>
+    <div id="bag-slots"></div>
+    <div id="bag-detail" hidden>
+      <strong id="bag-item-name"></strong>
+      <p id="bag-item-description"></p>
+      <ul id="bag-item-facts" class="item-facts" data-t-aria="item.facts"></ul>
+      <div id="bag-buttons"></div>
+    </div>
+  </section>
+
+  <section id="status" class="window" hidden data-t-aria="hud.status">
+    <header>
+      <h2 id="status-title" data-t="status.title">Status</h2>
+      <button id="close-status" class="close" type="button" data-t-aria="status.close">✕</button>
+    </header>
+    <dl id="status-bars"></dl>
+    <p id="status-stat-points"></p>
+    <div id="status-stats"></div>
+    <dl id="status-derived"></dl>
+  </section>
+
+  <section id="quests" class="window" hidden data-t-aria="quests.title">
+    <header>
+      <h2 data-t="quests.title">Quests</h2>
+      <button id="close-quests" class="close" type="button" data-t-aria="quests.close">✕</button>
+    </header>
+    <p id="quests-empty" data-t="quests.empty">You have no quests yet.</p>
+    <div id="quests-list"></div>
+  </section>
+
+  <section id="keys" class="window" hidden data-t-aria="keys.title">
+    <header>
+      <h2 data-t="keys.title">Keys</h2>
+      <button id="close-keys" class="close" type="button" data-t-aria="keys.close">✕</button>
+    </header>
+    <dl id="keys-list"></dl>
+  </section>
+
+  <section id="settings" class="window" hidden data-t-aria="settings.title">
+    <header>
+      <h2 data-t="settings.title">Settings</h2>
+      <button id="close-settings" class="close" type="button" data-t-aria="settings.close">✕</button>
+    </header>
+    <p id="settings-sound-note" hidden data-t="settings.soundUnsupported">This browser cannot play the game's sound.</p>
+    <label id="setting-sound" class="setting-switch"><span data-t="settings.sound">Sound</span><input id="setting-sound-input" type="checkbox"></label>
+    <label id="setting-music" class="setting-volume"><span data-t="settings.music">Music</span><input id="setting-music-input" type="range" min="0" max="100" step="5"><output id="setting-music-value"></output></label>
+    <label id="setting-effects" class="setting-volume"><span data-t="settings.effects">Sound effects</span><input id="setting-effects-input" type="range" min="0" max="100" step="5"><output id="setting-effects-value"></output></label>
+    <label id="setting-names" class="setting-switch"><span data-t="settings.names">Names over the map</span><input id="setting-names-input" type="checkbox"></label>
+    <label id="setting-bubbles" class="setting-switch"><span data-t="settings.bubbles">Speech bubbles</span><input id="setting-bubbles-input" type="checkbox"></label>
+    <p class="settings-help" data-t="settings.help">Kept in this browser, for whoever plays on it.</p>
+    <div id="settings-session">
+      <button id="change-character" type="button" class="secondary" data-t="settings.changeCharacter">Change character</button>
+      <button id="log-out" type="button" class="secondary" data-t="settings.logOut">Log out</button>
+    </div>
+    <button id="settings-license" type="button" class="link" aria-haspopup="dialog" data-t="license.open">License and source</button>
+  </section>
+
+  <section id="player-menu" class="window" hidden>
+    <header>
+      <h2 id="player-menu-name"></h2>
+      <button id="close-player-menu" class="close" type="button" data-t-aria="playerMenu.close">✕</button>
+    </header>
+    <p id="player-menu-facts" hidden></p>
+    <div id="player-menu-buttons">
+      <button id="player-menu-trade" type="button" data-t="playerMenu.trade">Trade</button>
+      <button id="player-menu-whisper" type="button" class="secondary" data-t="playerMenu.whisper">Whisper</button>
+      <button id="player-menu-ignore" type="button" class="secondary" aria-pressed="false" data-t="playerMenu.ignore">Ignore</button>
+      <button id="player-menu-attack" type="button" class="secondary" data-t="playerMenu.attack" hidden>Attack</button>
+    </div>
+  </section>
+
+  <section id="shop" hidden data-t-aria="shop.title">
+    <header>
+      <h2 id="shop-title" data-t="shop.title">Shop</h2>
+      <button id="close-shop" type="button" data-t-aria="shop.close">✕</button>
+    </header>
+    <div id="shop-modes" role="tablist">
+      <button id="shop-buy" type="button" role="tab" data-t="shop.buy">Buy</button>
+      <button id="shop-sell" type="button" role="tab" data-t="shop.sell">Sell</button>
+      <span id="shop-coins"></span>
+    </div>
+    <p id="shop-empty" hidden></p>
+    <div id="shop-slots"></div>
+    <div id="shop-detail" hidden>
+      <strong id="shop-item-name"></strong>
+      <p id="shop-item-description"></p>
+      <ul id="shop-item-facts" class="item-facts" data-t-aria="item.facts"></ul>
+      <div id="shop-amount">
+        <button id="shop-less" type="button" data-t-aria="shop.less">−</button>
+        <output id="shop-count" aria-live="polite">1</output>
+        <button id="shop-more" type="button" data-t-aria="shop.more">+</button>
+        <button id="shop-max" type="button" data-t="shop.max">Max</button>
+      </div>
+      <div id="shop-buttons"></div>
+    </div>
+  </section>
+
+  <section id="trade" hidden data-t-aria="trade.window">
+    <header>
+      <h2 id="trade-title"></h2>
+      <button id="close-trade" type="button" data-t-aria="trade.close">✕</button>
+    </header>
+    <div id="trade-offers">
+      <div id="trade-theirs" class="trade-offer">
+        <h3><span id="trade-theirs-title"></span> <small id="trade-theirs-state"></small></h3>
+        <ul id="trade-theirs-items"></ul>
+      </div>
+      <div id="trade-mine" class="trade-offer">
+        <h3><span id="trade-mine-title"></span> <small id="trade-mine-state"></small></h3>
+        <ul id="trade-mine-items"></ul>
+      </div>
+    </div>
+    <p id="trade-warning" role="alert" hidden></p>
+    <p id="trade-summary" hidden></p>
+    <div id="trade-pick">
+      <h3 data-t="trade.bagTitle">Pick what to offer</h3>
+      <p id="trade-bag-empty" hidden data-t="trade.bagEmpty">You carry nothing else to offer.</p>
+      <div id="trade-bag"></div>
+      <div id="trade-pick-detail" hidden>
+        <strong id="trade-pick-name"></strong>
+        <div id="trade-amount">
+          <button id="trade-less" type="button" data-t-aria="trade.less">−</button>
+          <output id="trade-count" aria-live="polite">1</output>
+          <button id="trade-more" type="button" data-t-aria="trade.more">+</button>
+          <button id="trade-all" type="button" data-t="trade.all">All</button>
+          <button id="trade-add" type="button"></button>
+        </div>
+      </div>
+      <form id="trade-coins-form">
+        <label for="trade-coins-input" data-t="trade.coins">Coins</label>
+        <input id="trade-coins-input" type="number" inputmode="numeric" min="1" step="1" autocomplete="off" enterkeyhint="done">
+        <button id="trade-coins-set" type="submit" data-t="trade.coinsSet">Offer</button>
+      </form>
+    </div>
+    <div id="trade-buttons">
+      <button id="trade-cancel" type="button" class="secondary" data-t="trade.cancel">Cancel</button>
+      <button id="trade-confirm" type="button"></button>
+      <button id="trade-agree" type="button" hidden></button>
+    </div>
+  </section>
+
+  <section id="dialog" hidden aria-live="polite">
+    <h2 id="dialog-speaker"></h2>
+    <div id="dialog-text"></div>
+    <ul id="dialog-changes" data-t-aria="hud.changes"></ul>
+    <div id="dialog-buttons"></div>
+  </section>
+
+  <div id="trade-request" role="alertdialog" aria-labelledby="trade-request-text" hidden>
+    <p id="trade-request-text"></p>
+    <div>
+      <button id="trade-accept" type="button" data-t="trade.accept">Accept</button>
+      <button id="trade-decline" type="button" class="secondary" data-t="trade.decline">Decline</button>
+      <button id="trade-request-cancel" type="button" class="secondary" data-t="trade.cancelRequest">Cancel</button>
+    </div>
+  </div>
+
+  <section id="overlay" hidden aria-live="assertive">
+    <p id="overlay-text"></p>
+    <p id="overlay-detail" role="status" hidden></p>
+    <div id="overlay-buttons">
+      <button id="overlay-button" type="button"></button>
+      <button id="overlay-second-button" class="secondary" type="button" hidden></button>
+    </div>
+  </section>
+</main>
+
+<!-- The license notice: over any screen. The client is under the GNU AGPL and is served to whoever plays, who must
+     be able to read its license, its credits and how to get its source (docs/deploying.md, "License"). -->
+<dialog id="license" aria-labelledby="license-title">
+  <header>
+    <h2 id="license-title" data-t="license.title">License and source</h2>
+    <button id="close-license" class="close" type="button" data-t-aria="license.close">✕</button>
+  </header>
+  <div id="license-body" tabindex="0">
+    <p id="license-program" data-t="license.program">This page runs a web client for games on tmwAthena servers.</p>
+    <p id="license-copyright"></p>
+    <p data-t="license.notice">This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.</p>
+    <p class="license-warranty" data-t="license.warranty">This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.</p>
+    <p><a id="license-text" href="LICENSE" target="_blank" rel="noopener" data-t="license.fullText">The full text of the license (GNU AGPL, version 3, in English)</a></p>
+    <h3 data-t="license.sourceTitle">Source</h3>
+    <p id="license-source"><span data-t="license.sourceUrl">The source of this client is published at:</span> <a id="license-source-url" target="_blank" rel="noopener"></a></p>
+    <p data-t="license.unminified">The files your browser receives are the program's source as it was written: nothing is minified or compiled.</p>
+    <p data-t="license.generated">One of them is generated: js/packets.js, which tools/packets.py writes from tools/protocol.py of the tmwAthena server (see the credits). The item list the client asks for, index/items.json, is built by tools/serve.py from the game's data when the server starts.</p>
+    <h3 data-t="license.creditsTitle">Credits</h3>
+    <p data-t="license.creditsNote">What the client takes from other projects, from its CREDITS.md (in English):</p>
+    <div id="license-credits" lang="en"></div>
+    <h3 id="license-game-title" hidden data-t="license.gameTitle">This game</h3>
+    <ul id="license-game-credits" hidden></ul>
+  </div>
+</dialog>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
