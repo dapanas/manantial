@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright © 2026 Daniel Pérez and contributors
+// The theme as the canvas reads it: the theme variables (style.css, its first rule; a game's theme redefines
+// them) that the map, the minimap and the texts over them are drawn with. The page takes them through CSS by
+// itself; the drawing reads them here, once at start and again when a game's style sheet has loaded
+// (readTheme), never per frame. Every default lives in style.css: this file declares only which variables the
+// drawing uses, and the one color the code makes itself, the rainbow of a critical hit.
+
+/** The drawing's names for the theme variables it reads. tools/validate.py checks that style.css declares each. */
+const VARIABLES = {
+  mapBackground: '--map-background',
+  namePlayer: '--name-player', nameNpc: '--name-npc', nameMonster: '--name-monster',
+  nameAdministrator: '--name-administrator', nameOutline: '--name-outline', barBackdrop: '--bar-backdrop',
+  hp: '--hp', questNew: '--quest-new', questActive: '--quest-active', questMark: '--quest-mark',
+  speechBubble: '--speech-bubble', speechText: '--speech-text',
+  targetRing: '--target-ring', targetRingAttacking: '--target-ring-attacking', walkMarker: '--walk-marker',
+  floorItem: '--floor-item', beingPlaceholder: '--being-placeholder',
+  beingPlaceholderMonster: '--being-placeholder-monster',
+  minimapNpc: '--minimap-npc', minimapMonster: '--minimap-monster', minimapPlayer: '--minimap-player',
+  minimapSelf: '--minimap-self',
+  // The floating text of a blow, by its kind (world.js, damageKind): a color, or "rainbow".
+  hitByLocalPlayer: '--damage-hit-by-local-player',    // the local player's hit on a monster
+  hitByOther: '--damage-hit-by-other',                  // another player's hit on a monster
+  hitOnPlayer: '--damage-hit-on-player',                // a hit on a player (by a monster, or by anyone)
+  critical: '--damage-critical',
+  dodge: '--damage-dodge',                              // drawn like a critical, with its own word
+  missByLocalPlayer: '--damage-miss-by-local-player',   // the local player's miss
+  miss: '--damage-miss',                                // anyone else's miss
+};
+const FONTS = { fontUi: '--font-ui' };
+
+/** The values the drawing uses now, by the names of VARIABLES and FONTS: colors as "#rrggbb" when opaque or
+ *  "rgb(r g b / a)", the damage kinds possibly "rainbow", fonts as the font-family list. */
+export const theme = {};
+
+const channel = (n) => Math.max(0, Math.min(255, Math.round(n)));
+
+/** A computed CSS color as the canvas takes it everywhere: "#rrggbb", or "rgb(r g b / a)" when translucent.
+ *  Anything this does not read (a color space other than sRGB) is passed on as the browser gave it. */
+function canvasColor(text) {
+  let m = text.match(/^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/);
+  let rgb, alpha;
+  if (m) {
+    rgb = [m[1], m[2], m[3]].map(Number);
+    alpha = m[4] === undefined ? 1 : Number(m[4]);
+  } else {
+    m = text.match(/^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)$/);
+    if (!m) return text;
+    rgb = [m[1], m[2], m[3]].map((v) => Number(v) * 255);
+    alpha = m[4] === undefined ? 1 : Number(m[4]);
+  }
+  const [r, g, b] = rgb.map(channel);
+  if (alpha >= 1) return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  return `rgb(${r} ${g} ${b} / ${Math.round(alpha * 1000) / 1000})`;
+}
+
+/** Reads the theme variables again into `theme`. A variable may be written as any CSS color, color-mix() and
+ *  var() included: the browser resolves it on a hidden element. */
+export function readTheme() {
+  const root = getComputedStyle(document.documentElement);
+  const probe = document.createElement('span');
+  probe.style.display = 'none';
+  document.body.append(probe);
+  const computed = getComputedStyle(probe);
+  for (const [name, variable] of Object.entries(VARIABLES)) {
+    const written = root.getPropertyValue(variable).trim();
+    if (written === 'rainbow') { theme[name] = 'rainbow'; continue; }
+    probe.style.color = `var(${variable})`;
+    theme[name] = canvasColor(computed.color);
+  }
+  probe.remove();
+  for (const [name, variable] of Object.entries(FONTS)) theme[name] = root.getPropertyValue(variable).trim();
+  return theme;
+}
+
+/** The rainbow of a critical hit or a dodge, as the Mana client's: it goes through the hues while it rises
+ *  (`age` in ms). */
+export function rainbow(age) {
+  return `hsl(${Math.round(age * 0.6) % 360} 100% 55%)`;
+}

@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright © 2026 Daniel Pérez and contributors
+// Animated sprites in the XML format of the Mana ecosystem (graphics/sprites/**.xml): imagesets,
+// actions (stand, walk, attack, dead…) and one animation per direction.
+
+const SPRITE_DIR = 'graphics/sprites/';
+const TILE = 32;
+
+class SpriteDef {
+  constructor() {
+    this.imagesets = new Map();   // name -> {image, width, height, columns}
+    this.actions = new Map();     // name -> Map(direction -> {frames: [...], repeats: bool})
+  }
+
+  animation(action, dir) {
+    // An attack this sprite does not have (attack_bow on a shirt, for example) is drawn as the plain attack.
+    const a = this.actions.get(action) || (action.startsWith('attack') && this.actions.get('attack'))
+      || this.actions.get('stand') || this.actions.get('default') || this.actions.values().next().value;
+    if (!a) return null;
+    return a.get(dir) || a.get('default') || a.get('down') || a.values().next().value || null;
+  }
+}
+
+async function loadInto(def, resources, file, palettes, variant, visited) {
+  if (visited.has(file)) return;
+  visited.add(file);
+  const root = await resources.xml(SPRITE_DIR + file);
+  // A file that holds several variants of one drawing (variants, variant_offset) shifts every frame by the
+  // variant asked for.
+  const variants = parseInt(root.getAttribute('variants') || '0', 10);
+  const shift = variant < variants ? variant * (parseInt(root.getAttribute('variant_offset') || '0', 10) || 0) : 0;
+  // First the file's own imagesets and actions; those of an included file only fill in what is missing.
+  for (const node of root.children) {
+    if (node.tagName === 'imageset') {
+      const name = node.getAttribute('name');
+      if (def.imagesets.has(name)) continue;
+      const width = parseInt(node.getAttribute('width'), 10);
+      const height = parseInt(node.getAttribute('height'), 10);
+      const image = await resources.dyedImage(node.getAttribute('src'), palettes);
+      const imageWidth = image.naturalWidth || image.width;
+      def.imagesets.set(name, {
+        image, width, height, columns: Math.max(1, Math.floor(imageWidth / width)),
+        dx: parseInt(node.getAttribute('offsetX') || '0', 10), dy: parseInt(node.getAttribute('offsetY') || '0', 10),
+      });
+    } else if (node.tagName === 'action') {
+      const name = node.getAttribute('name');
+      if (def.actions.has(name)) continue;
+      const imageset = node.getAttribute('imageset');
+      const byDirection = new Map();
+      for (const anim of node.children) {
+        if (anim.tagName !== 'animation') continue;
+        const frames = [];
+        let repeats = true;
+        for (const step of anim.children) {
+          const dx = parseInt(step.getAttribute('offsetX') || '0', 10);
+          const dy = parseInt(step.getAttribute('offsetY') || '0', 10);
+          const ms = parseInt(step.getAttribute('delay') || '0', 10);
+          if (step.tagName === 'frame') {
+            frames.push({ imageset, index: parseInt(step.getAttribute('index'), 10) + shift, dx, dy, ms });
+          } else if (step.tagName === 'sequence') {
+            const start = parseInt(step.getAttribute('start'), 10);
+            const end = parseInt(step.getAttribute('end'), 10);
+            if (!Number.isInteger(start) || !Number.isInteger(end) || Math.abs(end - start) > 1000) continue;
+            const sense = end >= start ? 1 : -1;
+            for (let i = start; i !== end + sense; i += sense) frames.push({ imageset, index: i + shift, dx, dy, ms });
+          } else if (step.tagName === 'end') {
+            repeats = false;
+          }
+        }
+        if (frames.length) byDirection.set(anim.getAttribute('direction') || 'default', { frames, repeats });
+      }
+      if (byDirection.size) def.actions.set(name, byDirection);
+    }
+  }
+  for (const node of root.children) {
+    // As in the Mana client, an included file is read without a variant.
+    if (node.tagName === 'include') await loadInto(def, resources, node.getAttribute('file'), palettes, 0, visited);
+  }
+}
+
+const definitions = new Map();
+
+/**
+ * reference: "npcs/my-game/shopkeeper.xml" or "model/male.xml|#palette;#palette". variant: which of the
+ * drawings of a file that holds several (the variant attribute of <sprite> in the client data).
+ */
+export function loadSprite(resources, reference, variant = 0) {
+  const key = variant ? `${reference}@${variant}` : reference;
+  if (!definitions.has(key)) {
+    const [file, palettes = ''] = reference.split('|');
+    const def = new SpriteDef();
+    definitions.set(key, loadInto(def, resources, file, palettes, variant, new Set()).then(() => def));
+  }
+  return definitions.get(key);
+}
+
+/** An instance that animates: it carries the action, the direction and the elapsed time. */
+export class Sprite {
+  constructor(definition) {
+    this.def = definition;
+    this.action = 'stand';
+    this.dir = 'down';
+    this._reset();
+  }
+
+  _reset() {
+    this.anim = this.def.animation(this.action, this.dir);
+    this.frame = 0;
+    this.time = 0;
+    this.finished = false;
+  }
+
+  /** Changes action and direction; restarts the animation only if something changed. */
+  play(action, dir) {
+    if (action === this.action && dir === this.dir) return;
+    this.action = action;
+    this.dir = dir;
+    this._reset();
+  }
+
+  /** Starts the current action over (a new hit, for example). */
+  restart(action, dir) {
+    this.action = action;
+    this.dir = dir;
+    this._reset();
+  }
+
+  /** Takes the same action, direction and point of the animation as another sprite (the body). */
+  syncWith(other) {
+    this.play(other.action, other.dir);
+    if (this.anim && other.anim && this.anim.frames.length === other.anim.frames.length) {
+      this.frame = other.frame;
+      this.time = other.time;
+      this.finished = other.finished;
+    }
+  }
+
+  update(ms) {
+    const a = this.anim;
+    if (!a || a.frames.length < 2 || this.finished) return;
+    this.time += ms;
+    for (;;) {
+      const wait = a.frames[this.frame].ms;
+      if (wait <= 0 || this.time < wait) return;
+      this.time -= wait;
+      if (this.frame + 1 < a.frames.length) this.frame++;
+      else if (a.repeats) this.frame = 0;
+      else { this.finished = true; return; }
+    }
+  }
+
+  /** Draws with the centre of the tile at x and the bottom edge of the tile at y (map pixels). */
+  draw(ctx, x, y) {
+    const a = this.anim;
+    if (!a) return;
+    const f = a.frames[this.frame];
+    const set = this.def.imagesets.get(f.imageset);
+    if (!set) return;
+    const sx = (f.index % set.columns) * set.width;
+    const sy = Math.floor(f.index / set.columns) * set.height;
+    ctx.drawImage(set.image, sx, sy, set.width, set.height,
+      Math.round(x - set.width / 2 + f.dx + set.dx), Math.round(y - set.height + f.dy + set.dy),
+      set.width, set.height);
+  }
+
+  /** Box the current frame takes up, relative to the same point as draw(): {x, y, width, height}. */
+  bounds() {
+    const a = this.anim;
+    const set = a && this.def.imagesets.get(a.frames[this.frame].imageset);
+    if (!set) return { x: -TILE / 2, y: -TILE, width: TILE, height: TILE };
+    const f = a.frames[this.frame];
+    return { x: -set.width / 2 + f.dx + set.dx, y: -set.height + f.dy + set.dy, width: set.width, height: set.height };
+  }
+}

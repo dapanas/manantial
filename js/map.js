@@ -1,0 +1,695 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later AND GPL-2.0-or-later
+// Copyright © 2026 Daniel Pérez and contributors
+// Translated in part from the Mana client (src/map.cpp, src/resources/mapreader.cpp, src/resources/ambientlayer.cpp and src/simpleanimation.cpp): Copyright (C) 2004-2009 The Mana World
+// Development Team, Copyright (C) 2009-2026 The Mana Developers; GPL-2.0-or-later. See CREDITS.md.
+// Maps in Tiled format (.tmx) with The Mana World's conventions: tile layers, a "Fringe" layer at the
+// height of the beings and a "Collision" layer that is not drawn. The ambient layers follow the Mana client's
+// Map::initializeAmbientLayers and AmbientLayer::update and draw; the animated tiles, its readTileAnimation and
+// SimpleAnimation::update; the layer masks, Map::setMask.
+
+export const TILE = 32;
+const CHUNK = 16;                  // tiles per side of each already painted map chunk
+const GID_MASK = 0x1fffffff;       // clears the flip flags
+// Animated tiles whose frame changed at once in a chunk past which the whole chunk is painted again instead of
+// each one alone. Measured in a headless Chromium on a Raspberry Pi 5: a tile alone 0.02 to 0.05 ms (a clip and
+// every layer's tiles around it), a whole chunk 3 to 6.5 ms; they cost the same at about 100 tiles.
+const REPAINT_WHOLE_CHUNK = 96;
+// Each chunk kept is a canvas of 512 x 512 pixels, 1 MiB; a large map walked all over would keep over a hundred,
+// which a phone's browser may answer by killing the tab. Past CHUNK_BUDGET the least recently drawn are freed,
+// except those within NEAR_VIEW tiles of the view: a walk back to where the player just was paints nothing again,
+// and at 150 ms a tile 8 tiles are 1.2 s of walking. Painting a chunk again costs 3 to 6.5 ms (see
+// REPAINT_WHOLE_CHUNK). A phone's view (11 tiles across, about 25 down) and that margin span at most 12 places of
+// chunks, 24 chunks with those over the beings: the budget keeps a few more of those left behind.
+const CHUNK_BUDGET = 32;
+const NEAR_VIEW = 8;
+
+function dirOf(path) { return path.slice(0, path.lastIndexOf('/') + 1); }
+
+/** Resolves "../tilesets/x.tsx" against "maps/". */
+function joinPath(base, relative) {
+  const parts = (base + relative).split('/');
+  const out = [];
+  for (const p of parts) {
+    if (p === '..') out.pop();
+    else if (p !== '.') out.push(p);
+  }
+  return out.join('/');
+}
+
+async function decompress(bytes, format) {
+  const decompressor = new DecompressionStream(format === 'gzip' ? 'gzip' : 'deflate');
+  const stream = new Blob([bytes]).stream().pipeThrough(decompressor);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function readLayer(node, total) {
+  const data = node.querySelector('data');
+  const encoding = data.getAttribute('encoding');
+  const gids = new Uint32Array(total);
+  if (encoding === 'csv') {
+    const values = data.textContent.split(',');
+    for (let i = 0; i < total; i++) gids[i] = (parseInt(values[i], 10) || 0) & GID_MASK;
+  } else if (encoding === 'base64') {
+    let bytes = Uint8Array.from(atob(data.textContent.trim()), (c) => c.charCodeAt(0));
+    const compression = data.getAttribute('compression');
+    if (compression) bytes = await decompress(bytes, compression);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 0; i < total; i++) gids[i] = view.getUint32(i * 4, true) & GID_MASK;
+  } else {
+    throw new Error(`layer "${node.getAttribute('name')}": encoding ${encoding} not supported`);
+  }
+  return gids;
+}
+
+export class GameMap {
+  static async load(resources, name) {
+    const path = `maps/${name}.tmx`;
+    const root = await resources.xml(path);
+    const m = new GameMap();
+    m.name = name;
+    m.width = parseInt(root.getAttribute('width'), 10);
+    m.height = parseInt(root.getAttribute('height'), 10);
+    m.title = root.querySelector('properties > property[name="name"]')?.getAttribute('value') || name;
+    // The music the map names (a file of the data's music folder), or null.
+    m.music = root.querySelector(':scope > properties > property[name="music"]')?.getAttribute('value') || null;
+
+    m.files = [path];              // the map's files and its tilesets', read through resources
+    // Tilesets: each one covers the gids from its firstgid on.
+    m.tilesets = [];
+    m.animations = new Map();      // gid -> its animation, for the tiles that have one
+    m.animationStamp = 0;          // goes up each time an update changes the frame of any animation
+    for (const node of root.querySelectorAll(':scope > tileset')) {
+      let def = node;
+      let base = dirOf(path);
+      const source = node.getAttribute('source');
+      if (source) {
+        const tsxPath = joinPath(base, source);
+        m.files.push(tsxPath);
+        def = await resources.xml(tsxPath);
+        base = dirOf(tsxPath);
+      }
+      const image = def.querySelector('image');
+      const width = parseInt(def.getAttribute('tilewidth'), 10);
+      const height = parseInt(def.getAttribute('tileheight'), 10);
+      const tileset = {
+        firstGid: parseInt(node.getAttribute('firstgid'), 10),
+        name: def.getAttribute('name') || '',
+        width, height,
+        imagePath: joinPath(base, image.getAttribute('source')),
+      };
+      m.tilesets.push(tileset);
+      // Animated tiles: a <tile> with an <animation> shows other tiles of its tileset in turn, each for its
+      // duration in ms (the Mana client's readTileAnimation).
+      for (const tile of def.querySelectorAll(':scope > tile')) {
+        const frames = [...tile.querySelectorAll(':scope > animation > frame')].map((f) => ({
+          index: parseInt(f.getAttribute('tileid'), 10) || 0,
+          duration: Math.max(0, parseInt(f.getAttribute('duration'), 10) || 0),
+        }));
+        if (!frames.length) continue;
+        const gid = tileset.firstGid + (parseInt(tile.getAttribute('id'), 10) || 0);
+        // time: ms into the frame shown; frame: its index; changedAt: the map's animation stamp when it last changed.
+        if (!m.animations.has(gid)) m.animations.set(gid, { frames, frame: 0, time: 0, changedAt: 0 });
+      }
+    }
+    m.tilesets.sort((a, b) => a.firstGid - b.firstGid);
+    const collision = m.tilesets.find((c) => c.name.toLowerCase() === 'collision');
+
+    m.lowerLayers = [];
+    m.upperLayers = [];
+    m.fringeLayer = null;
+    // Each drawn layer's name and mask: it shows while its mask and the map's share a bit (the Mana client's
+    // MapLayer mask, from its Mask property, 1 without one); the server changes the map's (setMask).
+    m.layerInfo = new Map();       // gids of a drawn layer -> {name, mask}
+    m.mask = 1;
+    m.blocked = new Uint8Array(m.width * m.height);
+    m.chunks = new Map();
+    m.kept = 0;                    // chunks kept with a canvas (the others in chunks are null: nothing to paint)
+    m.chunkBudget = CHUNK_BUDGET;
+    m.drawn = 0;                   // how many times the map was drawn: each chunk keeps when it last was
+    m.lastView = null;
+    m.stats = { painted: 0, freed: 0, most: 0 };   // for the test API: chunks painted, freed, most kept at once
+    let pastFringe = false;
+    for (const node of root.querySelectorAll(':scope > layer')) {
+      const layerName = (node.getAttribute('name') || '').toLowerCase();
+      const gids = await readLayer(node, m.width * m.height);
+      const mask = node.querySelector(':scope > properties > property[name="Mask"]')?.getAttribute('value');
+      if (layerName !== 'collision') {
+        m.layerInfo.set(gids, { name: node.getAttribute('name') || '', mask: mask == null ? 1 : parseInt(mask, 10) || 0 });
+      }
+      if (layerName === 'collision') {
+        // In the collision tileset tile 0 is "free"; any other one blocks walking.
+        const firstGid = collision ? collision.firstGid : 1;
+        for (let i = 0; i < gids.length; i++) m.blocked[i] = gids[i] !== 0 && gids[i] - firstGid !== 0 ? 1 : 0;
+      } else if (layerName === 'fringe') {
+        m.fringeLayer = gids;
+        pastFringe = true;
+      } else if (pastFringe) {
+        m.upperLayers.push(gids);
+      } else {
+        m.lowerLayers.push(gids);
+      }
+    }
+
+    m._applyMask();
+
+    // Ambient layers (the Mana client's Map::initializeAmbientLayers): images repeated across the screen over
+    // the map (foregroundN or overlayN, N from 0 until one is missing) or under it (backgroundN), each sliding on
+    // its own (scrollX, scrollY: pixels per tick of 10 ms) and with the camera (parallax), shown while its mask
+    // (1 without one) shares a bit with the map's. Its image is read the first time it shows.
+    const properties = new Map();
+    for (const node of root.querySelectorAll(':scope > properties > property')) {
+      const name = node.getAttribute('name'), value = node.getAttribute('value');
+      if (name && value) properties.set(name, value);
+    }
+    const float = (name) => parseFloat(properties.get(name)) || 0;
+    m.resources = resources;
+    m.ambientLayers = [];
+    m.lastScroll = null;
+    const addAmbient = (prefix, kind) => m.ambientLayers.push({
+      kind, path: properties.get(`${prefix}image`), parallax: float(`${prefix}parallax`),
+      speedX: float(`${prefix}scrollX`) / 10, speedY: float(`${prefix}scrollY`) / 10,
+      mask: properties.has(`${prefix}mask`) ? parseInt(properties.get(`${prefix}mask`), 10) || 0 : 1,
+      keepRatio: properties.get(`${prefix}keepratio`) === 'true', x: 0, y: 0, image: null, pattern: null, asked: false,
+    });
+    for (let i = 0; ; i++) {
+      if (properties.has(`foreground${i}image`)) addAmbient(`foreground${i}`, 'overlay');
+      else if (properties.has(`overlay${i}image`)) addAmbient(`overlay${i}`, 'overlay');
+      else break;
+    }
+    for (let i = 0; properties.has(`background${i}image`); i++) addAmbient(`background${i}`, 'background');
+
+    // The objects the client shows (the Mana client's MapReader::readMap): an effect file played at its place
+    // (PARTICLE_EFFECT, the file as its name) and the portals (WARP), which get the portal marker. Each is
+    // {file, portal, x, y, width, height} in pixels; an object group's x and y move its objects by whole tiles.
+    m.effects = [];
+    const tileWidth = parseInt(root.getAttribute('tilewidth'), 10) || TILE;
+    const tileHeight = parseInt(root.getAttribute('tileheight'), 10) || TILE;
+    for (const group of root.querySelectorAll(':scope > objectgroup')) {
+      const offsetX = (parseInt(group.getAttribute('x'), 10) || 0) * tileWidth;
+      const offsetY = (parseInt(group.getAttribute('y'), 10) || 0) * tileHeight;
+      for (const object of group.querySelectorAll(':scope > object')) {
+        const type = (object.getAttribute('type') || '').toUpperCase();
+        const name = object.getAttribute('name') || '';
+        if (type !== 'WARP' && !(type === 'PARTICLE_EFFECT' && name)) continue;
+        const number = (attribute) => parseInt(object.getAttribute(attribute), 10) || 0;
+        m.effects.push({ file: type === 'WARP' ? null : name, portal: type === 'WARP', x: number('x') + offsetX,
+          y: number('y') + offsetY, width: number('width'), height: number('height') });
+      }
+    }
+
+    // Only the images of the tilesets the map really uses are downloaded.
+    const used = new Set();
+    for (const layer of [...m.lowerLayers, ...m.upperLayers, ...(m.fringeLayer ? [m.fringeLayer] : [])]) {
+      for (let i = 0; i < layer.length; i++) if (layer[i]) used.add(m._tilesetOf(layer[i]));
+    }
+    await Promise.all([...used].filter(Boolean).map(async (c) => {
+      c.image = await resources.image(c.imagePath);
+      c.columns = Math.max(1, Math.floor(c.image.naturalWidth / c.width));
+    }));
+    // The largest tile drawn: how far a tile's picture may reach into the tiles beside and above it.
+    m.maxTileWidth = Math.max(TILE, ...[...used].filter(Boolean).map((c) => c.width));
+    m.maxTileHeight = Math.max(TILE, ...[...used].filter(Boolean).map((c) => c.height));
+    return m;
+  }
+
+  _shown(gids) { return (this.layerInfo.get(gids).mask & this.mask) !== 0; }
+
+  /**
+   * Slides the ambient layers shown: on their own by `ms` and with the camera since the last call (its top
+   * left corner in pixels), as AmbientLayer::update; each stays within one repetition of its image.
+   */
+  updateAmbient(ms, cameraX, cameraY) {
+    if (!this.ambientLayers.length) return;
+    const last = this.lastScroll || { x: cameraX, y: cameraY };
+    const dx = cameraX - last.x, dy = cameraY - last.y;
+    this.lastScroll = { x: cameraX, y: cameraY };
+    for (const layer of this.ambientLayers) {
+      if ((layer.mask & this.mask) === 0) continue;
+      if (!layer.asked) {
+        layer.asked = true;
+        this.resources.image(layer.path).then((image) => { layer.image = image; }).catch(() => {});
+      }
+      layer.x += dx * layer.parallax - layer.speedX * ms;
+      layer.y += dy * layer.parallax - layer.speedY * ms;
+      if (layer.image) {
+        const w = layer.image.naturalWidth || 1, h = layer.image.naturalHeight || 1;
+        layer.x = ((layer.x % w) + w) % w;
+        layer.y = ((layer.y % h) + h) % h;
+      }
+    }
+  }
+
+  /**
+   * Draws the ambient layers of a kind ('background' or 'overlay') that show, over the whole view (width x
+   * height pixels of the art, drawn `zoom` times), as AmbientLayer::draw; one that keeps its ratio is stretched
+   * as if the view were 800 x 600. Leaves the context's transform changed.
+   */
+  drawAmbient(ctx, kind, width, height, zoom) {
+    for (const layer of this.ambientLayers) {
+      if (layer.kind !== kind || !layer.image || (layer.mask & this.mask) === 0) continue;
+      if (!layer.pattern) layer.pattern = ctx.createPattern(layer.image, 'repeat');
+      const x = Math.trunc(layer.x), y = Math.trunc(layer.y);
+      if (layer.keepRatio) layer.pattern.setTransform(new DOMMatrix([width / 800, 0, 0, height / 600, 0, 0]));
+      ctx.setTransform(zoom, 0, 0, zoom, -x * zoom, -y * zoom);
+      ctx.fillStyle = layer.pattern;
+      ctx.fillRect(0, 0, width + x, height + y);
+    }
+  }
+
+  /** The layers that show with the map's mask now. */
+  _applyMask() {
+    this.shownLower = this.lowerLayers.filter((gids) => this._shown(gids));
+    this.shownUpper = this.upperLayers.filter((gids) => this._shown(gids));
+    this.fringeShown = !!this.fringeLayer && this._shown(this.fringeLayer);
+  }
+
+  /**
+   * The map's mask, as the server sends it (SMSG_MAP_MASK; the Mana client's Map::setMask): the layers whose
+   * mask shares no bit with it are not drawn. Of the chunks kept, only those with a tile of a layer that came
+   * or went are painted again (the next time they are drawn); the others stay. A new map starts at 1.
+   */
+  setMask(mask) {
+    if (mask === this.mask) return;
+    const before = new Map([...this.layerInfo.keys()].map((gids) => [gids, this._shown(gids)]));
+    this.mask = mask;
+    this._applyMask();
+    const changed = [...before].filter(([gids, shown]) => this._shown(gids) !== shown).map(([gids]) => gids);
+    if (!changed.length) return;
+    this._minimapImage = null;
+    for (const [key, chunk] of [...this.chunks]) {
+      const [group, cx, cy] = key.split(':');
+      const layers = group === 'lower' ? this.lowerLayers : this.upperLayers;
+      const { x0, y0, xFrom, x1, y1 } = this._chunkArea(Number(cx), Number(cy));
+      const touched = changed.some((gids) => {
+        if (!layers.includes(gids)) return false;
+        for (let y = y0; y <= y1; y++) {
+          for (let x = xFrom; x <= x1; x++) {
+            const gid = gids[y * this.width + x];
+            if (gid && this._reaches(gid, x, y, x0, y0)) return true;
+          }
+        }
+        return false;
+      });
+      if (touched) this._freeChunk(key);
+      else if (chunk) chunk.layers = group === 'lower' ? this.shownLower : this.shownUpper;
+    }
+  }
+
+  /** The drawn layers in order, each with its `name`, `mask` and whether it is `shown` now. */
+  layers() {
+    const all = [...this.lowerLayers, ...(this.fringeLayer ? [this.fringeLayer] : []), ...this.upperLayers];
+    return all.map((gids) => ({ ...this.layerInfo.get(gids), shown: this._shown(gids) }));
+  }
+
+  _tilesetOf(gid) {
+    let chosen = null;
+    for (const c of this.tilesets) {
+      if (c.firstGid <= gid) chosen = c; else break;
+    }
+    return chosen;
+  }
+
+  /**
+   * The whole map in miniature: a canvas with one pixel per tile, of the average color of what is painted on
+   * it. It is built once and kept. The minimap uses it, stretching it without smoothing.
+   */
+  minimapImage() {
+    if (this._minimapImage) return this._minimapImage;
+    // Average color (and how much it covers) of each tile, read only once from its tileset's image.
+    const pixels = new Map();
+    const averages = new Map();
+    const average = (gid) => {
+      if (averages.has(gid)) return averages.get(gid);
+      let color = null;
+      const c = this._tilesetOf(gid);
+      if (c && c.image) {
+        if (!pixels.has(c)) {
+          const canvas = document.createElement('canvas');
+          canvas.width = c.image.naturalWidth;
+          canvas.height = c.image.naturalHeight;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          ctx.drawImage(c.image, 0, 0);
+          pixels.set(c, ctx.getImageData(0, 0, canvas.width, canvas.height));
+        }
+        const data = pixels.get(c);
+        const i = gid - c.firstGid;
+        const x0 = (i % c.columns) * c.width;
+        // For a tall tile (a tree) what counts is the tile it stands on, which is the bottom one.
+        const y0 = Math.floor(i / c.columns) * c.height + Math.max(0, c.height - TILE);
+        let r = 0, g = 0, b = 0, a = 0, n = 0;
+        for (let y = y0; y < y0 + Math.min(TILE, c.height) && y < data.height; y += 2) {
+          for (let x = x0; x < x0 + c.width && x < data.width; x += 2) {
+            const d = (y * data.width + x) * 4;
+            const alpha = data.data[d + 3];
+            r += data.data[d] * alpha; g += data.data[d + 1] * alpha; b += data.data[d + 2] * alpha;
+            a += alpha; n++;
+          }
+        }
+        if (a > 0) color = [r / a, g / a, b / a, a / (255 * n)];
+      }
+      averages.set(gid, color);
+      return color;
+    };
+    const canvas = document.createElement('canvas');
+    canvas.width = this.width;
+    canvas.height = this.height;
+    const ctx = canvas.getContext('2d');
+    const image = ctx.createImageData(this.width, this.height);
+    const layers = [...this.shownLower, ...(this.fringeShown ? [this.fringeLayer] : []), ...this.shownUpper];
+    for (let i = 0; i < this.width * this.height; i++) {
+      let r = 29, g = 42, b = 31;                     // the background seen where nothing is painted
+      for (const layer of layers) {
+        const color = layer[i] ? average(layer[i]) : null;
+        if (!color) continue;
+        const cover = color[3];
+        r += (color[0] - r) * cover; g += (color[1] - g) * cover; b += (color[2] - b) * cover;
+      }
+      image.data.set([r, g, b, 255], i * 4);
+    }
+    ctx.putImageData(image, 0, 0);
+    this._minimapImage = canvas;
+    return canvas;
+  }
+
+  walkable(x, y) {
+    return x >= 0 && y >= 0 && x < this.width && y < this.height && this.blocked[y * this.width + x] === 0;
+  }
+
+  /**
+   * Moves the animated tiles on by `ms`, each on its own clock, as the Mana client's Map::update (a frame of
+   * duration 0 holds for good). The chunks that show one catch up when they are next drawn.
+   */
+  update(ms) {
+    if (!this.animations.size) return;
+    const stamp = this.animationStamp + 1;
+    let changed = false;
+    for (const anim of this.animations.values()) {
+      const before = anim.frame;
+      anim.time += ms;
+      for (let f = anim.frames[anim.frame]; f.duration > 0 && anim.time > f.duration; f = anim.frames[anim.frame]) {
+        anim.time -= f.duration;
+        anim.frame = (anim.frame + 1) % anim.frames.length;
+      }
+      if (anim.frame !== before) { anim.changedAt = stamp; changed = true; }
+    }
+    if (changed) this.animationStamp = stamp;
+  }
+
+  _drawTile(ctx, gid, x, y) {
+    const c = this._tilesetOf(gid);
+    if (!c || !c.image) return;
+    const anim = this.animations.get(gid);
+    const i = anim ? anim.frames[anim.frame].index : gid - c.firstGid;
+    // Tiles taller than 32 px rest on the bottom edge of their tile.
+    ctx.drawImage(c.image, (i % c.columns) * c.width, Math.floor(i / c.columns) * c.height, c.width, c.height,
+      x * TILE, (y + 1) * TILE - c.height, c.width, c.height);
+  }
+
+  _drawLayer(ctx, gids, x0, y0, x1, y1) {
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const gid = gids[y * this.width + x];
+        if (gid) this._drawTile(ctx, gid, x, y);
+      }
+    }
+  }
+
+  /**
+   * The layers that do not mix with the beings are painted only once, in chunks of CHUNK x CHUNK tiles, and
+   * each frame only copies the chunks in view: a few copies instead of hundreds of tiles. A chunk is
+   * {canvas, x0, y0, xFrom, x1, y1, layers, animated, paintedAt, drawnAt}: its first tile, the tiles it paints
+   * (xFrom..x1, y0..y1), its animated tiles ({anim, x, y, width, height}), which it paints again, alone, when
+   * their frame changes, and when it was last drawn (past CHUNK_BUDGET the least recent are freed).
+   */
+  /** The tiles a chunk paints: its own, the columns to its left whose wide tiles may reach into it and three rows
+   *  below it, whose tall tiles may. {x0, y0, xFrom, x1, y1}, x1 and y1 included. */
+  _chunkArea(cx, cy) {
+    const x0 = cx * CHUNK, y0 = cy * CHUNK;
+    return { x0, y0, xFrom: Math.max(0, x0 - Math.ceil(this.maxTileWidth / TILE) + 1),
+      x1: Math.min(this.width - 1, x0 + CHUNK - 1), y1: Math.min(this.height - 1, y0 + CHUNK + 2) };
+  }
+
+  /** Whether the picture of the tile `gid` on (x, y) shows inside the chunk whose first tile is (x0, y0). */
+  _reaches(gid, x, y, x0, y0) {
+    if (x >= x0 && y < y0 + CHUNK) return true;
+    const c = this._tilesetOf(gid);
+    return !!c && x * TILE + c.width > x0 * TILE && (y + 1) * TILE - c.height < (y0 + CHUNK) * TILE;
+  }
+
+  _chunk(group, layers, cx, cy) {
+    const key = `${group}:${cx}:${cy}`;
+    let chunk = this.chunks.get(key);
+    if (chunk === undefined) {
+      const { x0, y0, xFrom, x1, y1 } = this._chunkArea(cx, cy);
+      let empty = true;
+      for (const layer of layers) {
+        for (let y = y0; y <= y1 && empty; y++) {
+          for (let x = xFrom; x <= x1; x++) {
+            const gid = layer[y * this.width + x];
+            if (gid && this._reaches(gid, x, y, x0, y0)) { empty = false; break; }
+          }
+        }
+      }
+      chunk = null;
+      if (!empty) {
+        // Room first, so that the budget holds also within the frame that paints several chunks.
+        if (this.kept >= this.chunkBudget && this.lastView) this._evict(this.lastView, this.chunkBudget - 1);
+        const canvas = document.createElement('canvas');
+        canvas.width = CHUNK * TILE;
+        canvas.height = CHUNK * TILE;
+        const c = canvas.getContext('2d');
+        c.translate(-x0 * TILE, -y0 * TILE);
+        for (const layer of layers) this._drawLayer(c, layer, xFrom, y0, x1, y1);
+        chunk = { canvas, x0, y0, xFrom, x1, y1, layers, animated: [], paintedAt: this.animationStamp };
+        this.kept++;
+        this.stats.painted++;
+        this.stats.most = Math.max(this.stats.most, this.kept);
+        if (this.animations.size) {
+          for (const layer of layers) {
+            for (let y = y0; y <= y1; y++) {
+              for (let x = xFrom; x <= x1; x++) {
+                const gid = layer[y * this.width + x];
+                const anim = gid && this.animations.get(gid);
+                const c = anim && this._tilesetOf(gid);
+                // Only those that show inside the chunk: a tile of the extra rows or columns that is not tall or
+                // wide enough does not.
+                if (c && this._reaches(gid, x, y, x0, y0)) chunk.animated.push({ anim, x, y, width: c.width, height: c.height });
+              }
+            }
+          }
+        }
+      }
+      this.chunks.set(key, chunk);
+    }
+    return chunk;
+  }
+
+  /** Forgets a kept chunk and gives its canvas's memory back at once (a canvas of no size holds none, in browsers
+   *  that would otherwise wait for the garbage collector). */
+  _freeChunk(key) {
+    const chunk = this.chunks.get(key);
+    this.chunks.delete(key);
+    if (!chunk) return;
+    chunk.canvas.width = 0;
+    chunk.canvas.height = 0;
+    this.kept--;
+    this.stats.freed++;
+  }
+
+  /**
+   * Brings a chunk's animated tiles up to date: each one whose frame changed since it was painted is painted
+   * again, with whatever every layer of the chunk has over and under it there (inside a clip of its own
+   * rectangle); when that is a large part of the chunk, the whole chunk is painted again instead, which then
+   * costs less.
+   */
+  _repaintAnimated(chunk) {
+    const changed = chunk.animated.filter((a) => a.anim.changedAt > chunk.paintedAt);
+    chunk.paintedAt = this.animationStamp;
+    if (!changed.length) return;
+    const c = chunk.canvas.getContext('2d');
+    if (changed.length > REPAINT_WHOLE_CHUNK) {
+      c.clearRect(chunk.x0 * TILE, chunk.y0 * TILE, CHUNK * TILE, CHUNK * TILE);
+      for (const layer of chunk.layers) this._drawLayer(c, layer, chunk.xFrom, chunk.y0, chunk.x1, chunk.y1);
+      return;
+    }
+    for (const a of changed) {
+      const left = a.x * TILE, top = (a.y + 1) * TILE - a.height;
+      // The tiles whose picture may reach this rectangle: wide ones from the left, tall ones from below.
+      const tx0 = Math.max(chunk.xFrom, a.x - Math.ceil(this.maxTileWidth / TILE) + 1);
+      const tx1 = Math.min(chunk.x1, Math.floor((left + a.width - 1) / TILE));
+      const ty0 = Math.max(chunk.y0, Math.floor(top / TILE));
+      const ty1 = Math.min(chunk.y1, a.y + Math.ceil(this.maxTileHeight / TILE) - 1);
+      c.save();
+      c.beginPath();
+      c.rect(left, top, a.width, a.height);
+      c.clip();
+      c.clearRect(left, top, a.width, a.height);
+      for (const layer of chunk.layers) this._drawLayer(c, layer, tx0, ty0, tx1, ty1);
+      c.restore();
+    }
+  }
+
+  _drawChunks(ctx, group, layers, view) {
+    if (!layers.length) return;
+    for (let cy = Math.floor(view.y0 / CHUNK); cy <= Math.floor(view.y1 / CHUNK); cy++) {
+      for (let cx = Math.floor(view.x0 / CHUNK); cx <= Math.floor(view.x1 / CHUNK); cx++) {
+        const chunk = this._chunk(group, layers, cx, cy);
+        if (!chunk) continue;
+        if (chunk.animated.length && chunk.paintedAt !== this.animationStamp) this._repaintAnimated(chunk);
+        chunk.drawnAt = this.drawn;
+        ctx.drawImage(chunk.canvas, cx * CHUNK * TILE, cy * CHUNK * TILE);
+      }
+    }
+  }
+
+  /**
+   * For the test API: how many pixels of the area of tiles x0..x1, y0..y1 the kept chunks show differently from
+   * every tile of the layers shown painted there one by one, wide and tall ones from beside and below included:
+   * {lower, upper}, for the layers under and over the beings. Paints the chunks it needs, as drawing them would.
+   */
+  chunkMismatch(x0, y0, x1, y1) {
+    const width = (x1 - x0 + 1) * TILE, height = (y1 - y0 + 1) * TILE;
+    const surface = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const c = canvas.getContext('2d', { willReadFrequently: true });
+      c.translate(-x0 * TILE, -y0 * TILE);
+      return c;
+    };
+    const result = {};
+    for (const [group, layers] of [['lower', this.shownLower], ['upper', this.shownUpper]]) {
+      const kept = surface(), direct = surface();
+      for (let cy = Math.floor(y0 / CHUNK); cy <= Math.floor(y1 / CHUNK); cy++) {
+        for (let cx = Math.floor(x0 / CHUNK); cx <= Math.floor(x1 / CHUNK); cx++) {
+          const chunk = layers.length ? this._chunk(group, layers, cx, cy) : null;
+          if (!chunk) continue;
+          if (chunk.animated.length && chunk.paintedAt !== this.animationStamp) this._repaintAnimated(chunk);
+          kept.drawImage(chunk.canvas, cx * CHUNK * TILE, cy * CHUNK * TILE);
+        }
+      }
+      const xFrom = Math.max(0, x0 - Math.ceil(this.maxTileWidth / TILE) + 1);
+      const yTo = Math.min(this.height - 1, y1 + Math.ceil(this.maxTileHeight / TILE) - 1);
+      for (const layer of layers) this._drawLayer(direct, layer, xFrom, y0, x1, yTo);
+      const a = kept.getImageData(0, 0, width, height).data, b = direct.getImageData(0, 0, width, height).data;
+      let differ = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) differ++;
+      }
+      result[group] = differ;
+    }
+    return result;
+  }
+
+  /** view: {x0, y0, x1, y1} in tiles, already clipped to the map. drawRow(y) paints the beings of that row. */
+  draw(ctx, view, drawRow) {
+    const { x0, y0, x1, y1 } = view;
+    this.drawn++;
+    this.lastView = view;            // before the chunks: those painted now make room away from it
+    this._drawChunks(ctx, 'lower', this.shownLower, view);
+    // The beings are painted row by row, down to a few tiles below the view: sprites are taller
+    // than a tile.
+    // A wide fringe tile just left of the view reaches into it.
+    const fringeFrom = Math.max(0, x0 - Math.ceil(this.maxTileWidth / TILE) + 1);
+    for (let y = y0; y <= Math.min(this.height - 1, y1 + 3); y++) {
+      // So do tall ones of the rows just below it, where the beings are painted too.
+      if (this.fringeShown) this._drawLayer(ctx, this.fringeLayer, fringeFrom, y, x1, y);
+      drawRow(y);
+    }
+    this._drawChunks(ctx, 'upper', this.shownUpper, view);
+  }
+
+  /** The places of chunks (cx0..cx1, cy0..cy1) within NEAR_VIEW tiles of a view. */
+  _nearView(view) {
+    return { cx0: Math.floor(Math.max(0, view.x0 - NEAR_VIEW) / CHUNK), cy0: Math.floor(Math.max(0, view.y0 - NEAR_VIEW) / CHUNK),
+      cx1: Math.floor((view.x1 + NEAR_VIEW) / CHUNK), cy1: Math.floor((view.y1 + NEAR_VIEW) / CHUNK) };
+  }
+
+  _isNear(chunk, near) {
+    const cx = chunk.x0 / CHUNK, cy = chunk.y0 / CHUNK;
+    return cx >= near.cx0 && cx <= near.cx1 && cy >= near.cy0 && cy <= near.cy1;
+  }
+
+  /** How many chunks kept are near the last view drawn: those the budget never frees (for the test API). */
+  chunksNear() {
+    if (!this.lastView) return 0;
+    const near = this._nearView(this.lastView);
+    return [...this.chunks.values()].filter((chunk) => chunk && this._isNear(chunk, near)).length;
+  }
+
+  /** Frees the least recently drawn chunks that are not near the view until no more than `most` are kept, if
+   *  it can be. */
+  _evict(view, most) {
+    const near = this._nearView(view);
+    const far = [...this.chunks].filter(([, chunk]) => chunk && !this._isNear(chunk, near));
+    far.sort((a, b) => a[1].drawnAt - b[1].drawnAt);
+    for (const [key] of far) {
+      if (this.kept <= most) break;
+      this._freeChunk(key);
+    }
+  }
+
+  /**
+   * Gives back what only this map held, once it is left for `next` (null: for none): its chunks and minimap at
+   * once, its ambient layers' images, and, from what `resources` keeps for the life of the page, the files and
+   * images of the map, its tilesets and its ambient layers that `next` does not use (those it uses are not read
+   * again). The map is not drawn after this.
+   */
+  release(next) {
+    for (const key of [...this.chunks.keys()]) this._freeChunk(key);
+    if (this._minimapImage) { this._minimapImage.width = 0; this._minimapImage.height = 0; }
+    this._minimapImage = null;
+    for (const layer of this.ambientLayers) { layer.image = null; layer.pattern = null; }
+    const own = (map) => [...map.files, ...map.tilesets.map((t) => t.imagePath), ...map.ambientLayers.map((l) => l.path)];
+    const kept = new Set(next ? own(next) : []);
+    for (const path of own(this)) if (!kept.has(path)) this.resources.forget(path);
+  }
+
+  /**
+   * Path of tiles from origin (not included) to destination, or until within `near` tiles of it
+   * (to approach a being that stands on a blocked tile). 8 neighbours, without cutting corners, like the
+   * server's search. Returns null if there is no path within the radius.
+   */
+  findPath(origin, destination, near = 0, radius = 48) {
+    const arrives = (x, y) => Math.max(Math.abs(x - destination.x), Math.abs(y - destination.y)) <= near;
+    if (arrives(origin.x, origin.y)) return [];
+    const width = this.width;
+    const key = (x, y) => y * width + x;
+    const previous = new Map([[key(origin.x, origin.y), -1]]);
+    const queue = [[origin.x, origin.y]];
+    let goal = -1;
+    for (let i = 0; i < queue.length && goal < 0; i++) {
+      const [x, y] = queue[i];
+      // First the four sides and then the diagonals: the paths come out straighter.
+      for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (Math.abs(nx - origin.x) > radius || Math.abs(ny - origin.y) > radius) continue;
+        const k = key(nx, ny);
+        if (previous.has(k) || !this.walkable(nx, ny)) continue;
+        if (dx && dy && !(this.walkable(x + dx, y) && this.walkable(x, y + dy))) continue;
+        previous.set(k, key(x, y));
+        if (arrives(nx, ny)) { goal = k; break; }
+        queue.push([nx, ny]);
+      }
+    }
+    if (goal < 0) return null;
+    const steps = [];
+    for (let k = goal; previous.get(k) !== -1; k = previous.get(k)) steps.push({ x: k % width, y: Math.floor(k / width) });
+    return steps.reverse();
+  }
+
+  /** Walkable tile nearest to `destination` (itself if walkable), searching up to `radius` tiles away. */
+  nearestWalkable(destination, radius = 3) {
+    if (this.walkable(destination.x, destination.y)) return destination;
+    let best = null;
+    let bestD = Infinity;
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const x = destination.x + dx, y = destination.y + dy;
+        const d = dx * dx + dy * dy;
+        if (d < bestD && this.walkable(x, y)) { best = { x, y }; bestD = d; }
+      }
+    }
+    return best;
+  }
+}
