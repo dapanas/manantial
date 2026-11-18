@@ -54,6 +54,21 @@ For the screens: `windows()` says which one shows (`login`, `characterCreation`,
 open (`bag`, `status`, `quests`, `keys`, …); `login(user, password)` (with "new account" not ticked) and
 `createAccount(user, password)` (ticked) submit the login form, and `loginStatus()` gives its status line; its
 controls are `newAccount` (the box), `loginPassword` and `loginButton`, to type into the form as a keyboard would.
+For the server list: `servers()` gives whether the login screen shows the server choice (`shown`), the name of
+the server `chosen` and the `description` shown for it, whether it can be changed now (`canChange`: on the login
+screen, no login under way), the `servers` in the order of `serverOption:N` (`name`, `description`, `gameHost`,
+`gamePort`, `bridge`, `data`, `trade`, whether it is the `chosen` one and its server `state`: `checking`,
+`online`, `notAnswering`, or `null` when it was never checked, as with one server), the option that has the
+focus (`focused`, an index or `null`) and how many server `checks` went out since the page loaded;
+`forgetServer()` forgets the server the browser remembers. Its controls are `serverOption:N` and `serverCheck`
+("Check again"); `loginUser` is the user field. For the game worlds: `gameWorlds()` gives whether the game world
+choice shows (`open`), the `worlds` it offers in the order of `gameWorld:N` (`name`, `players`), the one that
+has the focus (`focused`), its `status` line (`text`, and `busy` once one was picked), the name of the game
+world the session is on (`entered`, `null` before a login) and how many the login server `listed`; its way back
+is the control `gameWorldBack`, and `windows()` says whether `gameWorldChoice` shows. `feedGameWorlds(worlds)`
+has every later answer of the login server read as if it listed those game worlds (`[{name, players, ip,
+port}]`; without `ip` or `port`, those of the first one it really lists), through the same reading as a real
+answer; `feedGameWorlds(null)` ends it.
 `characterCreation()` describes the character creation screen: `open`, the `name` typed, the look chosen
 (`hairStyle`, `hairColor`), what there is to choose from (`hairStyles`, `hairColors`, as the numbers of the
 client data), its `status` line (`text`, `error`, `busy`) and the `preview` (`ready` once it shows the look

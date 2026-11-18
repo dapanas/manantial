@@ -58,6 +58,37 @@ were lost on the way while the page loaded).
   more than 23 bytes (the server's limit) is refused in words before anything is sent, with the new-password
   rules for a new account and a password change, and with its own words at a login (a password manager may
   fill one saved for another place).
+- Several servers of one game, when the deployment lists them (`servers` in `/config.json`; see
+  [Deploying](deploying.md#several-servers)). The login screen then carries the server choice above the user
+  and the password: one option per server with its name, the description of the chosen one under the list, and
+  "Check again". It is a group of radio buttons: a tap picks one (each option is 48 px high), Tab reaches the
+  chosen one and the arrows move the choice. The browser remembers the last server chosen, by its name
+  (`localStorage`), and starts on the first of the list when that one is gone. Everything after the login
+  belongs to the server chosen: the login and the new account, the character screens, the password change,
+  every reconnection, the client data and item index read (a server may have a data folder of its own; what
+  was read from another one is dropped), the trade switch, the shortcut bar and the ignored players (kept per
+  game host and port). The server changes only on the login screen, and not while a login is under way. Unlike
+  the Mana client (`gui/serverdialog.cpp`) there is no downloaded public list and no server typed by the player.
+  With one server none of this shows and nothing is asked.
+- Whether each server answers. With several servers, each one gets a server check when the login screen appears
+  (the page loaded, or a session ended) and when the person presses "Check again": the client opens a connection
+  to its login server through its bridge, sends the version request every login starts with
+  (`CMSG_SERVER_VERSION_REQUEST`, `0x7530`, which tmwAthena's login server answers to anyone:
+  `tmwa/src/login/login.cpp`), waits up to 5 s for `SMSG_SERVER_VERSION_RESPONSE` and closes
+  (`checkServer` in `js/session.js`). Beside each name the server state shows as words and a dot: "checking…",
+  "online" or "not answering". At most four checks are out at once, a round is never started while one is out,
+  and nothing repeats on a timer. A server that does not answer can still be chosen: the login then fails with
+  the usual words of a connection that failed ("The server closed the connection (login).", or that it could
+  not connect, or did not answer in time).
+- Several game worlds. When the login server lists more than one char server for the account it accepted
+  (`SMSG_LOGIN_DATA` carries each one's name, address and number of players), the game world choice shows them,
+  as the Mana client's world selection does (`gui/worldselectdialog.cpp`): a button per game world with its name
+  and how many players are on it; a tap enters it, the arrows move between them and Enter enters, and "Back"
+  (or Escape) returns to the login screen and forgets the account. A session asks once: a reconnection, a login
+  the character selection makes by itself and a change of character go to the game world of that name without
+  a question; if the login server no longer lists it, the attempt fails with words and a reconnection tries
+  again (a char server that restarts is back on the list shortly). With one game world there is no question,
+  whatever its name.
 - Several characters per account, as in the Mana client (`gui/charselectdialog.cpp`): the server keeps up to 9
   (`char_slots`). An account with exactly one character goes straight into the game with it; one with several
   gets the character selection: a card per character with its name, level and look (a preview drawn by the same

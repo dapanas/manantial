@@ -34,6 +34,95 @@ With `--game-host`, only connections that ask for that IP are passed on, whateve
 says. `--public NAME` makes it answer to a public name too, behind a proxy that gives the player's address in
 `CF-Connecting-IP`; that header is believed only then, or from the machine itself. What it serves and what it refuses is in [Testing](testing.md#tools).
 
+## Several servers
+
+A deployment may offer several servers **of the same game**: one game file, one theme, one set of texts, and a
+list of places to play it (a main server and a testing one, two regions). The list is the deployment's: players
+add no server of their own and the client downloads no public list. With one server, which is every deployment
+that says nothing about it, nothing changes: `/config.json` and the options above stay as they were, and the
+login screen shows no server choice.
+
+With `serve.py`, the list is a JSON file given with `--servers FILE`, in place of `--game-host`, `--game-port`,
+`--bridge` and `--bridge-port`:
+
+```json
+[
+  {"name": "Main", "description": "Where everybody plays.",
+   "gameHost": "203.0.113.5", "gamePort": 6901, "bridge": "203.0.113.5:8092"},
+  {"name": "Testing", "description": "New content first; wiped now and then.",
+   "gameHost": "203.0.113.6", "gamePort": 6901, "bridge": "203.0.113.6:8092",
+   "data": ["TESTING_CLIENT_DATA", "BASE_CLIENT_DATA"], "trade": false}
+]
+```
+
+| Key | What it is |
+|---|---|
+| `name` | Required, up to 40 characters, no two alike. The login screen shows it, and the browser remembers the last server chosen by it: renaming a server makes browsers that had chosen it start on the first one again. |
+| `description` | A line shown under the list for the chosen server (up to 200 characters). |
+| `gameHost` | Required: the IPv4 address that server's login, char and map servers announce to clients, as its bridge reaches them. It is the only address its bridge is ever asked for. |
+| `gamePort` | Its login server's port; 6901 when absent. |
+| `bridge` | Required. `IP:PORT`: where its WebSocket bridge listens, as the file server reaches it; the file server passes the page's connections on to it. Or a `ws://` or `wss://` address: a bridge the browser reaches by itself; the file server passes nothing on for that server. |
+| `data` | Optional: a folder, or a list of folders in order of priority (as `--data`), with client data of its own. Without it the server uses the common `--data` folders. |
+| `trade` | `false` turns trading between players off on that server (`--no-trade` does it for every server that does not say). |
+
+An unknown key, a missing `gameHost` or `bridge`, a name given twice or a data folder that does not exist keeps
+the file server from starting, with a line that says which entry is wrong.
+
+**The bridge condition.** A browser reaches a server only through a WebSocket bridge the page is allowed to
+connect to, so every server of the list needs one: its own, on the machine of its game servers, allowing exactly
+that server's three ports (two servers on one machine can share a bridge that allows the six). A page served
+over `https://` can only open `wss://` connections: either the file server passes them on (the `IP:PORT` form,
+behind the same proxy that gives the page its `https://`), or the bridge has a certificate of its own.
+
+**What `/config.json` then says**, for a deployment that serves the client with another web server and writes
+the file by hand: the same keys as always describe one server, and `servers` lists several, each entry with
+`name`, `description` and the keys of a single server (`gameHost`, `gamePort`, `bridge`, `data`, `trade`); what
+an entry leaves out is taken from the keys outside the list.
+
+```json
+{"servers": [
+  {"name": "Main", "gameHost": "203.0.113.5", "gamePort": 6901, "bridge": "wss://play.example/bridge/0/"},
+  {"name": "Testing", "gameHost": "203.0.113.6", "bridge": "wss://play.example/bridge/1/",
+   "data": "data-testing/", "itemIndex": "index/items-testing.json", "trade": false}
+]}
+```
+
+`bridge` is a `ws://` or `wss://` address, or a path of the page's own server (`serve.py` writes `bridge/0/`,
+`bridge/1/`…), to which the client adds `/IP/port`. `data` is a path served by the same server as the page, and
+`itemIndex` where the item index built from that data is (`serve.py --index --data …` writes one): client data
+on another origin is not supported. `serve.py` serves a server's own data at `servers/N/data/` and its index at
+`servers/N/index/items.json`.
+
+**What the player sees** is in [features.md](features.md): the server choice above the user and the password,
+each server's state from a server check, and the choice remembered in the browser.
+
+### What the file server passes on, and to whom
+
+The pass-through is the one place where a request could turn the file server into a way into a private network,
+so what it connects to never comes from the request:
+
+- A WebSocket connection is passed on only when its path is `/bridge/N/IP/port`, with `N` (one or two digits)
+  the number of a server of the list, from 0, that names an `IP:PORT` bridge, and `IP` equal, as text, to that
+  server's `gameHost`. It then goes to that server's bridge, and the bridge is asked for `/IP/port`.
+- A path without a number (`/IP/port`, `/bridge/IP/port`, `/bridge/game`: the forms a single server always had,
+  which `diagnostics.html` uses) means the first server of the list, under the same rule.
+- A number past the end of the list, a server whose bridge the browser reaches by itself, or an IP that is not
+  that server's game host gets `403` and no connection is opened anywhere. Any other path is not a bridge path
+  and gets `404`.
+- The port is not checked by the file server, with one server or several: the char and map servers' ports are
+  told by the login server, not by the deployment. Which ports of the game host can be reached is the bridge's
+  allow list (`--allow`), which should name exactly that server's three.
+
+With `--game-host` and `--bridge` (one server) the rule is the one it always was: only that IP, only that
+bridge. Without `--game-host`, as before, any IP is passed on and the bridge's allow list is the only limit:
+give `--game-host`, or a server list, on any file server others can reach.
+
+**A server check costs the server little, and tells little.** With several servers the login screen asks each
+login server for its version (the request every login starts with, answered to anyone, account or not) once
+when the screen appears and once more when the person presses "Check again": one short connection per server,
+four at a time at most, closed at once, no timer. It does not count against the login server's one login every
+5 s per address. Whoever reaches the page can make it ask; so can anyone who reaches the bridge.
+
 It is a development server: one thread per connection and no TLS; nothing limits how many connections it
 passes to the bridge, and a silent one is kept for ten minutes. `POST /log` (with `--log`) takes lines from
 anyone who reaches the port, up to 2 MiB in all, after which it writes no more: a file for a test session, not

@@ -23,11 +23,13 @@ Without these a game built on the base data cannot be played whole.
 - **Storage.** A second window beside the bag, with store and take and a choice of amount, opened by an NPC
   (`openstorage`). `SMSG_PLAYER_STORAGE_*`, `CMSG_MOVE_TO_STORAGE`, `CMSG_MOVE_FROM_STORAGE`,
   `CMSG_CLOSE_STORAGE`; `gui/inventorywindow.cpp`, `net/tmwa/inventoryhandler.cpp`.
-- **Server and world choice.** Today one page plays on one server, the one its deployment names
-  (`/config.json`), and enters the first world the login server lists. Missing: a list of servers to choose from
-  (the Mana client downloads a public one and lets you add your own, `gui/serverdialog.cpp`) and the choice
-  among several worlds of one login server. A browser adds a condition of its own: every server needs a
-  WebSocket bridge the page is allowed to reach.
+- **Servers beyond the deployment's own.** A deployment lists the servers of its game and the player chooses
+  among them, and among a server's game worlds. Still missing, of what the Mana client has
+  (`gui/serverdialog.cpp`): a downloaded public list and a server the player adds. Both meet the browser's
+  condition, that every server needs a WebSocket bridge the page is allowed to reach, and a server of another
+  game would also need its own game file, theme and client data, which a page loads once. Also missing: client
+  data on another origin than the page's, and a real second char server in the test world (the smoke test
+  feeds the login answer).
 - **Equipment window and ammunition.** One slot per equipment slot and an unequip button (`F4`,
   `gui/equipmentwindow.cpp`). Equipped ammunition cannot be unequipped today (`SMSG_PLAYER_ARROW_EQUIP`).
 - **The bag's missing parts.** Bars of weight and of free slots, a search box, and dropping an amount in
@@ -84,7 +86,7 @@ Without these a game built on the base data cannot be played whole.
   started by hand, as `test-world/README.md` describes; a script, or containers, would do it.
 - **A sound converter.** `soundFallback` lets a game serve its sounds in a second format for browsers without
   Ogg Vorbis, but the conversion is left to the game.
-- **A shorter smoke test.** It takes about 9 minutes on a small machine, and a group of steps
+- **A shorter smoke test.** It takes about 10 minutes on a small machine, and a group of steps
   (`--group`) one or two. What is left: the password change and the lost connections wait out times of the
   client's own (some 100 s), and with a tab in the game every question to the browser waits for a frame of it
   (15 to 50 ms each: some 6000 of them, 140 s in all), so asking once for what a step now asks in several questions

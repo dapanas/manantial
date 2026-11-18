@@ -20,6 +20,7 @@ Usage:
                 [--summoner NAME] [--announcer NAME] [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
                 [--second-user USER [--second-character NAME]]
                 [--creation-user USER [--creation-character NAME]] [--screenshots DIR]
+                [--servers-url URL --server NAME --silent-server NAME]
                 [--only STEP]... [--group NAME]... [--skip STEP]... [--log FILE]
   smoke_test.py --list
   The password is read from the SMOKE_PASSWORD environment variable, never from the command line. The
@@ -83,6 +84,11 @@ Usage:
                       uses the same account (empty at its start): it creates two characters, changes
                       character, enters with each, deletes one after typing its name, and at the end
                       deletes only the characters it created.
+
+  --servers-url URL   where a second file server serves the same client with a list of two servers
+                      (serve.py --servers): the one this test plays on, called --server NAME, and one where
+                      nothing listens, called --silent-server NAME and listed first. The server list step
+                      plays there with the second account; without the option it says SKIP
 
 One run at a time: a run locks the browser (its DevTools port) and the world (its login server) through two
 files in the system's temporary folder, and a second run against either says so and ends at once (status 2).

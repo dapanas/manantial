@@ -11,7 +11,7 @@ data, and its monsters and items are rows of The Mana World's server data.
 | `client/maps/` | The two maps as the client draws them (`.tmx`) |
 | `server/world/map/` | The same maps as the server reads them (`.wlk`), the list of scripts and the NPC scripts |
 | `game/` | An example of a game folder for `serve.py --game`: `game.json` and a small theme sheet |
-| `install.sh` | Assembles a server folder: The Mana World's configuration and tables, this world's maps and scripts |
+| `install.sh` | Assembles a server folder: The Mana World's configuration and tables, this world's maps and scripts; and `servers.json`, a list of two servers for a second file server |
 | `smoke.sh` | Runs `tools/smoke_test.py` with the accounts, NPCs and portals of `world.json` |
 
 ## What is in it
@@ -72,6 +72,26 @@ tools/serve.py --data test-world/client --data CLIENTDATA --game test-world/game
 
 Open http://127.0.0.1:8093/ and make an account from the login screen.
 
+### A page with two servers
+
+`install.sh` also writes `WORLD/servers.json`: a server list ([Deploying](../docs/deploying.md#several-servers))
+with a server where nothing listens, "Nowhere", first, and this world's (`servers` in `world.json`). A second
+file server started with it shows the server choice on its login screen, and the smoke test's `server list`
+step plays against it:
+
+```sh
+test-world/install.sh --serverdata SERVERDATA --target WORLD \
+  --servers-data "$PWD/test-world/client" --servers-data CLIENTDATA
+tools/serve.py --port 8094 --data test-world/client --data CLIENTDATA --game test-world/game \
+  --servers WORLD/servers.json
+```
+
+`--bridge IP:PORT` (default `127.0.0.1:8092`) is the bridge both servers are reached through and
+`--silent-port` (default 6909) the port nothing listens on; allow it on the bridge too
+(`--allow 127.0.0.1:6909`), so that the bridge tries it and finds nobody, as with a server that is down.
+`--servers-data` gives this world's server data folders of its own, written as the file server will find them
+(the smoke test then checks that the maps are asked for there); without it both servers use the common ones.
+
 The file server listens on the machine itself. To play from another device, start it with `--host 0.0.0.0`
 (anyone on the network then reaches the page and the login), give `install.sh` the machine's address on that
 network with `--ip ADDRESS`, and use that address in the three `--allow` and in `--game-host`: the servers tell the client where to connect
@@ -83,7 +103,8 @@ next, and it is the only address the bridge will then be asked for.
 docker run -d -p 127.0.0.1:9333:9222 --shm-size=1g chromedp/headless-shell:158.0.8127.18 \
   --disable-gpu --window-size=390,844
 
-test-world/smoke.sh                    # every step: about 9 minutes on a Raspberry Pi 5
+test-world/smoke.sh                    # every step: about 10 minutes on a Raspberry Pi 5
+SMOKE_SERVERS_URL=http://127.0.0.1:8094/ test-world/smoke.sh   # with the page that lists two servers too
 test-world/smoke.sh --list             # the steps, their groups and what each needs; starts nothing
 test-world/smoke.sh --group chat       # the steps of a group, and those they need
 test-world/smoke.sh --only whisper     # one step, and those it needs
