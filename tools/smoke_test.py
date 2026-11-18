@@ -6324,6 +6324,15 @@ WATCH_SOCKETS = """(() => {
   window.WebSocket.prototype = Real.prototype;
   Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
 })();"""
+# For the server list step: /config.json arrives 3 s late, after the game file has shown the login form.
+SLOW_CONFIG = """(() => {
+  const real = window.fetch;
+  window.fetch = function (input, init) {
+    const url = String((input && input.url) || input);
+    if (/(^|\\/)config\\.json$/.test(url)) return new Promise((r) => setTimeout(r, 3000)).then(() => real.call(this, input, init));
+    return real.call(this, input, init);
+  };
+})();"""
 MIN_TOUCH = 44                     # CSS pixels: the least height of something a finger taps
 
 
@@ -6463,6 +6472,34 @@ def step_server_list(session, args):
         other.js("window.webClient.forgetServer()")       # what an earlier run chose
         load_page_again(other)
         other.until("the game file to be read", lambda: other.js("!document.body.classList.contains('loading')"), 15)
+
+        # 0. A form sent before the server choice is there (the list arrives late): the button is off until
+        # then, and a form sent all the same waits, so no password leaves for a server that was not shown.
+        early = Session(args.cdp_port, page, SLOW_CONFIG + WATCH_SOCKETS)
+        try:
+            early.until("the login form before the server list", lambda: early.js(
+                "typeof window.webClient === 'object' && !document.body.classList.contains('loading')"), 15)
+            if server_choice(early)["shown"]:
+                raise Failure("the server list was not late: the test could not send the form before it")
+            if not early.read("loginStatus()")["busy"]:
+                raise Failure("before the server choice is there the login button can be pressed")
+            before = last_login[0]
+            submit_login(early, "login", args.second_user, password)
+            early.wait(1.0)
+            if sockets(early) or server_choice(early)["shown"]:
+                raise Failure("a form sent before the server choice was there opened %d connection(s)" % len(sockets(early)))
+            early.until("the server choice", lambda: server_choice(early)["shown"], 10)
+            early.until("the early login to fail on the first server", lambda: login_refused(early), 30)
+            last_login[0] = before             # the first server is the silent one: it reached no login server
+            # One server check each, and the login: to the first server, the one the choice shows.
+            opened = [entry["url"] for entry in sockets(early)]
+            elsewhere = [url for url in opened if url != socket_of(listed[0], page)]
+            if elsewhere != [socket_of(listed[live], page)] or len(opened) < 3 or server_choice(early)["chosen"] != names[0]:
+                raise Failure("the form sent early opened %r, the chosen server being %r" % (
+                    opened, server_choice(early)["chosen"]))
+            result.append("a form sent before the list arrived waited for the server choice")
+        finally:
+            early.close()
 
         # 1. The control: both servers, the first one chosen, its description, above the user, finger-sized.
         shown = server_choice(other)

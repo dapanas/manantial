@@ -47,7 +47,8 @@ let selectedSlot = null;         // bag slot being looked at (inventory index)
 let shortcutBar = null;          // the items of the shortcut bar, for the character being played
 let ignored = null;              // the players the account ignores (ignored.js)
 let lastFrameTime = 0;
-let configReady = null;          // promise of the configuration: the login waits for it before connecting
+let configReady = null;          // promise of the configuration
+let serversReady = null;         // promise of the server choice built (or not needed): the login waits for it
 let newCharacterStats = startingStats(null);   // the stats a new character starts with (the game file may set them)
 // The account of the session, {user, password}, to log in again after a lost connection. Only in memory: never
 // in the browser's storage nor in the address, and forgotten on going back to the login screen.
@@ -114,10 +115,15 @@ async function loadConfig() {
   };
   const { servers: listed, ...common } = c;
   const several = Array.isArray(listed) ? listed.filter((e) => e && typeof e === 'object') : [];
-  return {
-    log: c.log || null,
-    servers: several.length ? several.map((e) => server({ ...common, ...e })) : [server(common)],
-  };
+  const servers = several.length ? several.map((e) => server({ ...common, ...e })) : [server(common)];
+  // The browser remembers the chosen server by its name: a name given twice gets a number, so each is its own.
+  const seen = new Map();
+  for (const one of servers) {
+    const times = (seen.get(one.name) || 0) + 1;
+    seen.set(one.name, times);
+    if (times > 1) one.name = `${one.name} (${times})`;
+  }
+  return { log: c.log || null, servers };
 }
 
 // --- server list -----------------------------------------------------------------------------------------
@@ -307,7 +313,8 @@ function setUpLogin() {
     const say = (text) => { setLoginStatus(text); setGameWorldStatus(text); };
     try {
       log(`login attempt: ${user}${isNew ? ' (new account)' : ''}`);
-      await configReady;
+      // The server is the one the server choice shows: a form sent before the choice was built waits for it.
+      await serversReady;
       log(`connecting through ${config.bridge} to ${config.gameHost}:${config.gamePort}`);
       const form = { user, password, isNew };
       const result = await login(config, form, (text) => { log(`step: ${text}`); say(text); },
@@ -4046,7 +4053,13 @@ function init() {
   gameReady.finally(() => document.body.classList.remove('loading'));
   configReady = loadConfig().then((d) => { deployment = d; useServer(rememberedServer()); enable(d.log); });
   // The server choice waits for the game file too: its texts are in the game's language.
-  Promise.all([configReady, gameReady]).then(() => { buildServerChoice(); checkServers(); });
+  // Until it is there the form cannot be sent: the person sees which server a password goes to before it goes.
+  $('login-button').disabled = true;
+  serversReady = Promise.all([configReady, gameReady]).then(() => {
+    buildServerChoice();
+    checkServers();
+    $('login-button').disabled = false;
+  });
   setUpTouches();
   setUpHoverCard();
   setUpKeyboard();
