@@ -9,12 +9,61 @@ has a word for something, that word wins.
 ### Connection
 
 **Bridge**:
-The relay that carries the browser's WebSocket connections to the game servers' TCP ports.
+The relay that carries the browser's WebSocket connections to the TCP ports of a server's login, char and map
+servers. Each server of the server list names its own.
 _Avoid_: proxy, gateway, tunnel
 
 **Game host**:
-The address of the game servers as the bridge reaches them.
+The address of a server's login, char and map servers as its bridge reaches them.
 _Avoid_: target, server address
+
+**Deployment**:
+One installation of the client in front of players: the page, its `config.json`, its game file and the client
+data it serves. Whoever deploys decides which servers the page plays on; the player adds none.
+_Avoid_: instance, site, install, hosting
+
+**Server**:
+One place where the deployment's game is played: a login server with the char and map servers behind it, as the
+deployment lists it, with a name, a short description, its game host and port, its bridge and, if it has them,
+a data folder and a trade switch of its own. Every server of a deployment is of the same game.
+_Avoid_: realm, shard, game server, world (that is the client's copy of a map, or a game world), host (that is
+its address)
+
+**Server list**:
+The servers a deployment offers, in the order it gives them. With one server, which is every deployment that
+says nothing about it, there is nothing to choose and the login screen shows nothing of it.
+_Avoid_: server browser, realm list, public list (the Mana client's downloaded one, which this client does not have)
+
+**Server choice**:
+The control of the login screen, above the user and the password, where the person picks the server of the
+session when the server list has more than one. The browser remembers the last one picked. Everything after the
+login belongs to the server chosen, and it changes only from the login screen.
+_Avoid_: server selector, server dialog, dropdown, picker
+
+**Server check**:
+The question the client asks a server's login server through its bridge, without logging in (the version
+request every login starts with), to learn whether it answers: once per server when the login screen appears
+and when the person asks again, never on a timer.
+_Avoid_: ping, probe (that is the question asked of a silent map connection), poll, heartbeat, health check
+
+**Server state**:
+What the last server check found, shown beside the server's name: `checking` while the question is out, `online`
+when the login server answered, `not answering` when it did not within a few seconds. It is no promise: a
+server that does not answer can still be chosen, and the login then says what failed.
+_Avoid_: status (that is a window, and a reconnection's stage), availability, up, down, offline (that is the
+client without its connection)
+
+**Game world**:
+One of the char servers a login server lists for an account it accepted, with its name and how many players are
+on it: what the Mana client calls a world. A server has one or several.
+_Avoid_: world (alone it is the client's copy of the map played), realm, channel, char server (that is the
+program; a game world is its entry in the login server's answer)
+
+**Game world choice**:
+The screen that lists a server's game worlds when it has more than one, after the login server accepts the
+account: the person picks one and the session stays on it, through reconnections and changes of character,
+without being asked again. With one game world it is never shown.
+_Avoid_: world select, world dialog, channel list
 
 **Login server**, **Char server**, **Map server**:
 The three tmwAthena servers a session goes through, in that order: the first checks the account, the second
@@ -91,7 +140,7 @@ _Avoid_: message, frame, command
 
 **World**:
 The client's copy of what the map server reports about the map being played: its beings, its floor items and
-the local player's own data.
+the local player's own data. What the Mana client calls a world is here a game world.
 _Avoid_: game state, scene, room
 
 **Being**:
