@@ -53,8 +53,10 @@ function readSounds(node, rename = {}) {
 }
 
 export class GameData {
-  constructor(resources) {
+  /** itemIndex: where the item index of this data is served (the common one when none is given). */
+  constructor(resources, itemIndex = ITEM_INDEX) {
     this.resources = resources;
+    this.itemIndex = itemIndex;
     this.npcs = new Map();       // class -> {sprites}, each sprite {reference, variant}, in drawing order
     this.npcIncludes = [];       // files that npcs.xml includes, read only when an unknown class shows up
     this.npcIncludesRead = null; // promise of that reading, once it was asked for
@@ -255,7 +257,7 @@ export class GameData {
 
   async _loadItemIndex() {
     try {
-      const r = await fetch(ITEM_INDEX);
+      const r = await fetch(this.itemIndex);
       if (!r.ok) return;
       for (const [id, o] of Object.entries(await r.json())) {
         this.items.set(Number(id), {

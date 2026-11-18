@@ -102,6 +102,14 @@ export class Sound {
     if (this.music.element) this.music.element.muted = !this.volumes.on || !this.volumes.music;
   }
 
+  /** Another data folder (the server chosen has one of its own): what was read from the previous one is dropped. */
+  useData(dataUrl) {
+    if (dataUrl === this.dataUrl) return;
+    this.dataUrl = dataUrl;
+    this.buffers.clear();
+    this.undecoded.clear();
+  }
+
   /** Address of a file of the data; format: the extension to ask for instead of .ogg (default: the one in use). */
   _url(folder, file, format = this.fallback) {
     const path = file.startsWith(`${folder}/`) ? file : `${folder}/${file}`;

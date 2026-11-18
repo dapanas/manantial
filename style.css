@@ -182,6 +182,86 @@ button:disabled { opacity: 0.6; }
 #login-status { min-height: 1.4em; margin: 4px 0 0; text-align: center; font-size: 14px; }
 #login-status.error { color: var(--danger); font-weight: 600; }
 
+/* --- server choice: on the login screen, only when the deployment lists several servers --- */
+#server-choice { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+#server-choice legend { padding: 0; font-size: 14px; font-weight: 600; }
+#server-list { display: grid; gap: 6px; max-height: 232px; margin-top: 4px; overflow: auto; }
+#login-form .server-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin: 0;
+  padding: 4px 12px;
+  border: 2px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-raised);
+  font-weight: 400;
+  cursor: pointer;
+}
+#login-form .server-option:has(input:checked) { border-color: var(--accent); background: var(--surface-selected); }
+#login-form .server-option:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 1px; }
+#server-choice:disabled .server-option { opacity: 0.6; cursor: default; }
+.server-option input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.server-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; }
+.server-state { flex: none; color: var(--text-muted); font-size: 13px; }
+.server-state::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.server-state:empty::before { display: none; }
+.server-state[data-state="online"] { color: var(--success); }
+.server-state[data-state="notAnswering"] { color: var(--danger); }
+#server-description { min-height: 1.4em; margin: 0; color: var(--text-secondary); font-size: 14px; }
+#server-check { justify-self: start; }
+
+/* --- game world choice: one button per game world, a finger high --- */
+#game-world-screen {
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  overflow: auto;
+  background: var(--screen-background);
+}
+
+#game-world-form {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 360px);
+  padding: 20px;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+#game-world-form h1 { margin: 0; font-size: 22px; text-align: center; font-family: var(--font-display); }
+#game-world-list { display: grid; gap: 8px; }
+.game-world {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 14px;
+  border: 2px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-weight: 400;
+  text-align: left;
+}
+.game-world:active { background: var(--surface-pressed); }
+.game-world[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-selected); }
+.game-world:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.game-world strong { min-width: 0; overflow-wrap: anywhere; font-size: 16px; }
+.game-world small { flex: none; color: var(--text-muted); font-size: 13px; }
+#game-world-status { min-height: 1.4em; margin: 4px 0 0; text-align: center; font-size: 14px; }
+#game-world-form button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+
 /* --- character creation --- */
 #creation-screen {
   display: grid;

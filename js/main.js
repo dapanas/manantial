@@ -5,6 +5,7 @@ import { log, enable } from './diagnostics.js';
 import { t, applyTexts, configureTexts, currentLanguage } from './texts.js';
 import {
   login, backToCharacters, startingStats, isRefusal, isCancelled, isNewPassword, MAX_CHARACTERS, NEW_PASSWORD_MIN,
+  checkServer, feedGameWorlds,
 } from './session.js';
 import { Reconnection } from './reconnection.js';
 import { Resources } from './resources.js';
@@ -24,6 +25,10 @@ const $ = (id) => document.getElementById(id);
 const TILES_ON_SHORT_SIDE = 11;  // how many tiles should be visible along the short side of the screen
 const MIN_TOUCH_SIZE = 44;       // minimum side, in screen points, of anything that can be tapped
 
+// What /config.json says of the deployment: its server list (one server, unless it lists several) and where
+// the diagnostics go. `config` is the server chosen, the one everything after the login screen belongs to:
+// {name, description, gameHost, gamePort, bridge, data, itemIndex, trade}.
+let deployment = { log: null, servers: [] };
 let config = null;
 let resources = null;
 let data = null;
@@ -62,27 +67,162 @@ let gameReady = Promise.resolve();   // the game file read (or given up): set by
 
 // --- configuration ---------------------------------------------------------------------------------------
 
+/** A bridge's address as /config.json gives it: a ws:// or wss:// address, or a path of the page's own server
+ *  (which passes WebSocket connections on to the bridge), resolved against the page. */
+function bridgeAddress(text) {
+  try {
+    return new URL(text, location.href).href.replace(/^http/, 'ws');
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * /config.json: the deployment's server list. Without "servers" it describes one server, as it always did
+ * (gameHost, gamePort, bridge or bridgeHere or bridgePort, data, trade), and the login screen shows no server
+ * choice. "servers" is a list of objects with those same keys plus "name" and "description" (and "itemIndex",
+ * where the item index of a data folder of its own is served); what an entry leaves out is taken from the keys
+ * outside the list. Every address is one the page itself can reach; a data folder is a path of the page's
+ * server.
+ */
 async function loadConfig() {
   let c = {};
   try {
     const r = await fetch('config.json', { cache: 'no-store' });
     if (r.ok) c = await r.json();
   } catch { /* no file: the defaults apply */ }
-  const gameHost = c.gameHost || location.hostname;
+  if (!c || typeof c !== 'object') c = {};
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  return {
-    gameHost,
-    gamePort: c.gamePort || 6901,
-    // bridgeHere: the page's server passes WebSocket connections on to the bridge, so everything goes through
-    // one port. Otherwise the bridge is looked for on its own port of the same machine.
-    bridge: c.bridge || (c.bridgeHere ? `${scheme}://${location.host}/`
-      : `${scheme}://${location.hostname}:${c.bridgePort || 8092}/`),
-    data: c.data || 'data/',
-    log: c.log || null,
-    // Trading between players, on unless the server's configuration turns it off ("trade": false): then the
-    // player menu offers no trade and requests are declined.
-    trade: c.trade !== false,
+  const server = (e) => {
+    const gameHost = e.gameHost || location.hostname;
+    const gamePort = e.gamePort || 6901;
+    return {
+      name: typeof e.name === 'string' && e.name.trim() ? e.name.trim() : `${gameHost}:${gamePort}`,
+      description: typeof e.description === 'string' ? e.description.trim() : '',
+      gameHost,
+      gamePort,
+      // bridgeHere: the page's server passes WebSocket connections on to the bridge, so everything goes through
+      // one port. Otherwise the bridge is looked for on its own port of the same machine.
+      bridge: e.bridge ? bridgeAddress(e.bridge) : (e.bridgeHere ? `${scheme}://${location.host}/`
+        : `${scheme}://${location.hostname}:${e.bridgePort || 8092}/`),
+      data: e.data || 'data/',
+      itemIndex: e.itemIndex || 'index/items.json',
+      // Trading between players, on unless the server's configuration turns it off ("trade": false): then the
+      // player menu offers no trade and requests are declined.
+      trade: e.trade !== false,
+    };
   };
+  const { servers: listed, ...common } = c;
+  const several = Array.isArray(listed) ? listed.filter((e) => e && typeof e === 'object') : [];
+  return {
+    log: c.log || null,
+    servers: several.length ? several.map((e) => server({ ...common, ...e })) : [server(common)],
+  };
+}
+
+// --- server list -----------------------------------------------------------------------------------------
+// The servers the deployment offers. With one there is nothing to choose, nothing is shown and no server check
+// goes out. With several, the login screen carries the server choice: each server's name and server state, the
+// description of the chosen one, and "check again". The browser remembers the last one chosen, by its name.
+
+const SERVER_KEY = 'server';       // where the browser keeps the name of the server last chosen
+const SERVER_CHECKS_AT_ONCE = 4;   // server checks out at the same time, however long the list
+const serverStates = new Map();    // server -> 'checking' | 'online' | 'notAnswering', once it was checked
+let serverChecks = 0;              // server checks sent since the page loaded (for the test API)
+
+/** Everything from here on belongs to this server: its bridge, its data folder, its trade switch. */
+function useServer(server) {
+  const otherData = !config || config.data !== server.data || config.itemIndex !== server.itemIndex;
+  config = server;
+  if (!otherData) return;
+  // Another data folder: nothing read from the previous one is kept.
+  resources = new Resources(server.data);
+  data = null;
+  particles = null;
+  emotesDrawn = false;
+  sound.useData(server.data);
+}
+
+/** The server the browser remembers, or the first of the list when it remembers none or it is gone. */
+function rememberedServer() {
+  let name = null;
+  try { name = localStorage.getItem(SERVER_KEY); } catch { /* storage blocked */ }
+  return deployment.servers.find((server) => server.name === name) || deployment.servers[0];
+}
+
+/** The person picked a server in the server choice (which only the login screen has). */
+function chooseServer(server) {
+  if ($('login-screen').hidden || $('server-choice').disabled || !deployment.servers.includes(server)) return;
+  useServer(server);
+  try { localStorage.setItem(SERVER_KEY, server.name); } catch { /* storage blocked: for this page only */ }
+  log(`server chosen: ${server.name}`);
+  drawServerChoice();
+}
+
+/** Builds the server choice: one option per server. Nothing shows with a single server. */
+function buildServerChoice() {
+  const { servers } = deployment;
+  $('server-choice').hidden = servers.length < 2;
+  if (servers.length < 2) return;
+  $('server-list').replaceChildren(...servers.map((server, i) => {
+    const option = document.createElement('label');
+    option.className = 'server-option';
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'server';
+    input.value = String(i);
+    input.addEventListener('change', () => { if (input.checked) chooseServer(server); });
+    const name = document.createElement('span');
+    name.className = 'server-name';
+    name.textContent = server.name;
+    const state = document.createElement('span');
+    state.className = 'server-state';
+    option.append(input, name, state);
+    return option;
+  }));
+  drawServerChoice();
+}
+
+/** Puts the server choice in line with the server chosen and with what the server checks found. */
+function drawServerChoice() {
+  const { servers } = deployment;
+  if (servers.length < 2) return;
+  [...$('server-list').children].forEach((option, i) => {
+    const server = servers[i];
+    const state = serverStates.get(server) || null;
+    option.querySelector('input').checked = server === config;
+    const sign = option.querySelector('.server-state');
+    sign.textContent = state ? t(`servers.state.${state}`) : '';
+    if (state) sign.dataset.state = state; else delete sign.dataset.state;
+  });
+  $('server-description').textContent = config ? config.description : '';
+  $('server-check').disabled = [...serverStates.values()].includes('checking');
+}
+
+/**
+ * One server check per server: when the login screen appears and when the person asks again, never on a timer.
+ * A few at a time; while a round is out, another one is not started. With one server, none.
+ */
+function checkServers() {
+  const { servers } = deployment;
+  if (servers.length < 2 || [...serverStates.values()].includes('checking')) return;
+  const waiting = servers.slice();
+  for (const server of servers) serverStates.set(server, 'checking');
+  const next = async () => {
+    for (let server = waiting.shift(); server; server = waiting.shift()) {
+      serverChecks++;
+      const answers = await checkServer(server);
+      serverStates.set(server, answers ? 'online' : 'notAnswering');
+      log(`server check: ${server.name} ${answers ? 'online' : 'not answering'}`);
+      drawServerChoice();
+    }
+  };
+  for (let i = 0; i < SERVER_CHECKS_AT_ONCE; i++) next();
+  drawServerChoice();
+}
+
+function setUpServerChoice() {
+  $('server-check').addEventListener('click', checkServers);
 }
 
 /**
@@ -108,7 +248,9 @@ async function loadGame() {
     $('game-name').textContent = game.name;
     document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', game.shortName || game.name);
   }
-  if (typeof game.soundFallback === 'string') sound = new Sound({ fallback: game.soundFallback.toLowerCase() });
+  if (typeof game.soundFallback === 'string') {
+    sound = new Sound({ fallback: game.soundFallback.toLowerCase(), dataUrl: config ? config.data : undefined });
+  }
   applySoundSettings();
   $('settings-sound-note').hidden = sound.supported;
   gameLicense = readGameLicense(game);
@@ -159,27 +301,92 @@ function setUpLogin() {
     const user = $('user').value.trim();
     const isNew = $('new-account').checked;
     $('login-button').disabled = true;
+    $('server-choice').disabled = true;      // the server is the session's from here on
     const password = $('password').value;
+    // What the login tells goes on the login screen and, once it shows, on the game world choice.
+    const say = (text) => { setLoginStatus(text); setGameWorldStatus(text); };
     try {
       log(`login attempt: ${user}${isNew ? ' (new account)' : ''}`);
       await configReady;
       log(`connecting through ${config.bridge} to ${config.gameHost}:${config.gamePort}`);
-      const result = await login(config, { user, password, isNew },
-        (text) => { log(`step: ${text}`); setLoginStatus(text); }, { signal: leaving.signal });
+      const form = { user, password, isNew };
+      const result = await login(config, form, (text) => { log(`step: ${text}`); say(text); },
+        { signal: leaving.signal, chooseGameWorld: askGameWorld });
       if (result.characters) {
         log(`login: ${user} has ${result.characters.list.length} characters`);
-        setLoginStatus('');
+        say('');
         await openCharacters(result.characters, user);
       } else {
         log(`login ok: ${user} on ${result.mapName} (${result.x}, ${result.y})`);
-        account = { user, password };
-        await startGame(result, user, setLoginStatus);
+        account = { user, password, world: form.world };
+        await startGame(result, user, say);
       }
     } catch (error) {
       log(`login failed: ${error.stack || error.message}`);
-      if (!isCancelled(error)) setLoginStatus(error.message, true);
+      if (!isCancelled(error)) {
+        if (!$('game-world-screen').hidden) showScreen('login-screen');
+        setLoginStatus(error.message, true);
+      }
     } finally {
       $('login-button').disabled = false;
+      $('server-choice').disabled = false;
+      gameWorldChoice.worlds = [];
+    }
+  });
+}
+
+// --- game world choice -----------------------------------------------------------------------------------
+// The screen a login gets when the login server lists several game worlds: their names and how many players
+// are on each. One is picked by a tap, or with the arrows and Enter; "Back" returns to the login screen. A
+// session asks once: its reconnections and changes of character go to the same one (session.js).
+
+const gameWorldChoice = { worlds: [], busy: false };
+
+function setGameWorldStatus(text) { $('game-world-status').textContent = text; }
+
+/** Shows the game world choice and resolves to the one picked. Going back to the login screen ends the login
+ *  that waits on it (session.js, Cancelled). */
+function askGameWorld(worlds) {
+  return new Promise((resolve) => {
+    gameWorldChoice.worlds = worlds;
+    gameWorldChoice.busy = false;
+    $('game-world-account').textContent = deployment.servers.length > 1 ? config.name : '';
+    $('game-world-list').replaceChildren(...worlds.map((world) => {
+      const button = createButton('', () => {
+        if (gameWorldChoice.busy) return;
+        gameWorldChoice.busy = true;
+        for (const other of $('game-world-list').children) other.disabled = true;
+        button.setAttribute('aria-pressed', 'true');
+        log(`game world chosen: ${world.name}`);
+        resolve(world);
+      }, 'game-world');
+      const name = document.createElement('strong');
+      name.textContent = world.name;
+      const players = document.createElement('small');
+      players.textContent = t('gameWorlds.players', { n: world.players });
+      button.append(name, players);
+      return button;
+    }));
+    setGameWorldStatus('');
+    showScreen('game-world-screen');
+    $('game-world-list').firstElementChild?.focus();
+  });
+}
+
+function setUpGameWorldChoice() {
+  $('game-world-back').addEventListener('click', () => backToLogin(''));
+  $('game-world-form').addEventListener('submit', (event) => event.preventDefault());
+  // The arrows go from one game world to the next; Escape is the way back.
+  $('game-world-form').addEventListener('keydown', (event) => {
+    const options = [...$('game-world-list').children];
+    const at = options.indexOf(document.activeElement);
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+    if (step && options.length) {
+      event.preventDefault();
+      options[at < 0 ? 0 : (at + step + options.length) % options.length].focus();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      backToLogin('');
     }
   });
 }
@@ -212,14 +419,16 @@ function setCreationStatus(text, isError = false) {
 
 async function loadData() {
   if (!data) {
-    const loading = new GameData(resources);
+    const loading = new GameData(resources, config.itemIndex);
     await loading.load();
     data = loading;
   }
 }
 
 function showScreen(id) {
-  for (const screen of ['login-screen', 'selection-screen', 'creation-screen', 'game-screen']) $(screen).hidden = screen !== id;
+  for (const screen of ['login-screen', 'game-world-screen', 'selection-screen', 'creation-screen', 'game-screen']) {
+    $(screen).hidden = screen !== id;
+  }
 }
 
 /** What login() returned for an account it did not enter with: the character creation when it has no
@@ -887,6 +1096,7 @@ function backToLogin(reason) {
   forgetAccount();
   showScreen('login-screen');
   setLoginStatus(reason, !!reason);
+  checkServers();                // the login screen appears: one server check each, when there are several
 }
 
 /**
@@ -3825,6 +4035,8 @@ function init() {
   readTheme();
   // The form is hooked up before any wait: that way it is never submitted on its own.
   setUpLogin();
+  setUpServerChoice();
+  setUpGameWorldChoice();
   setUpSelection();
   setUpCreation();
   applyTexts();
@@ -3832,7 +4044,9 @@ function init() {
   // shows the client's own wording for an instant.
   gameReady = loadGame().catch((error) => console.warn(`game file: ${error.message}`));
   gameReady.finally(() => document.body.classList.remove('loading'));
-  configReady = loadConfig().then((c) => { config = c; resources = new Resources(c.data); enable(c.log); });
+  configReady = loadConfig().then((d) => { deployment = d; useServer(rememberedServer()); enable(d.log); });
+  // The server choice waits for the game file too: its texts are in the game's language.
+  Promise.all([configReady, gameReady]).then(() => { buildServerChoice(); checkServers(); });
   setUpTouches();
   setUpHoverCard();
   setUpKeyboard();
@@ -3883,7 +4097,7 @@ const TEST_CONTROLS = {
   noticeButton: 'notice-button', closeKeys: 'close-keys', overlaySecondButton: 'overlay-second-button',
   changeCharacter: 'change-character', logOut: 'log-out', loginLicense: 'login-license',
   settingsLicense: 'settings-license', closeLicense: 'close-license', licenseBody: 'license-body', newAccount: 'new-account', loginPassword: 'password',
-  loginButton: 'login-button',
+  loginButton: 'login-button', loginUser: 'user', serverCheck: 'server-check', gameWorldBack: 'game-world-back',
   selectionEnter: 'selection-enter', selectionNew: 'selection-new', selectionDelete: 'selection-delete',
   selectionBack: 'selection-back', deleteName: 'selection-delete-name', deleteConfirm: 'selection-delete-confirm',
   deleteCancel: 'selection-delete-cancel', selectionPassword: 'selection-password',
@@ -3899,6 +4113,7 @@ const TEST_CONTROLS = {
   keysWindow: 'keys',
 };
 const TEST_LISTS = {
+  serverOption: '#server-list .server-option', gameWorld: '#game-world-list button',
   dialogButton: '#dialog-buttons button', shopItem: '#shop-slots button', shopConfirm: '#shop-buttons button',
   bagItem: '#bag-slots button', statButton: '.stat button', notice: '#notices .notice',
   chatLine: '#chat-history li', emote: '#emote-list button', onlinePlayer: '#chat-online-list button', creationColor: '#creation-colors button',
@@ -4135,6 +4350,7 @@ window.webClient = {
     status: !$('status').hidden, quests: !$('quests').hidden, shop: !$('shop').hidden, chat: !$('chat').hidden,
     overlay: !$('overlay').hidden, minimapLarge: $('minimap').classList.contains('large'), keys: !$('keys').hidden,
     settings: !$('settings').hidden, characterSelection: !$('selection-screen').hidden, trade: !$('trade').hidden,
+    gameWorldChoice: !$('game-world-screen').hidden,
     tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open }),
   /** The license notice: whether it is filled (`ready`), all its text, the copyright, the address of the full
    *  license, the source address it links to, the
@@ -4173,6 +4389,45 @@ window.webClient = {
   untranslated: () => [...document.querySelectorAll('body *')]
     .filter((e) => e.children.length === 0 && /^[a-z]+(\.[a-zA-Z0-9#]+)+$/.test(e.textContent.trim()))
     .map((e) => e.textContent.trim()),
+  /** The server list: whether the login screen shows the server choice (`shown`), the name of the server
+   *  `chosen` and the `description` shown for it, whether it can be changed now (`canChange`: on the login
+   *  screen, with no login under way), the `servers` in the order of serverOption:N (name, description, game
+   *  host and port, bridge, data folder, trade switch, whether it is the chosen one and its server state:
+   *  'checking', 'online', 'notAnswering', or null when it was never checked), the option that has the `focused`
+   *  (its index, or null) and how many server `checks` went out since the page loaded. */
+  servers: () => {
+    const shown = testVisible($('server-choice'));
+    const options = [...$('server-list').querySelectorAll('input')];
+    const focused = options.indexOf(document.activeElement);
+    return {
+      shown, chosen: config ? config.name : null, description: shown ? $('server-description').textContent : '',
+      canChange: shown && !$('server-choice').disabled, focused: focused < 0 ? null : focused, checks: serverChecks,
+      servers: deployment.servers.map((server) => ({ name: server.name, description: server.description,
+        gameHost: server.gameHost, gamePort: server.gamePort, bridge: server.bridge, data: server.data,
+        trade: server.trade, chosen: server === config, state: serverStates.get(server) || null })),
+    };
+  },
+  /** Forgets the server the browser remembers as the last one chosen: the next page load starts on the first. */
+  forgetServer: () => { try { localStorage.removeItem(SERVER_KEY); } catch { /* storage blocked */ } },
+  /** The game worlds: whether the game world choice shows (`open`), the `worlds` it offers in the order of
+   *  gameWorld:N (name and players), the one that has the `focused` (index or null), its `status` line (text,
+   *  and `busy` once one was picked), the name of the game world the session is on (`entered`; null before a
+   *  login) and how many the login server `listed` when it was settled. */
+  gameWorlds: () => {
+    const form = account || (choosing.pending && choosing.pending.form) || (creation.pending && creation.pending.form) || null;
+    const options = [...$('game-world-list').children];
+    const focused = options.indexOf(document.activeElement);
+    const open = !$('game-world-screen').hidden;
+    return {
+      open, worlds: open ? gameWorldChoice.worlds.map((world) => ({ name: world.name, players: world.players })) : [],
+      focused: open && focused >= 0 ? focused : null,
+      status: { text: $('game-world-status').textContent, busy: gameWorldChoice.busy },
+      entered: form && form.world ? form.world.name : null, listed: form && form.world ? form.world.listed : null,
+    };
+  },
+  /** From now on every answer of the login server is read as if it listed these game worlds ([{name, players,
+   *  ip, port}]; without ip or port, those of the first one it really lists); null ends it. */
+  feedGameWorlds: (worlds) => feedGameWorlds(worlds),
   /** The login screen's status line: its text, whether it reports an error, and whether a login is under way. */
   loginStatus: () => ({ text: $('login-status').textContent, error: $('login-status').classList.contains('error'),
     busy: $('login-button').disabled }),

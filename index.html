@@ -24,6 +24,13 @@
   <form id="login-form" autocomplete="on" method="post">
     <h1 id="game-name">Web client</h1>
     <p class="tagline" data-t="login.tagline">Web client</p>
+    <!-- The server choice: only shown when the deployment lists more than one server (js/main.js). -->
+    <fieldset id="server-choice" hidden>
+      <legend data-t="servers.title">Server</legend>
+      <div id="server-list"></div>
+      <p id="server-description"></p>
+      <button id="server-check" type="button" class="link" data-t="servers.check">Check again</button>
+    </fieldset>
     <label for="user" data-t="login.user">Username</label>
     <input id="user" name="user" type="text" required minlength="4" maxlength="23" autocomplete="username"
            autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next">
@@ -35,6 +42,16 @@
     <button id="login-button" type="submit" data-t="login.enter">Log in</button>
     <p id="login-status" role="status" aria-live="polite"></p>
     <button id="login-license" type="button" class="link" aria-haspopup="dialog" data-t="license.open">License and source</button>
+  </form>
+</main>
+
+<main id="game-world-screen" class="screen" hidden>
+  <form id="game-world-form" autocomplete="off" method="post">
+    <h1 data-t="gameWorlds.title">Choose a world</h1>
+    <p id="game-world-account" class="tagline"></p>
+    <div id="game-world-list" role="group" data-t-aria="gameWorlds.list"></div>
+    <p id="game-world-status" role="status" aria-live="polite"></p>
+    <button id="game-world-back" type="button" class="secondary" data-t="gameWorlds.back">Back</button>
   </form>
 </main>
 
