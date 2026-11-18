@@ -51,7 +51,12 @@ server of the list that names an IP:PORT bridge and IP that server's "gameHost";
 bridge and nowhere else. A path without a number (/IP/port, /bridge/IP/port, /bridge/game) means the first
 server. Nothing in a request chooses a bridge or a game host that the file does not name.
 With --public, whoever asks for the page by that name (the tunnel's, with https://) is also told that the
-bridge is at wss://NAME/.
+bridge is at wss://NAME/, and the address a proxy in front reports for the player (CF-Connecting-IP) is believed
+for the log. With --servers it changes only the latter: the bridges of the list are paths of this server, which
+hold under any name.
+Of a request passed on to a bridge only the WebSocket handshake's headers travel (Host, Upgrade, Connection,
+Origin, Sec-WebSocket-*): no cookie, no credential, nothing a proxy in front added.
+/index/particles.json lists the common --data folders only, not a listed server's own.
 --data is required: the game's data folders, in order of priority (the game's before the base).
 To try it with the test world: test-world/README.md.
 Uses only the Python 3 standard library.
@@ -83,6 +88,10 @@ BRIDGE_PATH = re.compile(r"(?:/bridge(?:/([0-9]{1,2}))?)?(/[0-9.]{7,15}/[0-9]{1,
                          r"|/bridge/(game|probe/[A-Za-z0-9./?=:_-]{1,40})")
 # The files of a server of the list that has data folders of its own: its client data and its item index.
 SERVER_FILES = re.compile(r"/servers/([0-9]{1,2})/(?:data/(.+)|(index/items\.json))")
+# The request headers passed on to a bridge, besides every Sec-WebSocket-* one: what the WebSocket handshake
+# needs. ws-tcp-proxy reads the path and Sec-WebSocket-Protocol and nothing else; it knows its client by the
+# connection's own address, not by a header, so nothing about the player's address is passed on.
+BRIDGE_HEADERS = ("host", "upgrade", "connection", "origin")
 MAX_SERVERS = 100                                     # the two digits a path can carry
 SERVER_KEYS = {"name", "description", "gameHost", "gamePort", "bridge", "data", "trade"}
 IPV4 = re.compile(r"(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])")
@@ -312,8 +321,10 @@ def listed_server(name="", description="", game_host="", game_port=6901, bridge=
 
 
 def bridge_address(text):
-    """(IP or name, port) of a bridge written as IP:PORT, or None when it is not written so."""
-    found = re.fullmatch(r"([A-Za-z0-9.-]{1,253}):([0-9]{1,5})", text if isinstance(text, str) else "")
+    """(IP or name, port) of a bridge written as IP:PORT, or None when it is not written so. The address is an
+    IPv4 one or a host name (letters, digits, ".", "-", "_": a container's service name too); an IPv6 address
+    in brackets is not understood, and never was."""
+    found = re.fullmatch(r"([A-Za-z0-9._-]{1,253}):([0-9]{1,5})", text if isinstance(text, str) else "")
     if not found or not 1 <= int(found.group(2)) <= 65535:
         return None
     return found.group(1), int(found.group(2))
@@ -328,7 +339,8 @@ def read_servers(file):
       gamePort     its login server's port, 1 to 65535; 6901 when absent
       bridge       required: "IP:PORT" of its WebSocket-TCP bridge (connections are passed on to it), or a
                    ws:// or wss:// address that the browser reaches by itself (nothing is passed on)
-      data         a folder, or a list of folders in order of priority, with client data of its own
+      data         a folder, or a list of folders in order of priority, with client data of its own (a
+                   relative one is looked for from the folder the server is started in)
       trade        false turns trading between players off on it
     Returns the servers as listed_server() makes them, in the file's order."""
     def fail(text):
@@ -412,6 +424,10 @@ class Handler(BaseHTTPRequestHandler):
         """Passes this WebSocket connection, as it is, to the WebSocket-TCP bridge at `address`: so the game
         travels through the same port as the page and the browser does not need to reach a second port. Both
         come from the caller's server of the list, never from the request (see _respond)."""
+        # Only what the WebSocket handshake is made of goes on to the bridge (BRIDGE_HEADERS): it may be another
+        # machine, and a cookie, a credential or what a proxy in front adds is none of its business.
+        passed = [(name, value) for name, value in self.headers.items()
+                  if name.lower() in BRIDGE_HEADERS or name.lower().startswith("sec-websocket-")]
         try:
             bridge = socket.create_connection(address, timeout=5)
         except OSError:
@@ -421,8 +437,7 @@ class Handler(BaseHTTPRequestHandler):
         client = self.connection
         try:
             bridge.settimeout(None)
-            request = "GET %s HTTP/1.1\r\n%s\r\n" % (
-                target, "".join("%s: %s\r\n" % pair for pair in self.headers.items()))
+            request = "GET %s HTTP/1.1\r\n%s\r\n" % (target, "".join("%s: %s\r\n" % pair for pair in passed))
             bridge.sendall(request.encode("iso-8859-1"))
             while True:
                 ready, _, _ = select.select([client, bridge], [], [], 600)
@@ -592,10 +607,14 @@ def parse_args(argv=None):
     ap.add_argument("--game", type=Path, help="folder with the game's own files: game.json, icons/, theme")
     ap.add_argument("--game-port", type=int, help="the login server's port (default 6901)")
     ap.add_argument("--bridge-port", type=int, help="the bridge's port on the page's machine (default 8092)")
-    ap.add_argument("--public", default="", help="public (https) name it is also served under")
+    ap.add_argument("--public", default="",
+                    help="public (https) name it is also served under: whoever asks by it is told the bridge is at "
+                    "wss://NAME/, and the player's address a proxy reports (CF-Connecting-IP) is believed. With "
+                    "--servers only the second: the list's bridge paths hold under any name")
     ap.add_argument("--game-host", default="", help="IP of the game server as seen from the bridge")
     ap.add_argument("--bridge", default="", metavar="IP:PORT",
-                    help="WebSocket-TCP bridge to which WebSocket connections reaching this port are passed")
+                    help="WebSocket-TCP bridge to which WebSocket connections reaching this port are passed "
+                    "(an IPv4 address or a host name; no IPv6)")
     ap.add_argument("--servers", type=Path, metavar="FILE",
                     help="a JSON list of servers of the same game for the page to offer, each with its game "
                     "host, port and bridge; in place of --game-host, --game-port, --bridge and --bridge-port")
@@ -689,13 +708,14 @@ def configure(server, args, data, index):
             if listed.data:
                 entry["itemIndex"] = "servers/%d/index/items.json" % at
                 listed.index, listed.index_gzip = packed_index(listed.data)
-            if listed.trade is False or (listed.trade is None and args.no_trade):
-                entry["trade"] = False
+            # Each entry says its own: the page fills what an entry leaves out from the keys outside the list,
+            # which repeat the first server.
+            entry["trade"] = not (listed.trade is False or (listed.trade is None and args.no_trade))
             entries.append(entry)
         first = servers[0]
         server.config = {"gameHost": first.game_host, "gamePort": first.game_port, "data": "data/", "servers": entries}
         server.config.update({"bridge": first.bridge_url} if first.bridge_url else {"bridgeHere": True})
-        if "trade" in entries[0]:
+        if not entries[0]["trade"]:
             server.config["trade"] = False
         server.servers = servers
         server.public_config = server.config

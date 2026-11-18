@@ -405,6 +405,7 @@ class FakeBridge:
 
     def __init__(self):
         self.asked = []
+        self.headers = []          # per request, the names of its headers, in lower case and sorted
         self.listener = socket.socket()
         self.listener.bind(("127.0.0.1", 0))
         self.listener.listen(8)
@@ -427,6 +428,8 @@ class FakeBridge:
                             break
                         request += chunk
                     self.asked.append(request.split(b"\r\n", 1)[0].decode("latin-1"))
+                    self.headers.append(sorted(line.split(b":", 1)[0].decode("latin-1").lower()
+                                               for line in request.split(b"\r\n")[1:] if b":" in line))
                     connection.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n")
                 except OSError:
                     pass
@@ -438,7 +441,10 @@ class FakeBridge:
 def upgrade(port, path):
     """Asks the file server for a WebSocket on `path`; returns the status of its answer, or None."""
     request = ("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-               "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nSec-WebSocket-Version: 13\r\n\r\n" % path)
+               "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nSec-WebSocket-Version: 13\r\n"
+               "Sec-WebSocket-Protocol: binary\r\nOrigin: http://127.0.0.1\r\nCookie: session=secret\r\n"
+               "Authorization: Basic c2VjcmV0\r\nCF-Connecting-IP: 203.0.113.9\r\nX-Forwarded-For: 203.0.113.9\r\n"
+               "X-Anything: else\r\n\r\n" % path)
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
             s.sendall(request.encode("latin-1"))
@@ -472,6 +478,11 @@ def stopped(server):
     server.terminate()
     return server.communicate(timeout=10)[1].decode("utf-8", "replace")
 
+
+# Of what upgrade() sends, the headers a bridge must get, and no other (no Cookie, no Authorization, nothing a
+# proxy in front adds).
+PASSED_HEADERS = ["connection", "host", "origin", "sec-websocket-key", "sec-websocket-protocol",
+                  "sec-websocket-version", "upgrade"]
 
 # For validate_server_list: WebSocket paths asked of a file server that lists three servers (0: game host
 # 127.0.0.1, port 6901, the bridge A; 1: game host 127.0.0.2, port 7001, the bridge B, data of its own; 2: a
@@ -551,8 +562,9 @@ def validate_server_list():
                     {"name": "Second", "description": "", "gameHost": "127.0.0.2", "gamePort": 7001, "bridge": "bridge/1/",
                      "data": "servers/1/data/", "itemIndex": "servers/1/index/items.json", "trade": False},
                     {"name": "Third", "description": "", "gameHost": "127.0.0.3", "gamePort": 6901,
-                     "bridge": "wss://bridge.example/", "data": "data/"},
+                     "bridge": "wss://bridge.example/", "data": "data/", "trade": True},
                 ]
+                wanted[0]["trade"] = True
                 if config.get("servers") != wanted:
                     fail("with --servers, /config.json lists %r, not %r" % (config.get("servers"), wanted))
                 if (config.get("gameHost"), config.get("gamePort"), config.get("bridgeHere")) != ("127.0.0.1", 6901, True):
@@ -566,6 +578,10 @@ def validate_server_list():
                     if got != status or reached != expected:
                         fail("a WebSocket for %s answered %s and reached %r, not %d and %r" % (
                             path, got, reached, status, expected))
+                astray = [names for each in bridges.values() for names in each.headers if names != PASSED_HEADERS]
+                if astray or not a.headers or not b.headers:
+                    fail("a bridge was passed the headers %r, not only the WebSocket handshake's (%r)" % (
+                        astray[:1], PASSED_HEADERS))
                 if ask(port, b"GET /bridge/0/127.0.0.1/6901 HTTP/1.0\r\n\r\n") != 404 or a.asked[-1:] == ["GET /127.0.0.1/6901 HTTP/1.0"]:
                     fail("a request that is not a WebSocket was passed on to a bridge")
                 for target, status in (("/servers/1/data/sfx/b.ogg", 200), ("/servers/1/index/items.json", 200),
@@ -581,6 +597,27 @@ def validate_server_list():
             finally:
                 if "Traceback" in stopped(server):
                     fail("it raised while serving a server list")
+
+            # Trade off on the first server only: each entry says its own, and outside the list only the first's.
+            file.write_text(json.dumps([dict(listed[0], trade=False), dict(listed[2], trade=True), listed[2] | {"name": "Fourth"}]))
+            for options, wanted in (([], [False, True, True]), (["--no-trade"], [False, True, False])):
+                server, port = started(["--data", str(temp / "data"), "--servers", str(file), *options])
+                try:
+                    with urllib.request.urlopen("http://127.0.0.1:%d/config.json" % port, timeout=10) as answer:
+                        config = json.load(answer)
+                    got = [entry.get("trade") for entry in config.get("servers", [])]
+                    if got != wanted or config.get("trade") is not False:
+                        fail("trade off on the first server%s: the entries say %r (wanted %r), outside the list %r" % (
+                            " with --no-trade" if options else "", got, wanted, config.get("trade")))
+                except (OSError, ValueError) as error:
+                    fail("trade off on the first server: %s" % error)
+                finally:
+                    stopped(server)
+            file.write_text(json.dumps([dict(GOOD_SERVER, bridge="bridge_service-1.internal:8092")]))
+            server, port = started(["--data", str(temp / "data"), "--servers", str(file)])
+            if server.poll() is not None:
+                fail("a bridge named as a container's service (with _) kept it from starting")
+            stopped(server)
 
             # The options of one server: everything as before, and no list in /config.json.
             server, port = started(["--data", str(temp / "data"), "--game-host", "127.0.0.1",
