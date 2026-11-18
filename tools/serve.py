@@ -8,7 +8,10 @@
                     documents, test world or anything else
   /data/PATH     -> the first file that exists among the data folders, in order: first the game's own content
                     and then the base. So a file of the game hides the base's file with the same path.
-  /config.json   -> which game server and which WebSocket bridge the client connects to
+  /config.json   -> which server, or which list of servers, the client plays on, and each one's WebSocket bridge
+  /servers/N/data/PATH, /servers/N/index/items.json
+                 -> only with --servers: the client data and the item index of the server N of the list, when
+                    it names data folders of its own
   POST /log      -> only with --log FILE: appends to that file a diagnostics line sent by the client
                     (browser errors on a phone, where no console is in sight)
   /index/particles.json -> list of the particle effect files (for the particles.html gallery)
@@ -21,7 +24,7 @@ Every rule looks at the request's path once normalised (request_path); a target 
 gets 400. A connection silent or stalled for TIMEOUT seconds is dropped.
 
 Usage: tools/serve.py [--host 127.0.0.1] [--port 8093] [--client DIR] [--data DIR ...] [--game DIR]
-         [--game-port 6901] [--bridge-port 8092] [--game-host IP] [--bridge IP:PORT]
+         [--game-port 6901] [--bridge-port 8092] [--game-host IP] [--bridge IP:PORT] | [--servers FILE]
          [--public NAME] [--log FILE] [--no-trade] [--verbose]
        tools/serve.py --index [--data DIR ...]    writes the item index to the output and exits
 
@@ -38,6 +41,15 @@ WebSocket-TCP bridge, and /config.json tells the client that the bridge is right
 a single port. With --game-host too, only paths that name that IP are passed. This pass keeps one thread per
 connection, with no limit on how many nor on how long a silent one lasts (10 minutes without a byte): it is a
 development server, and a public game wants a web server in front.
+With --servers FILE, in place of --game-host, --game-port, --bridge and --bridge-port, the page offers a list of
+servers of the same game. FILE is a JSON list of objects (see read_servers): "name" and "description", "gameHost"
+(the IPv4 address its game servers announce) and "gamePort" (its login server's, 6901 when absent), "bridge" (IP:PORT
+of its WebSocket-TCP bridge, which this server passes connections on to, or a ws:// or wss:// address the browser
+reaches by itself) and, optionally, "data" (folders with client data of its own, as --data) and "trade" (false
+turns trading off on it). A WebSocket connection is passed on only when its path is /bridge/N/IP/port with N a
+server of the list that names an IP:PORT bridge and IP that server's "gameHost"; it goes to that server's
+bridge and nowhere else. A path without a number (/IP/port, /bridge/IP/port, /bridge/game) means the first
+server. Nothing in a request chooses a bridge or a game host that the file does not name.
 With --public, whoever asks for the page by that name (the tunnel's, with https://) is also told that the
 bridge is at wss://NAME/.
 --data is required: the game's data folders, in order of priority (the game's before the base).
@@ -57,6 +69,7 @@ import socket
 import sys
 import threading
 import time
+import types
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -64,8 +77,15 @@ from xml.etree import ElementTree
 
 CLIENT = Path(__file__).resolve().parent.parent      # the client's folder
 # /IP/port, as ws-tcp-proxy expects it; with /bridge in front it works too, and /bridge/game is the game server
-# of --game-host (for browsers or filters that do not let through a path shaped like an IP).
-BRIDGE_PATH = re.compile(r"(?:/bridge)?(/[0-9.]{7,15}/[0-9]{1,5})|/bridge/(game|probe/[A-Za-z0-9./?=:_-]{1,40})")
+# of --game-host (for browsers or filters that do not let through a path shaped like an IP). /bridge/N/IP/port
+# names the server N of the server list (from 0); without a number it is the first, or the only one.
+BRIDGE_PATH = re.compile(r"(?:/bridge(?:/([0-9]{1,2}))?)?(/[0-9.]{7,15}/[0-9]{1,5})"
+                         r"|/bridge/(game|probe/[A-Za-z0-9./?=:_-]{1,40})")
+# The files of a server of the list that has data folders of its own: its client data and its item index.
+SERVER_FILES = re.compile(r"/servers/([0-9]{1,2})/(?:data/(.+)|(index/items\.json))")
+MAX_SERVERS = 100                                     # the two digits a path can carry
+SERVER_KEYS = {"name", "description", "gameHost", "gamePort", "bridge", "data", "trade"}
+IPV4 = re.compile(r"(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])")
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("application/xml", ".tmx")
@@ -275,6 +295,92 @@ def item_index(folders):
     return items
 
 
+def packed_index(folders):
+    """The item index of those data folders as the server sends it: (JSON bytes, the same gzipped)."""
+    index = json.dumps(item_index(folders), ensure_ascii=False, separators=(",", ":")).encode()
+    return index, gzip.compress(index, 6, mtime=0)
+
+
+def listed_server(name="", description="", game_host="", game_port=6901, bridge=None, bridge_url=None,
+                  data=None, trade=None):
+    """A server as the file server knows it. bridge: (IP, port) of the WebSocket-TCP bridge that connections for
+    this server are passed on to, or None when none is; bridge_url: the address the browser reaches its bridge
+    at by itself; data: its own data folders, or None for the common ones; trade: False turns trading off."""
+    return types.SimpleNamespace(name=name, description=description, game_host=game_host, game_port=game_port,
+                                 bridge=bridge, bridge_url=bridge_url, data=data, trade=trade,
+                                 game_target="/%s/%d" % (game_host, game_port), index=None, index_gzip=None)
+
+
+def bridge_address(text):
+    """(IP or name, port) of a bridge written as IP:PORT, or None when it is not written so."""
+    found = re.fullmatch(r"([A-Za-z0-9.-]{1,253}):([0-9]{1,5})", text if isinstance(text, str) else "")
+    if not found or not 1 <= int(found.group(2)) <= 65535:
+        return None
+    return found.group(1), int(found.group(2))
+
+
+def read_servers(file):
+    """The server list of --servers FILE: a JSON list of 1 to MAX_SERVERS objects with the keys of SERVER_KEYS.
+    Anything else in it stops the server from starting (a typo must not leave a server half configured):
+      name         required, 1 to 40 characters, no two alike (the browser remembers the chosen one by it)
+      description  a line shown for the chosen server, up to 200 characters; "" when absent
+      gameHost     required: the IPv4 address its game servers announce, and the only one asked of its bridge
+      gamePort     its login server's port, 1 to 65535; 6901 when absent
+      bridge       required: "IP:PORT" of its WebSocket-TCP bridge (connections are passed on to it), or a
+                   ws:// or wss:// address that the browser reaches by itself (nothing is passed on)
+      data         a folder, or a list of folders in order of priority, with client data of its own
+      trade        false turns trading between players off on it
+    Returns the servers as listed_server() makes them, in the file's order."""
+    def fail(text):
+        raise SystemExit("FAIL: --servers %s: %s" % (file, text))
+    try:
+        listed = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        fail(error)
+    if not isinstance(listed, list) or not 1 <= len(listed) <= MAX_SERVERS or not all(isinstance(e, dict) for e in listed):
+        fail("it must be a JSON list of 1 to %d objects, one per server" % MAX_SERVERS)
+    servers = []
+    for at, entry in enumerate(listed):
+        where = "server %d" % at
+        unknown = sorted(set(entry) - SERVER_KEYS)
+        if unknown:
+            fail("%s: unknown key %s (the keys are %s)" % (where, ", ".join(unknown), ", ".join(sorted(SERVER_KEYS))))
+        name = entry.get("name")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40 or not name.isprintable():
+            fail("%s: \"name\" must be a text of 1 to 40 characters" % where)
+        name = name.strip()
+        if any(other.name == name for other in servers):
+            fail("%s: the name %r is given twice" % (where, name))
+        description = entry.get("description", "")
+        if not isinstance(description, str) or len(description) > 200 or not description.isprintable():
+            fail("%s: \"description\" must be a text of at most 200 characters" % where)
+        host = entry.get("gameHost")
+        if not isinstance(host, str) or not IPV4.fullmatch(host):
+            fail("%s: \"gameHost\" must be the IPv4 address its game servers announce" % where)
+        port = entry.get("gamePort", 6901)
+        if type(port) is not int or not 1 <= port <= 65535:
+            fail("%s: \"gamePort\" must be a port number" % where)
+        bridge = entry.get("bridge")
+        direct = bridge if isinstance(bridge, str) and re.fullmatch(r"wss?://[!-~]{1,200}", bridge) else None
+        passed = None if direct else bridge_address(bridge)
+        if not direct and not passed:
+            fail("%s: \"bridge\" must be IP:PORT of its WebSocket-TCP bridge, or a ws:// or wss:// address" % where)
+        data = entry.get("data")
+        if data is not None:
+            data = [data] if isinstance(data, str) else data
+            if not isinstance(data, list) or not data or not all(isinstance(d, str) and d for d in data):
+                fail("%s: \"data\" must be a folder or a list of folders" % where)
+            data = [Path(d).resolve() for d in data]
+            for folder in data:
+                if not folder.is_dir():
+                    fail("%s: the data folder %s does not exist" % (where, folder))
+        trade = entry.get("trade")
+        if trade is not None and type(trade) is not bool:
+            fail("%s: \"trade\" must be true or false" % where)
+        servers.append(listed_server(name, description.strip(), host, port, passed, direct, data, trade))
+    return servers
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "WebClient/0"
     timeout = TIMEOUT          # set on the connection's socket (socketserver.StreamRequestHandler.setup)
@@ -302,11 +408,12 @@ class Handler(BaseHTTPRequestHandler):
                             % (time.strftime("%Y-%m-%dT%H:%M:%S"), player_address(self), via, text))
         self._headers(204, "text/plain; charset=utf-8", 0)
 
-    def _to_bridge(self, target):
-        """Passes this WebSocket connection, as it is, to the WebSocket-TCP bridge: so the game travels through
-        the same port as the page and the browser does not need to reach a second port."""
+    def _to_bridge(self, address, target):
+        """Passes this WebSocket connection, as it is, to the WebSocket-TCP bridge at `address`: so the game
+        travels through the same port as the page and the browser does not need to reach a second port. Both
+        come from the caller's server of the list, never from the request (see _respond)."""
         try:
-            bridge = socket.create_connection(self.server.bridge, timeout=5)
+            bridge = socket.create_connection(address, timeout=5)
         except OSError:
             self._headers(502, "text/plain; charset=utf-8", 0)
             return
@@ -337,14 +444,19 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body[start:start + CHUNK])
 
     def _respond(self, with_body):
-        shape = BRIDGE_PATH.fullmatch(self.path) if with_body and self.server.bridge else None
+        shape = BRIDGE_PATH.fullmatch(self.path) if with_body and self.server.passes else None
         if shape and (self.headers.get("Upgrade") or "").lower() == "websocket":
-            target = shape.group(1) or self.server.game_target
-            # With --game-host, the bridge is asked for that IP only, whatever its own allow list says.
-            if self.server.game_host and target.split("/")[1] != self.server.game_host:
+            # Which bridge, and which game host may be asked of it, come from the server of the list that the
+            # path numbers (the first one without a number): the request names neither. A number past the list,
+            # a server whose bridge the browser reaches by itself, or an IP that is not that server's game host
+            # (with --game-host or --servers; whatever the bridge's own allow list says) is refused.
+            listed = self.server.listed(shape.group(1))
+            target = shape.group(2) or (listed.game_target if listed else "")
+            if (listed is None or listed.bridge is None
+                    or (listed.game_host and target.split("/")[1] != listed.game_host)):
                 self._headers(403, "text/plain; charset=utf-8", 0)
                 return
-            self._to_bridge(target)
+            self._to_bridge(listed.bridge, target)
             return
         # Every rule below looks at the normalised path, the one that will be opened (see request_path).
         path = request_path(self.path)
@@ -359,9 +471,16 @@ class Handler(BaseHTTPRequestHandler):
             if with_body:
                 self._send(body)
             return
-        if path == "/index/items.json":
+        # A server of the list with data folders of its own: its files are looked for there, and nowhere else.
+        own = SERVER_FILES.fullmatch(path)
+        own_server = self.server.listed(own.group(1)) if own else None
+        if own and (own_server is None or own_server.data is None):
+            self._headers(404, "text/plain; charset=utf-8", 0)
+            return
+        if path == "/index/items.json" or (own and own.group(3)):
             compressed = "gzip" in (self.headers.get("Accept-Encoding") or "")
-            body = self.server.index_gzip if compressed else self.server.index
+            holder = own_server if own else self.server
+            body = holder.index_gzip if compressed else holder.index
             self._headers(200, "application/json", len(body), "gzip" if compressed else None)
             if with_body:
                 self._send(body)
@@ -387,6 +506,11 @@ class Handler(BaseHTTPRequestHandler):
         elif game and (path.startswith("/game/") or path.startswith("/icons/")):
             # The game's own files (icons, theme stylesheet) live outside the client.
             file = inside(game, path[len("/game/"):] if path.startswith("/game/") else path[1:])
+        elif own:
+            for folder in own_server.data:
+                file = inside(folder, own.group(2))
+                if file:
+                    break
         elif path.startswith("/data/"):
             for folder in self.server.data:
                 file = inside(folder, path[len("/data/"):])
@@ -466,18 +590,27 @@ def parse_args(argv=None):
     ap.add_argument("--client", type=Path, default=CLIENT)
     ap.add_argument("--data", type=Path, action="append")
     ap.add_argument("--game", type=Path, help="folder with the game's own files: game.json, icons/, theme")
-    ap.add_argument("--game-port", type=int, default=6901)
-    ap.add_argument("--bridge-port", type=int, default=8092)
+    ap.add_argument("--game-port", type=int, help="the login server's port (default 6901)")
+    ap.add_argument("--bridge-port", type=int, help="the bridge's port on the page's machine (default 8092)")
     ap.add_argument("--public", default="", help="public (https) name it is also served under")
     ap.add_argument("--game-host", default="", help="IP of the game server as seen from the bridge")
     ap.add_argument("--bridge", default="", metavar="IP:PORT",
                     help="WebSocket-TCP bridge to which WebSocket connections reaching this port are passed")
+    ap.add_argument("--servers", type=Path, metavar="FILE",
+                    help="a JSON list of servers of the same game for the page to offer, each with its game "
+                    "host, port and bridge; in place of --game-host, --game-port, --bridge and --bridge-port")
     ap.add_argument("--verbose", action="store_true", help="write every request")
     ap.add_argument("--index", action="store_true", help="write the item index and exit")
     ap.add_argument("--log", type=Path, help="file where the diagnostics the client sends are written")
     ap.add_argument("--no-trade", action="store_true",
                     help="turn trading between players off in the client: no trade in the player menu, requests declined")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    if args.servers and (args.game_host or args.bridge or args.game_port is not None or args.bridge_port is not None):
+        ap.error("--servers names each server's game host, port and bridge: leave out --game-host, --game-port, "
+                 "--bridge and --bridge-port")
+    args.game_port = 6901 if args.game_port is None else args.game_port
+    args.bridge_port = 8092 if args.bridge_port is None else args.bridge_port
+    return args
 
 
 def build_server(args, data, index):
@@ -496,6 +629,7 @@ def configure(server, args, data, index):
     """Gives the server what the handler reads from it."""
     server.index = index
     server.index_gzip = gzip.compress(index, 6, mtime=0)
+    servers = read_servers(args.servers) if getattr(args, "servers", None) else None
     server.client = args.client.resolve()
     # The game's own files: name, language, texts and icons. The app manifest is also built from them.
     server.game = args.game.resolve() if args.game else None
@@ -529,18 +663,47 @@ def configure(server, args, data, index):
         server.config["trade"] = False
     if args.game_host:
         server.config["gameHost"] = args.game_host
-    server.bridge = None
-    server.game_host = args.game_host
-    server.game_target = "/%s/%d" % (args.game_host, args.game_port)
-    if args.bridge:
-        ip, _, port = args.bridge.rpartition(":")
-        server.bridge = (ip, int(port))
-        server.config["bridgeHere"] = True
-    if args.public and not args.game_host:
-        raise SystemExit("FAIL: --public also needs --game-host")
+    if servers is None:
+        # One server, from the options: /config.json stays as it always was and the page shows no server choice.
+        only = listed_server(game_host=args.game_host, game_port=args.game_port)
+        if args.bridge:
+            only.bridge = bridge_address(args.bridge)
+            if only.bridge is None:
+                raise SystemExit("FAIL: --bridge %s: not IP:PORT" % args.bridge)
+            server.config["bridgeHere"] = True
+        if args.public and not args.game_host:
+            raise SystemExit("FAIL: --public also needs --game-host")
+        server.servers = [only]
+        server.public_config = dict(server.config, gameHost=args.game_host,
+                                    bridge="wss://%s/" % args.public.lower())
+    else:
+        # The server list. Each entry tells the page everything about its server; a bridge that is passed on
+        # is a path of this very server (relative, so it holds under any name the page is opened with), which
+        # carries the server's number. The keys outside the list repeat the first server, for what reads only
+        # them (diagnostics.html, tools).
+        entries = []
+        for at, listed in enumerate(servers):
+            entry = {"name": listed.name, "description": listed.description, "gameHost": listed.game_host,
+                     "gamePort": listed.game_port, "bridge": listed.bridge_url or "bridge/%d/" % at,
+                     "data": "servers/%d/data/" % at if listed.data else "data/"}
+            if listed.data:
+                entry["itemIndex"] = "servers/%d/index/items.json" % at
+                listed.index, listed.index_gzip = packed_index(listed.data)
+            if listed.trade is False or (listed.trade is None and args.no_trade):
+                entry["trade"] = False
+            entries.append(entry)
+        first = servers[0]
+        server.config = {"gameHost": first.game_host, "gamePort": first.game_port, "data": "data/", "servers": entries}
+        server.config.update({"bridge": first.bridge_url} if first.bridge_url else {"bridgeHere": True})
+        if "trade" in entries[0]:
+            server.config["trade"] = False
+        server.servers = servers
+        server.public_config = server.config
+    # The servers a WebSocket connection may be passed on for, by their number in the list (see _respond).
+    server.listed = lambda number: (lambda at: server.servers[at] if at < len(server.servers) else None)(
+        int(number) if number else 0)
+    server.passes = any(listed.bridge for listed in server.servers)
     server.public = args.public.lower() or None
-    server.public_config = dict(server.config, gameHost=args.game_host,
-                                bridge="wss://%s/" % args.public.lower())
     server.verbose = args.verbose
     server.log = args.log
     server.lock = threading.Lock()
@@ -556,8 +719,7 @@ def main():
     for folder in [args.client, *data]:
         if not folder.is_dir():
             raise SystemExit("FAIL: %s: does not exist" % folder)
-    index = json.dumps(item_index([d.resolve() for d in data]), ensure_ascii=False,
-                       separators=(",", ":")).encode()
+    index = packed_index([d.resolve() for d in data])[0]
     if args.index:
         sys.stdout.buffer.write(index + b"\n")
         return

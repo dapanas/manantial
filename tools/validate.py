@@ -26,6 +26,7 @@
 Whatever the machine lacks is warned about and skipped: Node for step 1, the server's protocol.py for step 2.
 Usage: tools/validate.py [--forbid WORD ...] [--forbid-file FILE ...] [--theme FILE ...]. Uses only the standard library.
 """
+import json
 import os
 import re
 import shutil
@@ -33,7 +34,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.request
 from pathlib import Path
 
 CLIENT = Path(__file__).resolve().parent.parent
@@ -396,6 +399,242 @@ def validate_file_server():
     return failures
 
 
+class FakeBridge:
+    """A stand-in for a WebSocket-TCP bridge: accepts connections on a free local port, notes the first line of
+    what each one asks and answers that the WebSocket is open."""
+
+    def __init__(self):
+        self.asked = []
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(8)
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                connection, _ = self.listener.accept()
+            except OSError:
+                return
+            with connection:
+                connection.settimeout(5)
+                try:
+                    request = b""
+                    while b"\r\n\r\n" not in request:
+                        chunk = connection.recv(4096)
+                        if not chunk:
+                            break
+                        request += chunk
+                    self.asked.append(request.split(b"\r\n", 1)[0].decode("latin-1"))
+                    connection.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n")
+                except OSError:
+                    pass
+
+    def close(self):
+        self.listener.close()
+
+
+def upgrade(port, path):
+    """Asks the file server for a WebSocket on `path`; returns the status of its answer, or None."""
+    request = ("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nSec-WebSocket-Version: 13\r\n\r\n" % path)
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+            s.sendall(request.encode("latin-1"))
+            answer = b""
+            while b"\r\n" not in answer:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                answer += chunk
+    except OSError:
+        return None
+    parts = answer.split(b"\r\n", 1)[0].split()
+    return int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else None
+
+
+def started(options):
+    """serve.py started with those options on a free local port: (process, port) once it answers, or once it
+    ended by itself."""
+    port = free_port()
+    server = subprocess.Popen([sys.executable, str(CLIENT / "tools" / "serve.py"), "--port", str(port), *options],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    for _ in range(100):
+        if ask(port, b"HEAD / HTTP/1.0\r\n\r\n") is not None or server.poll() is not None:
+            break
+        time.sleep(0.1)
+    return server, port
+
+
+def stopped(server):
+    """Ends a server of started() and returns what it wrote as errors."""
+    server.terminate()
+    return server.communicate(timeout=10)[1].decode("utf-8", "replace")
+
+
+# For validate_server_list: WebSocket paths asked of a file server that lists three servers (0: game host
+# 127.0.0.1, port 6901, the bridge A; 1: game host 127.0.0.2, port 7001, the bridge B, data of its own; 2: a
+# bridge the browser reaches by itself), the status it must answer and, when it passes the connection on, which
+# bridge must get it and with which path. Nothing else may reach a bridge.
+PASSED_ON = [
+    ("/bridge/0/127.0.0.1/6901", 101, "A", "/127.0.0.1/6901"), ("/bridge/1/127.0.0.2/7001", 101, "B", "/127.0.0.2/7001"),
+    ("/bridge/1/127.0.0.2/6122", 101, "B", "/127.0.0.2/6122"), ("/bridge/01/127.0.0.2/7001", 101, "B", "/127.0.0.2/7001"),
+    ("/127.0.0.1/6901", 101, "A", "/127.0.0.1/6901"), ("/bridge/127.0.0.1/6122", 101, "A", "/127.0.0.1/6122"),
+    ("/bridge/game", 101, "A", "/127.0.0.1/6901"),
+    ("/bridge/1/127.0.0.1/6901", 403, None, None), ("/bridge/0/127.0.0.2/7001", 403, None, None),
+    ("/bridge/2/127.0.0.3/6901", 403, None, None), ("/bridge/3/127.0.0.1/6901", 403, None, None),
+    ("/bridge/99/127.0.0.1/6901", 403, None, None), ("/127.0.0.2/7001", 403, None, None),
+    ("/bridge/127.0.0.2/7001", 403, None, None), ("/bridge/1/10.1.2.3/80", 403, None, None),
+    ("/bridge/1/127.000.000.002/7001", 403, None, None), ("/bridge/0/127.0.0.1./6901", 403, None, None),
+    ("/bridge/1/127.0.0.2/7001/x", 404, None, None), ("/bridge/-1/127.0.0.1/6901", 404, None, None),
+    ("/bridge/100/127.0.0.1/6901", 404, None, None), ("/bridge/1/127.0.0.2:9/7001", 404, None, None),
+    ("/bridge/1/example.org/80", 404, None, None), ("/bridge/1//127.0.0.2/7001", 404, None, None),
+    ("/bridge/1/127.0.0.2/7001?x=/127.0.0.1/1", 404, None, None), ("/bridge/0/%31%32%37.0.0.1/6901", 404, None, None),
+    ("/servers/1/127.0.0.2/7001", 404, None, None),
+]
+# Server lists that must keep the file server from starting, each a list of entries changed from a good one.
+GOOD_SERVER = {"name": "One", "gameHost": "127.0.0.1", "bridge": "127.0.0.1:1"}
+BAD_SERVER_LISTS = [
+    ("no server", []), ("not a list", {"servers": [GOOD_SERVER]}), ("no name", [dict(GOOD_SERVER, name="")]),
+    ("a name twice", [GOOD_SERVER, GOOD_SERVER]), ("no game host", [{"name": "One", "bridge": "127.0.0.1:1"}]),
+    ("a game host that is a name", [dict(GOOD_SERVER, gameHost="example.org")]),
+    ("a game host out of range", [dict(GOOD_SERVER, gameHost="127.0.0.256")]),
+    ("no bridge", [{"name": "One", "gameHost": "127.0.0.1"}]), ("a bridge without a port", [dict(GOOD_SERVER, bridge="127.0.0.1")]),
+    ("a bridge that is a web address", [dict(GOOD_SERVER, bridge="http://127.0.0.1:1/")]),
+    ("a port that is a text", [dict(GOOD_SERVER, gamePort="6901")]), ("a port out of range", [dict(GOOD_SERVER, gamePort=70000)]),
+    ("an unknown key", [dict(GOOD_SERVER, gamehost="127.0.0.1")]), ("a data folder that is missing", [dict(GOOD_SERVER, data="/nonexistent/folder")]),
+    ("trade that is not a switch", [dict(GOOD_SERVER, trade="no")]),
+]
+
+
+def validate_server_list():
+    """tools/serve.py with a server list (--servers): /config.json lists the servers; a WebSocket connection is
+    passed on only to the bridge of the server its path numbers and only for that server's game host (PASSED_ON,
+    seen from two stand-in bridges); a server's own data folder and item index are served under its number and
+    nothing else is; a list that is wrong keeps the server from starting; and with the options of one server
+    everything is as before."""
+    failures = 0
+
+    def fail(text):
+        nonlocal failures
+        failures += 1
+        print("FAIL: tools/serve.py: %s" % text)
+
+    with tempfile.TemporaryDirectory() as temp:
+        temp = Path(temp)
+        for folder, sound in (("data", "a.ogg"), ("own", "b.ogg")):
+            (temp / folder / "sfx").mkdir(parents=True)
+            (temp / folder / "sfx" / sound).write_bytes(b"OggS" + bytes(60))
+        a, b = FakeBridge(), FakeBridge()
+        bridges = {"A": a, "B": b}
+        try:
+            listed = [
+                {"name": "First", "description": "The first one", "gameHost": "127.0.0.1", "bridge": "127.0.0.1:%d" % a.port},
+                {"name": "Second", "gameHost": "127.0.0.2", "gamePort": 7001, "bridge": "127.0.0.1:%d" % b.port,
+                 "data": [str(temp / "own")], "trade": False},
+                {"name": "Third", "gameHost": "127.0.0.3", "bridge": "wss://bridge.example/"},
+            ]
+            file = temp / "servers.json"
+            file.write_text(json.dumps(listed))
+            server, port = started(["--data", str(temp / "data"), "--servers", str(file)])
+            try:
+                try:
+                    with urllib.request.urlopen("http://127.0.0.1:%d/config.json" % port, timeout=10) as answer:
+                        config = json.load(answer)
+                except (OSError, ValueError) as error:
+                    config = {}
+                    fail("with --servers, /config.json: %s" % error)
+                wanted = [
+                    {"name": "First", "description": "The first one", "gameHost": "127.0.0.1", "gamePort": 6901,
+                     "bridge": "bridge/0/", "data": "data/"},
+                    {"name": "Second", "description": "", "gameHost": "127.0.0.2", "gamePort": 7001, "bridge": "bridge/1/",
+                     "data": "servers/1/data/", "itemIndex": "servers/1/index/items.json", "trade": False},
+                    {"name": "Third", "description": "", "gameHost": "127.0.0.3", "gamePort": 6901,
+                     "bridge": "wss://bridge.example/", "data": "data/"},
+                ]
+                if config.get("servers") != wanted:
+                    fail("with --servers, /config.json lists %r, not %r" % (config.get("servers"), wanted))
+                if (config.get("gameHost"), config.get("gamePort"), config.get("bridgeHere")) != ("127.0.0.1", 6901, True):
+                    fail("with --servers, /config.json outside the list does not repeat the first server: %r" % config)
+                for path, status, bridge, passed in PASSED_ON:
+                    before = {name: len(each.asked) for name, each in bridges.items()}
+                    got = upgrade(port, path)
+                    time.sleep(0.05)
+                    reached = {name: each.asked[before[name]:] for name, each in bridges.items() if each.asked[before[name]:]}
+                    expected = {bridge: ["GET %s HTTP/1.1" % passed]} if bridge else {}
+                    if got != status or reached != expected:
+                        fail("a WebSocket for %s answered %s and reached %r, not %d and %r" % (
+                            path, got, reached, status, expected))
+                if ask(port, b"GET /bridge/0/127.0.0.1/6901 HTTP/1.0\r\n\r\n") != 404 or a.asked[-1:] == ["GET /127.0.0.1/6901 HTTP/1.0"]:
+                    fail("a request that is not a WebSocket was passed on to a bridge")
+                for target, status in (("/servers/1/data/sfx/b.ogg", 200), ("/servers/1/index/items.json", 200),
+                                       ("/servers/1/data/sfx/a.ogg", 404), ("/servers/0/data/sfx/a.ogg", 404),
+                                       ("/servers/0/index/items.json", 404), ("/servers/2/data/sfx/b.ogg", 404),
+                                       ("/servers/9/data/sfx/b.ogg", 404), ("/servers/1/data/../../tools/serve.py", 404),
+                                       ("/servers/1/data/%2e%2e/servers.json", 404), ("/servers/1/", 404),
+                                       ("/servers.json", 404), ("/data/sfx/a.ogg", 200), ("/data/sfx/b.ogg", 404),
+                                       ("/index/items.json", 200)):
+                    got = ask(port, ("GET %s HTTP/1.0\r\n\r\n" % target).encode())
+                    if got != status:
+                        fail("with --servers, GET %s answered %s, not %d" % (target, got or "nothing", status))
+            finally:
+                if "Traceback" in stopped(server):
+                    fail("it raised while serving a server list")
+
+            # The options of one server: everything as before, and no list in /config.json.
+            server, port = started(["--data", str(temp / "data"), "--game-host", "127.0.0.1",
+                                    "--bridge", "127.0.0.1:%d" % a.port])
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:%d/config.json" % port, timeout=10) as answer:
+                    config = json.load(answer)
+                wanted = {"gamePort": 6901, "bridgePort": 8092, "data": "data/", "gameHost": "127.0.0.1", "bridgeHere": True}
+                if config != wanted:
+                    fail("with one server, /config.json is %r, not %r as before" % (config, wanted))
+                for path, status in (("/127.0.0.1/6901", 101), ("/bridge/127.0.0.1/5122", 101), ("/bridge/game", 101),
+                                     ("/bridge/0/127.0.0.1/6901", 101), ("/127.0.0.2/6901", 403),
+                                     ("/bridge/1/127.0.0.1/6901", 403), ("/bridge/10.0.0.1/6901", 403)):
+                    seen = len(a.asked)
+                    got = upgrade(port, path)
+                    time.sleep(0.05)
+                    if got != status or (len(a.asked) > seen) != (status == 101):
+                        fail("with one server, a WebSocket for %s answered %s, not %d" % (path, got, status))
+            except (OSError, ValueError) as error:
+                fail("with one server: %s" % error)
+            finally:
+                if "Traceback" in stopped(server):
+                    fail("it raised while serving one server")
+
+            # Without a bridge nothing is passed on, whatever is asked.
+            server, port = started(["--data", str(temp / "data"), "--game-host", "127.0.0.1"])
+            try:
+                for path in ("/127.0.0.1/6901", "/bridge/0/127.0.0.1/6901", "/bridge/game"):
+                    if upgrade(port, path) != 404:
+                        fail("without --bridge, a WebSocket for %s was not answered 404" % path)
+            finally:
+                stopped(server)
+
+            for what, entries in BAD_SERVER_LISTS:
+                file.write_text(json.dumps(entries))
+                server, port = started(["--data", str(temp / "data"), "--servers", str(file)])
+                running = server.poll() is None
+                errors = stopped(server)
+                if running or "FAIL: --servers" not in errors or "Traceback" in errors:
+                    fail("a server list with %s did not keep it from starting with a FAIL line" % what)
+            file.write_text(json.dumps([GOOD_SERVER]))
+            for option in (["--game-host", "127.0.0.1"], ["--bridge", "127.0.0.1:1"], ["--game-port", "6901"],
+                           ["--bridge-port", "8092"]):
+                server, port = started(["--data", str(temp / "data"), "--servers", str(file), *option])
+                running = server.poll() is None
+                stopped(server)
+                if running:
+                    fail("--servers together with %s was accepted" % option[0])
+        finally:
+            a.close()
+            b.close()
+    return failures
+
+
 def main():
     failures = 0
     modules = sorted((CLIENT / "js").glob("*.js"))
@@ -420,6 +659,7 @@ def main():
     failures += validate_headers()
     failures += validate_theme([sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--theme"])
     failures += validate_file_server()
+    failures += validate_server_list()
     if failures:
         return 1
     print("validate (web client): PASS (%d modules)" % len(modules))
