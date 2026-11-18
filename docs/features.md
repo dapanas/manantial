@@ -63,7 +63,8 @@ were lost on the way while the page loaded).
   and the password: one option per server with its name, the description of the chosen one under the list, and
   "Check again". It is a group of radio buttons: a tap picks one (each option is 48 px high), Tab reaches the
   chosen one and the arrows move the choice. The browser remembers the last server chosen, by its name
-  (`localStorage`), and starts on the first of the list when that one is gone. Everything after the login
+  (`localStorage`), and starts on the first of the list when that one is gone. The "Log in" button stays off
+  until the server choice is there, so no password leaves for a server that was not shown. Everything after the login
   belongs to the server chosen: the login and the new account, the character screens, the password change,
   every reconnection, the client data and item index read (a server may have a data folder of its own; what
   was read from another one is dropped), the trade switch, the shortcut bar and the ignored players (kept per

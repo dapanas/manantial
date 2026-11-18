@@ -61,12 +61,17 @@ With `serve.py`, the list is a JSON file given with `--servers FILE`, in place o
 | `description` | A line shown under the list for the chosen server (up to 200 characters). |
 | `gameHost` | Required: the IPv4 address that server's login, char and map servers announce to clients, as its bridge reaches them. It is the only address its bridge is ever asked for. |
 | `gamePort` | Its login server's port; 6901 when absent. |
-| `bridge` | Required. `IP:PORT`: where its WebSocket bridge listens, as the file server reaches it; the file server passes the page's connections on to it. Or a `ws://` or `wss://` address: a bridge the browser reaches by itself; the file server passes nothing on for that server. |
-| `data` | Optional: a folder, or a list of folders in order of priority (as `--data`), with client data of its own. Without it the server uses the common `--data` folders. |
+| `bridge` | Required. `IP:PORT` (an IPv4 address or a host name; no IPv6): where its WebSocket bridge listens, as the file server reaches it; the file server passes the page's connections on to it. That leg is plain TCP and carries the game's passwords: it is for a bridge on the same machine or on a private network. Or a `ws://` or `wss://` address: a bridge the browser reaches by itself; the file server passes nothing on for that server. A bridge somewhere else belongs here, as `wss://`. |
+| `data` | Optional: a folder, or a list of folders in order of priority (as `--data`), with client data of its own; a relative one is looked for from the folder the file server is started in. Without it the server uses the common `--data` folders. Like those, such a folder is served whole (every file in it that does not start with a dot), not a closed list of kinds of file: give it only client data. |
 | `trade` | `false` turns trading between players off on that server (`--no-trade` does it for every server that does not say). |
 
 An unknown key, a missing `gameHost` or `bridge`, a name given twice or a data folder that does not exist keeps
 the file server from starting, with a line that says which entry is wrong.
+
+**List only servers you trust alike.** Every server of the list sees the user and the password typed for it,
+and a browser keeps one saved password for the whole page, whichever server it was typed for: it will offer the
+main server's password while the testing one is chosen. A server run by somebody else belongs on a page (an
+origin) of its own.
 
 **The bridge condition.** A browser reaches a server only through a WebSocket bridge the page is allowed to
 connect to, so every server of the list needs one: its own, on the machine of its game servers, allowing exactly
@@ -91,7 +96,9 @@ an entry leaves out is taken from the keys outside the list.
 `bridge/1/`…), to which the client adds `/IP/port`. `data` is a path served by the same server as the page, and
 `itemIndex` where the item index built from that data is (`serve.py --index --data …` writes one): client data
 on another origin is not supported. `serve.py` serves a server's own data at `servers/N/data/` and its index at
-`servers/N/index/items.json`.
+`servers/N/index/items.json`. A name given twice in a hand-written list is shown with a number after it
+("Main (2)"), since the browser remembers the chosen server by its name. The particle gallery
+(`particles.html`, `/index/particles.json`) lists the common `--data` folders only.
 
 **What the player sees** is in [features.md](features.md): the server choice above the user and the password,
 each server's state from a server check, and the choice remembered in the browser.
@@ -112,6 +119,13 @@ so what it connects to never comes from the request:
 - The port is not checked by the file server, with one server or several: the char and map servers' ports are
   told by the login server, not by the deployment. Which ports of the game host can be reached is the bridge's
   allow list (`--allow`), which should name exactly that server's three.
+
+- Of the request, only the headers the WebSocket handshake is made of go on to the bridge: `Host`, `Upgrade`,
+  `Connection`, `Origin` and the `Sec-WebSocket-*` ones. A cookie, an `Authorization` header and whatever a
+  proxy in front adds (`CF-Connecting-IP`, `X-Forwarded-For`) stay here. `ws-tcp-proxy` reads the path and
+  `Sec-WebSocket-Protocol` and knows its client only by the connection's address, so behind the file server it
+  sees every player as the file server; the player's address a proxy reports is used by the file server alone,
+  for its log (`--public`, which with a server list changes nothing else).
 
 With `--game-host` and `--bridge` (one server) the rule is the one it always was: only that IP, only that
 bridge. Without `--game-host`, as before, any IP is passed on and the bridge's allow list is the only limit:
