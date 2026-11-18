@@ -6413,7 +6413,7 @@ def step_one_server(session, args):
     if (host and on["gameHost"] != host) or on["gamePort"] != port or played["chosen"] != on["name"]:
         raise Failure("the session does not play on the server of /config.json (%s:%s): %r" % (host, port, played))
     worlds = game_worlds(session)
-    if worlds["open"] or not worlds["entered"] or len(worlds["worlds"]) != 1:
+    if worlds["open"] or not worlds["entered"] or worlds["listed"] != 1:
         raise Failure("the session played, on a server with one game world, reports %r" % worlds)
     return "no server choice, no control of it and no connection opened in 2.5 s on the login screen; the " \
            "session is on %s:%d, game world %r, without a question" % (on["gameHost"], on["gamePort"], worlds["entered"])
@@ -6516,18 +6516,6 @@ def step_server_list(session, args):
             shown["chosen"] == args.server) else None)(server_choice(other)), 3)
         if chosen["description"] != listed[live].get("description", ""):
             raise Failure("the description shown is not the chosen server's: %r" % chosen["description"])
-        other.js("document.activeElement && document.activeElement.blur()")
-        for _ in range(4):
-            if server_choice(other)["focused"] is not None:
-                break
-            press(other, "Tab")
-        if server_choice(other)["focused"] != live:
-            raise Failure("the Tab key does not reach the chosen server of the server choice: focus on %r" %
-                          server_choice(other)["focused"])
-        press(other, "ArrowUp")
-        other.until("the arrow up to choose the server before", lambda: server_choice(other)["chosen"] == names[live - 1], 3)
-        press(other, "ArrowDown")
-        other.until("the arrow down to choose the server after", lambda: server_choice(other)["chosen"] == args.server, 3)
         if len(sockets(other)) != count:
             raise Failure("choosing a server opened %d connection(s)" % (len(sockets(other)) - count))
         load_page_again(other)
@@ -6537,6 +6525,17 @@ def step_server_list(session, args):
                 server_choice(other)["chosen"], args.server))
         expect_states("after loading the page again")
         count = expect_checks("after loading the page again")
+        # By keyboard, on the page just loaded: the first Tab reaches the chosen server, the arrows change it.
+        press(other, "Tab")
+        if server_choice(other)["focused"] != live:
+            raise Failure("the first Tab of the page does not reach the chosen server of the server choice: the "
+                          "focus is on option %r" % server_choice(other)["focused"])
+        press(other, "ArrowUp")
+        other.until("the arrow up to choose the server before", lambda: server_choice(other)["chosen"] == names[live - 1], 3)
+        press(other, "ArrowDown")
+        other.until("the arrow down to choose the server after", lambda: server_choice(other)["chosen"] == args.server, 3)
+        if len(sockets(other)) != count:
+            raise Failure("choosing a server with the keys opened %d connection(s)" % (len(sockets(other)) - count))
         other.tap_control("serverCheck")
         other.until("the check asked for to go out", lambda: len(sockets(other)) > count, 5, step=0.05)
         expect_states("after asking again")
@@ -6688,7 +6687,10 @@ def step_game_worlds(session, args):
         press(other, "ArrowDown")
         other.until("the arrow down to reach the second game world", lambda: game_worlds(other)["focused"] == 1, 3)
         mark = len(sockets(other))
-        press(other, "Enter")
+        # Enter as a keyboard types it (with its character): that is what presses a button that has the focus.
+        other.cdp.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter",
+                       windowsVirtualKeyCode=13, text="\r")
+        other.cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
         other.until("the game, after choosing a game world with the keys", lambda: in_game(other)
                     or login_refused(other), 60)
         if not in_game(other):
