@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright © 2026 Daniel Pérez and contributors
 // Getting into the game: login-server -> char-server -> map-server. Returns the open connection to the map.
-import { Connection } from './net.js';
+import { Connection, Packet } from './net.js';
 import { t } from './texts.js';
 import { spread } from './reconnection.js';
 
@@ -170,9 +170,96 @@ class EarlierSession extends Error {}
 // character is created with no gender), so every account is created with the same one.
 const NEW_ACCOUNT_SUFFIX = '_M';
 
+// A server check waits this long, in all, for the login server's answer (see checkServer).
+const SERVER_CHECK_WAIT = 5000;   // ms
+
+/**
+ * A server check: asks a server's login server, through its bridge, for its version (the request every login
+ * starts with, which tmwAthena answers to anyone: tmwa/src/login/login.cpp, 0x7530) and closes the connection
+ * at once. Nothing of an account travels, and it does not count as a login for the server's pace. Resolves to
+ * whether the answer came within `ms`.
+ */
+export async function checkServer(server, ms = SERVER_CHECK_WAIT) {
+  const connection = new Connection(server.bridge, server.gameHost, server.gamePort, 'login');
+  let timer;
+  const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('late')), ms); });
+  const asked = (async () => {
+    await connection.open();
+    connection.send('CMSG_SERVER_VERSION_REQUEST');
+    await connection.waitFor(['SMSG_SERVER_VERSION_RESPONSE'], ms + 1000);
+  })();
+  try {
+    await Promise.race([asked, late]);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    connection.close();
+    asked.catch(() => {});       // closed while it waited: nobody is left to tell
+  }
+}
+
+// For tests (the test API's feedGameWorlds): while set, every answer of the login server is read again with
+// these game worlds in place of its own, through the same reading as a real one. [{name, players, ip, port}];
+// an entry without ip or port gets those of the first game world the server did list.
+let fedGameWorlds = null;
+export function feedGameWorlds(worlds) { fedGameWorlds = Array.isArray(worlds) && worlds.length ? worlds : null; }
+
+/** The login server's answer (SMSG_LOGIN_DATA) with the fed game worlds as its list. */
+function withFedGameWorlds(reply) {
+  const { headLength, repeatLength, repeatFields: fields } = reply.def;
+  const real = reply.records()[0];
+  const bytes = new Uint8Array(headLength + fedGameWorlds.length * repeatLength);
+  bytes.set(reply.bytes.subarray(0, headLength));
+  const view = new DataView(bytes.buffer);
+  view.setUint16(2, bytes.length, true);
+  fedGameWorlds.forEach((world, i) => {
+    const base = headLength + i * repeatLength;
+    const ip = world.ip || (real ? real.ip('ip') : '0.0.0.0');
+    bytes.set(ip.split('.').map(Number), base + fields.ip[0]);
+    view.setUint16(base + fields.port[0], world.port ?? (real ? real.n('port') : 0), true);
+    bytes.set(encoder.encode(String(world.name)).subarray(0, fields['server name'][1] - 1), base + fields['server name'][0]);
+    view.setUint16(base + fields.users[0], world.players || 0, true);
+  });
+  return new Packet(reply.def, bytes);
+}
+
+/**
+ * The game world of a session, out of those the login server listed for its account (account.worlds). One
+ * listed: that one, with no question, whatever it is called. Several: the one the session is on already
+ * (form.world, by its name), so that a reconnection, a login of the character selection or a change of
+ * character stays where the person chose; the first time, the one `choose(worlds)` resolves to (the game world
+ * choice), or the first one when nobody can be asked. A session whose game world is no longer listed gets an
+ * error of the moment, not a refusal: a char server that restarts is back on the list shortly.
+ * Sets account.world and form.world ({name, ip, port, listed: how many there were}); returns the account.
+ */
+async function settleGameWorld(account, form, choose = null, signal = null) {
+  const { worlds } = account;
+  let world;
+  if (worlds.length === 1) [world] = worlds;
+  else if (form.world) {
+    const same = worlds.filter((w) => w.name === form.world.name);
+    world = same.find((w) => w.ip === form.world.ip && w.port === form.world.port) || same[0];
+    if (!world) throw new Error(t('error.gameWorldGone', { name: form.world.name }));
+  } else if (choose) {
+    world = await new Promise((resolve, reject) => {
+      const leave = () => reject(new Cancelled('the player left'));
+      if (signal) signal.addEventListener('abort', leave, { once: true });
+      Promise.resolve(choose(worlds)).then(resolve, reject)
+        .finally(() => { if (signal) signal.removeEventListener('abort', leave); });
+    });
+    checkpoint(signal);
+  } else [world] = worlds;
+  form.world = { name: world.name, ip: world.ip, port: world.port, listed: worlds.length };
+  account.world = world;
+  return account;
+}
+
 /**
  * The login server: checks the account, or creates it when `register` is true. Returns
- * {accountId, id1, id2, gender, world}; a refusal carries the server's code.
+ * {accountId, id1, id2, gender, worlds}, worlds being the game worlds it lists ({name, players, ip, port});
+ * settleGameWorld() then gives it its `world`. A refusal carries the server's code.
  */
 async function authenticate(config, user, password, register, onProgress, signal = null) {
   checkpoint(signal);
@@ -211,11 +298,13 @@ async function authenticate(config, user, password, register, onProgress, signal
     }
     throw new Error(t('error.rejected'));
   }
-  const worlds = reply.records();
+  if (fedGameWorlds) reply = withFedGameWorlds(reply);
+  const worlds = reply.records().map((world) => ({
+    name: world.text('server name'), players: world.n('users'), ip: world.ip('ip'), port: world.n('port') }));
   if (!worlds.length) throw new Error(t('error.noWorld'));
   return {
     accountId: reply.n('account id'), id1: reply.n('login id1'), id2: reply.n('login id2'), gender: reply.n('sex'),
-    world: { ip: worlds[0].ip('ip'), port: worlds[0].n('port') },
+    worlds,
   };
 }
 
@@ -329,8 +418,9 @@ export class Characters {
   constructor(config, form, account, char, list, signal = null) {
     this.config = config;
     this.signal = signal;
-    // {user, password, untested, found}: what it takes to log in again (see authenticateForm). The client keeps
-    // this same object as the session's account once it enters the game, so a reconnection logs in with it.
+    // {user, password, untested, found, world}: what it takes to log in again (see authenticateForm) and the
+    // game world of the session (see settleGameWorld). The client keeps this same object as the session's
+    // account once it enters the game, so a reconnection logs in with it and goes to the same game world.
     this.form = form;
     this.account = account;      // what the login server answered
     this.char = char;            // open connection to the char server, while it lasts
@@ -355,9 +445,11 @@ export class Characters {
     this.list = characters;
   }
 
-  /** Logs in with the session's password or, if it is refused while others are untested, with those. */
+  /** Logs in with the session's password or, if it is refused while others are untested, with those; the game
+   *  world is the session's, with no question. */
   async _authenticate(onProgress) {
-    return authenticateForm(this.config, this.form, onProgress, this.signal);
+    const account = await authenticateForm(this.config, this.form, onProgress, this.signal);
+    return settleGameWorld(account, this.form, null, this.signal);
   }
 
   /** Which password a login of this session found to work after a doubtful change ('new' or 'previous'), once;
@@ -505,8 +597,8 @@ export class Characters {
     // login that finds the current one refused tries it. A login just showed which one the server has: the
     // earlier untested passwords are no longer needed.
     this.form.untested = works === replacement ? null : [{ password: replacement, which: 'new', tell: false }];
-    this.account = account;
     try {
+      this.account = await settleGameWorld(account, this.form, null, this.signal);
       const { char, characters } = await openCharServer(this.config, account, () => {}, this.signal);
       this.char = char;
       this.list = characters;
@@ -532,13 +624,16 @@ function requireName(name) {
  * config: {bridge, gameHost, gamePort}. form: {user, password, isNew}; with isNew the account is created.
  * options: {characterId}: enter with that character (a reconnection), or a refusal if the account no longer
  * has it; {choose: true}: never enter by itself; {signal}: an AbortSignal that aborts when the player leaves (goes
- * back to the login screen): then nothing more is sent, every wait ends at once, and Cancelled is thrown.
+ * back to the login screen): then nothing more is sent, every wait ends at once, and Cancelled is thrown;
+ * {chooseGameWorld(worlds)}: asked, the first time a session meets a login server that lists several game worlds,
+ * which one to enter (it resolves to one of `worlds`); the choice stays in form.world (see settleGameWorld).
  *
  * Returns {connection: Connection, accountId, gender, character, account, mapName, x, y} when it enters the game:
  * with the character asked for, or with the only one of an account that has exactly one. Otherwise (no
  * character, several, or choose) returns {characters: Characters}, for the character selection or creation.
  */
-export async function login(config, form, onProgress = () => {}, { characterId = null, choose = false, signal = null } = {}) {
+export async function login(config, form, onProgress = () => {},
+  { characterId = null, choose = false, signal = null, chooseGameWorld = null } = {}) {
   if (form.isNew) {
     // The user travels with the suffix _M or _F in a 24-byte field.
     if (!/^[\x21-\x7e]{4,21}$/.test(form.user)) {
@@ -552,8 +647,10 @@ export async function login(config, form, onProgress = () => {}, { characterId =
     throw new Refusal(t('error.passwordLength'));
   }
   for (let tries = 1; ; tries++) {
-    const account = form.isNew && tries === 1 ? await authenticate(config, form.user, form.password, true, onProgress, signal)
-      : await authenticateForm(config, form, onProgress, signal);
+    const account = await settleGameWorld(
+      form.isNew && tries === 1 ? await authenticate(config, form.user, form.password, true, onProgress, signal)
+        : await authenticateForm(config, form, onProgress, signal),
+      form, chooseGameWorld, signal);
     const { char, characters } = await openCharServer(config, account, onProgress, signal);
     let chosen = null;
     if (characterId !== null) {
@@ -564,7 +661,8 @@ export async function login(config, form, onProgress = () => {}, { characterId =
       }
     } else if (!choose && characters.length === 1) chosen = characters[0];
     if (!chosen) {
-      const kept = { user: form.user, password: form.password, untested: form.untested || null, found: form.found || null };
+      const kept = { user: form.user, password: form.password, untested: form.untested || null, found: form.found || null,
+        world: form.world };
       return { characters: new Characters(config, kept, account, char, characters, signal) };
     }
     try {
