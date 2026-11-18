@@ -21,6 +21,11 @@
     {"name": "To the test field", "map": "test-2", "x": 12, "y": 18, "to": {"map": "test-1", "x": 12, "y": 33}}
   ],
   "supplies": {"level": 20, "coinsBelow": 2000, "coins": 5000, "items": {"CottonShirt": 1, "InsectSlime": 5}},
+  "servers": {
+    "comment": "For the page that lists several servers (install.sh writes servers.json): one where nothing listens, first, and this world's.",
+    "silent": {"name": "Nowhere", "description": "Nothing listens here: it never answers."},
+    "live": {"name": "Test world", "description": "The test world's own servers."}
+  },
   "accounts": {
     "prefix": "bot",
     "first": {"user": "bot1", "character": "Bot One"},

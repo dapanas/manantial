@@ -15,6 +15,8 @@
 #   --screenshots DIR
 #   SMOKE_URL        where the file server answers (default http://127.0.0.1:8093/)
 #   SMOKE_CDP_PORT   the port of the browser's DevTools protocol (default 9333)
+#   SMOKE_SERVERS_URL  where a second file server answers with the list of two servers that install.sh wrote
+#                    (README.md, "A page with two servers"); without it the server list step says SKIP
 #   SMOKE_PASSWORD   the password of the three test accounts; without it one is made up on the first run and
 #                    kept outside the repository, in ${XDG_STATE_HOME:-~/.local/state}/manantial/smoke-password.
 #                    The first run creates the accounts.
@@ -57,9 +59,13 @@ print("\n".join([
     "--prompt-npc", at("asker"), "--shopkeeper", at("shopkeeper"),
     "--summoner", at("summoner"), "--announcer", at("crier"),
     "--portal", "%d,%d" % (here["x"], here["y"]), "--portal-back", "%d,%d" % (back["x"], back["y"]),
+    "--server", world["servers"]["live"]["name"], "--silent-server", world["servers"]["silent"]["name"],
 ]))
 END
 )
 
+several=()
+[ -z "${SMOKE_SERVERS_URL:-}" ] || several=(--servers-url "$SMOKE_SERVERS_URL")
+
 exec python3 "$HERE/../tools/smoke_test.py" --url "${SMOKE_URL:-http://127.0.0.1:8093/}" \
-  --cdp-port "${SMOKE_CDP_PORT:-9333}" "${world[@]}" --fight "$@"
+  --cdp-port "${SMOKE_CDP_PORT:-9333}" "${world[@]}" "${several[@]}" --fight "$@"

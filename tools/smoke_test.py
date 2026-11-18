@@ -6302,6 +6302,456 @@ def step_license(session, args):
     return "; ".join(result)
 
 
+# For the server list and game world steps: every WebSocket the page opens is listed (window.smokeSockets), with
+# whether it opened and whether it is closed by now.
+WATCH_SOCKETS = """(() => {
+  const Real = window.WebSocket;
+  window.smokeSockets = [];
+  window.WebSocket = function (url, protocols) {
+    const socket = protocols === undefined ? new Real(url) : new Real(url, protocols);
+    const entry = { url: String(url), at: performance.now(), opened: false, closed: false };
+    window.smokeSockets.push(entry);
+    socket.addEventListener('open', () => { entry.opened = true; });
+    socket.addEventListener('close', () => { entry.closed = true; });
+    return socket;
+  };
+  window.WebSocket.prototype = Real.prototype;
+  Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
+})();"""
+MIN_TOUCH = 44                     # CSS pixels: the least height of something a finger taps
+
+
+def sockets(session):
+    """The WebSockets a page loaded with WATCH_SOCKETS opened, oldest first: url, opened, closed."""
+    return json.loads(session.js("JSON.stringify(window.smokeSockets)"))
+
+
+def server_choice(session):
+    """The test API's servers(); a client without a server list fails here, in words."""
+    if not session.js("typeof window.webClient.servers === 'function'"):
+        raise Failure("the client has no server list (the test API has no servers())")
+    return session.read("servers()")
+
+
+def game_worlds(session):
+    """The test API's gameWorlds(); a client without the game world choice fails here, in words."""
+    if not session.js("typeof window.webClient.gameWorlds === 'function'"):
+        raise Failure("the client has no game world choice (the test API has no gameWorlds())")
+    return session.read("gameWorlds()")
+
+
+def checks_done(session, timeout=12):
+    """Waits until no server check is out and every server has a server state; returns servers()."""
+    return session.until("every server check to end", lambda: (lambda shown: shown if all(
+        entry["state"] in ("online", "notAnswering") for entry in shown["servers"]) else None)(server_choice(session)),
+        timeout)
+
+
+def socket_of(entry, page):
+    """Where a connection to the login server of a server of /config.json's list goes: the address of its
+    bridge as the page resolves it, then the game host and port."""
+    bridge = entry["bridge"]
+    if not re.match(r"wss?://", bridge):
+        bridge = re.sub(r"^http", "ws", urllib.parse.urljoin(page, bridge))
+    return "%s/%s/%d" % (bridge.rstrip("/"), entry["gameHost"], entry["gamePort"])
+
+
+def bridge_of(entry, page):
+    return socket_of(entry, page).rsplit("/", 2)[0] + "/"
+
+
+def upgrade_status(url, path):
+    """The status the file server answers a WebSocket connection that asks for `path`, or None."""
+    address = urllib.parse.urlparse(url)
+    request = ("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n"
+               % (path, address.netloc, base64.b64encode(os.urandom(16)).decode()))
+    try:
+        with socket.create_connection((address.hostname, address.port or 80), timeout=10) as s:
+            s.sendall(request.encode())
+            answer = b""
+            while b"\r\n" not in answer:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                answer += chunk
+    except OSError:
+        return None
+    parts = answer.split(b"\r\n", 1)[0].split()
+    return int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else None
+
+
+def step_one_server(session, args):
+    """A deployment with one server, which is today's: the login screen shows no server choice, no server check
+    goes out (the page opens no connection before a login), and the session played says which server and game
+    world it is on without anybody having been asked."""
+    config = json.loads(fetch(args.url, "config.json"))
+    if len(config.get("servers") or []) > 1:
+        raise Skip("%s lists several servers: this step is for a page with one" % args.url)
+    other = Session(args.cdp_port, args.url, WATCH_SOCKETS)
+    try:
+        step_page(other, args)
+        shown = server_choice(other)
+        if shown["shown"] or len(shown["servers"]) != 1:
+            raise Failure("with one server the login screen shows a server choice: %r" % shown)
+        for control in ("serverOption:0", "serverCheck"):
+            if other.read("controlBox(%s)" % json.dumps(control)):
+                raise Failure("with one server the control %s is on screen" % control)
+        other.wait(2.5)
+        opened = sockets(other)
+        shown = server_choice(other)
+        if opened or shown["checks"] or shown["servers"][0]["state"]:
+            raise Failure("with one server the page checked it: %d connection(s) opened, %d server check(s), "
+                          "state %r" % (len(opened), shown["checks"], shown["servers"][0]["state"]))
+        if other.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(other.read("errors()")[:3]))
+    finally:
+        other.close()
+    played = server_choice(session)
+    host, port = config.get("gameHost"), config.get("gamePort", 6901)
+    on = played["servers"][0]
+    if (host and on["gameHost"] != host) or on["gamePort"] != port or played["chosen"] != on["name"]:
+        raise Failure("the session does not play on the server of /config.json (%s:%s): %r" % (host, port, played))
+    worlds = game_worlds(session)
+    if worlds["open"] or not worlds["entered"] or len(worlds["worlds"]) != 1:
+        raise Failure("the session played, on a server with one game world, reports %r" % worlds)
+    return "no server choice, no control of it and no connection opened in 2.5 s on the login screen; the " \
+           "session is on %s:%d, game world %r, without a question" % (on["gameHost"], on["gamePort"], worlds["entered"])
+
+
+def step_server_list(session, args):
+    """A deployment that lists two servers (--servers-url): this world's (--server) and one where nothing listens
+    (--silent-server), which comes first. The server choice shows both above the user, finger-sized, with the
+    description of the chosen one; one server check each finds one online and the other not answering, with
+    its connection closed and nothing asked again on a timer; the choice is made by touch and by keyboard and is
+    remembered after loading the page again; "check again" asks once more; a login on the server that does not
+    answer fails in words; on the live one it enters, and every connection of the session, a reconnection's
+    included, goes to that server; the file server passes on nothing that the list does not name. The second
+    account plays it, in a tab of its own."""
+    if not args.servers_url:
+        raise Skip("no page that lists several servers given (--servers-url)")
+    if not args.second_user:
+        raise Skip("no second player given (--second-user)")
+    if not args.server or not args.silent_server:
+        raise Failure("--servers-url needs --server NAME and --silent-server NAME")
+    password = os.environ["SMOKE_SECOND_PASSWORD"]
+    page = args.servers_url
+    try:
+        config = json.loads(fetch(page, "config.json"))
+    except (OSError, ValueError) as error:
+        raise Failure("%s serves no /config.json: %s" % (page, error))
+    listed = config.get("servers") or []
+    names = [entry.get("name") for entry in listed]
+    if args.server not in names or args.silent_server not in names:
+        raise Failure("/config.json of %s lists the servers %r, not %r and %r" % (
+            page, names, args.silent_server, args.server))
+    live, silent = names.index(args.server), names.index(args.silent_server)
+    if live == 0:
+        raise Failure("the live server is the first of the list: the test needs it later, to tell a remembered "
+                      "choice from the default")
+    result = []
+    other = Session(args.cdp_port, page, WATCH_SOCKETS)
+    try:
+        step_page(other, args)
+        server_choice(other)
+        other.js("window.webClient.forgetServer()")       # what an earlier run chose
+        load_page_again(other)
+        other.until("the game file to be read", lambda: other.js("!document.body.classList.contains('loading')"), 15)
+
+        # 1. The control: both servers, the first one chosen, its description, above the user, finger-sized.
+        shown = server_choice(other)
+        if not shown["shown"] or [entry["name"] for entry in shown["servers"]] != names:
+            raise Failure("the server choice does not show the servers %r: %r" % (names, shown))
+        if shown["chosen"] != names[0] or shown["description"] != listed[0].get("description", ""):
+            raise Failure("with nothing remembered the first server is not the chosen one, or its description "
+                          "does not show: %r" % shown)
+        boxes = [other.read("controlBox('serverOption:%d')" % at) for at in range(len(names))]
+        user = other.read("controlBox('loginUser')")
+        if not all(boxes) or not user or any(box["height"] < MIN_TOUCH for box in boxes):
+            raise Failure("a server of the choice is not on screen or is under %d px high: %r" % (MIN_TOUCH, boxes))
+        if max(box["y"] + box["height"] for box in boxes) > user["y"]:
+            raise Failure("the server choice is not above the user field: %r, user at %r" % (boxes, user))
+        for at, name in enumerate(names):
+            if name not in other.read("controlText('serverOption:%d')" % at):
+                raise Failure("the option %d of the server choice does not show the name %r" % (at, name))
+
+        # 2. One server check each: online and not answering; their connections closed; none on a timer.
+        def states():
+            return [entry["state"] for entry in checks_done(other)["servers"]]
+
+        def expect_states(when):
+            got = states()
+            if got[live] != "online" or got[silent] != "notAnswering":
+                raise Failure("%s: the server states are %r, not online for %r and not answering for %r" % (
+                    when, dict(zip(names, got)), args.server, args.silent_server))
+
+        def expect_checks(when, since=0):
+            """One connection per server since `since`, each to its login server, all closed."""
+            opened = other.until("the connections of the server checks to close", lambda: (lambda all_: all_ if all(
+                entry["closed"] for entry in all_) else None)(sockets(other)), 5)[since:]
+            wanted = sorted(socket_of(entry, page) for entry in listed)
+            if sorted(entry["url"] for entry in opened) != wanted:
+                raise Failure("%s: the page opened %r, not one connection to each login server (%r)" % (
+                    when, [entry["url"] for entry in opened], wanted))
+            return since + len(opened)
+
+        expect_states("when the login screen appears")
+        count = expect_checks("when the login screen appears")
+        if other.read("text('servers.state.online')") not in other.read("controlText('serverOption:%d')" % live):
+            raise Failure("the option of %r does not say it is online: %r" % (
+                args.server, other.read("controlText('serverOption:%d')" % live)))
+        if other.read("text('servers.state.notAnswering')") not in other.read("controlText('serverOption:%d')" % silent):
+            raise Failure("the option of %r does not say it is not answering: %r" % (
+                args.silent_server, other.read("controlText('serverOption:%d')" % silent)))
+        other.wait(4.0)
+        if len(sockets(other)) != count:
+            raise Failure("server checks went on by themselves: %d connections after 4 s, not %d" % (
+                len(sockets(other)), count))
+        result.append("both servers shown above the user, %s online and %s not answering after one check each, "
+                      "none repeated in 4 s" % (args.server, args.silent_server))
+
+        # 3. The choice: by touch, by keyboard; no server check for choosing; remembered after a reload.
+        other.tap_control("serverOption:%d" % live)
+        chosen = other.until("the tapped server to be the chosen one", lambda: (lambda shown: shown if (
+            shown["chosen"] == args.server) else None)(server_choice(other)), 3)
+        if chosen["description"] != listed[live].get("description", ""):
+            raise Failure("the description shown is not the chosen server's: %r" % chosen["description"])
+        other.js("document.activeElement && document.activeElement.blur()")
+        for _ in range(4):
+            if server_choice(other)["focused"] is not None:
+                break
+            press(other, "Tab")
+        if server_choice(other)["focused"] != live:
+            raise Failure("the Tab key does not reach the chosen server of the server choice: focus on %r" %
+                          server_choice(other)["focused"])
+        press(other, "ArrowUp")
+        other.until("the arrow up to choose the server before", lambda: server_choice(other)["chosen"] == names[live - 1], 3)
+        press(other, "ArrowDown")
+        other.until("the arrow down to choose the server after", lambda: server_choice(other)["chosen"] == args.server, 3)
+        if len(sockets(other)) != count:
+            raise Failure("choosing a server opened %d connection(s)" % (len(sockets(other)) - count))
+        load_page_again(other)
+        other.until("the game file to be read", lambda: other.js("!document.body.classList.contains('loading')"), 15)
+        if server_choice(other)["chosen"] != args.server:
+            raise Failure("after loading the page again the chosen server is %r, not the one chosen before (%r)" % (
+                server_choice(other)["chosen"], args.server))
+        expect_states("after loading the page again")
+        count = expect_checks("after loading the page again")
+        other.tap_control("serverCheck")
+        other.until("the check asked for to go out", lambda: len(sockets(other)) > count, 5, step=0.05)
+        expect_states("after asking again")
+        count = expect_checks("after asking again", count)
+        result.append("chosen by touch and by the arrow keys without a check, remembered after a reload, "
+                      "checked again when asked")
+
+        # 4. A login on the server that does not answer: words, and the login screen stays.
+        other.tap_control("serverOption:%d" % silent)
+        other.until("the silent server chosen", lambda: server_choice(other)["chosen"] == args.silent_server, 3)
+        before = last_login[0]
+        submit_login(other, "login", args.second_user, password)
+        other.until("the login on the server that does not answer to fail", lambda: login_refused(other), 30)
+        last_login[0] = before             # it reached no login server
+        said = other.read("loginStatus()")["text"]
+        where = other.read("text('connection.login')")
+        readable = [other.read("text(%s, {where: %s})" % (json.dumps(key), json.dumps(where)))
+                    for key in ("error.cannotConnect", "error.noResponse", "error.closed")]
+        if said not in readable or not other.read("windows()")["login"]:
+            raise Failure("the login on a server that does not answer says %r (wanted one of %r), login screen: %r"
+                          % (said, readable, other.read("windows()")["login"]))
+        tried = sockets(other)[count:]
+        if not tried or any(entry["url"] != socket_of(listed[silent], page) for entry in tried):
+            raise Failure("the login on %r opened %r" % (args.silent_server, [entry["url"] for entry in tried]))
+        count += len(tried)
+        if server_choice(other)["canChange"] is not True:
+            raise Failure("after the failed login the server choice cannot be changed")
+
+        # 5. The live one: the login works and everything of the session goes to it.
+        other.tap_control("serverOption:%d" % live)
+        other.until("the live server chosen", lambda: server_choice(other)["chosen"] == args.server, 3)
+        login_slot(session)
+        log_in(other, args.second_user, password, args.second_character or args.second_user)
+        in_view(other)
+        prefix = bridge_of(listed[live], page)
+
+        def expect_on_live(when, since):
+            opened = sockets(other)[since:]
+            astray = [entry["url"] for entry in opened if not entry["url"].startswith(prefix)]
+            if not opened or astray:
+                raise Failure("%s: %d connection(s), of which %r do not go through the chosen server's bridge (%s)"
+                              % (when, len(opened), astray, prefix))
+            return since + len(opened)
+
+        if sockets(other)[count]["url"] != socket_of(listed[live], page):
+            raise Failure("the login did not go to the chosen server's login server: %r" % sockets(other)[count]["url"])
+        count = expect_on_live("the login", count)
+        playing = server_choice(other)
+        if playing["chosen"] != args.server or playing["shown"] or playing["canChange"]:
+            raise Failure("in the game the server is %r, the choice shown: %r, changeable: %r" % (
+                playing["chosen"], playing["shown"], playing["canChange"]))
+        folder = listed[live].get("data", "data/")
+        asked = json.loads(other.js("JSON.stringify(performance.getEntriesByType('resource').map((e) => e.name))"))
+        maps = [name for name in asked if name.endswith(".tmx")]
+        if not maps or any(urllib.parse.urljoin(page, folder) not in name for name in maps):
+            raise Failure("the maps were not asked for in the chosen server's data folder (%s): %r" % (folder, maps[:3]))
+        other.js("window.webClient.dropConnection()")
+        other.until("the lost connection to be noticed", lambda: connection(other)["status"] != "connected", 5, step=0.1)
+        back_in_game(other, "a reconnection on the chosen server")
+        count = expect_on_live("the reconnection", count)
+        if server_choice(other)["chosen"] != args.server:
+            raise Failure("after the reconnection the server is %r" % server_choice(other)["chosen"])
+        result.append("a login on %s fails with %r; on %s it enters, with its data folder (%s) and every "
+                      "connection, a reconnection's too, through its bridge" % (args.silent_server, said, args.server, folder))
+
+        # 6. Back on the login screen the choice is there again, with a server check each.
+        other.js("document.getElementById('log-out').click()")
+        other.until("the login screen", lambda: other.read("windows()")["login"], 5)
+        again = server_choice(other)
+        if not again["shown"] or again["chosen"] != args.server or not again["canChange"]:
+            raise Failure("back on the login screen the server choice is %r" % again)
+        expect_states("back on the login screen")
+        expect_checks("back on the login screen", count)
+        if other.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(other.read("errors()")[:3]))
+    finally:
+        other.close()
+
+    # 7. The pass-through: only what the list names.
+    entry = listed[live]
+    if re.match(r"wss?://", entry["bridge"]):
+        result.append("the pass-through was not tried (the page reaches that bridge by itself)")
+    else:
+        base = "/" + entry["bridge"].strip("/")
+        host, port = entry["gameHost"], entry["gamePort"]
+        own = urllib.parse.urlparse(page).hostname
+        cases = [("%s/%s/%d" % (base, host, port), 101, "the listed login server")]
+        for stranger in sorted({"10.255.255.1", "127.0.0.2", own} - {host}):
+            cases.append(("%s/%s/%d" % (base, stranger, port), 403, "a game host that is not this server's"))
+            cases.append(("/%s/%d" % (stranger, port), 403, "a game host no server has, without a number"))
+        cases.append(("/bridge/%d/%s/%d" % (len(listed), host, port), 403, "a server past the end of the list"))
+        cases.append(("/bridge/99/%s/%d" % (host, port), 403, "a server that is not listed"))
+        for path, wanted, what in cases:
+            got = upgrade_status(page, path)
+            if got != wanted:
+                raise Failure("the file server answers %s to a WebSocket for %s (%s), not %d" % (got, path, what, wanted))
+        result.append("the pass-through takes the listed login server and refuses %d others (403)" % (len(cases) - 1))
+    return "; ".join(result)
+
+
+def step_game_worlds(session, args):
+    """A login server that lists two game worlds, which the test feeds: from then on the page reads every login
+    answer as if it listed a game world nobody can reach, first, and then this world's char server under another
+    name. The game world choice shows both names and how many players are on each, finger-sized; the second is
+    chosen with the keys and entered; a reconnection and a change of character stay on it without a question;
+    the way back leads to the login screen; a tap chooses too. The second account plays it, in a tab of its
+    own. That one game world asks nothing is what every other login of the test shows, and the first session
+    says so here."""
+    if game_worlds(session)["open"] or not game_worlds(session)["entered"]:
+        raise Failure("the first session, on one game world, reports %r" % game_worlds(session))
+    if not args.second_user:
+        raise Skip("no second player given (--second-user)")
+    password = os.environ["SMOKE_SECOND_PASSWORD"]
+    fed = [{"name": "Smoke closed", "players": 7, "port": 1}, {"name": "Smoke open", "players": 3}]
+    other = Session(args.cdp_port, args.url, WATCH_SOCKETS)
+
+    def asked():
+        """Logs in and waits for the game world choice."""
+        login_slot(session)
+        submit_login(other, "login", args.second_user, password)
+        other.until("the game world choice", lambda: game_worlds(other)["open"] or in_game(other)
+                    or login_refused(other), 40)
+        shown = game_worlds(other)
+        if not shown["open"] or in_game(other):
+            raise Failure("two game worlds listed and no game world choice: %r, login status %r" % (
+                shown, other.read("loginStatus()")))
+        return shown
+
+    try:
+        step_page(other, args)
+        game_worlds(other)
+        other.js("window.webClient.feedGameWorlds(%s)" % json.dumps(fed))
+        shown = asked()
+        if [(w["name"], w["players"]) for w in shown["worlds"]] != [(w["name"], w["players"]) for w in fed]:
+            raise Failure("the game world choice lists %r, not %r" % (shown["worlds"], fed))
+        if not other.read("windows()")["gameWorldChoice"] or other.read("windows()")["login"]:
+            raise Failure("windows() does not say the game world choice shows: %r" % other.read("windows()"))
+        for at, world in enumerate(fed):
+            text, box = other.read("controlText('gameWorld:%d')" % at), other.read("controlBox('gameWorld:%d')" % at)
+            if world["name"] not in text or str(world["players"]) not in text:
+                raise Failure("the option %d shows %r, without %r and its %d players" % (
+                    at, text, world["name"], world["players"]))
+            if not box or box["height"] < MIN_TOUCH:
+                raise Failure("the option %d is not on screen or under %d px high: %r" % (at, MIN_TOUCH, box))
+        if not other.read("controlBox('gameWorldBack')"):
+            raise Failure("the game world choice has no way back on screen")
+        # By keyboard: the first one has the focus, the arrow goes to the second, Enter enters it.
+        other.until("the first game world to have the focus", lambda: game_worlds(other)["focused"] == 0, 3)
+        press(other, "ArrowDown")
+        other.until("the arrow down to reach the second game world", lambda: game_worlds(other)["focused"] == 1, 3)
+        mark = len(sockets(other))
+        press(other, "Enter")
+        other.until("the game, after choosing a game world with the keys", lambda: in_game(other)
+                    or login_refused(other), 60)
+        if not in_game(other):
+            raise Failure("the game world chosen was not entered: %r" % other.read("loginStatus()"))
+        in_view(other)
+        playing = game_worlds(other)
+        if playing["entered"] != fed[1]["name"] or playing["open"]:
+            raise Failure("in the game, the game world entered is %r" % playing)
+        closed = "/%d" % fed[0]["port"]
+        if any(entry["url"].endswith(closed) for entry in sockets(other)[mark:]):
+            raise Failure("the client went to the game world that was not chosen: %r" % sockets(other)[mark:])
+
+        # A reconnection: the same game world, no question (the first of the list cannot be reached).
+        other.js("window.webClient.dropConnection()")
+        other.until("the lost connection to be noticed", lambda: connection(other)["status"] != "connected", 5, step=0.1)
+        deadline = time.time() + 75
+        while connection(other)["status"] != "connected":
+            if game_worlds(other)["open"] or time.time() > deadline:
+                raise Failure("a reconnection asked for the game world again, or did not come back: %r / %r" % (
+                    game_worlds(other), connection(other)))
+            back = connection(other)
+            if back["error"] or back["status"] in ("given up", "kicked") or other.read("windows()")["login"]:
+                raise Failure("the reconnection did not come back to the game world chosen: %r" % back)
+            other.wait(0.25)
+        login_made()
+        if game_worlds(other)["entered"] != fed[1]["name"]:
+            raise Failure("after the reconnection the game world is %r" % game_worlds(other)["entered"])
+
+        # A change of character: the character selection of the same game world, no question.
+        clear_windows(other)
+        change_character(other)
+        back = game_worlds(other)
+        if back["open"] or back["entered"] != fed[1]["name"]:
+            raise Failure("the change of character asked for the game world again, or left it: %r" % back)
+        other.tap_control("selectionBack")
+        other.until("the login screen", lambda: other.read("windows()")["login"], 5)
+
+        # The way back, and a choice by touch.
+        asked()
+        other.tap_control("gameWorldBack")
+        other.until("the login screen after the way back", lambda: other.read("windows()")["login"], 3)
+        status = other.read("loginStatus()")
+        if status["error"] or status["busy"] or game_worlds(other)["open"]:
+            raise Failure("back from the game world choice the login screen shows %r" % status)
+        asked()
+        other.tap_control("gameWorld:1")
+        other.until("the game, after tapping a game world", lambda: in_game(other) or login_refused(other), 60)
+        if not in_game(other) or game_worlds(other)["entered"] != fed[1]["name"]:
+            raise Failure("the game world tapped was not entered: %r / %r" % (
+                other.read("loginStatus()"), game_worlds(other)))
+        other.js("window.webClient.feedGameWorlds(null)")
+        other.js("document.getElementById('log-out').click()")
+        other.until("the login screen", lambda: other.read("windows()")["login"], 5)
+        if other.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(other.read("errors()")[:3]))
+    finally:
+        other.close()
+    return "two game worlds fed: the choice lists %s; the second entered with the keys, kept through a " \
+           "reconnection and a change of character without a question; the way back leads to the login screen; " \
+           "a tap enters too; the first session is on %r, its server's only one" % (
+               ", ".join("%s (%d)" % (w["name"], w["players"]) for w in fed), game_worlds(session)["entered"])
+
+
 def step_health(session, args):
     state = session.read("state()")
     if not state["connected"]:
@@ -6349,6 +6799,7 @@ GROUPS = {
     "sound": "sound effects, music, the unlock, the sound fallback and the settings' switches",
     "connection": "lost connections and reconnections",
     "theme": "the neutral look, the theme reaching the canvas, changes of the screen",
+    "servers": "the server list: one server, several, server checks, the pass-through, the game world choice",
 }
 
 SECOND = ("second player",)        # for the steps the second player takes part in
@@ -6427,6 +6878,10 @@ STEPS = [
     Step("license notice", step_license, "windows"),
     Step("connection lost", step_connection_lost, "connection", wants=("shopkeeper",)),
     Step("cancelled login", step_cancelled_login, "connection account", wants=("second_user",), apart=True),
+    Step("one server", step_one_server, "servers account"),
+    Step("server list", step_server_list, "servers account connection", wants=("servers_url", "second_user"),
+         apart=True),
+    Step("game worlds", step_game_worlds, "servers account connection", wants=("second_user",), apart=True),
     Step("password change", step_password_change, "account connection"),
     Step("health", step_health, "core"),
 ]
@@ -6636,6 +7091,11 @@ def main():
     parser.add_argument("--second-character")
     parser.add_argument("--creation-user")
     parser.add_argument("--creation-character")
+    parser.add_argument("--servers-url", metavar="URL",
+                        help="where a second file server serves the client with a list of several servers")
+    parser.add_argument("--server", metavar="NAME", help="in that list, the name of this world's server")
+    parser.add_argument("--silent-server", metavar="NAME",
+                        help="in that list, the name of a server where nothing listens (listed first)")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--only", action="append", default=[], metavar="STEP",
                         help="run this step, the steps it needs and those of the group core; may be repeated")

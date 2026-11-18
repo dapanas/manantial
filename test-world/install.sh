@@ -9,15 +9,22 @@
 #
 # Usage: test-world/install.sh --serverdata DIR --target DIR [--ip 127.0.0.1]
 #          [--login-port 6901] [--char-port 6122] [--map-port 5122]
+#          [--bridge 127.0.0.1:8092] [--silent-port 6909] [--servers-data DIR]...
 #   --serverdata  a clone of The Mana World's server data (the folder that holds login/, world/)
 #   --target      where the world is assembled; the three servers are started from its folders (README.md)
 #   --ip          the address the servers announce to the clients and reach each other by: the machine's own
 #                 address on the network the players come from, or 127.0.0.1 when everything runs on it
+#   --bridge, --silent-port, --servers-data
+#                 for TARGET/servers.json, a list of two servers for serve.py --servers: one on --silent-port,
+#                 where nothing must listen, and this world's, both behind the bridge at --bridge; with
+#                 --servers-data (repeatable, the game's folder first) this world's server gets those client
+#                 data folders as its own, written as the file server will find them
 # Needs bash 4 or later, GNU coreutils and findutils (cp -t, realpath -m), sed and Python 3.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 SERVERDATA="" TARGET="" IP=127.0.0.1 LOGIN_PORT=6901 CHAR_PORT=6122 MAP_PORT=5122
+BRIDGE=127.0.0.1:8092 SILENT_PORT=6909 SERVERS_DATA=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --serverdata) SERVERDATA="$2" ;;
@@ -26,12 +33,15 @@ while [ "$#" -gt 0 ]; do
     --login-port) LOGIN_PORT="$2" ;;
     --char-port) CHAR_PORT="$2" ;;
     --map-port) MAP_PORT="$2" ;;
-    *) sed -n '5,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    --bridge) BRIDGE="$2" ;;
+    --silent-port) SILENT_PORT="$2" ;;
+    --servers-data) SERVERS_DATA+=("$2") ;;
+    *) sed -n '5,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1 ;;
   esac
   shift 2
 done
 if [ -z "$SERVERDATA" ] || [ -z "$TARGET" ]; then
-  sed -n '5,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '5,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 1
 fi
 if [ ! -f "$SERVERDATA/world/map/conf/tmwa-map.conf" ]; then
@@ -42,7 +52,8 @@ case "$IP" in
   *[!0-9.]* | "") echo "FAIL: --ip $IP: not an IPv4 address"; exit 1 ;;
 esac
 [[ "$IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "FAIL: --ip $IP: not an IPv4 address"; exit 1; }
-for port in "$LOGIN_PORT" "$CHAR_PORT" "$MAP_PORT"; do
+[[ "$BRIDGE" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]] || { echo "FAIL: --bridge $BRIDGE: not IP:PORT"; exit 1; }
+for port in "$LOGIN_PORT" "$CHAR_PORT" "$MAP_PORT" "$SILENT_PORT"; do
   if ! [[ "$port" =~ ^[0-9]{1,5}$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
     echo "FAIL: port $port: not a number from 1 to 65535"
     exit 1
@@ -172,6 +183,23 @@ map_ip: $IP
 map_port: $MAP_PORT
 END
 [ -e "$TARGET/login/save/gm_account.txt" ] || : >"$TARGET/login/save/gm_account.txt"
+
+# 4. A list of two servers for a second file server (serve.py --servers): one where nothing listens, first,
+#    and this world's (world.json, "servers"). It holds no password.
+umask 022
+python3 - "$HERE/world.json" "$TARGET/servers.json" "$IP" "$LOGIN_PORT" "$SILENT_PORT" "$BRIDGE" \
+  "${SERVERS_DATA[@]}" <<'END'
+import json, sys
+world, target, ip, login_port, silent_port, bridge = sys.argv[1:7]
+named = json.load(open(world))["servers"]
+live = dict(named["live"], gameHost=ip, gamePort=int(login_port), bridge=bridge)
+if sys.argv[7:]:
+    live["data"] = sys.argv[7:]
+silent = dict(named["silent"], gameHost=ip, gamePort=int(silent_port), bridge=bridge)
+with open(target, "w", encoding="utf-8") as file:
+    json.dump([silent, live], file, indent=2)
+    file.write("\n")
+END
 
 echo "Test world installed in $TARGET (login $LOGIN_PORT, char $CHAR_PORT, map $MAP_PORT, address $IP)."
 echo "Start the three servers from it as test-world/README.md says."
