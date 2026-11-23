@@ -2301,7 +2301,7 @@ function drawMinimap(now) {
   for (const place of party) {
     dot(place.px, place.py, theme.minimapParty, radius * 1.25, { kind: 'party', id: place.id, name: place.name, seen: place.seen });
   }
-  dot(world.localPlayer.px, world.localPlayer.py, theme.minimapSelf, radius * 1.5, { kind: 'self', id: world.localPlayer.id, name: world.status.name });
+  dot(world.localPlayer.px, world.localPlayer.py, theme.minimapSelf, radius * 1.5, { kind: 'localPlayer', id: world.localPlayer.id, name: world.status.name });
   miniDots = dots;
   $('minimap-title').textContent = map.title;
 }
@@ -3358,14 +3358,18 @@ function drawPartyList(now = Infinity) {
     const name = document.createElement('span');
     name.className = 'name';
     name.textContent = row.name;
-    span.append(name);
     if (row.dead) {
-      // In words, where the bar would be: an empty bar says little, and a color alone says nothing to some.
+      // In words, beside the name: an empty bar says little, and a color alone says nothing to some. On the
+      // name's own line, so that the row is as tall as it was and nothing under the party list moves.
+      const line = document.createElement('span');
+      line.className = 'line';
       const mark = document.createElement('span');
       mark.className = 'dead-mark';
       mark.textContent = t('party.dead');
-      span.append(mark);
-    } else if (row.hp !== null) {
+      line.append(name, mark);
+      span.append(line);
+    } else span.append(name);
+    if (row.hp !== null) {
       const bar = document.createElement('span');
       bar.className = 'bar';
       const fill = document.createElement('span');
@@ -3524,7 +3528,13 @@ function setUpParty() {
 
 const DEAD_NOTICE_EVERY_MS = 2500;      // "you cannot do that while dead" is not said at every tap
 const RESPAWN_AGAIN_MS = 3000;          // a respawn the server did not answer can be asked again after this
-const deathCard = { asking: false, askedAt: -Infinity, drawn: '', noticeAt: -Infinity };
+// A button that respawns takes no tap for this long after it comes under the finger without the player's doing:
+// the card showing (a tap on its way to the map), the question showing (the second tap of a double tap), the
+// question going with the party (a tap on its way to "Wait"). The player menu does the same.
+const DEATH_TAPS_AFTER_MS = 500;
+const deathCard = { asking: false, askedAt: -Infinity, drawn: '', noticeAt: -Infinity, deafSince: -Infinity };
+
+function deathCardDeaf() { return performance.now() - deathCard.deafSince < DEATH_TAPS_AFTER_MS; }
 
 /** Whether the local player is dead, which the death card shows: not during a reconnection, whose overlay
  *  says what matters then (the server brings a dead player back alive, on its save point). */
@@ -3554,6 +3564,7 @@ function onDied() {
 function drawDeathCard() {
   const dead = localDead();
   const inParty = dead && !!world.party.current;
+  if (deathCard.asking && dead && !inParty) deathCard.deafSince = performance.now();   // the party went: so does the question
   if (!dead || !inParty) deathCard.asking = false;
   const waiting = dead && performance.now() - deathCard.askedAt < RESPAWN_AGAIN_MS;
   const drawn = `${dead}|${deathCard.asking}|${waiting}`;
@@ -3564,6 +3575,7 @@ function drawDeathCard() {
   $('death-card').hidden = !dead;
   if (dead !== was) {
     if (!dead) deathCard.askedAt = -Infinity;
+    else deathCard.deafSince = performance.now();
     // The bag's buttons and the shortcuts follow: unavailable while dead.
     if (world) drawHud();
   }
@@ -3587,9 +3599,10 @@ function setUpDeathCard() {
   $('death-respawn').addEventListener('click', () => {
     if (!localDead()) return;
     // In a party, the question first; with no party, one tap respawns.
-    if (world.party.current) { deathCard.asking = true; drawDeathCard(); } else respawn();
+    if (deathCardDeaf()) return;
+    if (world.party.current) { deathCard.asking = true; deathCard.deafSince = performance.now(); drawDeathCard(); } else respawn();
   });
-  $('death-confirm').addEventListener('click', respawn);
+  $('death-confirm').addEventListener('click', () => { if (!deathCardDeaf()) respawn(); });
   $('death-cancel').addEventListener('click', () => { deathCard.asking = false; drawDeathCard(); });
 }
 
@@ -4785,15 +4798,15 @@ window.webClient = {
     gameWorldChoice: !$('game-world-screen').hidden,
     tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open,
     party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden, deathCard: !$('death-card').hidden }),
-  /** The minimap: whether it is enlarged, and the dots it last drew, each with its kind (self, npc, monster,
+  /** The minimap: whether it is enlarged, and the dots it last drew, each with its kind (localPlayer, npc, monster,
    *  player or party), the being's or the member's id and name, its color, the tile it stands for (x, y; with
    *  fractions while a being walks), whether it falls inside what the minimap shows (shown), where it is on
    *  screen (at, in CSS pixels) and, for a party dot, whether the member is in sight (seen). */
   minimap: () => {
     const box = $('minimap-canvas').getBoundingClientRect();
-    // What was drawn is at most a redraw old (MINI_EVERY_MS); without a connection the party is forgotten.
+    // What was drawn, as it was drawn: at most a redraw old (MINI_EVERY_MS).
     return { large: $('minimap').classList.contains('large'),
-      dots: miniDots.filter((d) => d.kind !== 'party' || world.party.current).map((d) => ({ kind: d.kind, id: d.id, name: d.name, color: d.color, shown: d.shown, seen: d.seen ?? null,
+      dots: miniDots.map((d) => ({ kind: d.kind, id: d.id, name: d.name, color: d.color, shown: d.shown, seen: d.seen ?? null,
         x: d.px / TILE - 0.5, y: d.py / TILE - 1, at: { x: box.left + d.x * box.width, y: box.top + d.y * box.height } })) };
   },
   /** The death card: whether it shows, its text, whether it asks before respawning (in a party), and whether
@@ -4830,6 +4843,15 @@ window.webClient = {
     if (!testVisible(element)) return null;
     const box = element.getBoundingClientRect();
     return { x: box.left, y: box.top, width: box.width, height: box.height };
+  },
+  /** How opaque a control is drawn, with what holds it (1: fully; null when it does not show): what the
+   *  client dims says it cannot be used now. */
+  controlOpacity: (name) => {
+    const element = testElement(name);
+    if (!testVisible(element)) return null;
+    let opacity = 1;
+    for (let e = element; e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
+    return opacity;
   },
   controlText: (name) => { const element = testElement(name); return element ? element.textContent : null; },
   /** A text as the page shows it now, in its language and with the game's changes: text('password.unknown'). */

@@ -741,9 +741,12 @@ button.danger:active { background: var(--danger-strong); }
 .party-row.stale .fill { opacity: 0.55; }
 .party-row.elsewhere .name, .party-row.offline .name { opacity: 0.6; }
 .party-row.offline .name { font-style: italic; }
-/* A dead member: said in words where its bar would be, and its name in the color of that. */
+/* A dead member: said in words beside its name, on the same line (the row keeps its height), both in the
+   color of that; its bar, when it has one, stays, empty. */
 .party-row.dead .name, .party-row .dead-mark { color: var(--party-dead-on-overlay); }
-.party-row .dead-mark { display: block; font: 600 11px/1.2 var(--font-ui); }
+.party-row .line { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.party-row .line .name { flex: 1 1 auto; min-width: 0; }
+.party-row .dead-mark { flex: none; font: 600 11px/1.2 var(--font-ui); }
 #party-more { font-size: 12px; opacity: 0.8; }
 
 #actions {
@@ -1044,6 +1047,11 @@ button.danger:active { background: var(--danger-strong); }
   z-index: 5;
 }
 #notices:has(.notice.action) ~ #cards { top: calc(var(--cards-top) + 84px); }
+/* A phone held sideways: no room under the party's place and over the chat field. The cards go to the top,
+   between the player card and the minimap. */
+@media (max-height: 500px) and (min-width: 700px) {
+  #cards, #notices:has(.notice.action) ~ #cards { top: calc(8px + var(--safe-top)); }
+}
 #death-card, #trade-request, #party-invitation {
   pointer-events: auto;
   padding: 10px 12px 12px;
@@ -1059,6 +1067,10 @@ button.danger:active { background: var(--danger-strong); }
 :is(#death-card, #trade-request, #party-invitation) #party-decline-ignore { flex: 1 1 100%; }
 :is(#death-card, #trade-request, #party-invitation) button { flex: 1 1 0; min-height: 44px; }
 :is(#death-card, #trade-request, #party-invitation) button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
+/* The death card's buttons, one per row, and its text always two lines tall: when it asks, "Wait" comes exactly
+   where "Respawn" was, under the finger that tapped it, and the "Respawn" that answers goes below. */
+#death-card p { display: grid; place-items: center; min-height: 2.8em; }
+#death-card button { flex: 1 1 100%; }
 
 #trade {
   max-width: 640px;
