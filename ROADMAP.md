@@ -41,9 +41,11 @@ Without these a game built on the base data cannot be played whole.
 
 - **Following another player.** Neither client has it; on a phone, where walking is tapping, a "follow" in the
   player menu would save many taps. It needs no packet beyond the walk.
-- **Parties, the rest.** The party members of the same map on the minimap (the server sends their place,
-  `SMSG_PARTY_UPDATE_COORDS`, which the client keeps and does not draw); passing the leadership on (tmwAthena has
-  it only as an administrator's command); a sound or a mark for a party line that arrives with the chat closed.
+- **Parties, the rest.** Passing the leadership on (tmwAthena has it only as an administrator's command); a
+  sound or a mark for a party line that arrives with the chat closed; a party member on another map said on
+  the enlarged minimap, or a map of the maps.
+- **Death, the rest.** A dead player cannot be tapped (no player menu on it: whispering to it goes through the
+  chat); the Mana client's 27 phrases are one here; nothing counts down or respawns by itself.
 - **Chat.** Tabs (general, one per whisper, party; `[` and `]`), item links to send and to tap
   (`gui/widgets/itemlinkhandler.cpp`), color codes in NPC text (`gui/widgets/browserbox.cpp`), degrees of
   ignoring and friends (`playerrelations.cpp`), Page Up and Page Down to scroll, and the commands not there yet:
@@ -86,7 +88,7 @@ Without these a game built on the base data cannot be played whole.
   started by hand, as `test-world/README.md` describes; a script, or containers, would do it.
 - **A sound converter.** `soundFallback` lets a game serve its sounds in a second format for browsers without
   Ogg Vorbis, but the conversion is left to the game.
-- **A shorter smoke test.** It takes about 11 minutes on a small machine, and a group of steps
+- **A shorter smoke test.** It takes about 12 minutes on a small machine, and a group of steps
   (`--group`) one or two. What is left: the password change and the lost connections wait out times of the
   client's own (some 100 s), and with a tab in the game every question to the browser waits for a frame of it
   (15 to 50 ms each: some 6000 of them, 140 s in all), so asking once for what a step now asks in several questions

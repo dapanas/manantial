@@ -4,7 +4,7 @@
 """Smoke test for the web client: drives a real game session in headless Chromium and gives a verdict.
 
 It plays through the main things a player does (log in, create a character, walk by touch and by keyboard,
-watch the camera follow, play with the keys of a computer, open the windows, chat, talk to an NPC that asks for input, buy in a shop opened from a dialog, use the shortcut
+watch the camera follow, die and respawn (a death fed), play with the keys of a computer, open the windows, chat, talk to an NPC that asks for input, buy in a shop opened from a dialog, use the shortcut
 bar, fight a monster and pick up loot, lose the connection and come back, hear the fight and the effects, use the
 settings window) against a running game server, reading the game only through the client's test API (window.webClient, see
 js/main.js) and acting with real touches and key presses. Because it does not depend on internal names,
@@ -92,7 +92,7 @@ Usage:
 
 One run at a time: a run locks the browser (its DevTools port) and the world (its login server) through two
 files in the system's temporary folder, and a second run against either says so and ends at once (status 2).
-The locks go with the process, however it ends. A full run against the test world takes about 11
+The locks go with the process, however it ends. A full run against the test world takes about 12
 minutes on a Raspberry Pi 5; each line says how many seconds its step took.
 
 The waits: a step waits for what it can observe (a window open, the player standing still, the server's answer)
@@ -8225,7 +8225,7 @@ GROUPS = {
     "core": "the page, the login and the last look at the session: always run, whatever is chosen",
     "walking": "walking by touch and by key, sitting, turning, a stall while walking, the smooth camera",
     "keys": "everything played with the keys of a computer",
-    "windows": "the windows and the screen: bag, status, quests, settings, license notice, hover card, screen changes",
+    "windows": "the windows and the screen: bag, status, quests, settings, license notice, hover card, screen changes, the death card",
     "notices": "what the client tells the player: notices of refusals, announcements, the message of the day",
     "effects": "particles: effects, status effects, floating text, missiles",
     "map": "what a map shows and keeps: tiles, chunks, masks, map effects, ambient layers, a map change, the camera",
@@ -8234,7 +8234,7 @@ GROUPS = {
     "players": "the second player: seeing each other, sitting, turning, PvP between the two",
     "chat": "chat, whispers, the online list, commands, typed lines, completion, ignored players, emotes",
     "trade": "trades between the two players",
-    "party": "parties: inviting, the invitation, the party list and window, party chat, sharing, kicking, leaving",
+    "party": "parties: inviting, the invitation, the party list and window, party chat, sharing, kicking, leaving, the minimap",
     "characters": "character creation and several characters on an account",
     "account": "logging in and out, a new account's password, the password change",
     "dialog": "dialogs with NPCs: lines, prompts, choices, by touch and by key",

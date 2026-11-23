@@ -400,7 +400,7 @@ were lost on the way while the page loaded).
   color (an administrator's green wins), and the hover card and the player menu say the party of a member even
   when the server never sent it with the name. A party knows a member by its account: another character of
   that account, seen on the map under another name, is not taken for the member. The place the server sends for
-  the members on the same map (`SMSG_PARTY_UPDATE_COORDS`) is kept and drawn nowhere yet. A lost connection, a
+  the members on the same map (`SMSG_PARTY_UPDATE_COORDS`) is their party dot on the minimap (see "Minimap"). A lost connection, a
   change of character or a log-out forgets the party; the server tells it again on entering, and after every
   map change of a member.
 - Death. The local player dead sees the death card, not an overlay: a small card, where the trade request and
@@ -424,7 +424,7 @@ were lost on the way while the page loaded).
   quests, settings, keys and the party window open as always. Trading is this client's own rule: the server
   would go on with a trade (`trade.cpp` asks nothing of a dead player), but a dead player trades with nobody
   here; a trade under way is cancelled at the death, and a trade request that arrives while dead is declined,
-  with a notice that says so. The player menu does not open while dead.
+  with a notice that says so. The player menu does not open while dead, and `/trade` says it cannot be done.
   Others see a dead player lying where it fell with its name under it, in its usual color, and its speech
   bubbles right above the body (20 map pixels over its feet line, not over a head that is no longer up there);
   a dead monster shows neither, as before. In the party list a dead member has the word "Dead" where its bar
@@ -568,6 +568,20 @@ were lost on the way while the page loaded).
 - Minimap: at the top right it shows the surroundings, with one dot per being (the local player in white, NPCs in
   yellow, monsters in red, other players in blue); tapping it enlarges it and shows the whole map. The terrain
   is the real map in miniature, one pixel per tile (`GameMap.minimapImage()`).
+  Party members have a party dot, in the party color of their names (`--minimap-party`), a little larger than
+  another player's, on the minimap and on the enlarged one: every other member on the map played, wherever it
+  is on it. One in sight is drawn where its being is, as it walks, dead or alive (that is where to go and
+  help); one out of sight, where the server last told (`SMSG_PARTY_UPDATE_COORDS`). tmwAthena looks at every
+  member once a second and tells the place of one that moved, to the other members on the same map
+  (`party_send_xyhp_timer`, `clif_party_xy`): a walking member's dot is at most a second behind, and one that
+  stands still is not told again, so its place holds. After any member's map change, log-in or log-out the
+  server tells every place again (`party_send_xy_clear`), also to who just arrived. Nothing ever says that a
+  place no longer holds, so the client forgets it by what it learns otherwise: the member's map or its online
+  mark changed (the party as the server tells it), it left the party, the local player changed map (every
+  place told was of the map left), or the member was seen leaving the sight otherwise than by distance (a map
+  change, a respawn, a log-out). A member that walks out of sight stays where it was last seen until the
+  server tells more. A lost connection forgets the party and its dots. The Mana client's minimap colors a
+  party member in sight and knows nothing of those out of sight.
 - Quest log ("Quests" button): the quests in progress and the finished ones, with their steps, who gives
   them and the reward, read from `quests.d/*.xml`. A "!" appears over an NPC that has something new and a "?" if
   it is waiting (the `<effect>` elements of the same file). It gives a notice when a quest starts, advances and

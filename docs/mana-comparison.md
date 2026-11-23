@@ -121,7 +121,7 @@ How to read it:
 | Trade between players | Request with confirmation; a window with two sides; items with an amount and coins are added; "Propose" and then "Accept" from both. Up to 12 items. | `gui/tradewindow.cpp`; `net/tmwa/tradehandler.cpp` | Done | The same flow, and defences the Mana client lacks against the server's weak points (see features.md, "Trade between players"). | `CMSG_TRADE_*`, `SMSG_TRADE_*` |
 | Party and Social (`F11`) | Create, invite, accept, leave, kick; sharing of experience and items (`/exp`, `/item`); chat tab; list of members and of online players. | `gui/socialwindow.cpp`; `net/tmwa/partyhandler.cpp`; `net/tmwa/gui/partytab.cpp` | Done | Another shape: inviting creates the party (no name to type, no `/createparty`), a party list on the HUD with the members' HP, a party window (`F11`) with the sharing as switches and a kick that asks first, the party chat from a button beside the chat field or `/p`. It paces creations and invitations to what the server takes, declines an invitation left unanswered, asks the server who invites from out of sight (so an ignored player's invitation never shows), refuses to accept an invitation while in a party, and says each refusal in words. No `/invite`, `/leave`, `/kick`, `/exp`, `/item` commands; the list of online players stays in the chat (`/who`). | `CMSG_PARTY_*`, `SMSG_PARTY_*` |
 | Quest log | List by groups, active and finished (they can be hidden), with text, reward, who gives it and coordinates; effect on starting and on finishing. | `gui/questswindow.cpp`; `resources/questdb.cpp` | Done |  | `SMSG_QUEST_SET_VAR`, `SMSG_QUEST_PLAYER_VARS` |
-| Minimap (`F6`) | A ready-made image per map; without an image, the window hides. One dot per being. | `gui/minimap.cpp` | Done | And more: it draws the terrain from the map itself, without an image per map. | — |
+| Minimap (`F6`) | A ready-made image per map; without an image, the window hides. One dot per being, a party member's in the party color. | `gui/minimap.cpp` | Done | And more: it draws the terrain from the map itself, without an image per map, and a party dot also for the party members out of sight, where the server last told. | `SMSG_PARTY_UPDATE_COORDS` |
 | Item shortcuts (`F8`) | 12 slots (`1`…`=`): uses the item, or equips and unequips it if it is equipment. | `itemshortcut.cpp` `useItem`; `gui/shortcutwindow.cpp` | Partial | The shortcut bar: 5 shortcuts (`1`…`5`) instead of 12, filled from the bag. | Those of using and equipping |
 | Outfits (`O`) | 15 sets of equipment that are put on with a key. | `gui/outfitwindow.cpp` | Missing |  | `CMSG_PLAYER_EQUIP` |
 | Settings (`F9`) | Video, audio, interface, game controller, keys, colors, players. | `gui/setup*.cpp` | Partial | Sound on or off, music and effects volume, names and speech bubbles over the map, the smooth camera. No video, keys, colors nor players tabs. | — |
@@ -198,6 +198,10 @@ How to read it:
   client it is three dialogs.
 - **What an NPC gives, inside the dialog.** What an NPC hands over is listed in the same window where it speaks.
 - **Minimap without prepared art.** It draws it from the map itself; the Mana client needs an image per map.
+- **The whole party on the minimap.** Also the members out of sight, from the places the server sends and the
+  Mana client reads and draws nowhere.
+- **A death that leaves the game in view.** A small card instead of a dialog over the game: the map, the chat
+  and the windows go on, and in a party the respawn asks first.
 - **Nothing to install or update.** It runs in the browser, it can be installed as an app and it asks for each
   file when it needs it.
 - **Coming back by itself.** It notices a lost or silent connection and reconnects, waiting out the earlier

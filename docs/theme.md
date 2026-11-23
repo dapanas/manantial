@@ -137,6 +137,7 @@ values as defaults.
 | `--minimap-monster` | A monster on the minimap | `#ff6b5e` |
 | `--minimap-player` | Another player on the minimap | `#7fd4ff` |
 | `--minimap-self` | The local player on the minimap | `#ffffff` |
+| `--minimap-party` | A party member on the minimap (the party dot) | `var(--name-party)` |
 | `--damage-hit-by-local-player` | Floating text: the local player's hit on a monster (the Mana client's colors, userpalette.cpp) | `#00ff00` |
 | `--damage-hit-by-other` | Another player's hit on a monster | `#0064ff` |
 | `--damage-hit-on-player` | A hit on a player | `#ff3232` |

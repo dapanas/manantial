@@ -154,6 +154,12 @@ a variable-length packet;
 `windows()` says whether `party` and `partyInvitation` show; `theme()` carries `nameParty`. A party larger than
 the test's accounts is fed with `receivePacket('SMSG_PARTY_INFO', {'party name': …}, bytes)`, the members as
 the bytes of the packet's repeated part (a list of numbers).
+For the minimap: `minimap()` gives whether it is `large` (enlarged) and the `dots` it last drew: each one's
+`kind` (`self`, `npc`, `monster`, `player` or `party`), the being's or the party member's `id` and `name`, its
+`color`, the tile it stands for (`x`, `y`, with fractions while a being walks), whether it falls inside what
+the minimap shows (`shown`), where it is on screen (`at`, CSS pixels) and, for a party dot, whether the member
+is in sight (`seen`); `theme()` carries `minimapParty`. A member's place is fed with
+`receivePacket('SMSG_PARTY_UPDATE_COORDS', {'account id': id, x, y})`.
 For the death: `windows()` says whether the `deathCard` shows; `death()` gives whether it is `shown`, its
 `text`, whether it is `asking` before respawning (in a party) and whether the respawn was asked of the server
 and its answer is `waiting`; its controls are `deathCard`, `deathRespawn`, `deathConfirm` and `deathCancel`.
