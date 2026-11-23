@@ -1254,7 +1254,7 @@ def fed_death(session):
     session.until("the death card", lambda: death_shown(session), 3)
 
 
-def card_clear(session, what, others=()):
+def card_clear(session, what, others=(), limit=0.2):
     """The death card covers no control of the HUD that shows, nor the other controls given, nor the local
     player, and leaves most of the screen to the map."""
     clear_of_hud(session, ("deathCard",), what)
@@ -1270,7 +1270,7 @@ def card_clear(session, what, others=()):
     if feet and box["x"] <= feet["x"] <= box["x"] + box["width"] and box["y"] <= feet["y"] <= box["y"] + box["height"]:
         raise Failure("%s: the death card covers the local player: %r over %r" % (what, box, feet))
     screen = session.js("innerWidth * innerHeight")
-    if box["width"] * box["height"] > screen * 0.2:
+    if box["width"] * box["height"] > screen * limit:
         raise Failure("%s: the death card takes %d x %d px of the screen" % (what, box["width"], box["height"]))
     return box
 
@@ -1400,6 +1400,25 @@ def step_death(session, args):
         card_clear(session, "the death card with the chat open", ("chatInput", "chatSend"))
         if args.screenshots:
             session.screenshot(args.screenshots / "phone-death-card-chat.png")
+        # A phone held sideways: the card still clear of the HUD, and of the chat field with the chat open.
+        landscape = dict(PHONE, width=PHONE["height"], height=PHONE["width"])
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **landscape)
+        try:
+            session.until("the screen turned", lambda: session.js("innerWidth") == landscape["width"], 3)
+            session.frames(3)
+            card_clear(session, "the death card on a phone held sideways, the chat open", ("chatInput", "chatSend"), limit=0.3)
+            if args.screenshots:
+                session.screenshot(args.screenshots / "phone-landscape-death-card-chat.png")
+            close_chat(session)
+            session.frames(3)
+            card_clear(session, "the death card on a phone held sideways", limit=0.3)
+            if args.screenshots:
+                session.screenshot(args.screenshots / "phone-landscape-death-card.png")
+        finally:
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+            session.until("the screen turned back", lambda: session.js("innerWidth") == PHONE["width"], 3)
+            session.frames(3)
+        open_chat(session)
         session.tap_control("chatWho")
         session.until("the online list while dead", lambda: session.read("chat()")["online"] is not None, 5)
         session.tap_control("closeChatOnline")
@@ -1557,12 +1576,17 @@ def step_death(session, args):
         # finger is "Wait", and the button that respawns takes no tap for a moment.
         point = session.read("controlPoint('deathRespawn')")
         session.tap(point, hold_ms=40)
-        session.tap(point, hold_ms=40)
-        session.wait(0.3)
+        session.until("the death card to ask", lambda: death_of(session)["asking"], 3)
         box = session.read("controlBox('deathCancel')")
-        if box and not (box["x"] <= point["x"] <= box["x"] + box["width"] and box["y"] <= point["y"] <= box["y"] + box["height"]):
+        if not box or abs(box["x"] - point["x"] + box["width"] / 2) > 2 or abs(box["y"] - point["y"] + box["height"] / 2) > 2:
             raise Failure("where \"Respawn\" was tapped the asking card has something else than \"Wait\": %r, %r" % (point, box))
-        if sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] != reboots:
+        session.tap_control("deathCancel")
+        session.until("the question taken back", lambda: not death_of(session)["asking"], 3)
+        session.wait(CARD_DEAF_S)
+        session.tap(point, hold_ms=40)
+        session.tap(point, hold_ms=40)
+        session.wait(0.4)
+        if sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] != reboots or not death_shown(session):
             raise Failure("a double tap on \"Respawn\" in a party respawned without the question being read")
         if not death_of(session)["asking"]:
             session.tap_control("deathRespawn")
