@@ -1832,6 +1832,22 @@ def step_party(session, args):
         close_chat(other)
         result.append("party chat by the selector and by /p, without map chat or bubble")
 
+        # A lost connection forgets the party; the server lists it again on coming back, sharing included.
+        session.js("window.webClient.dropConnection()")
+        session.until("the lost connection to forget the party", lambda: party_of(session)["name"] is None, 5)
+        other.until("the other to see the leader offline",
+                    lambda: any(not m["online"] for m in party_of(other)["members"]), 8)
+        if party_of(other)["list"]["rows"][0]["state"] != "offline" or party_of(other)["list"]["rows"][0]["hp"] is not None:
+            raise Failure("the party list shows a member offline as %r" % party_of(other)["list"]["rows"][0])
+        back_in_game(session, "after a lost connection in a party")
+        session.until("the party listed again after coming back", lambda: member_names(session) == sorted([me["name"], them["name"]])
+                      and party_of(session)["isLeader"] and party_of(session)["sharing"] == {"experience": True, "items": False}, 8)
+        other.until("the other to see the leader online again", lambda: all(m["online"] for m in party_of(other)["members"]), 8)
+        if any(l["kind"] == "info" and mine["name"] in l["text"] for l in chat_lines(session)[-2:]):
+            raise Failure("the party listed on coming back was told as news: %r" % chat_lines(session)[-2:])
+        session.until("the other's HP in the party list again", lambda: party_of(session)["list"]["rows"][0]["hp"] is not None, 8)
+        result.append("a lost connection forgot the party and the server listed it again")
+
         # The party window: members, the leader's mark, the sharing switches (the leader's), the kick.
         open_party_window(session, "partyList")
         open_party_window(other, "partyList")
@@ -1935,7 +1951,7 @@ def step_party_answers(session, args):
         session.until("the fake player in view", lambda: being(session, guest), 3)
 
         # A name the server does not take: tried again with others, then given up in words.
-        creates = sent("CMSG_PARTY_CREATE")
+        creates, invites = sent("CMSG_PARTY_CREATE"), sent("CMSG_PARTY_INVITE")
         invite_by_menu(session, guest)
         names = []
         for attempt in (1, 2, 3):
@@ -1949,7 +1965,7 @@ def step_party_answers(session, args):
         if len(set(names)) != 3 or names[0] != me["name"] or party_of(session)["starting"] or party_of(session)["name"]:
             raise Failure("the names tried were %r, and the client is left with %r" % (names, party_of(session)))
         session.wait(1.0)
-        if sent("CMSG_PARTY_CREATE") != creates + 3 or sent("CMSG_PARTY_INVITE"):
+        if sent("CMSG_PARTY_CREATE") != creates + 3 or sent("CMSG_PARTY_INVITE") != invites:
             raise Failure("after three refusals the client went on asking, or invited without a party")
         result.append("a refused name tried as %s, then given up" % ", ".join(repr(n) for n in names))
 
