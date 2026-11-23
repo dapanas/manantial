@@ -407,7 +407,13 @@ were lost on the way while the page loaded).
   the party invitation show (first of the three, under the party's place of the HUD), that says it died and
   offers "Respawn"; the map stays in view, with whoever comes near, and the camera shake still happens. With no
   party one tap respawns (`CMSG_PLAYER_REBOOT`; the button waits 3 s before it can ask again); in a party the
-  card asks first, in itself, with "Respawn" and "Wait", since a party member may come to help. The card takes
+  card asks first, in itself, with "Wait" and "Respawn", since a party member may come to help. "Wait" comes
+  exactly where "Respawn" was, under the finger that tapped it, and the "Respawn" that answers goes below it;
+  and a button that respawns takes no tap for half a second after it comes under the finger without the
+  player's doing (the card showing, the question showing, the question going because the party did), as the
+  player menu does: a double tap, or a tap on its way to something else, never respawns. On a phone held
+  sideways the cards go to the top of the screen, between the player card and the minimap, clear of the chat
+  field (three cards at once do not fit there). The card takes
   no key, as the other cards: Enter writes in the chat as always and never respawns, a button reached with Tab
   is pressed with Enter or Space as on any page, and Escape, with nothing else to close, takes the question
   back. It goes when the server says the player is alive again: the map change of the respawn, a resurrection
@@ -423,16 +429,22 @@ were lost on the way while the page loaded).
   everything of a party (inviting by `/party`, answering an invitation, leaving, kicking, the sharing); status,
   quests, settings, keys and the party window open as always. Trading is this client's own rule: the server
   would go on with a trade (`trade.cpp` asks nothing of a dead player), but a dead player trades with nobody
-  here; a trade under way is cancelled at the death, and a trade request that arrives while dead is declined,
-  with a notice that says so. The player menu does not open while dead, and `/trade` says it cannot be done.
+  here; a trade under way is cancelled at the death (said once: the server's cancel is no further news), a
+  request sent is withdrawn and one waiting for an answer declined, and a trade request that arrives while
+  dead is declined, with a notice that says so once per player and death. The player menu does not open while dead, and `/trade` says it cannot be done.
   Others see a dead player lying where it fell with its name under it, in its usual color, and its speech
   bubbles right above the body (20 map pixels over its feet line, not over a head that is no longer up there);
-  a dead monster shows neither, as before. In the party list a dead member has the word "Dead" where its bar
-  would be, and its name in the color of that; the party window says it under the name, for the local player
-  too. A member in sight is dead by what is seen of it; one out of sight on the same map, by an HP of 0 last
-  told (the server tells the HP of members in sight only, a dead one's within a second). A dead member that
-  leaves the sight otherwise than by distance (the map change of its respawn, a log-out) has that HP
-  forgotten, so the mark does not linger on someone who walks again far away.
+  a dead monster shows neither, as before. In the party list a dead member has the word "Dead" beside its name,
+  both in the color of that, on the name's own line (the row is as tall as any, so nothing under the list
+  moves); the party window says it under the name, for the local player too. A member in sight is dead by
+  what is seen of it; one out of sight on the same map, when it was dead as it left the sight or by an HP of 0
+  last told (the server tells the HP of members in sight only, a dead one's within a second). Nobody tells
+  that a member out of sight lives again, so the client takes it from what it learns: the member left the
+  sight otherwise than by distance (the map change of its respawn, a log-out), the server told it at another
+  place than the one known (the dead do not move), it went to another map or offline and came back, or the
+  local player changed map. Then the mark goes, and the HP of 0 with it.
+  A character cannot enter the game dead: tmwAthena saves a dead player alive on its save point when it
+  leaves (`pc_makesavestatus`), and a death that comes with a map change is told after it and shows the card.
 - Trade between players (`js/trade.js`), as in the Mana client against tmwAthena. Tapping (or clicking)
   another player on the map opens the player menu: under its name, its level, party and PvP channel when the
   server tells them (what the hover card says on a computer), then "Trade", "Invite to party", "Whisper" and "Ignore", and "Attack" where the
