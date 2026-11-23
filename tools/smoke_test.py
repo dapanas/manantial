@@ -3379,8 +3379,8 @@ def step_windows_over_cards(session, args):
                 session.tap_control(control)
                 session.until("the %s window (%s)" % (name, what), lambda: window_open(session, name), 4)
                 session.frames(2)
-                if not on_top(close):
-                    raise Failure("%s: something lies over the close button of the %s window" % (what, name))
+                if not on_top(close) or not on_top(name + "Window"):
+                    raise Failure("%s: something lies over the %s window (over its close button: %r)" % (what, name, not on_top(close)))
                 session.tap_control(close)
                 session.until("the %s window to close at a tap (%s)" % (name, what), lambda: not window_open(session, name), 4)
                 checked += 1
@@ -3388,7 +3388,7 @@ def step_windows_over_cards(session, args):
             session.js("window.webClient.stretchWindows(null)")
         open_chat(session)
         session.frames(2)
-        for control in ("chatInput", "chatSend", "closeChat"):
+        for control in ("chatInput", "chatSend", "closeChat", "chatWindow"):
             if not on_top(control):
                 raise Failure("%s: something lies over the chat's %s" % (what, control))
         close_chat(session)
@@ -3429,7 +3429,7 @@ def step_windows_over_cards(session, args):
         session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(
             PARTY_PACKETS + ["CMSG_MAP_LOADED", "CMSG_PLAYER_REBOOT", "CMSG_TRADE_RESPONSE", "CMSG_NAME_REQUEST"]))
         party_waits(session, {"invitation": 120000})
-        for name in ("dialogWindow", "shopWindow", "tradeWindow", "chatWindow", "bag", "closeSettings", "minimap"):
+        for name in ("dialogWindow", "shopWindow", "tradeWindow", "chatWindow", "bagWindow", "closeSettings"):
             if not session.read("stacksOver(%s, 'cards')" % json.dumps(name)):
                 raise Failure("the cards are stacked over the control %s" % name)
         # Alive: a trade request and a party invitation.

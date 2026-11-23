@@ -4550,7 +4550,8 @@ const TEST_CONTROLS = {
   tradeAgree: 'trade-agree', tradeCancel: 'trade-cancel', closeTrade: 'close-trade', tradeRequestText: 'trade-request-text',
   keysWindow: 'keys', deathCard: 'death-card', deathRespawn: 'death-respawn', deathConfirm: 'death-confirm',
   deathCancel: 'death-cancel', cards: 'cards', dialogWindow: 'dialog', shopWindow: 'shop', tradeWindow: 'trade',
-  chatWindow: 'chat',
+  chatWindow: 'chat', bagWindow: 'bag', statusWindow: 'status', questsWindow: 'quests', settingsWindow: 'settings',
+  partyWindow: 'party',
 };
 const TEST_LISTS = {
   serverOption: '#server-list .server-option', gameWorld: '#game-world-list button',
@@ -4845,14 +4846,23 @@ window.webClient = {
     const box = element.getBoundingClientRect();
     return { x: box.left, y: box.top, width: box.width, height: box.height };
   },
-  /** Whether a touch at the middle of a control would reach it: what the page has on top there is the control
+  /** Whether a touch anywhere on a control would reach it: at every point of a grid over it (five by five,
+   *  clear of its rounded corners, and only where it is on screen) what the page has on top is the control
    *  itself or something inside it (null when the control does not show). */
   controlOnTop: (name) => {
     const element = testElement(name);
     if (!testVisible(element)) return null;
     const box = element.getBoundingClientRect();
-    const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-    return !!top && (top === element || element.contains(top));
+    const inset = Math.min(16, box.width / 4, box.height / 4);
+    for (let i = 0; i < 5; i++) {
+      for (let j = 0; j < 5; j++) {
+        const x = box.left + inset + ((box.width - 2 * inset) * i) / 4, y = box.top + inset + ((box.height - 2 * inset) * j) / 4;
+        if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+        const top = document.elementFromPoint(x, y);
+        if (!top || !(top === element || element.contains(top))) return false;
+      }
+    }
+    return true;
   },
   /** Whether the first control is drawn over the second where both are, shown or not: by their places in the
    *  stacking of the game screen, of which both are parts (a later part of the page wins a tie). */
