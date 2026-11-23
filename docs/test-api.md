@@ -131,6 +131,24 @@ said this map is a PvP map) and `pvpSign` (`null`, or the PvP sign's `text` and 
 `playerMenuIgnore`, `closePlayerMenu`, `tradeAccept`, `tradeDecline`, `tradeRequestCancel`, `tradeLess`,
 `tradeMore`, `tradeAll`, `tradeAdd`, `tradeCoins`, `tradeCoinsSet`, `tradeConfirm`, `tradeAgree`, `tradeCancel`,
 `closeTrade`, `tradeRequestText`; `windows()` says whether `trade`, `tradeRequest` and `playerMenu` show.
+For the party: `party()` gives the local player's party: its `name` (`null` in no party), its `members` in the
+server's order (`id`, `name`, `map`, whether each is `online`, `here` (online, on the map played), the `leader`
+and the local player (`self`), its `hp` and `maxHp` and its place `x`, `y`, each `null` until the server tells
+it), the `leader`'s name, whether the local player leads (`isLeader`), the `sharing` (`experience`, `items`: true,
+false, or `null` while not told), the party `invitation` that waits (`from`, `null` when who invites is out of
+sight, and `party`), a party being created (`starting`: the `name` asked for, the `attempt` and who will be
+invited, `invite`), the party `list` (`shown`, its `rows` in the order of `partyRow:N`: `name`, `hp` as a
+percent or `null`, `state` (`here`, `elsewhere`, `offline`) and `stale`, and how many `more` members it leaves
+out) and the party `window` (`open`, its `title`, its `members` in the order of `partyMember:N`: `name`,
+`leader`, `state` (`online`, `elsewhere`, `offline`), `map` and whether it has a `kick` button, those in the
+order of `partyKick:N`; the `sharing` its switches show and whether they can be moved, `canShare`; the name it
+asks about `kicking`; the `text` it shows in no party). `chat()` says whether the next line goes to the party
+(`toParty`), and a party line has the kind `party`. Controls: `party` (the HUD's button, in no party),
+`partyList`, `closeParty`, `partyLeave`, `partyShareExperience`, `partyShareItems`, `partyKickConfirm`,
+`partyKickCancel`, `partyAccept`, `partyDecline`, `partyInvitationText`, `playerMenuInvite` and `chatParty`;
+`windows()` says whether `party` and `partyInvitation` show; `theme()` carries `nameParty`. A party larger than
+the test's accounts is fed with `receivePacket('SMSG_PARTY_INFO', {'party name': …}, bytes)`, the members as
+the bytes of the packet's repeated part (a list of numbers).
 `tradeSafety()` gives whether an offer of a broken trade may be left on the server (`tainted`) and whether a
 request is clearing it (`cleaning`); `sendPacket(name, fields)` sends the map server any packet as it is, to
 play a client that does what this one never does;

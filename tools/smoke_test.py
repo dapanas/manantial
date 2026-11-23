@@ -67,8 +67,8 @@ Usage:
                       or while the server has not loaded it, the announcements of the server notices step are
                       fed to the client as packets and the step says SKIP
   --second-user USER  a second account, played in a second tab at the same time: the two players must see
-                      each other, see each other sit, hear each other's chat, whisper to each other and
-                      trade (both bags and coins end as they began). Its
+                      each other, see each other sit, hear each other's chat, whisper to each other,
+                      trade (both bags and coins end as they began) and make a party (both end in none). Its
                       password is read from SMOKE_SECOND_PASSWORD. If the account does not exist yet, it is
                       created through the login screen's "new account" form and the character creation
                       screen, with a character called --second-character (default: the user name). Without
@@ -92,12 +92,13 @@ Usage:
 
 One run at a time: a run locks the browser (its DevTools port) and the world (its login server) through two
 files in the system's temporary folder, and a second run against either says so and ends at once (status 2).
-The locks go with the process, however it ends. A full run against the test world takes about 9
+The locks go with the process, however it ends. A full run against the test world takes about 10
 minutes on a Raspberry Pi 5; each line says how many seconds its step took.
 
 The waits: a step waits for what it can observe (a window open, the player standing still, the server's answer)
 and polls it ten times a second. What is left as seconds is there for a reason: a pace the server enforces and
-answers with silence (one login every 5 s per address, a trade request every 2 s, sit or stand and an emote every
+answers with silence (one login every 5 s per address, a trade request, a party creation or a party invitation
+every 2 s, sit or stand and an emote every
 second, @pvp every 5 s, a click on an NPC every 500 ms, a chat line every 300 ms, and its ban for many chat lines
 in a row), the proof that something does not happen (nothing walks, opens or is sent for a while), a time the
 client itself takes (a notice read before it is tapped, the 6 s between two logins, the 10 s for a lost answer)

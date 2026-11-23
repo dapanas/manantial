@@ -13,7 +13,7 @@ file server takes with `--game`: a name, texts, icons and a theme (see [the game
 ## Status
 
 It plays: login and account creation, several characters, walking by touch and by keyboard, NPC dialogs and
-shops, quests, fighting monsters and other players, trade, chat with whispers and emotes, sound, and coming back
+shops, quests, fighting monsters and other players, trade, parties, chat with whispers and emotes, sound, and coming back
 by itself after a lost connection. [docs/features.md](docs/features.md) describes each feature.
 
 It does not do everything the Mana client does: skills, parties, storage and the choice of server are missing,
@@ -75,6 +75,7 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/net.js` | WebSocket connection; builds and reads packets by field name |
 | `js/packets.js` | Packet table, generated from tmwAthena's `tools/protocol.py` |
 | `js/session.js` | Login: login server, char server, map server; creation of the account; the account's characters (enter, create, delete) and the change of character |
+| `js/party.js` | The local player's party: creating it by inviting, the invitation, the members and their HP, the sharing, the party chat, kicking and leaving, and every answer of the server |
 | `js/trade.js` | A trade with another player: the request, the two offers, confirming, agreeing, cancelling, and every answer of the server |
 | `js/reconnection.js` | The attempts to come back after a lost connection and their waits |
 | `js/resources.js` | Loading of XML and images; dyes for sprite sheets |

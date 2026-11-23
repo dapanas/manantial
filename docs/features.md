@@ -338,9 +338,53 @@ were lost on the way while the page loaded).
   commands; elsewhere with the names of the players and NPCs in sight and of whoever spoke or was whispered to
   in the chat history (in quotes after a command, when the name has spaces). A second Tab goes to the next
   match, in alphabetical order; the Mana client instead completes only what the matches share.
+- Parties (`js/party.js`), tmwAthena's, as in the Mana client and with less to do by hand. **Inviting creates
+  the party**: the player menu of another player has "Invite to party" (`/party name` does the same for a player
+  in sight, the Mana client's command), and a player in no party gets one in that same gesture, named after the
+  local player (printable ASCII and 23 bytes at most, which is what the server takes; a name it does not take is
+  tried again as "name 2" and "name 3", 2 s apart, and then the refusal is said in words). Once the server says
+  the party exists, the client asks for experience sharing on and item sharing off, and sends the invitation.
+  Any party member can invite: the server asks for no leader. The server takes one creation and one invitation
+  every 2 s from a player and drops the rest in silence, so the client sends each kind at that pace.
+  **The party invitation** shows to the other player as a trade request does, a card under the minimap (under the
+  request when both wait) with who invites, the party's name, "Accept" and "Decline"; it takes no key and no
+  focus. The packet names the account that invites, so the name shows only while that player is in sight. An
+  ignored player's invitation is declined without showing it (the Mana client's rule). A player holds one
+  invitation at a time and the server keeps it until it is answered, refusing every other meanwhile: one left
+  unanswered is declined after 30 s. Who invited is told the answer: declined, already in a party or with an
+  invitation waiting, the party full (120 members).
+  **The party list**: while in a party, the HUD's left column shows, under the settings button, the other party
+  members (not the local player, whose bars are on the player card): each one's name and, when the server tells
+  it, its HP as a bar. The server sends a member's HP only to the members who have it in sight, once a second
+  when it changed: a member on this map but out of sight keeps its last bar, paler; one on another map or
+  offline shows dimmed and without a bar. Those on this map come first, then those elsewhere, then those
+  offline; four rows at most, then "+n more". It is 128 px wide, hides with the other buttons while a window is
+  open, and touching it opens the party window. Without a party the same place has a "Party" button.
+  **The party window** (`F11`, the Mana client's key for its social window): the party's name, every party
+  member in the server's order (the leader marked, "Offline", or the map of one on another map), the two
+  sharing switches and "Leave the party". The party leader has "Kick" on every other member, which asks first.
+  The switches show what the server last said: a tap asks the server and its answer moves them. Only the party
+  leader can move them here, although the server would take the change from any member; in a party whose
+  leader left (it goes on without one, and nobody can kick) any member can. The server refuses experience
+  sharing, and turns it off when a member joins or changes map, while the levels of the members online are
+  further apart than its `party_share_level` (10 by default): the client says so in words. Item sharing is
+  kept and told by the server, which does nothing else with it (no code of tmwAthena's map server reads it).
+  **Party chat**: while in a party, a "Party" button beside the chat field sends the next lines to the party
+  ("Everyone" or the button again goes back); `/p text` says one line, and `/p` alone does what the button does.
+  The server sends a line to every party member wherever they are, the one who said it included, so a line
+  shows once it comes back; it has its own color, goes to the chat history and over the map like the rest,
+  has no speech bubble, and an ignored player's is dropped.
+  What happens to the party (started, joined, a member joining, leaving or kicked, the sharing changed) is said
+  in a notice and kept as a line of the chat history; the party the server lists on entering the game is no
+  news. Leaving and kicking reach every member as the same packet: who is taken out without having asked reads
+  "You are no longer in the party". A party member's name over the map is drawn in the Mana client's party
+  color (an administrator's green wins), and the hover card and the player menu say the party of a member even
+  when the server never sent it with the name. The place the server sends for the members on the same map
+  (`SMSG_PARTY_UPDATE_COORDS`) is kept and drawn nowhere yet. A lost connection, a change of character or a
+  log-out forgets the party; the server lists it again on entering, and after every map change of a member.
 - Trade between players (`js/trade.js`), as in the Mana client against tmwAthena. Tapping (or clicking)
   another player on the map opens the player menu: under its name, its level, party and PvP channel when the
-  server tells them (what the hover card says on a computer), then "Trade", "Whisper" and "Ignore", and "Attack" where the
+  server tells them (what the hover card says on a computer), then "Trade", "Invite to party", "Whisper" and "Ignore", and "Attack" where the
   server allows fighting between players (see below). For half a second after it opens the menu takes no tap:
   it opens under the finger, and the second tap of a double tap on the player would press the button it finds
   there. `/trade name` asks a
@@ -588,12 +632,13 @@ dead), and the windows open only when no dialog, shop or overlay shows, each one
 | Space | Press the dialog's "Next" or "Close", or pick the highlighted option of a choice |
 | Up, Down | In a choice, move the highlight through the options and "Leave" (going round) |
 | `1` to `9` | In a choice, pick that option. While a dialog shows, the number keys do nothing else (no shortcut) |
-| Escape | Close the window on top (keys, bag, status, quests), else the chat, else the shop, else the enlarged minimap. In a dialog: "Leave" on a choice, "Close" on its last step |
+| Escape | Close the window on top (keys, bag, status, quests, settings, party), else the chat, else the shop, else the enlarged minimap. In a dialog: "Leave" on a choice, "Close" on its last step |
 | `H` | Close the windows (not the chat, a dialog or a shop) |
 | `F1` | The keys window |
 | `F2`, `F3` | The status, the bag |
 | `F6` | Enlarge or shrink the minimap |
 | `F9` | The settings |
+| `F11` | The party window (a browser may go full screen with this key: the client cancels that, which only a real browser shows; `keys.html` asks for it) |
 | `F7` | Open or close the chat |
 | Alt + `1` to `0`, `-`, `=` | Show one of the first twelve emotes (also in a dialog or a shop; not while dead or on an overlay) |
 | Alt + arrows | Turn without walking (`CMSG_PLAYER_CHANGE_DIR`, as the Mana client's Alt + arrow); the players around see it (`SMSG_BEING_CHANGE_DIRECTION`). Not while walking, nor in a dialog, a shop or the trade window |
@@ -616,6 +661,6 @@ arrows and number keys do nothing there.
 
 Not yet, because the feature is not there: `R` (refuse trades), `O` and Right Ctrl, Right
 Alt (outfits), `F4` (equipment window), `F5` (skills), `F8` (shortcut window), `F10` (debug),
-`F11` (social), `F12` (emote shortcuts), `P` (screenshot), Page Up and Page Down (scroll the chat), `[` and
+`F12` (emote shortcuts), `P` (screenshot), Page Up and Page Down (scroll the chat), `[` and
 `]` (chat tabs) and the number keys beyond 5 outside a dialog. The quests window has no
 factory key in the Mana client either.

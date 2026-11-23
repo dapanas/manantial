@@ -61,7 +61,7 @@ values as defaults.
 | `--accent` | Buttons, focus, selection, ticks and sliders | `#2d62a6` |
 | `--accent-strong` | A pressed button; window titles, prices, coins, figures to notice | `#1e4577` |
 | `--accent-surface` | A light tint of the accent: a fact that takes away, the sound note | `#dfe9f6` |
-| `--highlight` | Experience, the stat points badge, coins, an equipped shortcut, announcements, the trade request's frame | `#f0b72f` |
+| `--highlight` | Experience, the stat points badge, coins, an equipped shortcut, announcements, the frame of the trade request and of the party invitation | `#f0b72f` |
 | `--highlight-surface` | An item the other player added late in a trade | `#fff3c7` |
 | `--danger` | Errors on panels, the delete button | `#b42318` |
 | `--danger-strong` | The delete button pressed | `#8b1a12` |
@@ -82,15 +82,15 @@ values as defaults.
 | Variable | Role | Default |
 |---|---|---|
 | `--overlay` | The dark of everything over the map; rules mix it with transparency (72 % HUD, 85 to 90 % pressed, 86 % chat) | `#12161c` |
-| `--overlay-hud` | The HUD's chips and buttons, the chat lines over the map | `color-mix(in srgb, var(--overlay) 72%, transparent)` |
+| `--overlay-hud` | The HUD's chips and buttons, the party list, the chat lines over the map | `color-mix(in srgb, var(--overlay) 72%, transparent)` |
 | `--overlay-panel` | The open chat, the emote picker | `color-mix(in srgb, var(--overlay) 86%, transparent)` |
 | `--overlay-cover` | The overlay that covers the whole screen (death, lost connection) | `rgb(10 12 16 / 78%)` |
-| `--callout` | Announcements and the trade request (mixed at 90 and 92 %) | `#1a1f27` |
+| `--callout` | Announcements, the trade request and the party invitation (mixed at 90 and 92 %) | `#1a1f27` |
 | `--outline` | Shadows and outlines behind text over the map | `#000000` |
 | `--text-shadow` | The shadow of text over the map | `0 1px 1px color-mix(in srgb, var(--outline) 60%, transparent)` |
 | `--action` | The action buttons (attack), mixed at 88 % | `var(--accent)` |
 | `--action-pick-up` | The pick-up button, mixed at 88 % | `var(--success)` |
-| `--hp` | The HP bar, the local player's and a monster's | `#c93c3c` |
+| `--hp` | The HP bar: the local player's, a monster's, a party member's in the party list | `#c93c3c` |
 | `--experience` | The experience bar | `var(--highlight)` |
 | `--pvp-sign` | The PvP sign on the player card | `var(--danger)` |
 | `--text-on-pvp-sign` | Its text | `var(--text-on-accent)` |
@@ -106,6 +106,8 @@ values as defaults.
 | `--chat-whisper-speaker` | Who whispers, or to whom | `#ffa79c` |
 | `--chat-server` | Lines of the server and of scripts | `#e3e8ef` |
 | `--chat-announcement` | Announcements in the chat | `var(--highlight)` |
+| `--chat-party` | A line of the party chat | `#d9f7cf` |
+| `--chat-party-speaker` | Who said it | `#a4e58c` |
 
 **Drawn on the canvas (`js/theme.js` reads these)**
 
@@ -115,6 +117,7 @@ values as defaults.
 | `--name-npc` | An NPC's name (the Mana client's) | `#cfe3ff` |
 | `--name-monster` | A monster's name (the Mana client's) | `#ffd0c8` |
 | `--name-administrator` | An administrator's name (the Mana client's GM green) | `#00ff00` |
+| `--name-party` | A party member's name (the Mana client's) | `#ff00d8` |
 | `--name-outline` | The outline of names, floating texts and the quest marker | `color-mix(in srgb, var(--outline) 75%, transparent)` |
 | `--bar-backdrop` | The frame of a monster's HP bar, the ring of a minimap dot | `color-mix(in srgb, var(--outline) 70%, transparent)` |
 | `--quest-new` | The quest marker over an NPC with a new quest ("!") | `var(--highlight)` |

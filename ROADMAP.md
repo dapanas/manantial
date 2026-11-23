@@ -17,9 +17,6 @@ Without these a game built on the base data cannot be played whole.
   effects it answers with already show; everything the skill packets carry is missing.
   `SMSG_PLAYER_SKILLS`, `SMSG_PLAYER_SKILL_UP`, `SMSG_SKILL_FAILED`, `CMSG_SKILL_LEVELUP_REQUEST`;
   `gui/skilldialog.cpp`, `net/tmwa/abilityhandler.cpp`; `skills.xml` of the client data.
-- **Parties.** Create, invite, accept, leave, expel; sharing of experience and loot; the party's chat; members'
-  names in their color and their HP. `CMSG_PARTY_*`, `SMSG_PARTY_*`; `gui/socialwindow.cpp`,
-  `net/tmwa/partyhandler.cpp`, `net/tmwa/gui/partytab.cpp`. The player menu gets "invite to the party".
 - **Storage.** A second window beside the bag, with store and take and a choice of amount, opened by an NPC
   (`openstorage`). `SMSG_PLAYER_STORAGE_*`, `CMSG_MOVE_TO_STORAGE`, `CMSG_MOVE_FROM_STORAGE`,
   `CMSG_CLOSE_STORAGE`; `gui/inventorywindow.cpp`, `net/tmwa/inventoryhandler.cpp`.
@@ -44,6 +41,9 @@ Without these a game built on the base data cannot be played whole.
 
 - **Following another player.** Neither client has it; on a phone, where walking is tapping, a "follow" in the
   player menu would save many taps. It needs no packet beyond the walk.
+- **Parties, the rest.** The party members of the same map on the minimap (the server sends their place,
+  `SMSG_PARTY_UPDATE_COORDS`, which the client keeps and does not draw); passing the leadership on (tmwAthena has
+  it only as an administrator's command); a sound or a mark for a party line that arrives with the chat closed.
 - **Chat.** Tabs (general, one per whisper, party; `[` and `]`), item links to send and to tap
   (`gui/widgets/itemlinkhandler.cpp`), color codes in NPC text (`gui/widgets/browserbox.cpp`), degrees of
   ignoring and friends (`playerrelations.cpp`), Page Up and Page Down to scroll, and the commands not there yet:
