@@ -43,10 +43,19 @@
 //   it, and does nothing else with it.
 // - HP (SMSG_PARTY_UPDATE_HP) comes for the members in sight, once a second when it changed; the place
 //   (SMSG_PARTY_UPDATE_COORDS) for those on the same map. Neither comes for the local player.
+// - The place: a timer of the server looks at every member online once a second and tells the place of one
+//   that moved since it was last told, to the other members on that map (party_send_xyhp_timer, clif_party_xy
+//   to PARTY_SAMEMAP_WOS). A member that stands still is not told again, so a place told is good for as long
+//   as nothing says otherwise; and after any member's map change, log-in or log-out the server tells every
+//   place again (party_send_xy_clear). Nothing says that a place told no longer holds: the client forgets it
+//   by what it learns elsewhere (the member's map or online mark changed, it left the party, the local player
+//   changed map, the member was seen leaving the sight by a map change), and takes the being for the place
+//   while the member is in sight.
 // - Party chat: the server sends a line to every member, the one who said it included, with its account id.
 // - A party holds one character per account and knows it by the account's id, which is also the id of
 //   whichever character of that account is on the map: a being is a party member when its name is the member's.
 
+import { TILE } from './map.js';
 import { t } from './texts.js';
 
 export const PARTY_NAME_BYTES = 23;    // a party name travels in 24 bytes, the last one a null
@@ -182,14 +191,51 @@ export class Party {
     return member.maxHp > 0 && member.hp === 0;
   }
 
-  /** A being left the sight (SMSG_BEING_REMOVE; why: 0 it is out of reach, else it left the map, the game or
-   *  moved by a map change, as a respawn does). A dead member that left otherwise than by distance is dead
-   *  no more, and nobody will tell its HP from where it is: the HP of 0 last told is forgotten. */
-  outOfSight(id, why) {
-    const member = this.member(id);
-    if (!member || why === 0 || member.hp !== 0 || !member.maxHp) return;
+  /** A being is about to leave the sight (SMSG_BEING_REMOVE; why: 0 it is out of reach, else it left the map,
+   *  the game or moved by a map change, as a respawn does). A member that went out of reach is, for now, where
+   *  it was last seen, which is newer than what the server told; one that left otherwise is nowhere known
+   *  until the server tells. A dead member that left otherwise than by distance is dead no more, and nobody
+   *  will tell its HP from where it is: the HP of 0 last told is forgotten. */
+  outOfSight(being, why) {
+    if (!this.isMemberBeing(being)) return;
+    const member = this.member(being.id);
+    if (why === 0) {
+      const tile = being.tile();
+      member.x = tile.x;
+      member.y = tile.y;
+      return;
+    }
+    member.x = null;
+    member.y = null;
+    if (member.hp !== 0 || !member.maxHp) return;
     member.maxHp = 0;
     this.world.events.partyHp();
+  }
+
+  /** The local player changed map (or was moved within it): every place told was of where it was, and the
+   *  server tells them again for the map it is on now. */
+  mapChanged() {
+    if (!this.current) return;
+    for (const member of this.current.members) { member.x = null; member.y = null; }
+  }
+
+  /** Where the other party members on the map played are, for the minimap: {id, name, px, py: map pixels, as
+   *  a being's; seen: the being is in sight, and it is its place, as it moves; else the place last known}.
+   *  A member whose place nobody told yet is left out. */
+  places() {
+    const world = this.world;
+    const places = [];
+    for (const member of this.others()) {
+      if (this.place(member) !== 'here') continue;
+      const being = world.beings.get(member.id);
+      if (this.isMemberBeing(being)) {
+        places.push({ id: member.id, name: member.name, px: being.px, py: being.py, seen: true });
+      } else if (member.x !== null && member.y !== null) {
+        places.push({ id: member.id, name: member.name, px: member.x * TILE + TILE / 2,
+          py: (member.y + 1) * TILE, seen: false });
+      }
+    }
+    return places;
   }
 
   /** A member's HP as a part of 1, or null when the server did not tell it or the member is not on this map. */
@@ -453,9 +499,13 @@ export class Party {
         const members = p.records().map((r) => {
           const id = r.n('account id');
           const was = known.get(id);
-          return { id, name: r.text('char name').trim(), map: r.text('map name').replace(/\.gat$/, ''),
-            leader: r.n('leader') === 0, online: r.n('online') === 0,
-            hp: was ? was.hp : 0, maxHp: was ? was.maxHp : 0, x: was ? was.x : null, y: was ? was.y : null };
+          const map = r.text('map name').replace(/\.gat$/, '');
+          const online = r.n('online') === 0;
+          // A place told is of the map the member was on, while it was online.
+          const placed = was && online && was.online && was.map === map && was.name === r.text('char name').trim();
+          return { id, name: r.text('char name').trim(), map,
+            leader: r.n('leader') === 0, online,
+            hp: was ? was.hp : 0, maxHp: was ? was.maxHp : 0, x: placed ? was.x : null, y: placed ? was.y : null };
         });
         const name = p.text('party name').trim();
         this.current = { name, members, experience: before ? before.experience : null, items: before ? before.items : null };
@@ -560,7 +610,7 @@ export class Party {
         return true;
       }
       case 'SMSG_PARTY_UPDATE_COORDS': {
-        // Kept for a map that would show where the party is; nothing draws it yet.
+        // The party dot of a member out of sight (main.js, drawMinimap).
         const member = this.member(p.n('account id'));
         if (member) { member.x = p.n('x'); member.y = p.n('y'); }
         return true;

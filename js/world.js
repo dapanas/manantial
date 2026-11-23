@@ -765,8 +765,8 @@ export class World {
           being.step = null;
         }
         else {
+          this.party.outOfSight(being, p.n('type'));
           this.beings.delete(id);
-          this.party.outOfSight(id, p.n('type'));
           // Its PvP channel too: the id may come back as someone else, and the server tells the channel again
           // whenever a player comes into sight (clif_getareachar_pc).
           this.pvpChannels.delete(id);
@@ -1321,6 +1321,7 @@ export class World {
     // waited.
     map.setMask(1);
     this._clearAround(x, y);
+    this.party.mapChanged();
     this.localPlayer.dead = false;
     this.connection.send('CMSG_MAP_LOADED');
     // What came after the map change, in order; another map change among it waits again for its own map, with what

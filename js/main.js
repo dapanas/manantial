@@ -2244,12 +2244,16 @@ function followKeys(now) {
 
 // --- minimap ---------------------------------------------------------------------------------------------
 // Small, it shows the character's surroundings; tapped, it grows and shows the whole map. The terrain comes
-// from GameMap.minimapImage() (one pixel per tile) and dots go on top: oneself, NPCs, monsters and other players.
+// from GameMap.minimapImage() (one pixel per tile) and dots go on top: oneself, NPCs, monsters and other players,
+// and a party dot for each party member on the map: where its being is while in sight, and where the server
+// last told while not (party.js, places). The Mana client's minimap (gui/minimap.cpp) gives a party member in
+// sight its party color and knows nothing of those out of sight.
 
 const MINI_RADIUS = 22;          // tiles visible to each side in the small minimap
 const MINI_EVERY_MS = 150;       // no need to redraw it every frame
 const MINI_COLOR = { npc: 'minimapNpc', monster: 'minimapMonster', player: 'minimapPlayer' };   // names in theme
 let miniNextTime = 0;
+let miniDots = [];               // what the minimap last drew, for the test API
 
 function drawMinimap(now) {
   if (now < miniNextTime) return;
@@ -2271,9 +2275,12 @@ function drawMinimap(now) {
   c.fillStyle = theme.mapBackground;
   c.fillRect(0, 0, side, side);
   c.drawImage(map.minimapImage(), -x0 * scale, -y0 * scale, map.width * scale, map.height * scale);
-  const dot = (px, py, color, radius) => {
+  const dots = [];
+  const dot = (px, py, color, radius, what) => {
     const x = (px / TILE - x0) * scale, y = (py / TILE - 0.5 - y0) * scale;
-    if (x < 0 || y < 0 || x > side || y > side) return;
+    const shown = !(x < 0 || y < 0 || x > side || y > side);
+    dots.push({ ...what, color, shown, px, py, x: x / side, y: y / side });
+    if (!shown) return;
     c.beginPath();
     c.arc(x, y, radius, 0, Math.PI * 2);
     c.fillStyle = color;
@@ -2283,11 +2290,19 @@ function drawMinimap(now) {
     c.stroke();
   };
   const radius = large ? Math.max(3, side / 110) : Math.max(2, side / 45);
+  const party = world.viewing ? [] : world.party.places();
+  const members = new Set(party.filter((place) => place.seen).map((place) => place.id));
   for (const being of world.beings.values()) {
-    if (being === world.localPlayer || being.dead) continue;
-    dot(being.px, being.py, theme[MINI_COLOR[being.type]] || theme.minimapSelf, radius);
+    // A party member in sight has its party dot instead, dead or not: that is where to go and help.
+    if (being === world.localPlayer || being.dead || members.has(being.id)) continue;
+    dot(being.px, being.py, theme[MINI_COLOR[being.type]] || theme.minimapSelf, radius, { kind: being.type, id: being.id, name: being.name });
   }
-  dot(world.localPlayer.px, world.localPlayer.py, theme.minimapSelf, radius * 1.5);
+  // Over the other beings, under the local player; a little larger than another player's.
+  for (const place of party) {
+    dot(place.px, place.py, theme.minimapParty, radius * 1.25, { kind: 'party', id: place.id, name: place.name, seen: place.seen });
+  }
+  dot(world.localPlayer.px, world.localPlayer.py, theme.minimapSelf, radius * 1.5, { kind: 'self', id: world.localPlayer.id, name: world.status.name });
+  miniDots = dots;
   $('minimap-title').textContent = map.title;
 }
 
@@ -4769,6 +4784,16 @@ window.webClient = {
     gameWorldChoice: !$('game-world-screen').hidden,
     tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open,
     party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden, deathCard: !$('death-card').hidden }),
+  /** The minimap: whether it is enlarged, and the dots it last drew, each with its kind (self, npc, monster,
+   *  player or party), the being's or the member's id and name, its color, the tile it stands for (x, y; with
+   *  fractions while a being walks), whether it falls inside what the minimap shows (shown), where it is on
+   *  screen (at, in CSS pixels) and, for a party dot, whether the member is in sight (seen). */
+  minimap: () => {
+    const box = $('minimap-canvas').getBoundingClientRect();
+    return { large: $('minimap').classList.contains('large'),
+      dots: miniDots.map((d) => ({ kind: d.kind, id: d.id, name: d.name, color: d.color, shown: d.shown, seen: d.seen ?? null,
+        x: d.px / TILE - 0.5, y: d.py / TILE - 1, at: { x: box.left + d.x * box.width, y: box.top + d.y * box.height } })) };
+  },
   /** The death card: whether it shows, its text, whether it asks before respawning (in a party), and whether
    *  the respawn was asked of the server and its answer is awaited. Its controls: deathCard, deathRespawn,
    *  deathConfirm and deathCancel. */

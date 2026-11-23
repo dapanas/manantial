@@ -93,6 +93,7 @@
   --minimap-monster: #ff6b5e;
   --minimap-player: #7fd4ff;
   --minimap-self: #ffffff;
+  --minimap-party: var(--name-party);
   --damage-hit-by-local-player: #00ff00;
   --damage-hit-by-other: #0064ff;
   --damage-hit-on-player: #ff3232;
