@@ -1432,8 +1432,13 @@ def step_death(session, args):
         if trade_of(session) is not None or session.read("windows()")["tradeRequest"] \
                 or sent_of(session, ("CMSG_TRADE_RESPONSE",))["CMSG_TRADE_RESPONSE"] != answers + 1:
             raise Failure("a trade request while dead was not declined: %r" % trade_of(session))
-        add_fake_player(session, me["x"] + 1, me["y"], "Inviter test")
-        feed(session, "SMSG_PARTY_INVITED", {"account id": FAKE_PLAYER, "party name": "Fed party"})
+        # A player of its own: after a decline the client hushes that account's invitations for a while, and
+        # the other steps invite from the fake player they share.
+        inviter = base + 9
+        feed(session, "SMSG_PLAYER_UPDATE_1", {"block id": inviter, "species": 0, "speed": 150, "sex": 1, "hair style": 1,
+                                               "hair color": 1, "gm bits": 0, "pos": pos1(me["x"] + 1, me["y"])})
+        feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": inviter, "char name": "Inviter test"})
+        feed(session, "SMSG_PARTY_INVITED", {"account id": inviter, "party name": "Fed party"})
         session.until("the party invitation while dead", lambda: session.read("windows()")["partyInvitation"], 4)
         card_clear(session, "the death card beside a party invitation", ("partyAccept", "partyDecline", "partyInvitationText"))
         clear_of_hud(session, ("partyAccept", "partyDecline", "partyInvitationText"), "a party invitation beside the death card")
@@ -2224,6 +2229,12 @@ def step_party(session, args):
         if args.screenshots:
             session.screenshot(args.screenshots / "phone-party-list.png")
         clear_of_hud(session, ("partyList",), "the party list")
+        # Each has the other's party dot on the minimap, where the other stands.
+        for player, watched in ((session, other), (other, session)):
+            there = watched.read("player()")
+            dot = player.until("the party dot of %s" % there["name"], lambda: party_dots(player).get(there["name"]), 4)
+            if (dot["x"], dot["y"]) != (there["x"], there["y"]) or not dot["seen"]:
+                raise Failure("the party dot of %s is at (%r, %r), not at (%d, %d)" % (there["name"], dot["x"], dot["y"], there["x"], there["y"]))
         full = other.read("player()")
         feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": them["id"], "hp": full["maxHp"] // 4, "max hp": full["maxHp"]})
         session.until("the party list to follow an HP change", lambda: abs(party_of(session)["list"]["rows"][0]["hp"] - 25) <= 1, 3)
@@ -2824,6 +2835,8 @@ def step_party_members(session, args):
         session.js("window.webClient.dropConnection()")
         session.until("the lost connection to forget the party", lambda: party_of(session)["name"] is None
                       and not party_of(session)["list"]["shown"], 5)
+        if party_dots(session):
+            raise Failure("a lost connection left party dots on the minimap: %r" % party_dots(session))
         back_in_game(session, "after a lost connection with a fed party")
         session.wait(1.5)
         if party_of(session)["name"] is not None or session.read("controlPoint('chatParty')"):
@@ -2846,6 +2859,163 @@ def step_party_members(session, args):
                     close_chat(session)
         except (Failure, SystemExit, KeyError, TypeError):
             pass
+    return "; ".join(result)
+
+
+# --- party members on the minimap ------------------------------------------------------------------------------
+# The server tells where each party member is to the other members on the same map, once a second while it
+# moves (party.cpp, party_send_xyhp_timer; clif_party_xy, to PARTY_SAMEMAP_WOS), and tells all of them again
+# after any member's map change, log-in or log-out (party_send_xy_clear).
+
+def minimap_of(session):
+    return session.read("minimap()")
+
+
+def party_dots(session):
+    return {dot["name"]: dot for dot in minimap_of(session)["dots"] if dot["kind"] == "party"}
+
+
+def hex_color(text):
+    return tuple(int(text[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def dot_painted(session, dot, color, what):
+    """The minimap shows the color of a dot at its place (a few pixels around its centre)."""
+    seen = session.pixels(dot["at"]["x"] - 1, dot["at"]["y"] - 1, 3, 3)
+    if not any(max(abs(a - b) for a, b in zip(pixel, color)) <= 12 for pixel in seen):
+        raise Failure("%s: the minimap shows %r at (%d, %d), not the party dot's %r" % (
+            what, seen[4], dot["at"]["x"], dot["at"]["y"], color))
+
+
+def step_party_minimap(session, args):
+    """Party members on the minimap, fed: a party dot of its own color for a member the server told the place
+    of, none for one on another map or offline; a member in sight is drawn where its being is, as it walks,
+    whatever place was told, and where it was last seen once it leaves the sight; the enlarged minimap shows
+    them too; the dot goes when the member leaves the party, the map or the game, and all of them with a map
+    change, until the server tells the places again."""
+    clear_windows(session)
+    close_chat(session)
+    no_party(session)
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+    me = session.read("player()")
+    here = session.read("state()")["map"]
+    base = 0x7fffff00
+    far, near, away, gone = base + 1, base + 2, base + 3, base + 4
+    members = [(me["id"], me["name"], here, 1, 1), (far, "Far test", here, 0, 1), (near, "Near test", here, 0, 1),
+               (away, "Away test", "elsewhere-1", 0, 1), (gone, "Gone test", here, 0, 0)]
+    spot = next(((me["x"] + dx, me["y"] + dy) for dx, dy in ((2, 0), (-2, 0), (0, 2), (0, -2))
+                 if all(session.read("walkable(%d, %d)" % (me["x"] + n * dx // 2, me["y"] + n * dy // 2)) for n in (2, 3, 4, 5))), None)
+    if not spot:
+        raise Failure("no free row of tiles next to (%d, %d) for a fed party member" % (me["x"], me["y"]))
+    step = (spot[0] - me["x"]) // 2, (spot[1] - me["y"]) // 2
+    end = (spot[0] + 3 * step[0], spot[1] + 3 * step[1])
+    told = (me["x"] - 6 * step[0], me["y"] - 6 * step[1])
+    result = []
+    try:
+        session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(PARTY_PACKETS + ["CMSG_MAP_LOADED", "CMSG_NAME_REQUEST"]))
+        fed_party(session, "Fed party", members)
+        session.until("the fed party", lambda: party_of(session)["name"] == "Fed party", 3)
+        if party_dots(session):
+            raise Failure("party dots before the server told any place: %r" % party_dots(session))
+        for account, (x, y) in ((far, told), (away, (me["x"] + 1, me["y"])), (gone, (me["x"] - 1, me["y"]))):
+            feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": account, "x": x, "y": y})
+        dots = session.until("the party dot of the member told", lambda: party_dots(session), 3)
+        theme = session.read("theme()")
+        color = theme["minimapParty"]
+        if list(dots) != ["Far test"] or (dots["Far test"]["x"], dots["Far test"]["y"]) != told \
+                or dots["Far test"]["seen"] or dots["Far test"]["color"] != color:
+            raise Failure("the party dots are %r, not one for Far test at %r in %s" % (dots, told, color))
+        if color in (theme["minimapSelf"], theme["minimapPlayer"], theme["minimapNpc"], theme["minimapMonster"]):
+            raise Failure("the party dot has the color of another kind of dot: %s" % color)
+        if not dots["Far test"]["shown"]:
+            raise Failure("a party member six tiles away is outside the minimap: %r" % dots["Far test"])
+        dot_painted(session, dots["Far test"], hex_color(color), "a member out of sight")
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-minimap-party.png")
+        result.append("a party dot in %s where the server told, none for a member elsewhere or offline" % color)
+
+        # A member in sight: drawn where its being is, as it walks, whatever place the server told a while ago.
+        look = {"species": 0, "speed": 150, "sex": 1, "hair style": 1, "hair color": 1}
+        feed(session, "SMSG_PLAYER_UPDATE_1", dict(look, **{"block id": near, "pos": pos1(*spot), "gm bits": 0}))
+        feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": near, "char name": "Near test"})
+        feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": near, "x": told[0], "y": told[1] + 1})
+        seen = session.until("the party dot of the member in sight", lambda: party_dots(session).get("Near test"), 3)
+        if (seen["x"], seen["y"]) != spot or not seen["seen"]:
+            raise Failure("the member in sight is drawn at (%r, %r), not where its being stands, %r" % (seen["x"], seen["y"], spot))
+        kinds = [dot["kind"] for dot in minimap_of(session)["dots"] if dot["id"] == near]
+        if kinds != ["party"]:
+            raise Failure("the member in sight has the dots %r on the minimap" % kinds)
+        feed(session, "SMSG_PLAYER_MOVE", dict(look, **{"block id": near, "pos2": pos2(spot[0], spot[1], end[0], end[1])}))
+        between = session.until("the party dot to follow the walk", lambda: (lambda d: d and (d["x"], d["y"]) not in (spot, end)
+                                and d)(party_dots(session).get("Near test")), 3, step=0.05)
+        session.until("the party dot at the end of the walk", lambda: (lambda d: (d["x"], d["y"]) == end)(
+            party_dots(session)["Near test"]), 4)
+        # Out of sight (too far, as the server says it): where it was last seen, until the server tells more.
+        feed(session, "SMSG_BEING_REMOVE", {"block id": near, "type": 0})
+        left = session.until("the party dot of a member gone out of sight", lambda: (lambda d: d and not d["seen"] and d)(
+            party_dots(session).get("Near test")), 3)
+        if (left["x"], left["y"]) != end:
+            raise Failure("a member gone out of sight is drawn at (%r, %r), not where it was last seen, %r" % (left["x"], left["y"], end))
+        feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": near, "x": spot[0], "y": spot[1]})
+        session.until("the party dot where the server told next", lambda: (lambda d: (d["x"], d["y"]) == spot)(
+            party_dots(session)["Near test"]), 3)
+        result.append("a member in sight drawn where its being is, through (%.1f, %.1f) as it walked, then where last seen" % (between["x"], between["y"]))
+
+        # The enlarged minimap shows them too.
+        session.tap_control("minimap")
+        session.until("the enlarged minimap", lambda: minimap_of(session)["large"], 3)
+        large = session.until("the party dots on the enlarged minimap", lambda: (lambda d: len(d) == 2 and all(
+            dot["shown"] for dot in d.values()) and d)(party_dots(session)), 3)
+        session.wait(0.3)
+        dot_painted(session, party_dots(session)["Far test"], hex_color(color), "the enlarged minimap")
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-minimap-party-large.png")
+        session.tap_control("minimap")
+        session.until("the minimap small again", lambda: not minimap_of(session)["large"], 3)
+
+        # Gone: a member who leaves the party, one who goes to another map, one who goes offline.
+        feed(session, "SMSG_PARTY_LEAVE", {"account id": far, "char name": "Far test", "flag": 0})
+        session.until("the dot of a member who left to go", lambda: "Far test" not in party_dots(session), 3)
+        feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": far, "x": told[0], "y": told[1]})
+        members = [m for m in members if m[0] != far]
+        fed_party(session, "Fed party", [m if m[0] != near else (near, "Near test", "elsewhere-1", 0, 1) for m in members])
+        session.until("the dot of a member on another map to go", lambda: not party_dots(session), 3)
+        fed_party(session, "Fed party", members)
+        session.wait(0.4)
+        if party_dots(session):
+            raise Failure("a member back on this map is drawn where it was before it left: %r" % party_dots(session))
+        feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": near, "x": spot[0], "y": spot[1]})
+        session.until("the dot of the member told again", lambda: "Near test" in party_dots(session), 3)
+        fed_party(session, "Fed party", [m if m[0] != near else (near, "Near test", here, 0, 0) for m in members])
+        session.until("the dot of a member offline to go", lambda: not party_dots(session), 3)
+        fed_party(session, "Fed party", members)
+        feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": near, "x": spot[0], "y": spot[1]})
+        session.until("the dot of the member told again", lambda: "Near test" in party_dots(session), 3)
+        # A map change: every place told was of the map left, until the server tells them again.
+        session.js(fed_map_change(here, me["x"], me["y"]))
+        session.until("the party dots to go with a map change", lambda: not party_dots(session), 3)
+        session.wait(0.4)
+        if party_dots(session):
+            raise Failure("after a map change the minimap shows the places told before it: %r" % party_dots(session))
+        feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": near, "x": end[0], "y": end[1]})
+        session.until("the dot told after the map change", lambda: (lambda d: d and (d["x"], d["y"]) == end)(
+            party_dots(session).get("Near test")), 3)
+        feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+        session.until("the party dots to go with the party", lambda: not party_dots(session), 3)
+        result.append("also on the enlarged minimap; gone with a member's leaving, map change or log-out, with the local player's map change and with the party")
+    finally:
+        if session.read("state()")["connected"]:
+            feed(session, "SMSG_BEING_REMOVE", {"block id": near, "type": 0})
+            if party_of(session)["name"] is not None:
+                feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+            session.js("window.webClient.loseMapPackets([], [])")
+        if minimap_of(session)["large"]:
+            session.tap_control("minimap")
+    # The map change fed took away the beings around, which the server does not know it should announce again:
+    # the game entered after loading the page again has them back.
+    load_page_again(session)
+    login_slot(session)
+    log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
     return "; ".join(result)
 
 
@@ -8135,6 +8305,7 @@ STEPS = [
     Step("dead player", step_dead_player, "players beings party", needs=SECOND),
     Step("party answers", step_party_answers, "party"),
     Step("party members", step_party_members, "party chat connection"),
+    Step("party on the minimap", step_party_minimap, "party map"),
     Step("character creation", step_character_creation, "characters", wants=("creation_user",)),
     Step("several characters", step_characters, "characters connection", wants=("creation_user",)),
     Step("new account password", step_new_password, "account"),
