@@ -180,22 +180,31 @@ export class Party {
   }
 
   /** Whether a member is dead, as far as this client can tell: one in sight, by what is seen of it; one out
-   *  of sight on this map, by an HP of 0 last told (the server tells the HP of the members in sight only, a
-   *  dead one's within a second of its death). */
+   *  of sight on this map, when it was dead as it left the sight or by an HP of 0 last told (the server tells
+   *  the HP of the members in sight only, a dead one's within a second of its death). Nobody tells that a
+   *  member out of sight lives again: the client takes it from what it learns otherwise (_alive). */
   isDead(member) {
     if (this.place(member) !== 'here') return false;
     const world = this.world;
     if (member.id === world.localPlayer.id) return world.localPlayer.dead;
     const being = world.beings.get(member.id);
     if (this.isMemberBeing(being)) return being.dead;
-    return member.maxHp > 0 && member.hp === 0;
+    return member.dead || (member.maxHp > 0 && member.hp === 0);
+  }
+
+  /** A member out of sight cannot be dead any more (it moved, which the dead do not; it left by a map change,
+   *  as a respawn does): the mark goes, and the HP of 0 last told with it, since nobody will tell another. */
+  _alive(member) {
+    const was = member.dead || (member.hp === 0 && member.maxHp > 0);
+    member.dead = false;
+    if (member.hp === 0) member.maxHp = 0;
+    if (was) this.world.events.partyHp();
   }
 
   /** A being is about to leave the sight (SMSG_BEING_REMOVE; why: 0 it is out of reach, else it left the map,
    *  the game or moved by a map change, as a respawn does). A member that went out of reach is, for now, where
-   *  it was last seen, which is newer than what the server told; one that left otherwise is nowhere known
-   *  until the server tells. A dead member that left otherwise than by distance is dead no more, and nobody
-   *  will tell its HP from where it is: the HP of 0 last told is forgotten. */
+   *  it was last seen, which is newer than what the server told, and dead if it was (its HP of 0 may not have
+   *  been told yet); one that left otherwise is nowhere known until the server tells, and dead no more. */
   outOfSight(being, why) {
     if (!this.isMemberBeing(being)) return;
     const member = this.member(being.id);
@@ -203,20 +212,26 @@ export class Party {
       const tile = being.tile();
       member.x = tile.x;
       member.y = tile.y;
+      member.dead = being.dead;
       return;
     }
     member.x = null;
     member.y = null;
-    if (member.hp !== 0 || !member.maxHp) return;
-    member.maxHp = 0;
-    this.world.events.partyHp();
+    this._alive(member);
   }
 
-  /** The local player changed map (or was moved within it): every place told was of where it was, and the
-   *  server tells them again for the map it is on now. */
+  /** The local player changed map (or was moved within it): every place and HP told was of where it was;
+   *  the server tells the places again for the map it is on now, and the HP of whoever comes into sight. */
   mapChanged() {
     if (!this.current) return;
-    for (const member of this.current.members) { member.x = null; member.y = null; }
+    for (const member of this.current.members) {
+      member.x = null;
+      member.y = null;
+      member.hp = 0;
+      member.maxHp = 0;
+      member.dead = false;
+    }
+    this.world.events.partyHp();
   }
 
   /** Where the other party members on the map played are, for the minimap: {id, name, px, py: map pixels, as
@@ -471,7 +486,7 @@ export class Party {
           this._started = true;
           if (!this.current) {
             this.current = { name: starting.name, experience: null, items: null, members: [
-              { id: self, name: world.status.name, map: world.map.name, leader: true, online: true, hp: 0, maxHp: 0, x: null, y: null }] };
+              { id: self, name: world.status.name, map: world.map.name, leader: true, online: true, hp: 0, maxHp: 0, x: null, y: null, dead: false }] };
           }
           this._send('CMSG_PARTY_SETTINGS', { exp: 1, item: 0 });
           // Who was to be invited may have left while the player typed a name.
@@ -501,11 +516,12 @@ export class Party {
           const was = known.get(id);
           const map = r.text('map name').replace(/\.gat$/, '');
           const online = r.n('online') === 0;
-          // A place told is of the map the member was on, while it was online.
+          // A place, an HP and a death told are of the map the member was on, while it was online.
           const placed = was && online && was.online && was.map === map && was.name === r.text('char name').trim();
           return { id, name: r.text('char name').trim(), map,
             leader: r.n('leader') === 0, online,
-            hp: was ? was.hp : 0, maxHp: was ? was.maxHp : 0, x: placed ? was.x : null, y: placed ? was.y : null };
+            hp: placed ? was.hp : 0, maxHp: placed ? was.maxHp : 0, x: placed ? was.x : null, y: placed ? was.y : null,
+            dead: placed ? was.dead : false };
         });
         const name = p.text('party name').trim();
         this.current = { name, members, experience: before ? before.experience : null, items: before ? before.items : null };
@@ -606,13 +622,19 @@ export class Party {
         if (!member) return true;
         member.hp = p.n('hp');
         member.maxHp = p.n('max hp');
+        if (member.hp > 0) member.dead = false;
         world.events.partyHp();
         return true;
       }
       case 'SMSG_PARTY_UPDATE_COORDS': {
         // The party dot of a member out of sight (main.js, drawMinimap).
         const member = this.member(p.n('account id'));
-        if (member) { member.x = p.n('x'); member.y = p.n('y'); }
+        if (!member) return true;
+        const x = p.n('x'), y = p.n('y');
+        // The dead do not move: a member told somewhere else than where it was known lives again.
+        if (member.x !== null && (member.x !== x || member.y !== y)) this._alive(member);
+        member.x = x;
+        member.y = y;
         return true;
       }
       case 'SMSG_PARTY_MESSAGE': {
