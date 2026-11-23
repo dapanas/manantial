@@ -1231,7 +1231,9 @@ def step_camera_shake(session, args):
 
 DEAD_PACKETS = ("CMSG_PLAYER_CHANGE_DEST", "CMSG_PLAYER_CHANGE_ACT", "CMSG_ITEM_PICKUP", "CMSG_NPC_TALK",
                 "CMSG_PLAYER_INVENTORY_USE", "CMSG_PLAYER_INVENTORY_DROP", "CMSG_PLAYER_EQUIP",
-                "CMSG_PLAYER_UNEQUIP", "CMSG_TRADE_REQUEST", "CMSG_PLAYER_CHANGE_DIR")
+                "CMSG_PLAYER_UNEQUIP", "CMSG_TRADE_REQUEST", "CMSG_PLAYER_CHANGE_DIR", "CMSG_PLAYER_STOP_ATTACK")
+RESPAWN_AGAIN = 3.0                # the death card's respawn can be asked again after this (js/main.js)
+CARD_DEAF_S = 0.6                  # a little more than the moment the death card's buttons ignore taps after they change
 
 
 def death_shown(session):
@@ -1291,11 +1293,29 @@ def step_death(session, args):
     alive = fed_map_change(here, me["x"], me["y"])
     base = 0x7fffff00
     result = []
+    failed = True
 
     def respawned(what):
         session.js(alive)
         session.until("the death card to go (%s)" % what, lambda: not death_shown(session)
                       and session.read("state()")["canAct"], 4)
+
+    # A shortcut on the bar, for the taps and the number key of a dead player: one this step adds is removed.
+    added = None
+    if not any(session.read("shortcuts()")):
+        session.tap_control("bag")
+        session.until("the bag", lambda: session.read("bag()")["open"], 4)
+        index = next((i for i, e in enumerate(session.read("bag()")["items"]) if e["usable"] or e["equipment"]), None)
+        if index is None:
+            raise Failure("the bag holds nothing that can be used or equipped, for a shortcut")
+        session.tap_control("bagItem:%d" % index)
+        session.until("the bag's shortcut button", lambda: session.read("bag()")["shortcut"] == "add", 3)
+        added = session.read("bag()")["selected"]["item"]
+        session.tap_control("bagShortcut")
+        session.until("the shortcut on the bar", lambda: any(session.read("shortcuts()")), 3)
+        session.tap_control("closeBag")
+        session.until("the bag to close", lambda: not session.read("bag()")["open"], 4)
+    place = next(i for i, shortcut in enumerate(session.read("shortcuts()")) if shortcut)
 
     try:
         # The server holds the player alive: it must hear nothing of what is fed here.
@@ -1329,12 +1349,45 @@ def step_death(session, args):
         noticed(session, text("game.deadCannot"), "a tap on the map while dead")
         session.tap_control("sit")
         session.wait(0.6)
+        dim = [session.read("controlOpacity(%s)" % json.dumps(name)) for name in ("sit", "shortcut:%d" % place)]
+        if any(value is None or value > 0.6 for value in dim) or session.read("controlOpacity('chat')") != 1:
+            raise Failure("dead, the sit button and the shortcut are drawn at opacity %r, the chat button at %r" % (
+                dim, session.read("controlOpacity('chat')")))
+        session.wait(2.2)                       # the notice is said once in a while: the next one is the shortcut's
+        session.until("the notice to go", lambda: text("game.deadCannot") not in session.read("notices()"), 4)
+        session.tap_control("shortcut:%d" % place)
+        noticed(session, text("game.deadCannot"), "a tap on a shortcut while dead")
+        press(session, str(place + 1))
+        # A computer's keys: sit, attack, pick up, talk, the arrows, Alt and an arrow.
+        for key in ("s", "x", "z", "t"):
+            press(session, key)
+        for key in ("ArrowRight", "ArrowDown"):
+            session.key(key, True)
+            session.wait(0.25)
+            session.key(key, False)
+        session.key("ArrowLeft", True, MODIFIERS["Alt"])
+        session.key("ArrowLeft", False, MODIFIERS["Alt"])
+        session.wait(0.4)
         after = sent_of(session, DEAD_PACKETS)
         now = session.read("player()")
         if after != before or (now["x"], now["y"]) != (me["x"], me["y"]) or now["moving"]:
-            raise Failure("dead, a tap on the map and the sit button sent %r" % {
+            raise Failure("dead, a tap on the map, the sit button, a shortcut and the keys sent %r" % {
                 name: after[name] - before[name] for name in after if after[name] != before[name]})
-        result.append("a tap on the map and the sit button sent nothing and said why")
+        # A walk that was still under way at the death (fed, as the server's go-ahead): the arrow released
+        # sends no stop for it.
+        feed(session, "SMSG_WALK_RESPONSE", {"tick": 0, "pos2": pos2(me["x"], me["y"], goal[0], goal[1])})
+        session.until("the fed walk under way", lambda: session.read("player()")["moving"], 2, step=0.03)
+        session.key("ArrowUp", True)
+        session.key("ArrowUp", False)
+        session.until("the fed walk to end", lambda: not session.read("player()")["moving"], 4)
+        if sent_of(session, DEAD_PACKETS) != before:
+            raise Failure("dead, an arrow released while a walk ended sent %r" % sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",)))
+        respawned("after the walk fed")
+        fed_death(session)
+        session.wait(1.6)
+        camera_at_rest(session)
+        result.append("a tap on the map, the sit button, a shortcut, its number key and the keys of a computer sent nothing; "
+                      "the sit button and the shortcuts dimmed")
 
         # The chat: a line goes out and comes back; the card leaves the field and its button free.
         said = "%s said while dead" % token()
@@ -1432,6 +1485,16 @@ def step_death(session, args):
         if trade_of(session) is not None or session.read("windows()")["tradeRequest"] \
                 or sent_of(session, ("CMSG_TRADE_RESPONSE",))["CMSG_TRADE_RESPONSE"] != answers + 1:
             raise Failure("a trade request while dead was not declined: %r" % trade_of(session))
+        # Asked again and again by the same player: declined each time, said once per death; another player's, said.
+        session.until("the notice to go", lambda: text("trade.declinedDead", name="Trader test") not in session.read("notices()"), 5)
+        feed(session, "SMSG_TRADE_REQUEST", {"char name": "Trader test"})
+        session.until("the second request declined", lambda: sent_of(
+            session, ("CMSG_TRADE_RESPONSE",))["CMSG_TRADE_RESPONSE"] == answers + 2, 3)
+        session.wait(0.5)
+        if text("trade.declinedDead", name="Trader test") in session.read("notices()"):
+            raise Failure("the same player's second trade request to a dead player was said again")
+        feed(session, "SMSG_TRADE_REQUEST", {"char name": "Other test"})
+        noticed(session, text("trade.declinedDead", name="Other test"), "another player's trade request while dead")
         # A player of its own: after a decline the client hushes that account's invitations for a while, and
         # the other steps invite from the fake player they share.
         inviter = base + 9
@@ -1446,7 +1509,15 @@ def step_death(session, args):
             session.screenshot(args.screenshots / "phone-death-card-invitation.png")
         session.tap_control("partyDecline")
         session.until("the party invitation declined", lambda: not session.read("windows()")["partyInvitation"], 4)
-        result.append("a trade request declined unseen, a party invitation beside the card")
+        # /trade with a player in sight asks nothing.
+        session.until("the notice to go", lambda: text("game.deadCannot") not in session.read("notices()"), 5)
+        asked = sent_of(session, ("CMSG_TRADE_REQUEST",))
+        send_chat(session, "/trade %s" % quoted("Inviter test"))
+        noticed(session, text("game.deadCannot"), "/trade while dead")
+        close_chat(session)
+        if sent_of(session, ("CMSG_TRADE_REQUEST",)) != asked or trade_of(session) is not None:
+            raise Failure("/trade while dead asked for a trade: %r" % trade_of(session))
+        result.append("a trade request declined unseen and said once per player, a party invitation beside the card, /trade refused")
 
         # Without a party one tap respawns: the request goes out once, and the card goes with the map change.
         reboots = sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"]
@@ -1455,7 +1526,24 @@ def step_death(session, args):
             session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] == reboots + 1, 3)
         if death_of(session)["asking"]:
             raise Failure("without a party the death card asked before respawning")
+        # The server's answer is awaited: the button asks nothing more for a while, then can ask again.
+        if not death_of(session)["waiting"]:
+            raise Failure("the respawn asked, the death card does not wait for the answer: %r" % death_of(session))
+        session.tap_control("deathRespawn")
+        session.wait(0.3)
+        if sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] != reboots + 1:
+            raise Failure("the respawn was asked twice within its wait")
+        session.until("the respawn to be askable again", lambda: not death_of(session)["waiting"], RESPAWN_AGAIN + 1.5)
+        session.wait(CARD_DEAF_S)
+        session.tap_control("deathRespawn")
+        session.until("the respawn asked again after its wait", lambda: sent_of(
+            session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] == reboots + 2, 3)
         respawned("the respawn without a party")
+        # A resurrection (a spell, an administrator) ends the death as well: the card goes.
+        fed_death(session)
+        feed(session, "SMSG_BEING_RESURRECT", {"block id": me["id"], "type": 0})
+        session.until("the death card to go with a resurrection", lambda: not death_shown(session)
+                      and session.read("state()")["canAct"] and not session.read("player()")["dead"], 3)
 
         # In a party the card asks first; "Wait" leaves it as it was.
         members = [(me["id"], me["name"], here, 0, 1), (base + 1, "Lead test", here, 1, 1), (base + 2, "Near test", here, 0, 1)]
@@ -1465,11 +1553,33 @@ def step_death(session, args):
         session.wait(1.6)
         card_clear(session, "the death card under the party list")
         reboots = sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"]
-        session.tap_control("deathRespawn")
+        # A double tap on "Respawn": the question, not its answer. What takes the button's place under the
+        # finger is "Wait", and the button that respawns takes no tap for a moment.
+        point = session.read("controlPoint('deathRespawn')")
+        session.tap(point, hold_ms=40)
+        session.tap(point, hold_ms=40)
+        session.wait(0.3)
+        box = session.read("controlBox('deathCancel')")
+        if box and not (box["x"] <= point["x"] <= box["x"] + box["width"] and box["y"] <= point["y"] <= box["y"] + box["height"]):
+            raise Failure("where \"Respawn\" was tapped the asking card has something else than \"Wait\": %r, %r" % (point, box))
+        if sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] != reboots:
+            raise Failure("a double tap on \"Respawn\" in a party respawned without the question being read")
+        if not death_of(session)["asking"]:
+            session.tap_control("deathRespawn")
         asked = session.until("the death card to ask before respawning in a party",
                               lambda: (lambda d: d["asking"] and d)(death_of(session)), 3)
         if asked["text"] != text("game.respawnAsk"):
             raise Failure("the death card asks %r" % asked["text"])
+        # Right after the question shows, its "Respawn" takes no tap.
+        session.tap_control("deathCancel")
+        session.until("the question taken back", lambda: not death_of(session)["asking"], 3)
+        session.wait(CARD_DEAF_S)
+        session.tap_control("deathRespawn")
+        session.until("the death card to ask again", lambda: death_of(session)["asking"], 3)
+        session.tap_control("deathConfirm")
+        session.wait(0.3)
+        if sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] != reboots or not death_of(session)["asking"]:
+            raise Failure("the question's \"Respawn\" took a tap right after it showed")
         card_clear(session, "the death card asking")
         if args.screenshots:
             session.screenshot(args.screenshots / "phone-death-card-asking.png")
@@ -1478,15 +1588,38 @@ def step_death(session, args):
         session.wait(0.4)
         if sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] != reboots or not death_shown(session):
             raise Failure("the question of the death card, or its cancel, respawned the player")
+        # Escape, with nothing else to close, takes the question back.
+        session.wait(CARD_DEAF_S)
         session.tap_control("deathRespawn")
         session.until("the death card to ask again", lambda: death_of(session)["asking"], 3)
+        press(session, "Escape")
+        session.until("Escape to take the question back", lambda: not death_of(session)["asking"], 3)
+        # Kicked while the card asks: the question goes, and the "Respawn" that comes where "Wait" was takes
+        # no tap for a moment (a tap on its way to "Wait" must not respawn).
+        session.wait(CARD_DEAF_S)
+        session.tap_control("deathRespawn")
+        session.until("the death card to ask again", lambda: death_of(session)["asking"], 3)
+        wait_point = session.read("controlPoint('deathCancel')")
+        feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+        session.until("the question to go with the party", lambda: not death_of(session)["asking"], 3, step=0.03)
+        session.tap(wait_point, hold_ms=40)
+        session.wait(0.4)
+        if sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] != reboots or not death_shown(session):
+            raise Failure("a tap meant for \"Wait\" respawned the player once the party was gone")
+        fed_party(session, "Fed party", members)
+        session.until("the fed party again", lambda: party_of(session)["name"] == "Fed party", 3)
+        session.wait(CARD_DEAF_S)
+        session.tap_control("deathRespawn")
+        session.until("the death card to ask again", lambda: death_of(session)["asking"], 3)
+        session.wait(CARD_DEAF_S)
         session.tap_control("deathConfirm")
         session.until("the respawn asked of the server after the question", lambda: sent_of(
             session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] == reboots + 1, 3)
         respawned("the respawn in a party")
         if death_of(session)["asking"]:
             raise Failure("the death card still asks after the respawn")
-        result.append("one tap respawned without a party; in a party the card asked first, and Wait kept the player there")
+        result.append("one tap respawned without a party, once per wait of %d s; a resurrection ended a death; in a party the card "
+                      "asked first, also at a double tap, and Wait, Escape or a kick kept the player there" % RESPAWN_AGAIN)
 
         # A party member at HP 0 is marked dead in the party list and window, until its HP comes back.
         feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 1, "hp": 0, "max hp": 120})
@@ -1510,6 +1643,52 @@ def step_death(session, args):
         close_party_window(session)
         session.until("the party list to take the mark back", lambda: not any(
             row["dead"] for row in party_of(session)["list"]["rows"]), 3)
+        # A member last told dead that is no longer so, out of sight, where nobody tells its HP: it moved (a
+        # dead player does not), or it went to another map and came back.
+        marked = lambda name: next(row["dead"] for row in party_of(session)["list"]["rows"] if row["name"] == name)
+        feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": base + 1, "x": me["x"] + 8, "y": me["y"]})
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 1, "hp": 0, "max hp": 120})
+        session.until("the member marked dead again", lambda: marked("Lead test"), 3)
+        feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": base + 1, "x": me["x"] + 8, "y": me["y"]})
+        session.wait(0.7)
+        if not marked("Lead test"):
+            raise Failure("the place of a dead member told again, the same, took its mark back")
+        feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": base + 1, "x": me["x"] + 9, "y": me["y"]})
+        session.until("a member that moved to be dead no more", lambda: not marked("Lead test"), 3)
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 1, "hp": 0, "max hp": 120})
+        session.until("the member marked dead again", lambda: marked("Lead test"), 3)
+        fed_party(session, "Fed party", [m if m[0] != base + 1 else (base + 1, "Lead test", "elsewhere-1", 1, 1) for m in members])
+        fed_party(session, "Fed party", members)
+        session.wait(0.7)
+        lead = next(m for m in party_of(session)["members"] if m["name"] == "Lead test")
+        if marked("Lead test") or lead["hp"] is not None:
+            raise Failure("a member back from another map is still told dead, with the HP of before: %r" % lead)
+        # A member that dies in sight and goes out of sight before its HP is told: still dead, until it moves.
+        feed(session, "SMSG_PLAYER_UPDATE_1", {"block id": base + 2, "species": 0, "speed": 150, "sex": 1, "hair style": 1,
+                                               "hair color": 1, "gm bits": 0, "pos": pos1(me["x"] + 2, me["y"])})
+        feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": base + 2, "char name": "Near test"})
+        feed(session, "SMSG_BEING_REMOVE", {"block id": base + 2, "type": 1})
+        session.until("the member seen dying marked dead", lambda: marked("Near test"), 3)
+        feed(session, "SMSG_BEING_REMOVE", {"block id": base + 2, "type": 0})
+        session.wait(0.7)
+        if not marked("Near test"):
+            raise Failure("a member seen dead is told alive once out of sight, its HP of 0 never told")
+        feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": base + 2, "x": me["x"] + 5, "y": me["y"]})
+        session.until("the member that moved to be dead no more", lambda: not marked("Near test"), 3)
+        box = session.read("controlBox('partyList')")
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 1, "hp": 0, "max hp": 120})
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 2, "hp": 40, "max hp": 120})
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 1, "hp": 60, "max hp": 120})
+        session.wait(0.7)
+        rows = [session.read("controlBox('partyRow:%d')" % n)["height"] for n in (0, 1)]
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 1, "hp": 0, "max hp": 120})
+        session.until("the member marked dead", lambda: marked("Lead test"), 3)
+        session.wait(0.6)
+        dead_rows = [session.read("controlBox('partyRow:%d')" % n)["height"] for n in (0, 1)]
+        if dead_rows != rows:
+            raise Failure("the party list's rows are %r px tall with a dead member, %r without" % (dead_rows, rows))
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 1, "hp": 60, "max hp": 120})
+        session.until("the mark taken back", lambda: not marked("Lead test"), 3)
         # The local player dead is marked in the party window too.
         fed_death(session)
         open_party_window(session, "partyList")
@@ -1517,7 +1696,8 @@ def step_death(session, args):
         if not own["dead"]:
             raise Failure("the party window does not mark the local player dead: %r" % own)
         close_party_window(session)
-        result.append("the party list and window marked a member dead at HP 0, and no longer when its HP came back")
+        result.append("the party list and window marked a member dead at HP 0, its row as tall as before, and no longer when its "
+                      "HP came back, when it moved or came back from another map; one seen dying stayed marked out of sight")
 
         # A change of character the server refuses: back to the game with the death card, no overlay left.
         session.tap_control("settings")
@@ -1540,6 +1720,7 @@ def step_death(session, args):
         session.until("the game without a death card", lambda: not death_shown(session)
                       and not session.read("windows()")["overlay"] and session.read("state()")["canAct"], 5)
         result.append("a change of character refused left the card, a lost connection took it away")
+        failed = False
     finally:
         if session.read("state()")["connected"]:
             if party_of(session)["name"] is not None:
@@ -1557,6 +1738,27 @@ def step_death(session, args):
                     session.tap_control(close)
         except (Failure, SystemExit, KeyError, TypeError):
             pass
+        if failed:
+            # The map changes fed took away the beings around, which only the lost connection at the end of
+            # the step brings back: a step that failed before it enters the game anew, for the steps after it.
+            try:
+                load_page_again(session)
+                login_slot(session)
+                log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+            except (Failure, SystemExit, KeyError, TypeError):
+                pass
+        if added is not None:
+            try:
+                session.tap_control("bag")
+                session.until("the bag", lambda: session.read("bag()")["open"], 4)
+                index = next(i for i, e in enumerate(session.read("bag()")["items"]) if e["item"] == added)
+                session.tap_control("bagItem:%d" % index)
+                session.until("the bag's shortcut button", lambda: session.read("bag()")["shortcut"] == "remove", 3)
+                session.tap_control("bagShortcut")
+                session.tap_control("closeBag")
+                session.until("the bag to close", lambda: not session.read("bag()")["open"], 4)
+            except (Failure, SystemExit, KeyError, TypeError, StopIteration):
+                pass
     now = session.read("player()")
     if session.read("state()")["map"] != here or (now["x"], now["y"]) != (me["x"], me["y"]):
         raise Failure("after the deaths fed the player is on %s at (%d, %d), not on %s at (%d, %d)" % (
@@ -2916,6 +3118,7 @@ def step_party_minimap(session, args):
         session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(PARTY_PACKETS + ["CMSG_MAP_LOADED", "CMSG_NAME_REQUEST"]))
         fed_party(session, "Fed party", members)
         session.until("the fed party", lambda: party_of(session)["name"] == "Fed party", 3)
+        session.wait(0.3)                       # a redraw of the minimap, at least
         if party_dots(session):
             raise Failure("party dots before the server told any place: %r" % party_dots(session))
         for account, (x, y) in ((far, told), (away, (me["x"] + 1, me["y"])), (gone, (me["x"] - 1, me["y"]))):
@@ -3017,6 +3220,101 @@ def step_party_minimap(session, args):
     load_page_again(session)
     login_slot(session)
     log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+    return "; ".join(result)
+
+
+def step_trade_at_death(session, args):
+    """No trading while dead, which is this client's rule (the server would go on): a trade open with an item
+    and coins offered is cancelled when the first player dies (a death fed), both bags and coins end as they
+    began, it is said once and the other is told the cancel; a request the first player sent is withdrawn, and
+    one it was asked is declined. Each death is ended by a resurrection fed."""
+    other = second_player(args)
+    me, them = session.read("player()"), other.read("player()")
+    text = lambda key, **values: session.read("text(%s, %s)" % (json.dumps(key), json.dumps(values)))
+    for player in (session, other):
+        close_chat(player)
+        clear_windows(player)
+    if max(abs(them["x"] - me["x"]), abs(them["y"] - me["y"])) > 3:
+        walk_next_to(other, {"x": me["x"], "y": me["y"], "name": me["name"]}, reach=2, taps=40)
+    other.until("the second player to stop", lambda: not other.read("player()")["moving"], 6)
+    goods = sorted((e for e in session.read("inventory()") if not e["equipped"]), key=lambda e: (e["equipment"], -e["amount"]))
+    if not goods:
+        raise Failure("the first player carries nothing to trade")
+    item, coins = goods[0]["item"], 5
+    before = holdings(session, item), holdings(other, item)
+    sent = lambda name: sent_of(session, (name,))[name]
+
+    def dies():
+        feed(session, "SMSG_BEING_REMOVE", {"block id": me["id"], "type": 1})
+        session.until("the death card", lambda: death_shown(session), 3)
+
+    def lives():
+        feed(session, "SMSG_BEING_RESURRECT", {"block id": me["id"], "type": 0})
+        session.until("the death card to go", lambda: not death_shown(session) and session.read("state()")["canAct"], 3)
+
+    result = []
+    try:
+        # 1. An open trade with an item and coins in the offer.
+        open_trade(session, other)
+        offer_item(session, item, 1)
+        offer_coins(session, coins)
+        other.until("the offer as the second player sees it", lambda: trade_of(other)["theirs"]["coins"] == coins
+                    and trade_of(other)["theirs"]["items"], 5, step=0.1)
+        cancels_sent = sent("CMSG_TRADE_CANCEL_REQUEST")
+        dies()
+        noticed(session, text("trade.cancelledDead", name=them["name"]), "a trade open at the death")
+        session.until("the cancel asked of the server", lambda: sent("CMSG_TRADE_CANCEL_REQUEST") == cancels_sent + 1, 3)
+        wait_both(session, other, "the trade cancelled by the death to close", lambda s: trade_of(s) is None)
+        session.wait(0.6)
+        if text("trade.cancelled") in session.read("notices()"):
+            raise Failure("the trade cancelled by the death was said twice: %r" % session.read("notices()"))
+        other.until("a notice that the other cancelled", lambda: any(me["name"] in n for n in other.read("notices()")), 3)
+        session.until("the first player's bag and coins as before", lambda: holdings(session, item) == before[0], 4)
+        other.until("the second player's bag and coins as before", lambda: holdings(other, item) == before[1], 4)
+        if session.read("windows()")["trade"] or not death_shown(session):
+            raise Failure("after the trade cancelled by the death: trade window %r, death card %r" % (
+                session.read("windows()")["trade"], death_shown(session)))
+        lives()
+        result.append("an open trade with 1 × item %d and %d coins offered was cancelled, said once, all of it back" % (item, coins))
+
+        # 2. A request the first player sent, waiting for its answer.
+        request_by_command(session, other)
+        session.until("the request to wait", lambda: trade_state(session) == "requested", 6, step=0.1)
+        other.until("the request to show", lambda: trade_state(other) == "asked", 6, step=0.1)
+        cancels_sent = sent("CMSG_TRADE_CANCEL_REQUEST")
+        dies()
+        session.until("the request withdrawn at the death", lambda: trade_of(session) is None
+                      and sent("CMSG_TRADE_CANCEL_REQUEST") == cancels_sent + 1, 3)
+        other.until("the request to go for the second player", lambda: trade_of(other) is None, 6)
+        lives()
+        # 3. A request the first player was asked, not answered yet.
+        request_by_command(other, session)
+        session.until("the request to show", lambda: trade_state(session) == "asked", 6, step=0.1)
+        answers = sent("CMSG_TRADE_RESPONSE")
+        dies()
+        session.until("the request declined at the death", lambda: trade_of(session) is None
+                      and sent("CMSG_TRADE_RESPONSE") == answers + 1 and not session.read("windows()")["tradeRequest"], 3)
+        other.until("the second player told the decline", lambda: trade_of(other) is None, 6)
+        # 4. Asked while dead, for real: declined unseen, and the asker is told.
+        request_by_command(other, session)
+        noticed(session, text("trade.declinedDead", name=them["name"]), "a real trade request while dead")
+        other.until("the second player told the decline", lambda: trade_of(other) is None
+                    and any(me["name"] in n for n in other.read("notices()")), 6)
+        if trade_of(session) is not None:
+            raise Failure("a trade request while dead left %r" % trade_of(session))
+        lives()
+        result.append("a request sent was withdrawn, one received declined, one asked while dead declined unseen")
+        if holdings(session, item) != before[0] or holdings(other, item) != before[1]:
+            raise Failure("the bags and coins ended as %r and %r, not as %r" % (holdings(session, item), holdings(other, item), before))
+    finally:
+        if session.read("player()")["dead"]:
+            feed(session, "SMSG_BEING_RESURRECT", {"block id": me["id"], "type": 0})
+        try:
+            for player in (session, other):
+                close_chat(player)
+                leave_trade(player)
+        except (Failure, SystemExit, KeyError, TypeError):
+            pass
     return "; ".join(result)
 
 
@@ -8302,6 +8600,7 @@ STEPS = [
     Step("trade broken off", step_trade_broken_off, "trade", needs=SECOND),
     Step("trade pacing", step_trade_pacing, "trade", needs=SECOND),
     Step("trade confirming", step_trade_confirming, "trade keys", needs=SECOND),
+    Step("trade at death", step_trade_at_death, "trade", needs=SECOND),
     Step("party", step_party, "party chat", needs=SECOND),
     Step("dead player", step_dead_player, "players beings party", needs=SECOND),
     Step("party answers", step_party_answers, "party"),
