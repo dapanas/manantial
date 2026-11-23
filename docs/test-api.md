@@ -160,6 +160,13 @@ For the minimap: `minimap()` gives whether it is `large` (enlarged) and the `dot
 the minimap shows (`shown`), where it is on screen (`at`, CSS pixels) and, for a party dot, whether the member
 is in sight (`seen`); `theme()` carries `minimapParty`. A member's place is fed with
 `receivePacket('SMSG_PARTY_UPDATE_COORDS', {'account id': id, x, y})`.
+`controlOnTop(name)` says whether a touch anywhere on a control would reach it (a grid of points over it, each
+with the control or something inside it on top; `null` when it does not show); `stacksOver(name, other)`
+whether the first control is drawn over the second where both are, shown or not; `stretchWindows(px)` makes
+every window at least that tall, as a game's longer texts do (`null` puts their own height back). The windows
+themselves are the controls `bagWindow`, `statusWindow`, `questsWindow`, `settingsWindow`, `partyWindow`,
+`chatWindow`, `dialogWindow`, `shopWindow` and `tradeWindow`, and `cards` is what holds the death card, the
+trade request and the party invitation.
 `controlOpacity(name)` gives how opaque a control is drawn, with what holds it (1: fully; `null` when it does
 not show): what the client dims cannot be used now, as the sit button and the shortcuts of a dead player.
 For the death: `windows()` says whether the `deathCard` shows; `death()` gives whether it is `shown`, its

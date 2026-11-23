@@ -413,7 +413,11 @@ were lost on the way while the page loaded).
   player's doing (the card showing, the question showing, the question going because the party did), as the
   player menu does: a double tap, or a tap on its way to something else, never respawns. On a phone held
   sideways the cards go to the top of the screen, between the player card and the minimap, clear of the chat
-  field (three cards at once do not fit there). The card takes
+  field (three cards at once do not fit there). Whatever the player opens is over the cards, however tall a
+  game's texts and controls make it: a window, the bag, a dialog, a shop, the trade window, the chat and the
+  enlarged minimap; a card never takes a tap meant for them, and shows again when they close (a trade request
+  or a party invitation that arrives behind a tall window waits there, and is declined by itself after its 30 s
+  if never seen). The card takes
   no key, as the other cards: Enter writes in the chat as always and never respawns, a button reached with Tab
   is pressed with Enter or Space as on any page, and Escape, with nothing else to close, takes the question
   back. It goes when the server says the player is alive again: the map change of the respawn, a resurrection
