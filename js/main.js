@@ -930,6 +930,7 @@ async function startGame(session, user, say) {
     beingDied: onBeingDied,
     online: onOnlineList,
     trade: onTrade,
+    party: onParty,
     died: () => showOverlay(t('game.dead'), t('game.respawn'), () => world.respawn()),
     mapChange: onMapChange,
     disconnected: onConnectionLost,
@@ -1057,8 +1058,11 @@ function leaveGame() {
   takenOver = null;
   chatRecipient = null;          // a shared device: the next account does not whisper to this one's partner
   chatPartner = null;
+  chatToParty = false;
   onlineShown = false;
   playerMenuFor = null;
+  partyKickFor = null;
+  partyListDrawn = '';
   releaseMaps(null);
   if (world) world.close();
   world = null;
@@ -1069,7 +1073,7 @@ function leaveGame() {
   sound.playMusic(null);
   closeChat();
   hideWindows();
-  for (const id of ['overlay', 'dialog', 'shop', 'trade', 'trade-request']) $(id).hidden = true;
+  for (const id of ['overlay', 'dialog', 'shop', 'trade', 'trade-request', 'party-invitation', 'party-list']) $(id).hidden = true;
   $('chat-log').replaceChildren();
   $('notices').replaceChildren();
   statusIcons.clear();
@@ -1514,6 +1518,7 @@ function frame(now) {
     draw(ms);
     drawMinimap(now);
     drawActions(now);
+    drawPartyList(now);
     updateHoverCard(now);
     frameCount++;
     // What this frame cost the page, and its particles' part (updating them here, drawing them in draw()).
@@ -1707,9 +1712,10 @@ function draw(ms) {
   }
   for (const box of placeNames(names, dpr)) {
     const { being } = box;
-    // An administrator's name in green (the Mana client's GM color, userpalette.cpp).
+    // An administrator's name in green, then a party member's in its own color (the Mana client's GM and party
+    // colors and their order, userpalette.cpp and being.cpp, updateColors).
     const color = being.type === 'npc' ? theme.nameNpc : being.type === 'monster' ? theme.nameMonster
-      : being.gm ? theme.nameAdministrator : theme.namePlayer;
+      : being.gm ? theme.nameAdministrator : world.party.isMember(being.id) ? theme.nameParty : theme.namePlayer;
     outlinedText(being.name, box.x + box.width / 2, box.y, color, dpr);
     being.nameColor = color;
     // Where it was drawn, in screen points, through the canvas's real size on screen: the test API reports it.
@@ -1935,6 +1941,7 @@ const KEY_ACTIONS = {
   f2: () => toggleWindow('status', drawStatus),
   f3: () => toggleWindow('bag', drawBag),
   f9: () => toggleWindow('settings', drawSettings),
+  f11: () => toggleWindow('party', drawPartyWindow),
   f6: () => { if ($('minimap').hidden) return false; $('minimap').click(); return true; },
   f7: () => toggleChat(),
 };
@@ -1952,7 +1959,7 @@ const KEYS_HELP = [
   [['keys.enter'], 'keys.chat'], [['keys.space'], 'keys.dialog'], [['keys.upDown'], 'keys.dialogChoose'],
   [['1 – 9'], 'keys.dialogNumber'], [['keys.escape'], 'keys.closeWindow'],
   [['H'], 'keys.hide'], [['F1'], 'keys.help'], [['F2'], 'keys.status'], [['F3'], 'keys.bag'],
-  [['F9'], 'keys.settings'], [['F6'], 'keys.minimap'], [['F7'], 'keys.chatWindow'], [['Alt + 1 – 0', '-', '='], 'keys.emotes'],
+  [['F9'], 'keys.settings'], [['F11'], 'keys.party'], [['F6'], 'keys.minimap'], [['F7'], 'keys.chatWindow'], [['Alt + 1 – 0', '-', '='], 'keys.emotes'],
   [['keys.altArrows'], 'keys.turn'],
 ];
 
@@ -2397,7 +2404,9 @@ let hoverNextTime = 0;
 function playerFacts(being) {
   const level = being === world.localPlayer ? world.status.level : being.level;
   const channel = being === world.localPlayer ? 0 : world.pvpChannels.get(being.id) || 0;
-  return [being.party ? t('hover.party', { party: being.party }) : '', level > 1 ? t('hover.level', { level }) : '',
+  // A member of the local player's party is in it whatever the server last said with its name.
+  const party = world.party.isMember(being.id) ? world.party.current.name : being.party;
+  return [party ? t('hover.party', { party }) : '', level > 1 ? t('hover.level', { level }) : '',
     channel >= 1 ? t('pvp.fact', { channel }) : ''].filter(Boolean);
 }
 
@@ -2520,6 +2529,10 @@ function updateButtons() {
   for (const id of ['open-chat', 'bottom-right', 'open-quests', 'open-settings', 'actions', 'minimap']) {
     $(id).hidden = !free;
   }
+  // The party's place of the HUD: the party list while in a party, else the button of the party window.
+  const inParty = !!world && !!world.party.current;
+  $('open-party').hidden = !free || inParty;
+  $('party-list').hidden = !free || !inParty;
   $('shortcut-bar').hidden = !free || !shortcutBar || !shortcutBar.length;
 }
 
@@ -2596,7 +2609,7 @@ function drawStatus() {
 }
 
 // The windows that take each other's place.
-const WINDOWS = ['bag', 'status', 'quests', 'keys', 'settings', 'player-menu'];
+const WINDOWS = ['bag', 'status', 'quests', 'keys', 'settings', 'party', 'player-menu'];
 
 function openWindow(id, draw) {
   for (const other of WINDOWS) $(other).hidden = other !== id;
@@ -3200,6 +3213,9 @@ function drawPlayerMenu() {
   $('player-menu-attack').hidden = !world.canAttackPlayer(being && being.name === name ? being : null);
   $('player-menu-trade').hidden = !world.trade.enabled;
   $('player-menu-trade').disabled = !!world.trade.current;
+  // Any party member may invite (the server asks for no leader); not who is in the party already.
+  $('player-menu-invite').hidden = world.party.isMember(playerMenuFor.id);
+  $('player-menu-invite').disabled = !!world.party.starting;
 }
 
 function setUpPlayerMenu() {
@@ -3215,6 +3231,12 @@ function setUpPlayerMenu() {
     // The id must still be the player the menu names (an id is reused once its player leaves the sight).
     if (!being || being.dead || being.type !== 'player' || being.name !== playerMenuFor.name) showNotice(t('trade.notNear', { name: playerMenuFor ? playerMenuFor.name : '' }));
     else world.trade.request(being);
+  });
+  $('player-menu-invite').addEventListener('click', () => {
+    const being = playerMenuFor && world.beings.get(playerMenuFor.id);
+    closePlayerMenu();
+    if (!being || being.type !== 'player' || being.name !== playerMenuFor.name) showNotice(t('party.notNear', { name: playerMenuFor ? playerMenuFor.name : '' }));
+    else world.party.invite(being);
   });
   $('player-menu-attack').addEventListener('click', () => {
     const being = playerMenuFor && world.beings.get(playerMenuFor.id);
@@ -3234,6 +3256,158 @@ function setUpPlayerMenu() {
     setIgnored(playerMenuFor.name, !ignored.has(playerMenuFor.name));
     drawPlayerMenu();
   });
+}
+
+// --- party -----------------------------------------------------------------------------------------------
+// While the local player is in a party, the party list of the HUD shows the other party members, a few rows at
+// most: each one's name and, when the server tells it, its HP. Touching it opens the party window: every member,
+// the sharing, leaving, and for the party leader the kick, asked first. An invitation shows as a trade request
+// does, without taking the focus from what the player is doing. party.js has the rules.
+
+const PARTY_ROWS = 4;            // rows of the party list; beyond them it says how many more
+const PARTY_LIST_EVERY_MS = 500; // who is in sight changes without a word of the server
+let partyListDrawn = '';         // what the party list shows: it is rebuilt only when this changes
+let partyListNextTime = 0;
+let partyKickFor = null;         // {id, name}: the member the party window asks about kicking
+
+/** The party list's rows: {name, hp: percent or null, state: 'here' | 'elsewhere' | 'offline', stale: its HP
+ *  is the last told, the member being out of sight} and how many more members there are. */
+function partyRows() {
+  const others = world.party.others();
+  return {
+    rows: others.slice(0, PARTY_ROWS).map((m) => {
+      const hp = world.party.hpOf(m);
+      return { name: m.name, hp: hp === null ? null : Math.round(hp * 100), state: world.party.place(m),
+        stale: hp !== null && !world.beings.has(m.id) };
+    }),
+    more: Math.max(0, others.length - PARTY_ROWS),
+  };
+}
+
+function drawPartyList(now = Infinity) {
+  if (!world || now < partyListNextTime) return;
+  partyListNextTime = performance.now() + PARTY_LIST_EVERY_MS;
+  const c = world.party.current;
+  const { rows, more } = c ? partyRows() : { rows: [], more: 0 };
+  const signature = JSON.stringify([c && c.name, rows, more]);
+  if (signature === partyListDrawn) return;
+  partyListDrawn = signature;
+  $('party-list').setAttribute('aria-label', c ? t('party.listLabel', { party: c.name }) : '');
+  $('party-rows').replaceChildren(...rows.map((row) => {
+    const span = document.createElement('span');
+    span.className = `party-row ${row.state}${row.stale ? ' stale' : ''}`;
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = row.name;
+    span.append(name);
+    if (row.hp !== null) {
+      const bar = document.createElement('span');
+      bar.className = 'bar';
+      const fill = document.createElement('span');
+      fill.className = 'fill';
+      fill.style.width = `${row.hp}%`;
+      bar.append(fill);
+      span.append(bar);
+    }
+    return span;
+  }));
+  $('party-more').hidden = !more;
+  $('party-more').textContent = more ? t('party.more', { n: more }) : '';
+}
+
+function drawPartyInvitation() {
+  const invitation = world.party.invitation;
+  $('party-invitation').hidden = !invitation;
+  if (!invitation) return;
+  $('party-invitation-text').textContent = invitation.from
+    ? t('party.invites', { name: invitation.from, party: invitation.party })
+    : t('party.invitesSomeone', { party: invitation.party });
+}
+
+/** The party window's member rows, in the server's order: {id, name, leader, state, map, kick: whether the
+ *  local player can kick it}. */
+function partyWindowRows() {
+  const party = world.party;
+  if (!party.current) return [];
+  return party.current.members.map((m) => ({ id: m.id, name: m.name, leader: m.leader, map: m.map,
+    state: party.place(m) === 'here' ? 'online' : party.place(m),
+    kick: party.isLeader && m.id !== world.localPlayer.id }));
+}
+
+function drawPartyWindow() {
+  const party = world.party;
+  const c = party.current;
+  $('party-title').textContent = c ? c.name : t('party.title');
+  $('party-none').hidden = !!c;
+  for (const id of ['party-members', 'party-sharing', 'party-leave']) $(id).hidden = !c;
+  if (partyKickFor && !(party.isLeader && party.isMember(partyKickFor.id))) partyKickFor = null;
+  $('party-kick').hidden = !partyKickFor;
+  if (partyKickFor) $('party-kick-text').textContent = t('party.kickAsk', { name: partyKickFor.name });
+  if (!c) return;
+  $('party-members').replaceChildren(...partyWindowRows().map((row) => {
+    const li = document.createElement('li');
+    li.className = row.state;
+    const who = document.createElement('span');
+    const name = document.createElement('strong');
+    name.textContent = row.id === world.localPlayer.id ? t('party.self', { name: row.name }) : row.name;
+    who.append(name);
+    if (row.state !== 'online') {
+      const where = document.createElement('small');
+      where.textContent = row.state === 'offline' ? t('party.offline') : t('party.onMap', { map: row.map });
+      who.append(where);
+    }
+    li.append(who);
+    if (row.leader) {
+      const leader = document.createElement('span');
+      leader.className = 'leader';
+      leader.textContent = t('party.leader');
+      li.append(leader);
+    }
+    if (row.kick) {
+      const kick = createButton(t('party.kick'), () => { partyKickFor = { id: row.id, name: row.name }; drawPartyWindow(); }, 'kick');
+      kick.setAttribute('aria-label', t('party.kickName', { name: row.name }));
+      li.append(kick);
+    }
+    return li;
+  }));
+  // The switches show what the server last said; only who may change the sharing can move them.
+  $('party-share-experience-input').checked = !!c.experience;
+  $('party-share-items-input').checked = !!c.items;
+  $('party-share-experience-input').disabled = !party.canShare;
+  $('party-share-items-input').disabled = !party.canShare;
+  $('party-sharing-note').hidden = party.canShare;
+  $('party-leave').disabled = party.leaving;
+}
+
+/** The party, its invitation or its creation changed. */
+function onParty() {
+  if (!world.party.current) chatToParty = false;
+  drawPartyList();
+  drawPartyInvitation();
+  if (!$('party').hidden) drawPartyWindow();
+  if (!$('player-menu').hidden) drawPlayerMenu();
+  drawChatRecipient();
+  updateButtons();
+}
+
+function setUpParty() {
+  const open = () => { if (world && !panelInTheWay()) { if (!$('chat').hidden) closeChat(); openWindow('party', drawPartyWindow); } };
+  $('open-party').addEventListener('click', open);
+  $('party-list').addEventListener('click', open);
+  $('close-party').addEventListener('click', () => { $('party').hidden = true; updateButtons(); });
+  $('party-accept').addEventListener('click', () => world.party.respond(true));
+  $('party-decline').addEventListener('click', () => world.party.respond(false));
+  $('party-leave').addEventListener('click', () => world.party.leave());
+  $('party-kick-confirm').addEventListener('click', () => {
+    if (partyKickFor) world.party.kick(partyKickFor.id);
+    partyKickFor = null;
+    drawPartyWindow();
+  });
+  $('party-kick-cancel').addEventListener('click', () => { partyKickFor = null; drawPartyWindow(); });
+  // A switch asks the server and goes back to what the server last said: its answer moves it.
+  for (const [id, key] of [['party-share-experience-input', 'experience'], ['party-share-items-input', 'items']]) {
+    $(id).addEventListener('change', () => { world.party.share({ [key]: $(id).checked }); drawPartyWindow(); });
+  }
 }
 
 // --- trade -----------------------------------------------------------------------------------------------
@@ -3492,6 +3666,7 @@ const CHAT_LOG_LINES = 5;        // lines over the map
 const CHAT_LOG_MS = 15000;       // how long each one stays
 let chatRecipient = null;        // name of the player the next lines are whispered to; null: everyone nearby
 let chatPartner = null;          // the last player chosen as recipient: stays one tap away
+let chatToParty = false;         // the next lines go to the party chat (the recipient is then nobody's name)
 let onlineShown = false;         // the chat window shows who is online in place of the history
 
 /** One line of chat as a list item: time (in the history), who, and the text. */
@@ -3508,7 +3683,8 @@ function createChatLine(line, withTime) {
   const who = line.kind === 'whisper' ? t('hud.whisper', { name: line.speaker })
     : line.kind === 'whisperSent' ? t('chat.toName', { name: line.to })
       : line.kind === 'announcement' ? announcedBy(line)
-        : line.kind === 'messageOfTheDay' ? t('chat.server') : line.speaker;
+        : line.kind === 'party' ? (line.speaker ? t('chat.partyFrom', { name: line.speaker }) : t('chat.party'))
+          : line.kind === 'messageOfTheDay' ? t('chat.server') : line.speaker;
   if (who) {
     const b = document.createElement('b');
     b.textContent = `${who}: `;
@@ -3541,7 +3717,10 @@ function onChat(line) {
     while ($('chat-log').children.length > CHAT_LOG_LINES) $('chat-log').firstChild.remove();
     setTimeout(() => li.remove(), CHAT_LOG_MS);
   }
-  if (!$('chat').hidden) drawChatHistory(!line || line.kind === 'local' || line.kind === 'whisperSent' || line.kind === 'info');
+  if (!$('chat').hidden) {
+    drawChatHistory(!line || line.kind === 'local' || line.kind === 'whisperSent' || line.kind === 'info'
+      || (line.kind === 'party' && line.speaker === world.status.name));
+  }
 }
 
 /** Draws the history. It stays at the newest line if it was there (or if toEnd says so). */
@@ -3553,11 +3732,15 @@ function drawChatHistory(toEnd = false) {
 }
 
 function drawChatRecipient() {
-  $('chat-to-everyone').setAttribute('aria-pressed', String(chatRecipient === null));
+  const inParty = !!world && !!world.party.current;
+  $('chat-to-everyone').setAttribute('aria-pressed', String(chatRecipient === null && !chatToParty));
+  $('chat-to-party').hidden = !inParty;
+  $('chat-to-party').setAttribute('aria-pressed', String(chatToParty));
   $('chat-to-player').hidden = chatPartner === null;
   $('chat-to-player').textContent = chatPartner === null ? '' : t('chat.toName', { name: chatPartner });
   $('chat-to-player').setAttribute('aria-pressed', String(chatRecipient !== null));
-  $('chat-input').placeholder = chatRecipient === null ? t('hud.chatInput') : t('chat.inputTo', { name: chatRecipient });
+  $('chat-input').placeholder = chatToParty ? t('chat.inputParty')
+    : chatRecipient === null ? t('hud.chatInput') : t('chat.inputTo', { name: chatRecipient });
   // The player chosen (by tapping a line or a name) can be ignored from here, without typing.
   const ignore = $('chat-ignore');
   ignore.hidden = chatRecipient === null;
@@ -3570,9 +3753,17 @@ function drawChatRecipient() {
   }
 }
 
+/** The next lines go to the party chat, or stop going to it (then to everyone nearby). */
+function setChatToParty(on) {
+  chatToParty = on && !!world.party.current;
+  if (chatToParty) chatRecipient = null;
+  drawChatRecipient();
+}
+
 /** Who the next lines go to: a player's name, or null for everyone nearby. */
 function setChatRecipient(name) {
   chatRecipient = name;
+  chatToParty = false;
   if (name !== null) chatPartner = name;
   drawChatRecipient();
 }
@@ -3716,8 +3907,23 @@ const CHAT_COMMANDS = {
     closeChat();
     world.trade.request(being);
   },
+  // The Mana client's /party: invites a player in sight (here it also starts the party, when there is none).
+  party: (args) => {
+    const name = parseName(args);
+    if (!name) { showNotice(t('party.noName')); return; }
+    const being = playerInSight(name);
+    if (!being) { showNotice(t('party.notNear', { name })); return; }
+    world.party.invite(being);
+  },
+  // Not one of the Mana client's commands (it has a tab for the party chat): one line to the party; alone, the
+  // next lines go to it, as /w with a name alone.
+  p: (args) => {
+    if (args) world.partySay(args);
+    else if (world.party.current) setChatToParty(true);
+    else showNotice(t('party.notInParty'));
+  },
   help: () => {
-    for (const name of ['title', 'w', 'who', 'me', 'trade', 'ignore', 'unignore', 'clear', 'help']) world.chatInfo(t(`chat.help.${name}`));
+    for (const name of ['title', 'w', 'who', 'me', 'trade', 'party', 'p', 'ignore', 'unignore', 'clear', 'help']) world.chatInfo(t(`chat.help.${name}`));
   },
 };
 CHAT_COMMANDS.whisper = CHAT_COMMANDS.w;
@@ -3840,7 +4046,8 @@ function submitChat(typed) {
     const run = Object.hasOwn(CHAT_COMMANDS, command) ? CHAT_COMMANDS[command] : null;
     if (run) run(space < 0 ? '' : text.slice(space + 1).trim());
     else showNotice(t('chat.unknownCommand', { command: `/${command}` }));
-  } else if (chatRecipient !== null && !text.startsWith('@')) world.whisper(chatRecipient, text);
+  } else if (chatToParty && !text.startsWith('@')) world.partySay(text);
+  else if (chatRecipient !== null && !text.startsWith('@')) world.whisper(chatRecipient, text);
   else sayToEveryone(text);
 }
 
@@ -4015,6 +4222,7 @@ function setUpChat() {
   });
   $('chat-to-everyone').addEventListener('click', () => setChatRecipient(null));
   $('chat-to-player').addEventListener('click', () => setChatRecipient(chatPartner));
+  $('chat-to-party').addEventListener('click', () => { setChatToParty(!chatToParty); $('chat-input').focus(); });
   $('chat-who').addEventListener('click', () => world.requestOnlineList());
   $('chat-ignore').addEventListener('click', () => {
     if (chatRecipient !== null) setIgnored(chatRecipient, !ignored.has(chatRecipient));
@@ -4073,6 +4281,7 @@ function init() {
   setUpBag();
   setUpShop();
   setUpTrade();
+  setUpParty();
   setUpPlayerMenu();
   setUpMinimap();
   setUpActions();
@@ -4118,7 +4327,11 @@ const TEST_CONTROLS = {
   passwordRepeat: 'selection-password-repeat', passwordConfirm: 'selection-password-confirm',
   passwordCancel: 'selection-password-cancel',
   playerMenuTrade: 'player-menu-trade', playerMenuWhisper: 'player-menu-whisper', playerMenuIgnore: 'player-menu-ignore',
-  playerMenuAttack: 'player-menu-attack',
+  playerMenuAttack: 'player-menu-attack', playerMenuInvite: 'player-menu-invite',
+  party: 'open-party', partyList: 'party-list', closeParty: 'close-party', partyLeave: 'party-leave',
+  partyShareExperience: 'party-share-experience', partyShareItems: 'party-share-items',
+  partyKickConfirm: 'party-kick-confirm', partyKickCancel: 'party-kick-cancel', partyAccept: 'party-accept',
+  partyDecline: 'party-decline', partyInvitationText: 'party-invitation-text', chatParty: 'chat-to-party',
   closePlayerMenu: 'close-player-menu', tradeAccept: 'trade-accept', tradeDecline: 'trade-decline',
   tradeRequestCancel: 'trade-request-cancel', tradeLess: 'trade-less', tradeMore: 'trade-more', tradeAll: 'trade-all',
   tradeAdd: 'trade-add', tradeCoins: 'trade-coins-input', tradeCoinsSet: 'trade-coins-set', tradeConfirm: 'trade-confirm',
@@ -4131,6 +4344,7 @@ const TEST_LISTS = {
   bagItem: '#bag-slots button', statButton: '.stat button', notice: '#notices .notice',
   chatLine: '#chat-history li', emote: '#emote-list button', onlinePlayer: '#chat-online-list button', creationColor: '#creation-colors button',
   characterCard: '#selection-list button', tradeBagItem: '#trade-bag button',
+  partyRow: '#party-rows .party-row', partyMember: '#party-members li', partyKick: '#party-members button.kick',
 };
 const testErrors = [];
 window.addEventListener('error', (e) => testErrors.push(String(e.message)));
@@ -4338,7 +4552,7 @@ window.webClient = {
    *  server, script, info. speaker is who said it (of an announcement, the administrator, or ''); to, the recipient of a whisper sent; status, of a whisper sent: sent,
    *  delivered or failed. log is what shows over the map right now. */
   chat: () => ({
-    open: !$('chat').hidden, recipient: chatRecipient, input: $('chat-input').value,
+    open: !$('chat').hidden, recipient: chatRecipient, toParty: chatToParty, input: $('chat-input').value,
     typing: document.activeElement === $('chat-input'),
     lines: world.chatHistory.map((line) => ({ kind: line.kind, speaker: line.speaker, to: line.to || null,
       text: line.text, time: line.time, status: line.status || null })),
@@ -4364,7 +4578,8 @@ window.webClient = {
     overlay: !$('overlay').hidden, minimapLarge: $('minimap').classList.contains('large'), keys: !$('keys').hidden,
     settings: !$('settings').hidden, characterSelection: !$('selection-screen').hidden, trade: !$('trade').hidden,
     gameWorldChoice: !$('game-world-screen').hidden,
-    tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open }),
+    tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open,
+    party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden }),
   /** The license notice: whether it is filled (`ready`), all its text, the copyright, the address of the full
    *  license, the source address it links to, the
    *  titles of the credits' boxes and the game's credit lines ({text, url}). */
@@ -4545,6 +4760,37 @@ window.webClient = {
       agreed: c.agreed, changedAfterConfirm: c.changedAfterConfirm, canAgree: world.trade.canAgree(),
       bag: c.state === 'open' ? tradeBag(c).map(([slot, entry]) => ({ slot, item: entry.item, amount: entry.amount })) : [],
       picked: tradePick.slot, amount: tradePick.amount,
+    };
+  },
+  /** The local player's party. name: null in no party. members, in the server's order: id, name, map, whether
+   *  each is online, here (online, on the map played), the leader and the local player (self), its hp and maxHp
+   *  (null until the server tells them) and its place x, y (null likewise). leader: its name; isLeader: the
+   *  local player leads. sharing: {experience, items}, each true, false or null (not told yet); null in no
+   *  party. invitation: the one that waits, {from: who invites, null when out of sight; party}. starting: a
+   *  party being created, {name: the name asked for, attempt, invite: who will be invited}. list: the party
+   *  list, whether it is shown, its rows in the order of partyRow:N ({name, hp: percent or null, state: here,
+   *  elsewhere or offline, stale: HP of a member out of sight}) and how many more members it does not show.
+   *  window: the party window, open or not, its title, its member rows in the order of partyMember:N ({name,
+   *  leader, state: online, elsewhere or offline, map, kick: it has a kick button, those in the order of
+   *  partyKick:N}), the sharing its switches show, whether they can be changed (canShare), the name of the
+   *  member it asks about kicking, and the text it shows in no party. */
+  party: () => {
+    const party = world.party, c = party.current, self = world.localPlayer.id;
+    return {
+      name: c ? c.name : null,
+      members: c ? c.members.map((m) => ({ id: m.id, name: m.name, map: m.map, online: m.online,
+        here: party.place(m) === 'here', leader: m.leader, self: m.id === self,
+        hp: m.maxHp ? m.hp : null, maxHp: m.maxHp || null, x: m.x, y: m.y })) : [],
+      leader: party.leader ? party.leader.name : null, isLeader: party.isLeader,
+      sharing: c ? { experience: c.experience, items: c.items } : null,
+      invitation: party.invitation ? { from: party.invitation.from || null, party: party.invitation.party } : null,
+      starting: party.starting ? { name: party.starting.name, attempt: party.starting.attempt, invite: party.starting.invite.name } : null,
+      list: { shown: testVisible($('party-list')), ...(c ? partyRows() : { rows: [], more: 0 }) },
+      window: { open: !$('party').hidden, title: $('party-title').textContent,
+        members: partyWindowRows().map(({ name, leader, state, map, kick }) => ({ name, leader, state, map, kick })),
+        sharing: c ? { experience: $('party-share-experience-input').checked, items: $('party-share-items-input').checked } : null,
+        canShare: party.canShare, kicking: partyKickFor && !$('party-kick').hidden ? partyKickFor.name : null,
+        text: $('party-none').hidden ? '' : $('party-none').textContent },
     };
   },
   /** Sends a packet to the map server as is (fields by name): lets a test play a client that does what this

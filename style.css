@@ -66,11 +66,14 @@
   --chat-whisper-speaker: #ffa79c;
   --chat-server: #e3e8ef;
   --chat-announcement: var(--highlight);
+  --chat-party: #d9f7cf;
+  --chat-party-speaker: #a4e58c;
   /* drawn on the canvas (js/theme.js reads these) */
   --name-player: #ffffff;
   --name-npc: #cfe3ff;
   --name-monster: #ffd0c8;
   --name-administrator: #00ff00;
+  --name-party: #ff00d8;
   --name-outline: color-mix(in srgb, var(--outline) 75%, transparent);
   --bar-backdrop: color-mix(in srgb, var(--outline) 70%, transparent);
   --quest-new: var(--highlight);
@@ -708,6 +711,30 @@ button.danger:active { background: var(--danger-strong); }
   position: absolute; top: calc(124px + var(--safe-top)); left: 8px; min-height: 36px; padding: 0 12px;
   background: var(--overlay-hud); font-size: 14px;
 }
+/* --- party: under the settings button, the button that opens the party window or, while in a party, the party
+   list: the other party members, each with its name and, when the server tells it, its HP. A few rows, narrow,
+   clear of the notices in the middle and of the minimap on the right. --- */
+#open-party {
+  position: absolute; top: calc(168px + var(--safe-top)); left: 8px; min-height: 36px; padding: 0 12px;
+  background: var(--overlay-hud); font-size: 14px;
+}
+#party-list {
+  position: absolute; top: calc(168px + var(--safe-top)); left: 8px; display: grid; gap: 5px; width: 128px; min-height: 0;
+  padding: 6px 8px 7px; border-radius: var(--radius-small); background: var(--overlay-hud); text-align: left;
+  font-weight: 400; text-shadow: var(--text-shadow);
+}
+#party-list:active { background: color-mix(in srgb, var(--overlay) 85%, transparent); }
+#party-rows { display: grid; gap: 5px; }
+.party-row { display: block; min-width: 0; }
+.party-row .name { display: block; overflow: hidden; font: 600 12px/1.2 var(--font-ui); text-overflow: ellipsis; white-space: nowrap; }
+.party-row .bar { display: block; height: 5px; margin-top: 2px; border-radius: 3px; background: color-mix(in srgb, var(--text-on-overlay) 20%, transparent); overflow: hidden; }
+.party-row .fill { display: block; height: 100%; background: var(--hp); transition: width 0.2s; }
+/* A member out of sight: its HP is the last the server told. One offline or on another map: no bar, dimmed. */
+.party-row.stale .fill { opacity: 0.55; }
+.party-row.elsewhere .name, .party-row.offline .name { opacity: 0.6; }
+.party-row.offline .name { font-style: italic; }
+#party-more { font-size: 12px; opacity: 0.8; }
+
 #actions {
   position: absolute; right: 8px; bottom: calc(66px + var(--safe-bottom)); display: grid; gap: 8px; justify-items: end;
 }
@@ -760,6 +787,8 @@ button.danger:active { background: var(--danger-strong); }
 :is(#chat-log, #chat-history) :is(.chat-whisper, .chat-whisperSent) { color: var(--chat-whisper); }
 :is(#chat-log, #chat-history) :is(.chat-whisper, .chat-whisperSent) b { color: var(--chat-whisper-speaker); }
 :is(#chat-log, #chat-history) .chat-whisperSent.failed { text-decoration: line-through color-mix(in srgb, var(--text-on-overlay) 45%, transparent); }
+:is(#chat-log, #chat-history) .chat-party { color: var(--chat-party); }
+:is(#chat-log, #chat-history) .chat-party b { color: var(--chat-party-speaker); }
 :is(#chat-log, #chat-history) .chat-announcement { color: var(--chat-announcement); font-weight: 700; }
 #chat-history .chat-announcement { border-left: 3px solid var(--chat-announcement); padding-left: 8px; background: color-mix(in srgb, var(--chat-announcement) 10%, transparent); }
 #chat-history .chat-announcement b { color: var(--chat-announcement); text-transform: uppercase; font-size: 0.85em; }
@@ -784,6 +813,9 @@ button.danger:active { background: var(--danger-strong); }
 }
 #chat-emotes { flex: none; min-width: 48px; padding: 0 10px; background: var(--overlay-panel); font-size: 22px; }
 #chat-emotes[aria-pressed="true"] { background: var(--accent); }
+/* Who the next line goes to, beside the field: the party, while in one. */
+#chat-to-party { flex: none; padding: 0 10px; background: var(--overlay-panel); font-size: 14px; }
+#chat-to-party[aria-pressed="true"] { background: var(--accent); }
 #chat-online header { display: flex; justify-content: space-between; align-items: center; padding: 0 0 0 10px; }
 #close-chat-online { min-height: 44px; padding: 0 14px; background: none; }
 #chat-online-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 22vh; overflow-y: auto; padding: 2px 8px 6px; touch-action: pan-y; }
@@ -925,17 +957,37 @@ button.danger:active { background: var(--danger-strong); }
 .stat output { min-width: 2.5em; font-size: 18px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
 .stat button { min-width: 64px; min-height: 44px; padding: 0 10px; }
 /* --- settings: one row per control, each a finger high --- */
-#settings label { display: flex; align-items: center; gap: 12px; min-height: 48px; border-top: 1px solid var(--border); }
-#settings label > span { flex: 1 1 auto; }
-#settings input[type="checkbox"] { width: 26px; height: 26px; margin: 0 4px 0 0; accent-color: var(--accent); }
+:is(#settings, #party-sharing) label { display: flex; align-items: center; gap: 12px; min-height: 48px; border-top: 1px solid var(--border); }
+:is(#settings, #party-sharing) label > span { flex: 1 1 auto; }
+:is(#settings, #party-sharing) input[type="checkbox"] { width: 26px; height: 26px; margin: 0 4px 0 0; accent-color: var(--accent); }
 #settings label.setting-volume { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 170px) 3.2em; }
 #settings input[type="range"] { width: 100%; height: 44px; margin: 0; accent-color: var(--accent); }
-#settings input:disabled { opacity: 0.4; }
+:is(#settings, #party-sharing) input:disabled { opacity: 0.4; }
 #settings output { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 #settings-sound-note { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--accent-surface); color: var(--accent-strong); font-size: 14px; }
 .settings-help { margin: 8px 0 0; color: var(--text-muted); font-size: 13px; }
 #settings-session { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 2px solid var(--border); }
 #settings-session button { flex: 1 1 auto; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+/* --- party window: the members, the kick asked first, the sharing, leaving --- */
+#party { max-width: 480px; }
+#party-none { margin: 4px 0 8px; color: var(--text-muted); }
+#party-members { display: grid; gap: 6px; margin: 4px 0 10px; padding: 0; list-style: none; }
+#party-members li {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 6px 4px 12px;
+  border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-raised);
+}
+#party-members li > span { flex: 1 1 auto; min-width: 0; }
+#party-members strong { display: block; overflow-wrap: anywhere; }
+#party-members small { display: block; color: var(--text-secondary); font-size: 13px; }
+#party-members li:is(.offline, .elsewhere) strong { color: var(--text-secondary); font-weight: 500; }
+#party-members .leader { flex: none; color: var(--accent-strong); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+#party-members button { flex: none; min-height: 36px; padding: 0 12px; background: var(--surface-raised); color: var(--danger); border: 2px solid var(--border); font-size: 14px; }
+#party-kick { margin: 0 0 10px; padding: 10px 12px; border: 2px solid var(--danger-border); border-radius: var(--radius); background: var(--danger-surface); }
+#party-kick p { margin: 0 0 8px; font-weight: 600; }
+#party-kick div { display: flex; gap: 8px; }
+#party-kick button { flex: 1 1 0; }
+#party-kick button.secondary, #party-leave { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#party-leave { display: block; width: 100%; margin-top: 12px; }
 /* --- player menu --- */
 #player-menu { max-width: 420px; }
 #player-menu-facts { margin: -4px 0 12px; color: var(--text-secondary); }
@@ -959,8 +1011,10 @@ button.danger:active { background: var(--danger-strong); }
 .quest .info { color: var(--text-secondary); font-size: 14px; }
 
 /* --- trade: the request, under the minimap, and the window, from the bottom. The other player's offer comes
-   first; the buttons stay at the bottom, under the thumb. --- */
-#trade-request {
+   first; the buttons stay at the bottom, under the thumb. A party invitation shows as the request does, and
+   under it when both wait. --- */
+#trade-request:not([hidden]) ~ #party-invitation { top: calc(286px + var(--safe-top)); }
+#trade-request, #party-invitation {
   position: absolute;
   top: calc(172px + var(--safe-top));
   left: 8px;
@@ -976,10 +1030,10 @@ button.danger:active { background: var(--danger-strong); }
   z-index: 5;
 }
 
-#trade-request p { margin: 0 0 8px; font-weight: 600; text-align: center; }
-#trade-request div { display: flex; gap: 8px; }
-#trade-request button { flex: 1 1 0; min-height: 44px; }
-#trade-request button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
+:is(#trade-request, #party-invitation) p { margin: 0 0 8px; font-weight: 600; text-align: center; }
+:is(#trade-request, #party-invitation) div { display: flex; gap: 8px; }
+:is(#trade-request, #party-invitation) button { flex: 1 1 0; min-height: 44px; }
+:is(#trade-request, #party-invitation) button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
 
 #trade {
   max-width: 640px;

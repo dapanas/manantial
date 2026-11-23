@@ -8,6 +8,7 @@ import { loadSprite, Sprite } from './sprites.js';
 import { t } from './texts.js';
 import { isCharacterName } from './session.js';
 import { Trade } from './trade.js';
+import { Party } from './party.js';
 
 const DEFAULT_WALK_SPEED = 150;  // ms per tile (tmwa/src/mmo/consts.hpp, DEFAULT_WALK_SPEED)
 const ANIMATION_MAX_MS = 100;    // the most a sprite's animation moves on in one update
@@ -376,7 +377,8 @@ export class World {
    *   announcement(line) for an announcement (also given to chat()),
    *   online(players), died(), mapChange(name, x, y), disconnected({takenOver, code}) when the connection is
    *   lost (takenOver: the server said another session took the account; code: the server's, if it gave one),
-   *   trade() when the trade or its request changed (world.trade.current)
+   *   trade() when the trade or its request changed (world.trade.current),
+   *   party() when the party, its invitation or its creation changed (world.party)
    */
   constructor({ resources, data, map, session, events, trading = true }) {
     this.resources = resources;
@@ -387,6 +389,7 @@ export class World {
     this.account = session.account;  // what the login server answered: to go back to the character selection
     this.characterId = session.character.id;
     this.trade = new Trade(this, trading);   // the trade with another player, or its request (trade.js)
+    this.party = new Party(this);  // the local player's party, its invitation and its chat (party.js)
     this.beings = new Map();
     this.floorItems = new Map();   // id -> {item, x, y, amount, icon}
     this.inventory = new Map();    // inventory slot -> {item, amount, isEquipment, type, positions, equipped}
@@ -433,7 +436,8 @@ export class World {
     this.pvpChannels = new Map();
     this._attackedBy = new Map();  // another player's id -> when its blow on the local player was last told
     // Chat history, oldest first: {time, kind, speaker, to, text, status}. kind: 'local' (the local player),
-    // 'player', 'npc' (any other being that talks), 'whisper' (received), 'whisperSent', 'announcement' (to
+    // 'player', 'npc' (any other being that talks), 'whisper' (received), 'whisperSent', 'party' (the party chat,
+    // the local player's lines too), 'announcement' (to
     // every player; speaker: the administrator, if any), 'messageOfTheDay', 'server' (the server to this player),
     // 'script' (a script's message), 'info' (the client itself).
     // status, of a whisper sent: 'sent', 'delivered' or 'failed'.
@@ -511,6 +515,7 @@ export class World {
     this.attacking = false;
     this.target = null;
     this.trade.drop();
+    this.party.drop();
     this.events.disconnected({ takenOver: TAKEN_OVER.includes(this.problem), code: this.problem });
   }
 
@@ -650,6 +655,7 @@ export class World {
 
   _handle(p) {
     if (p.name.startsWith('SMSG_TRADE_') && this.trade.handle(p)) return;
+    if (p.name.startsWith('SMSG_PARTY_') && this.party.handle(p)) return;
     switch (p.name) {
       case 'SMSG_BEING_VISIBLE':
       case 'SMSG_BEING_SPAWN': {
@@ -1741,6 +1747,16 @@ export class World {
     }
   }
 
+  /** A line of the party chat, as the server relays it to every party member (the one who said it included):
+   *  no speech bubble; an ignored player's is dropped. speaker: the member's name, '' when the party lists none. */
+  partyLine(speaker, text) {
+    if (text.startsWith(HIDDEN_ORDER)) return;
+    if (speaker && speaker !== this.status.name && this.events.ignores(speaker)) return;
+    // A server that writes "name : " in front, as in map chat, says it once.
+    const said = speaker && text.startsWith(`${speaker} : `) ? text.slice(speaker.length + 3) : text;
+    this._chatLine('party', said, { speaker });
+  }
+
   /** A line the client itself writes in the chat history (help, what a command answers). */
   chatInfo(text) { return this._chatLine('info', text); }
 
@@ -1761,6 +1777,10 @@ export class World {
     // Only the text: with this protocol version the server puts the character's name in front.
     if (clean) this.connection.send('CMSG_CHAT_MESSAGE', {}, `${clean}\0`);
   }
+
+  /** Says a line in the party chat (only the text, as the Mana client sends it). The line reaches the history
+   *  when the server sends it back. Returns false when there is no party to hear it. */
+  partySay(text) { return this.party.say(this._chatText(text)); }
 
   /** Sends a whisper. The line goes into the history at once; the server's answer says whether it arrived. */
   whisper(name, text) {
@@ -1816,6 +1836,7 @@ export class World {
       throw Object.assign(new Error(t('characters.notNow')), { notNow: true });
     }
     this.trade.drop();
+    this.party.drop();
     this.close();
     return !!answer && answer.name === 'SMSG_CHAR_SWITCH_RESPONSE';
   }

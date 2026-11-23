@@ -10,7 +10,7 @@
 const VARIABLES = {
   mapBackground: '--map-background',
   namePlayer: '--name-player', nameNpc: '--name-npc', nameMonster: '--name-monster',
-  nameAdministrator: '--name-administrator', nameOutline: '--name-outline', barBackdrop: '--bar-backdrop',
+  nameAdministrator: '--name-administrator', nameParty: '--name-party', nameOutline: '--name-outline', barBackdrop: '--bar-backdrop',
   hp: '--hp', questNew: '--quest-new', questActive: '--quest-active', questMark: '--quest-mark',
   speechBubble: '--speech-bubble', speechText: '--speech-text',
   targetRing: '--target-ring', targetRingAttacking: '--target-ring-attacking', walkMarker: '--walk-marker',

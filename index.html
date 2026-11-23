@@ -153,6 +153,8 @@
   </div>
   <button id="open-quests" type="button" data-t="hud.quests">Quests</button>
   <button id="open-settings" type="button" data-t="hud.settings">Settings</button>
+  <button id="open-party" type="button" data-t="hud.party">Party</button>
+  <button id="party-list" type="button" hidden><span id="party-rows"></span><span id="party-more" hidden></span></button>
   <div id="actions">
     <button id="action-pick-up" type="button" hidden data-t="hud.pickUp">Pick up</button>
     <button id="action-attack" type="button" hidden data-t="hud.attack">Attack</button>
@@ -181,6 +183,7 @@
     </div>
     <form id="chat-form">
       <button id="chat-emotes" type="button" aria-pressed="false" data-t-aria="emote.open">☺</button>
+      <button id="chat-to-party" type="button" aria-pressed="false" hidden data-t="chat.party" data-t-aria="chat.partyAsk">Party</button>
       <input id="chat-input" type="text" maxlength="200" data-t-placeholder="hud.chatInput" autocomplete="off"
              autocapitalize="sentences" enterkeyhint="send">
       <button id="chat-send" type="submit" data-t="hud.chatSend">Send</button>
@@ -259,10 +262,33 @@
     <p id="player-menu-facts" hidden></p>
     <div id="player-menu-buttons">
       <button id="player-menu-trade" type="button" data-t="playerMenu.trade">Trade</button>
+      <button id="player-menu-invite" type="button" class="secondary" data-t="playerMenu.invite">Invite to party</button>
       <button id="player-menu-whisper" type="button" class="secondary" data-t="playerMenu.whisper">Whisper</button>
       <button id="player-menu-ignore" type="button" class="secondary" aria-pressed="false" data-t="playerMenu.ignore">Ignore</button>
       <button id="player-menu-attack" type="button" class="secondary" data-t="playerMenu.attack" hidden>Attack</button>
     </div>
+  </section>
+
+  <section id="party" class="window" hidden data-t-aria="party.title">
+    <header>
+      <h2 id="party-title"></h2>
+      <button id="close-party" class="close" type="button" data-t-aria="party.close">✕</button>
+    </header>
+    <p id="party-none" hidden data-t="party.none">You are in no party.</p>
+    <ul id="party-members" data-t-aria="party.members"></ul>
+    <div id="party-kick" role="alertdialog" aria-labelledby="party-kick-text" hidden>
+      <p id="party-kick-text"></p>
+      <div>
+        <button id="party-kick-confirm" type="button" class="danger" data-t="party.kick">Kick</button>
+        <button id="party-kick-cancel" type="button" class="secondary" data-t="party.kickCancel">Cancel</button>
+      </div>
+    </div>
+    <div id="party-sharing">
+      <label id="party-share-experience" class="setting-switch"><span data-t="party.shareExperience">Share experience</span><input id="party-share-experience-input" type="checkbox"></label>
+      <label id="party-share-items" class="setting-switch"><span data-t="party.shareItems">Share items</span><input id="party-share-items-input" type="checkbox"></label>
+      <p id="party-sharing-note" class="settings-help" hidden data-t="party.shareLeaderOnly">Only the party leader changes these.</p>
+    </div>
+    <button id="party-leave" type="button" class="secondary" data-t="party.leave">Leave the party</button>
   </section>
 
   <section id="shop" hidden data-t-aria="shop.title">
@@ -348,6 +374,14 @@
       <button id="trade-accept" type="button" data-t="trade.accept">Accept</button>
       <button id="trade-decline" type="button" class="secondary" data-t="trade.decline">Decline</button>
       <button id="trade-request-cancel" type="button" class="secondary" data-t="trade.cancelRequest">Cancel</button>
+    </div>
+  </div>
+
+  <div id="party-invitation" role="alertdialog" aria-labelledby="party-invitation-text" hidden>
+    <p id="party-invitation-text"></p>
+    <div>
+      <button id="party-accept" type="button" data-t="party.accept">Accept</button>
+      <button id="party-decline" type="button" class="secondary" data-t="party.decline">Decline</button>
     </div>
   </div>
 
