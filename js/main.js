@@ -4549,7 +4549,8 @@ const TEST_CONTROLS = {
   tradeAdd: 'trade-add', tradeCoins: 'trade-coins-input', tradeCoinsSet: 'trade-coins-set', tradeConfirm: 'trade-confirm',
   tradeAgree: 'trade-agree', tradeCancel: 'trade-cancel', closeTrade: 'close-trade', tradeRequestText: 'trade-request-text',
   keysWindow: 'keys', deathCard: 'death-card', deathRespawn: 'death-respawn', deathConfirm: 'death-confirm',
-  deathCancel: 'death-cancel',
+  deathCancel: 'death-cancel', cards: 'cards', dialogWindow: 'dialog', shopWindow: 'shop', tradeWindow: 'trade',
+  chatWindow: 'chat',
 };
 const TEST_LISTS = {
   serverOption: '#server-list .server-option', gameWorld: '#game-world-list button',
@@ -4843,6 +4844,31 @@ window.webClient = {
     if (!testVisible(element)) return null;
     const box = element.getBoundingClientRect();
     return { x: box.left, y: box.top, width: box.width, height: box.height };
+  },
+  /** Whether a touch at the middle of a control would reach it: what the page has on top there is the control
+   *  itself or something inside it (null when the control does not show). */
+  controlOnTop: (name) => {
+    const element = testElement(name);
+    if (!testVisible(element)) return null;
+    const box = element.getBoundingClientRect();
+    const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return !!top && (top === element || element.contains(top));
+  },
+  /** Whether the first control is drawn over the second where both are, shown or not: by their places in the
+   *  stacking of the game screen, of which both are parts (a later part of the page wins a tie). */
+  stacksOver: (name, other) => {
+    const level = (element) => {
+      let e = element;
+      while (e.parentElement && e.parentElement !== $('game-screen')) e = e.parentElement;
+      return { e, z: Number(getComputedStyle(e).zIndex) || 0 };
+    };
+    const a = level(testElement(name)), b = level(testElement(other));
+    return a.z !== b.z ? a.z > b.z : !!(b.e.compareDocumentPosition(a.e) & Node.DOCUMENT_POSITION_FOLLOWING);
+  },
+  /** Makes every window at least that tall (px), as a game's longer texts and extra controls do; null puts
+   *  their own height back. */
+  stretchWindows: (height) => {
+    for (const id of [...WINDOWS, 'shop', 'trade', 'dialog']) $(id).style.minHeight = height === null ? '' : `${height}px`;
   },
   /** How opaque a control is drawn, with what holds it (1: fully; null when it does not show): what the
    *  client dims says it cannot be used now. */

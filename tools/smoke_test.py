@@ -3342,6 +3342,128 @@ def step_trade_at_death(session, args):
     return "; ".join(result)
 
 
+def step_windows_over_cards(session, args):
+    """A window the player opened is over the cards, whatever its height: with the death card and a party
+    invitation showing (a death fed), and with a trade request and a party invitation (alive), on a phone, on
+    a phone held sideways and on a computer, every window made as tall as a game's can be has its close button
+    on top and closes at a tap; the chat's field and its send button, and the enlarged minimap, are on top too;
+    and the dialog, the shop and the trade window are stacked over the cards."""
+    clear_windows(session)
+    close_chat(session)
+    no_party(session)
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+    me = session.read("player()")
+    here = session.read("state()")["map"]
+    inviter = 0x7fffff00 + 8
+    windows = (("status", "status", "closeStatus"), ("quests", "quests", "closeQuests"),
+               ("settings", "settings", "closeSettings"), ("party", "party", "closeParty"), ("bag", "bag", "closeBag"))
+    sideways = dict(PHONE, width=PHONE["height"], height=PHONE["width"])
+    on_top = lambda name: session.read("controlOnTop(%s)" % json.dumps(name))
+    checked = 0
+
+    def invitation():
+        feed(session, "SMSG_PLAYER_UPDATE_1", {"block id": inviter, "species": 0, "speed": 150, "sex": 1, "hair style": 1,
+                                               "hair color": 1, "gm bits": 0, "pos": pos1(me["x"] + 1, me["y"])})
+        feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": inviter, "char name": "Card test"})
+        if not session.read("windows()")["partyInvitation"]:
+            feed(session, "SMSG_PARTY_INVITED", {"account id": inviter, "party name": "Fed party"})
+        session.until("the party invitation", lambda: session.read("windows()")["partyInvitation"], 4)
+
+    def check(screen, cards):
+        nonlocal checked
+        what = "%s, with %s" % (screen, cards)
+        session.js("window.webClient.stretchWindows(Math.round(innerHeight * 0.78))")
+        try:
+            for control, name, close in windows:
+                session.until("the control %s (%s)" % (control, what), lambda: session.read("controlPoint(%s)" % json.dumps(control)), 4)
+                session.tap_control(control)
+                session.until("the %s window (%s)" % (name, what), lambda: window_open(session, name), 4)
+                session.frames(2)
+                if not on_top(close):
+                    raise Failure("%s: something lies over the close button of the %s window" % (what, name))
+                session.tap_control(close)
+                session.until("the %s window to close at a tap (%s)" % (name, what), lambda: not window_open(session, name), 4)
+                checked += 1
+        finally:
+            session.js("window.webClient.stretchWindows(null)")
+        open_chat(session)
+        session.frames(2)
+        for control in ("chatInput", "chatSend", "closeChat"):
+            if not on_top(control):
+                raise Failure("%s: something lies over the chat's %s" % (what, control))
+        close_chat(session)
+        session.tap_control("minimap")
+        session.until("the enlarged minimap (%s)" % what, lambda: minimap_of(session)["large"], 3)
+        session.frames(2)
+        if not on_top("minimap"):
+            raise Failure("%s: something lies over the enlarged minimap" % what)
+        session.tap_control("minimap")
+        session.until("the minimap small again (%s)" % what, lambda: not minimap_of(session)["large"], 3)
+
+    def screens(cards):
+        check("a phone", cards)
+        if args.screenshots:
+            session.js("window.webClient.stretchWindows(Math.round(innerHeight * 0.78))")
+            session.tap_control("settings")
+            session.until("the settings window", lambda: window_open(session, "settings"), 4)
+            session.screenshot(args.screenshots / ("phone-tall-window-%s.png" % cards.split()[0]))
+            session.tap_control("closeSettings")
+            session.js("window.webClient.stretchWindows(null)")
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **sideways)
+        try:
+            session.until("the screen turned", lambda: session.js("innerWidth") == sideways["width"], 3)
+            session.frames(3)
+            check("a phone held sideways", cards)
+        finally:
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+            session.until("the screen turned back", lambda: session.js("innerWidth") == PHONE["width"], 3)
+            session.frames(3)
+        session.desktop(True)
+        try:
+            check("a computer", cards)
+        finally:
+            session.desktop(False)
+
+    failed = True
+    try:
+        session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(
+            PARTY_PACKETS + ["CMSG_MAP_LOADED", "CMSG_PLAYER_REBOOT", "CMSG_TRADE_RESPONSE", "CMSG_NAME_REQUEST"]))
+        party_waits(session, {"invitation": 120000})
+        for name in ("dialogWindow", "shopWindow", "tradeWindow", "chatWindow", "bag", "closeSettings", "minimap"):
+            if not session.read("stacksOver(%s, 'cards')" % json.dumps(name)):
+                raise Failure("the cards are stacked over the control %s" % name)
+        # Alive: a trade request and a party invitation.
+        feed(session, "SMSG_TRADE_REQUEST", {"char name": "Card test"})
+        session.until("the fed trade request", lambda: session.read("windows()")["tradeRequest"], 3)
+        invitation()
+        screens("a trade request and a party invitation")
+        session.tap_control("tradeDecline")
+        session.until("the fed trade request declined", lambda: trade_of(session) is None, 4)
+        # Dead: the death card and the party invitation.
+        fed_death(session)
+        session.wait(1.6)
+        invitation()
+        screens("the death card and a party invitation")
+        session.tap_control("partyDecline")
+        session.until("the party invitation declined", lambda: not session.read("windows()")["partyInvitation"], 4)
+        failed = False
+    finally:
+        session.js("window.webClient.stretchWindows(null)")
+        party_waits(session)
+        try:
+            leave_trade(session)
+            if session.read("windows()")["partyInvitation"]:
+                session.tap_control("partyDecline")
+        except (Failure, SystemExit, KeyError, TypeError):
+            pass
+        session.js("window.webClient.loseMapPackets([], [])")
+    # The death fed is ended by entering the game anew, which also brings back the beings around.
+    load_page_again(session)
+    login_slot(session)
+    log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+    return "%d windows as tall as 78 %% of the screen closed at a tap over the cards, the chat field and the enlarged minimap on top, on a phone, sideways and on a computer; the dialog, the shop and the trade window stacked over the cards" % checked
+
+
 # --- character creation ----------------------------------------------------------------------------------
 # The account of this step must have no character when the step starts, on every run, whatever a run before
 # left: the test deletes them itself, speaking the few packets it takes straight to the login
@@ -8605,6 +8727,7 @@ STEPS = [
     Step("smooth camera", step_smooth_camera, "walking map windows"),
     Step("camera shake", step_camera_shake, "map effects"),
     Step("death", step_death, "windows chat party items connection"),
+    Step("windows over cards", step_windows_over_cards, "windows party trade"),
     Step("screen changes", step_screen_changes, "windows theme"),
     Step("second player", step_second_player, "players", wants=("second_user",)),
     Step("players meet", step_players_meet, "players", needs=SECOND),
