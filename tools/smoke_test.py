@@ -1713,7 +1713,7 @@ def clear_of_hud(session, controls, what):
         if not box:
             raise Failure("%s: the control %s does not show" % (what, control))
         for other in HUD_CONTROLS:
-            if session.read("controlPoint(%s)" % json.dumps(other)) \
+            if other != control and session.read("controlPoint(%s)" % json.dumps(other)) \
                     and boxes_overlap(box, session.read("controlBox(%s)" % json.dumps(other))):
                 raise Failure("%s: %s covers the control %s" % (what, control, other))
 
@@ -2189,6 +2189,7 @@ def step_party_answers(session, args):
         party_waits(session)
         close_party_window(session)
         # An invitation while in a party: it can be declined, not accepted.
+        party_waits(session, {"quiet": 100})
         feed(session, "SMSG_PARTY_INVITED", {"account id": FAKE_PLAYER, "party name": "Fed party"})
         session.until("an invitation while in a party", lambda: session.read("windows()")["partyInvitation"], 3)
         if session.read("controlPoint('partyAccept')") or not session.read("controlPoint('partyDecline')"):
