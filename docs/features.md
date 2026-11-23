@@ -403,6 +403,36 @@ were lost on the way while the page loaded).
   the members on the same map (`SMSG_PARTY_UPDATE_COORDS`) is kept and drawn nowhere yet. A lost connection, a
   change of character or a log-out forgets the party; the server tells it again on entering, and after every
   map change of a member.
+- Death. The local player dead sees the death card, not an overlay: a small card, where the trade request and
+  the party invitation show (first of the three, under the party's place of the HUD), that says it died and
+  offers "Respawn"; the map stays in view, with whoever comes near, and the camera shake still happens. With no
+  party one tap respawns (`CMSG_PLAYER_REBOOT`; the button waits 3 s before it can ask again); in a party the
+  card asks first, in itself, with "Respawn" and "Wait", since a party member may come to help. The card takes
+  no key, as the other cards: Enter writes in the chat as always and never respawns, a button reached with Tab
+  is pressed with Enter or Space as on any page, and Escape, with nothing else to close, takes the question
+  back. It goes when the server says the player is alive again: the map change of the respawn, a resurrection
+  (`SMSG_BEING_RESURRECT`), or a reconnection, which the server answers with the player alive on its save
+  point (the reconnection's overlay takes the card's place meanwhile).
+  What the server refuses a dead player is not asked of it (tmwAthena answers each such packet by telling the
+  death again; `clif.cpp`, the `pc_isdead` checks): walking, attacking, sitting, picking up, talking to an NPC,
+  and using, equipping, unequipping or dropping an item. A tap on the map, on the sit button or on a shortcut
+  says "You cannot do that while dead" (once in a while, not at every tap), the shortcuts and the sit button
+  are dimmed, and the bag shows its items with their buttons unavailable and a line that says why; a dialog or
+  a shop open closes, as the server lets go of the NPC. What the server takes from a dead player works: the
+  chat, whispers and the party chat (it relays each as anyone's), emotes, the online list, raising a stat, and
+  everything of a party (inviting by `/party`, answering an invitation, leaving, kicking, the sharing); status,
+  quests, settings, keys and the party window open as always. Trading is this client's own rule: the server
+  would go on with a trade (`trade.cpp` asks nothing of a dead player), but a dead player trades with nobody
+  here; a trade under way is cancelled at the death, and a trade request that arrives while dead is declined,
+  with a notice that says so. The player menu does not open while dead.
+  Others see a dead player lying where it fell with its name under it, in its usual color, and its speech
+  bubbles right above the body (20 map pixels over its feet line, not over a head that is no longer up there);
+  a dead monster shows neither, as before. In the party list a dead member has the word "Dead" where its bar
+  would be, and its name in the color of that; the party window says it under the name, for the local player
+  too. A member in sight is dead by what is seen of it; one out of sight on the same map, by an HP of 0 last
+  told (the server tells the HP of members in sight only, a dead one's within a second). A dead member that
+  leaves the sight otherwise than by distance (the map change of its respawn, a log-out) has that HP
+  forgotten, so the mark does not linger on someone who walks again far away.
 - Trade between players (`js/trade.js`), as in the Mana client against tmwAthena. Tapping (or clicking)
   another player on the map opens the player menu: under its name, its level, party and PvP channel when the
   server tells them (what the hover card says on a computer), then "Trade", "Invite to party", "Whisper" and "Ignore", and "Attack" where the
@@ -638,6 +668,7 @@ were lost on the way while the page loaded).
 As in the Mana client, with its factory keys. No key plays while a text field has the focus (there, Escape only
 leaves the chat); the game actions follow what touches allow (none while a dialog or a shop is open, or while
 dead), and the windows open only when no dialog, shop or overlay shows, each one in place of the one open.
+The death card is no overlay: while dead the chat and the windows open as always.
 
 | Key | What it does |
 |---|---|
@@ -661,7 +692,7 @@ dead), and the windows open only when no dialog, shop or overlay shows, each one
 | `F9` | The settings |
 | `F11` | The party window. A browser goes full screen with this key: while playing the client always cancels that, also from a text field or over a dialog, where the key does nothing (what a real browser then does is for a test by hand; `keys.html` asks for it) |
 | `F7` | Open or close the chat |
-| Alt + `1` to `0`, `-`, `=` | Show one of the first twelve emotes (also in a dialog or a shop; not while dead or on an overlay) |
+| Alt + `1` to `0`, `-`, `=` | Show one of the first twelve emotes (also in a dialog or a shop, and while dead; not on an overlay) |
 | Alt + arrows | Turn without walking (`CMSG_PLAYER_CHANGE_DIR`, as the Mana client's Alt + arrow); the players around see it (`SMSG_BEING_CHANGE_DIRECTION`). Not while walking, nor in a dialog, a shop or the trade window |
 | Up, Down (in the chat field) | Bring back the lines typed before in the session |
 | Tab (in the chat field) | Complete a name or a command; again, the next match |

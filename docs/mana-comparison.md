@@ -171,8 +171,8 @@ How to read it:
 
 | Feature | What the Mana client does | Its code | Status | Here | Packets |
 |---|---|---|---|---|---|
-| Dying and coming back | At 0 HP: it shakes the screen and shows one of 27 phrases; on accepting it asks to respawn and closes the menus and the NPC dialogs. While dead it does not move. | `net/tmwa/playerhandler.cpp` (`deathListener`, `randomDeathMessage`, `respawn`) | Done | An overlay with a button to come back; no shake, one phrase. | `CMSG_PLAYER_REBOOT`, `SMSG_PLAYER_WARP` |
-| Other fallen beings | `dead` animation until they revive. | `beinghandler.cpp` (`SMSG_BEING_REMOVE`, `SMSG_BEING_RESURRECT`) | Done |  | The same |
+| Dying and coming back | At 0 HP: it shakes the screen and shows one of 27 phrases; on accepting it asks to respawn and closes the menus and the NPC dialogs. While dead it does not move. | `net/tmwa/playerhandler.cpp` (`deathListener`, `randomDeathMessage`, `respawn`) | Done | The camera shake and the death card: one phrase and "Respawn" on a small card that leaves the map in view; in a party it asks first. Dead, the player chats, shows emotes and opens its windows; what the server refuses the dead is not sent, and no trade is made. | `CMSG_PLAYER_REBOOT`, `SMSG_PLAYER_WARP` |
+| Other fallen beings | `dead` animation until they revive. A dead player keeps its name; its speech is still drawn over where its head was. | `beinghandler.cpp` (`SMSG_BEING_REMOVE`, `SMSG_BEING_RESURRECT`); `being.cpp` `drawSpeech` | Done | And more: a dead player's name stays and its speech bubbles go right above the lying body; the party list and window say which member is dead. | The same |
 
 ## Error messages and reconnection
 

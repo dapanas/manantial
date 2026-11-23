@@ -84,7 +84,7 @@ values as defaults.
 | `--overlay` | The dark of everything over the map; rules mix it with transparency (72 % HUD, 85 to 90 % pressed, 86 % chat) | `#12161c` |
 | `--overlay-hud` | The HUD's chips and buttons, the party list, the chat lines over the map | `color-mix(in srgb, var(--overlay) 72%, transparent)` |
 | `--overlay-panel` | The open chat, the emote picker | `color-mix(in srgb, var(--overlay) 86%, transparent)` |
-| `--overlay-cover` | The overlay that covers the whole screen (death, lost connection) | `rgb(10 12 16 / 78%)` |
+| `--overlay-cover` | The overlay that covers the whole screen (a lost connection) | `rgb(10 12 16 / 78%)` |
 | `--callout` | Announcements, the trade request and the party invitation (mixed at 90 and 92 %) | `#1a1f27` |
 | `--outline` | Shadows and outlines behind text over the map | `#000000` |
 | `--text-shadow` | The shadow of text over the map | `0 1px 1px color-mix(in srgb, var(--outline) 60%, transparent)` |
@@ -118,6 +118,8 @@ values as defaults.
 | `--name-monster` | A monster's name (the Mana client's) | `#ffd0c8` |
 | `--name-administrator` | An administrator's name (the Mana client's GM green) | `#00ff00` |
 | `--name-party` | A party member's name (the Mana client's) | `#ff00d8` |
+| `--party-dead` | The word that marks a dead party member in the party window | `var(--danger)` |
+| `--party-dead-on-overlay` | That word, and the member's name, in the party list | `var(--danger-on-overlay)` |
 | `--name-outline` | The outline of names, floating texts and the quest marker | `color-mix(in srgb, var(--outline) 75%, transparent)` |
 | `--bar-backdrop` | The frame of a monster's HP bar, the ring of a minimap dot | `color-mix(in srgb, var(--outline) 70%, transparent)` |
 | `--quest-new` | The quest marker over an NPC with a new quest ("!") | `var(--highlight)` |

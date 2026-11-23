@@ -154,6 +154,17 @@ a variable-length packet;
 `windows()` says whether `party` and `partyInvitation` show; `theme()` carries `nameParty`. A party larger than
 the test's accounts is fed with `receivePacket('SMSG_PARTY_INFO', {'party name': …}, bytes)`, the members as
 the bytes of the packet's repeated part (a list of numbers).
+For the death: `windows()` says whether the `deathCard` shows; `death()` gives whether it is `shown`, its
+`text`, whether it is `asking` before respawning (in a party) and whether the respawn was asked of the server
+and its answer is `waiting`; its controls are `deathCard`, `deathRespawn`, `deathConfirm` and `deathCancel`.
+`player()` says whether the local player is `dead` (every entry of `beings()` already does, and a dead player's
+entry keeps its `nameBox` and `speechBox`); `bag()` says whether its items are `available` (not while dead),
+and its `selected` entry carries its `buttons` in the order of `bagButton:N` (`text`, `disabled`, and
+`action`: it uses, equips, unequips or drops the item) and the `note` that says why they are unavailable (`''`
+otherwise); in `party()` every member, every row of the party `list` and every row of the party `window` says
+whether that member is `dead`. A death is fed with `receivePacket('SMSG_BEING_REMOVE', {'block id': id, type:
+1})`, the local player's or another being's, and ended with a map change fed (`SMSG_PLAYER_WARP`) or
+`SMSG_BEING_RESURRECT`.
 `tradeSafety()` gives whether an offer of a broken trade may be left on the server (`tainted`) and whether a
 request is clearing it (`cleaning`); `sendPacket(name, fields)` sends the map server any packet as it is, to
 play a client that does what this one never does;
