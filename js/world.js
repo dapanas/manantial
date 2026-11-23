@@ -1463,7 +1463,8 @@ export class World {
 
   /** Stops the character on the tile where its current step ends (when the movement keys are released). */
   stop() {
-    if (this.viewing || !this.localPlayer.isMoving()) return;
+    // Not while dead or without a connection: the server stopped the walk itself, or hears nothing.
+    if (this.viewing || this.offline || this.localPlayer.dead || !this.localPlayer.isMoving()) return;
     const c = this.localPlayer.tile();
     this.finalDestination = null;
     this.pendingAction = null;

@@ -76,6 +76,7 @@ export class Trade {
     this._queue = [];              // packets waiting for their turn: {name, values}
     this._pumping = null;
     this._lastSent = {};           // packet name -> performance.now() it last went out
+    this._toldDead = new Set();    // names told "declined: you are dead" during this death
   }
 
   /** The trade window is open (the game takes no actions meanwhile, as with a shop). */
@@ -188,9 +189,11 @@ export class Trade {
    *  this client trades with nobody while dead: the trade under way is cancelled, a request withdrawn or
    *  declined. */
   died() {
+    this._toldDead.clear();        // a new death: each player's first request is said again
     const c = this.current;
     if (!c) return;
     this.world.events.notice(t('trade.cancelledDead', { name: c.partner }));
+    c.atDeath = true;              // said already: the server's cancel is no further news
     this.cancel();
   }
 
@@ -364,7 +367,10 @@ export class Trade {
         // No trading while dead (this client's rule, not the server's): declined, and the local player is told.
         if (this.world.localPlayer.dead) {
           this._send('CMSG_TRADE_RESPONSE', { type: DECLINED });
-          this.world.events.notice(t('trade.declinedDead', { name }));
+          // Said once per player and death: whoever asks again and again (the server takes a request every
+          // 2 s) is declined in silence.
+          if (!this._toldDead.has(name)) this.world.events.notice(t('trade.declinedDead', { name }));
+          this._toldDead.add(name);
           return true;
         }
         this.current = this._fresh('asked', name);
@@ -489,7 +495,7 @@ export class Trade {
           return true;
         }
         const name = c.partner;
-        if (c.cancelling) { this._end(t('trade.cancelled')); return true; }
+        if (c.cancelling) { this._end(c.atDeath ? null : t('trade.cancelled')); return true; }
         if (c.state === 'asked') { this._end(t('trade.requestWithdrawn', { name })); return true; }
         // The other cancelled, or left: the server removes a player that leaves right after cancelling.
         this._end();
