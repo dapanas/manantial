@@ -1622,6 +1622,547 @@ def step_commands(session, args):
     return "%s gave a notice and sent nothing; /help listed %d lines; /clear emptied the history" % (command, len(helped))
 
 
+# --- parties -----------------------------------------------------------------------------------------------
+# The server takes one party creation and one party invitation every 2 s from a player and drops the rest
+# without a word (clif_check_packet_flood, rate 2000 of 0x00f9 and of 0x00fc): the client paces its own, and
+# the test waits that long before it asks again.
+
+INVITE_EVERY = 2.3
+PARTY_ROWS = 4                     # the party list's row cap (js/main.js)
+
+
+def party_of(session):
+    return session.read("party()")
+
+
+def no_party(player):
+    """Leaves whatever party the player has and declines an invitation that waits, through the server: a party
+    left behind by a run that ended half way would refuse the next run's invitations."""
+    player.js("window.webClient.sendPacket('CMSG_PARTY_INVITED', {'account id': 0, flag: 0})")
+    if party_of(player)["name"] is not None:
+        player.js("window.webClient.sendPacket('CMSG_PARTY_LEAVE')")
+    player.until("the player to be in no party", lambda: party_of(player)["name"] is None
+                 and party_of(player)["invitation"] is None and party_of(player)["starting"] is None, 8)
+    if player.read("windows()")["party"]:
+        player.tap_control("closeParty")
+
+
+def invite_pace(player):
+    last = getattr(player, "last_invite", 0)
+    if time.time() - last < INVITE_EVERY:
+        player.wait(INVITE_EVERY - (time.time() - last))
+    player.last_invite = time.time()
+
+
+def invite_by_menu(inviter, name):
+    seen = inviter.until("%s in sight" % name, lambda: being(inviter, name), 6)
+    tap_being(inviter, seen["id"], lambda: inviter.read("windows()")["playerMenu"], "the player menu")
+    if inviter.read("playerMenu()")["name"] != name:
+        raise Failure("the player menu opened for %r, not for %r" % (inviter.read("playerMenu()")["name"], name))
+    if not inviter.read("controlPoint('playerMenuInvite')"):
+        raise Failure("the player menu of %s does not offer to invite it to the party" % name)
+    invite_pace(inviter)
+    inviter.tap_control("playerMenuInvite")
+
+
+def noticed(session, text, what, timeout=5):
+    session.until("the notice %r (%s)" % (text, what), lambda: text in session.read("notices()"), timeout, step=0.05)
+
+
+def told(session, text, what, timeout=5):
+    """What happens to the party is said in a notice and kept as a line of the chat history."""
+    session.until("the chat history to say %r (%s)" % (text, what),
+                  lambda: any(l["kind"] == "info" and l["text"] == text for l in chat_lines(session)), timeout)
+
+
+def member_names(session):
+    return sorted(m["name"] for m in party_of(session)["members"])
+
+
+def open_party_window(session, control):
+    session.until("the control %s" % control, lambda: session.read("controlPoint(%s)" % json.dumps(control)), 4)
+    session.tap_control(control)
+    session.until("the party window", lambda: session.read("windows()")["party"]
+                  and party_of(session)["window"]["open"], 4)
+    session.wait(0.2)
+
+
+def close_party_window(session):
+    if session.read("windows()")["party"]:
+        session.tap_control("closeParty")
+        session.until("the party window to close", lambda: not session.read("windows()")["party"], 4)
+
+
+def step_party(session, args):
+    """A party between the two players, against the server: inviting from the player menu creates it, with
+    experience shared and items not; the invitation shows and is declined; invited again with /party and
+    accepted; both see the party members, the party leader and the sharing; the party list shows the other's HP
+    and follows it; party chat by the chat's selector and by /p, never through the map chat; the party window,
+    its sharing switches and its kick with a confirmation; leaving. Both end in no party."""
+    other = second_player(args)
+    players = (session, other)
+    me, them = session.read("player()"), other.read("player()")
+    text = lambda player, key, **values: player.read("text(%s, %s)" % (json.dumps(key), json.dumps(values)))
+    for player in players:
+        clear_windows(player)
+        close_chat(player)
+        no_party(player)
+    try:
+        if session.read("controlPoint('chatParty')") or party_of(session)["list"]["shown"]:
+            raise Failure("without a party the client shows the party list or the chat's party button")
+        # Without a party, the HUD's button opens the party window, which says how to start one.
+        open_party_window(session, "party")
+        if party_of(session)["window"]["members"] or not party_of(session)["window"]["text"]:
+            raise Failure("without a party the party window does not say how to start one: %r" % party_of(session)["window"])
+        close_party_window(session)
+
+        # Inviting creates the party.
+        sent = session.read("packetsSent()")
+        invite_by_menu(session, them["name"])
+        mine = session.until("the party to be created", lambda: party_of(session)["name"] and party_of(session), 8)
+        if mine["name"] != me["name"] or not mine["isLeader"]:
+            raise Failure("the party created is %r led by %r, not %r led by its creator" % (mine["name"], mine["leader"], me["name"]))
+        session.until("the new party to share experience and not items",
+                      lambda: party_of(session)["sharing"] == {"experience": True, "items": False}, 6)
+        invitation = other.until("the party invitation to show", lambda: other.read("windows()")["partyInvitation"]
+                                 and party_of(other)["invitation"], 8)
+        if invitation != {"from": me["name"], "party": mine["name"]}:
+            raise Failure("the party invitation says %r" % invitation)
+        shown = other.read("controlText('partyInvitationText')")
+        if me["name"] not in shown or mine["name"] not in shown:
+            raise Failure("the party invitation's card names neither who invites nor the party: %r" % shown)
+        if args.screenshots:
+            other.screenshot(args.screenshots / "phone-party-invitation.png")
+        after = session.read("packetsSent()")
+        counts = [after.get(name, 0) - sent.get(name, 0) for name in ("CMSG_PARTY_CREATE", "CMSG_PARTY_SETTINGS", "CMSG_PARTY_INVITE")]
+        if counts != [1, 1, 1]:
+            raise Failure("inviting without a party sent %r of create, settings and invite, not one of each" % counts)
+        other.tap_control("partyDecline")
+        other.until("the declined invitation to go", lambda: not other.read("windows()")["partyInvitation"], 4)
+        noticed(session, text(session, "party.response.1", name=them["name"]), "the invitation declined")
+        if member_names(session) != [me["name"]] or party_of(other)["name"] is not None:
+            raise Failure("after a declined invitation the parties are %r and %r" % (member_names(session), party_of(other)["name"]))
+
+        # Invited again, by command, and accepted.
+        invite_pace(session)
+        send_chat(session, "/party %s" % quoted(them["name"]))
+        close_chat(session)
+        other.until("the second invitation to show", lambda: party_of(other)["invitation"], 8)
+        other.tap_control("partyAccept")
+        for player in players:
+            player.until("both players in the party", lambda: member_names(player) == sorted([me["name"], them["name"]]), 8)
+            state = party_of(player)
+            if state["name"] != mine["name"] or state["leader"] != me["name"] or state["isLeader"] != (player is session):
+                raise Failure("%s sees the party %r led by %r (leader itself: %r)" % (
+                    player.read("player()")["name"], state["name"], state["leader"], state["isLeader"]))
+            player.until("the sharing as the party leader set it",
+                         lambda: party_of(player)["sharing"] == {"experience": True, "items": False}, 6)
+            if any(not m["online"] or not m["here"] for m in state["members"]):
+                raise Failure("a party member beside the other shows offline or on another map: %r" % state["members"])
+        told(other, text(other, "party.joined", party=mine["name"]), "joining")
+        told(session, text(session, "party.memberJoined", name=them["name"]), "the other joining")
+        told(session, text(session, "party.started", party=mine["name"]), "starting the party")
+        result = ["inviting from the player menu created %r (experience shared, items not); declined, then /party and accepted"
+                  % mine["name"]]
+
+        # A party member's name in its color, the party in the player menu, and no second invitation offered.
+        color = session.read("theme()")["nameParty"]
+        session.until("the other's name in the party members' color",
+                      lambda: (being(session, them["name"]) or {}).get("nameColor") == color, 5)
+        seen = being(session, them["name"])
+        tap_being(session, seen["id"], lambda: session.read("windows()")["playerMenu"], "the player menu")
+        if mine["name"] not in session.read("playerMenu()")["facts"]:
+            raise Failure("the player menu of a party member does not say its party: %r" % session.read("playerMenu()")["facts"])
+        if session.read("controlPoint('playerMenuInvite')"):
+            raise Failure("the player menu offers to invite a player who is in the party already")
+        session.tap_control("closePlayerMenu")
+
+        # The party list: the other's name and HP, as the server tells it, and following a change.
+        for player, watched in ((session, other), (other, session)):
+            rows = player.until("the party list with the other's HP", lambda: party_of(player)["list"]["shown"]
+                                and party_of(player)["list"]["rows"][0]["hp"] is not None
+                                and party_of(player)["list"]["rows"], 8)
+            hp = watched.read("player()")
+            percent = round(100 * hp["hp"] / hp["maxHp"])
+            if [r["name"] for r in rows] != [hp["name"]] or abs(rows[0]["hp"] - percent) > 1 or rows[0]["state"] != "here":
+                raise Failure("the party list shows %r, not %s at %d %% of its HP" % (rows, hp["name"], percent))
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-party-list.png")
+        for control in ("status", "quests", "settings", "minimap", "chat", "bag", "sit"):
+            if boxes_overlap(session.read("controlBox('partyList')"), session.read("controlBox(%s)" % json.dumps(control))):
+                raise Failure("the party list covers the control %s" % control)
+        full = other.read("player()")
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": them["id"], "hp": full["maxHp"] // 4, "max hp": full["maxHp"]})
+        session.until("the party list to follow an HP change", lambda: abs(party_of(session)["list"]["rows"][0]["hp"] - 25) <= 1, 3)
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": them["id"], "hp": full["hp"], "max hp": full["maxHp"]})
+        result.append("name in the party color, party list with the other's HP")
+
+        # Party chat: the selector by the chat field, then /p from the other; never the map chat.
+        said, answered = "%s to the party" % token(), "%s from the other" % token()
+        before = session.read("packetsSent()")
+        open_chat(session)
+        if not session.read("controlPoint('chatParty')") or session.read("chat()")["toParty"]:
+            raise Failure("in a party the chat shows no party button, or starts on the party chat")
+        session.tap_control("chatParty")
+        session.until("the next line to go to the party", lambda: session.read("chat()")["toParty"], 3)
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-chat-party.png")
+        send_chat(session, said)
+        for player in players:
+            line = player.until("the party line", lambda: next((l for l in chat_lines(player) if l["text"] == said), None), 6)
+            if (line["kind"], line["speaker"]) != ("party", me["name"]):
+                raise Failure("the party line is in the history as %r" % line)
+        after = session.read("packetsSent()")
+        if after.get("CMSG_CHAT_MESSAGE", 0) != before.get("CMSG_CHAT_MESSAGE", 0) \
+                or after.get("CMSG_PARTY_MESSAGE", 0) != before.get("CMSG_PARTY_MESSAGE", 0) + 1:
+            raise Failure("the party line did not go as one party message and no map chat")
+        if not session.read("chat()")["open"]:
+            raise Failure("the chat window closed after a party line")
+        if session.read("player()")["speech"] or (being(other, me["name"]) or {}).get("speech"):
+            raise Failure("a party line shows as a speech bubble")
+        session.tap_control("chatParty")
+        session.until("the next line to go to everyone again", lambda: not session.read("chat()")["toParty"], 3)
+        close_chat(session)
+        if not any(said in line for line in other.read("chat()")["log"]):
+            raise Failure("with the chat closed, the party line does not show over the map")
+        send_chat(other, "/p %s" % answered)
+        line = session.until("the /p line", lambda: next((l for l in chat_lines(session) if l["text"] == answered), None), 6)
+        if (line["kind"], line["speaker"]) != ("party", them["name"]) or other.read("chat()")["toParty"]:
+            raise Failure("/p arrived as %r, or changed who the next lines go to" % line)
+        close_chat(other)
+        result.append("party chat by the selector and by /p, without map chat or bubble")
+
+        # The party window: members, the leader's mark, the sharing switches (the leader's), the kick.
+        open_party_window(session, "partyList")
+        open_party_window(other, "partyList")
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-party-window.png")
+        for player in players:
+            window = party_of(player)["window"]
+            rows = {row["name"]: row for row in window["members"]}
+            if sorted(rows) != sorted([me["name"], them["name"]]) or not rows[me["name"]]["leader"] or rows[them["name"]]["leader"]:
+                raise Failure("the party window lists %r" % window["members"])
+            if window["title"] != mine["name"] or window["canShare"] != (player is session):
+                raise Failure("the party window's title is %r and its sharing can%s be changed" % (
+                    window["title"], "" if window["canShare"] else "not"))
+            if [row["name"] for row in window["members"] if row["kick"]] != ([them["name"]] if player is session else []):
+                raise Failure("the party window offers to kick %r" % [row["name"] for row in window["members"] if row["kick"]])
+        session.tap_control("partyShareItems")
+        for player in players:
+            player.until("item sharing on for both", lambda: party_of(player)["sharing"]["items"] is True, 5)
+        told(other, text(other, "party.itemsOn"), "item sharing turned on")
+        session.wait(0.3)
+        session.tap_control("partyShareItems")
+        for player in players:
+            player.until("item sharing off again", lambda: party_of(player)["sharing"]["items"] is False, 5)
+        asked = other.read("packetsSent()").get("CMSG_PARTY_SETTINGS", 0)
+        other.tap_control("partyShareItems")          # not the leader: its switch does nothing
+        other.wait(0.8)
+        if party_of(session)["sharing"]["items"] or other.read("packetsSent()").get("CMSG_PARTY_SETTINGS", 0) != asked:
+            raise Failure("a party member who is not the leader changed the sharing")
+        close_party_window(other)
+        session.tap_control("partyKick:0")
+        session.until("the kick to ask first", lambda: party_of(session)["window"]["kicking"] == them["name"], 3)
+        session.tap_control("partyKickCancel")
+        session.until("the kick left", lambda: party_of(session)["window"]["kicking"] is None, 3)
+        session.wait(0.5)
+        if member_names(other) != sorted([me["name"], them["name"]]):
+            raise Failure("a kick that was not confirmed took the member out")
+        session.tap_control("partyKick:0")
+        session.until("the kick to ask again", lambda: party_of(session)["window"]["kicking"] == them["name"], 3)
+        session.tap_control("partyKickConfirm")
+        other.until("the kicked member to be in no party", lambda: party_of(other)["name"] is None, 6)
+        session.until("the party with one member", lambda: member_names(session) == [me["name"]], 6)
+        told(other, text(other, "party.removed", party=mine["name"]), "being kicked")
+        told(session, text(session, "party.memberKicked", name=them["name"]), "the kick")
+        if other.read("controlPoint('chatParty')") or party_of(other)["list"]["shown"]:
+            raise Failure("out of the party, the kicked player still has the party list or the party button")
+        session.until("the kicked player's name back in a player's color",
+                      lambda: (being(session, them["name"]) or {}).get("nameColor") == session.read("theme()")["namePlayer"], 4)
+        session.tap_control("partyLeave")
+        session.until("the leader to be in no party", lambda: party_of(session)["name"] is None, 6)
+        told(session, text(session, "party.left", party=mine["name"]), "leaving")
+        close_party_window(session)
+        result.append("the party window: sharing switched by the leader only, a kick asked first, leaving")
+        for player in players:
+            leftover = player.read("untranslated()")
+            if leftover:
+                raise Failure("untranslated text: %s" % ", ".join(leftover[:5]))
+    finally:
+        for player in players:
+            try:
+                close_chat(player)
+                if player.read("playerMenu()")["open"]:
+                    player.tap_control("closePlayerMenu")
+                no_party(player)
+            except (Failure, SystemExit, KeyError, TypeError):
+                pass
+    return "; ".join(result)
+
+
+def fed_party(session, name, members):
+    """Feeds the party as the server lists it (SMSG_PARTY_INFO): members as (account id, name, map, leader,
+    online). Each goes in 46 bytes, the leader and the online marks as 0 for yes (clif_party_info)."""
+    records = b"".join(struct.pack("<I24s16sBB", account, member.encode(), (place + ".gat").encode(),
+                                   0 if leader else 1, 0 if online else 1)
+                       for account, member, place, leader, online in members)
+    feed(session, "SMSG_PARTY_INFO", {"party name": name}, list(records))
+
+
+PARTY_PACKETS = ["CMSG_PARTY_CREATE", "CMSG_PARTY_INVITE", "CMSG_PARTY_INVITED", "CMSG_PARTY_SETTINGS",
+                 "CMSG_PARTY_LEAVE", "CMSG_PARTY_KICK", "CMSG_PARTY_MESSAGE"]
+
+
+def step_party_answers(session, args):
+    """What the server can answer to starting a party and to an invitation, fed as its packets while the
+    client's own party packets are lost on the way (the server hears none of it): a name it does not take is
+    tried again with another, a bounded number of times, then refused in words; once created, the sharing is
+    asked for and the invitation goes out; experience sharing refused; each answer to an invitation; an
+    invitation from an ignored player, from a player in sight and from one out of sight."""
+    clear_windows(session)
+    close_chat(session)
+    no_party(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    me = session.read("player()")
+    text = lambda key, **values: session.read("text(%s, %s)" % (json.dumps(key), json.dumps(values)))
+    sent = lambda name: session.read("packetsSent()").get(name, 0)
+    guest = "Guest test"
+    result = []
+    x, y = free_tiles(session, me, 1, apart=1)[0]
+    try:
+        session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(PARTY_PACKETS))
+        add_fake_player(session, x, y, guest)
+        session.until("the fake player in view", lambda: being(session, guest), 3)
+
+        # A name the server does not take: tried again with others, then given up in words.
+        creates = sent("CMSG_PARTY_CREATE")
+        invite_by_menu(session, guest)
+        names = []
+        for attempt in (1, 2, 3):
+            starting = session.until("the party creation to be asked (attempt %d)" % attempt,
+                                     lambda: sent("CMSG_PARTY_CREATE") == creates + attempt and party_of(session)["starting"], 6)
+            if starting["attempt"] != attempt or starting["invite"] != guest or len(starting["name"].encode()) > 23:
+                raise Failure("the party creation under way is %r" % starting)
+            names.append(starting["name"])
+            feed(session, "SMSG_PARTY_CREATE", {"flag": 1})
+        noticed(session, text("party.createRefused.1"), "the name refused three times", 6)
+        if len(set(names)) != 3 or names[0] != me["name"] or party_of(session)["starting"] or party_of(session)["name"]:
+            raise Failure("the names tried were %r, and the client is left with %r" % (names, party_of(session)))
+        session.wait(1.0)
+        if sent("CMSG_PARTY_CREATE") != creates + 3 or sent("CMSG_PARTY_INVITE"):
+            raise Failure("after three refusals the client went on asking, or invited without a party")
+        result.append("a refused name tried as %s, then given up" % ", ".join(repr(n) for n in names))
+
+        # Created: the sharing is asked for, the invitation goes out, and each answer is said.
+        session.wait(INVITE_EVERY)
+        invite_by_menu(session, guest)
+        session.until("the party creation to be asked again", lambda: sent("CMSG_PARTY_CREATE") == creates + 4, 6)
+        settings, invites = sent("CMSG_PARTY_SETTINGS"), sent("CMSG_PARTY_INVITE")
+        feed(session, "SMSG_PARTY_CREATE", {"flag": 0})
+        fed_party(session, me["name"], [(me["id"], me["name"], session.read("state()")["map"], 1, 1)])
+        feed(session, "SMSG_PARTY_SETTINGS", {"exp": 0, "item": 0})
+        session.until("the sharing asked for and the invitation sent once the party exists",
+                      lambda: sent("CMSG_PARTY_SETTINGS") == settings + 1 and sent("CMSG_PARTY_INVITE") == invites + 1, 6)
+        if not party_of(session)["isLeader"] or party_of(session)["starting"]:
+            raise Failure("after the creation the party is %r" % party_of(session))
+        feed(session, "SMSG_PARTY_SETTINGS", {"exp": 2, "item": 0})
+        noticed(session, text("party.experienceRefused"), "experience sharing refused")
+        if party_of(session)["sharing"] != {"experience": False, "items": False}:
+            raise Failure("after a refused experience sharing the party shows %r" % party_of(session)["sharing"])
+        open_party_window(session, "partyList" if session.read("controlPoint('partyList')") else "party")
+        if party_of(session)["window"]["sharing"] != {"experience": False, "items": False}:
+            raise Failure("the party window's switches show %r" % party_of(session)["window"]["sharing"])
+        close_party_window(session)
+        for flag in (0, 1, 3, 4, 9):
+            feed(session, "SMSG_PARTY_INVITE_RESPONSE", {"char name": guest, "flag": flag})
+            noticed(session, text("party.response.%d" % flag if flag < 5 else "party.response", name=guest),
+                    "the answer %d to an invitation" % flag)
+            session.wait(0.3)
+        result.append("created: sharing asked, invitation sent; experience sharing refused; the answers full, in a party, declined")
+        feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+        session.until("out of the fed party", lambda: party_of(session)["name"] is None, 3)
+
+        # Invitations: of an ignored player (declined without a word), of one in sight, of one out of sight.
+        send_chat(session, "/ignore %s" % quoted(guest))
+        session.until("the fake player ignored", lambda: guest in session.read("chat()")["ignored"], 3)
+        close_chat(session)
+        answers = sent("CMSG_PARTY_INVITED")
+        feed(session, "SMSG_PARTY_INVITED", {"account id": FAKE_PLAYER, "party name": "Fed party"})
+        session.until("the ignored player's invitation answered", lambda: sent("CMSG_PARTY_INVITED") == answers + 1, 3)
+        session.wait(0.5)
+        if session.read("windows()")["partyInvitation"] or party_of(session)["invitation"]:
+            raise Failure("an invitation from an ignored player shows")
+        send_chat(session, "/unignore %s" % quoted(guest))
+        session.until("the fake player no longer ignored", lambda: guest not in session.read("chat()")["ignored"], 3)
+        close_chat(session)
+        feed(session, "SMSG_PARTY_INVITED", {"account id": FAKE_PLAYER, "party name": "Fed party"})
+        session.until("the invitation of a player in sight", lambda: party_of(session)["invitation"] == {"from": guest, "party": "Fed party"}
+                      and session.read("windows()")["partyInvitation"], 3)
+        for control in ("status", "quests", "settings", "minimap", "chat", "bag", "sit"):
+            if boxes_overlap(session.read("controlBox('partyAccept')"), session.read("controlBox(%s)" % json.dumps(control))) \
+                    or boxes_overlap(session.read("controlBox('partyDecline')"), session.read("controlBox(%s)" % json.dumps(control))):
+                raise Failure("the party invitation's buttons cover the control %s" % control)
+        session.tap_control("partyDecline")
+        session.until("the invitation declined", lambda: sent("CMSG_PARTY_INVITED") == answers + 2
+                      and not session.read("windows()")["partyInvitation"], 3)
+        feed(session, "SMSG_PARTY_INVITED", {"account id": 0x7ffffff9, "party name": "Fed party"})
+        session.until("the invitation of a player out of sight", lambda: party_of(session)["invitation"] == {"from": None, "party": "Fed party"}, 3)
+        if "Fed party" not in session.read("controlText('partyInvitationText')"):
+            raise Failure("an invitation of a player out of sight does not name the party")
+        session.tap_control("partyDecline")
+        session.until("the second invitation declined", lambda: not session.read("windows()")["partyInvitation"], 3)
+        result.append("an ignored player's invitation declined unseen; one in sight named, one out of sight shown without a name")
+    finally:
+        feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+        remove_fakes(session)
+        session.js("window.webClient.loseMapPackets([], [])")
+        try:
+            close_chat(session)
+            if session.read("playerMenu()")["open"]:
+                session.tap_control("closePlayerMenu")
+            close_party_window(session)
+            if guest in session.read("chat()")["ignored"]:
+                send_chat(session, "/unignore %s" % quoted(guest))
+                close_chat(session)
+        except (Failure, SystemExit, KeyError, TypeError):
+            pass
+    return "; ".join(result)
+
+
+def step_party_members(session, args):
+    """A larger party than two test accounts make, fed as the server's packets: the party list leaves out the
+    local player, puts first who is on this map, shows no bar for a member offline or on another map, caps its
+    rows and says how many more; the party window lists everyone with where they are; a member's line reaches
+    the chat and an ignored member's does not; a member who leaves is told; a lost connection forgets the
+    party, and what the server says on coming back is all there is."""
+    clear_windows(session)
+    close_chat(session)
+    no_party(session)
+    me = session.read("player()")
+    here = session.read("state()")["map"]
+    text = lambda key, **values: session.read("text(%s, %s)" % (json.dumps(key), json.dumps(values)))
+    base = 0x7fffff00
+    others = [(base + 1, "Away test", "elsewhere-1", 0, 1), (base + 2, "Gone test", here, 0, 0),
+              (base + 3, "Lead test", here, 1, 1)] + [(base + 4 + n, "Extra test %d" % n, here, 0, 1) for n in range(5)]
+    members = [(me["id"], me["name"], here, 0, 1)] + others
+    result = []
+    lines = len(chat_lines(session))
+    try:
+        session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(PARTY_PACKETS))
+        fed_party(session, "Fed party", members)
+        feed(session, "SMSG_PARTY_SETTINGS", {"exp": 1, "item": 1})
+        state = session.until("the fed party", lambda: party_of(session)["name"] == "Fed party" and party_of(session), 3)
+        if state["leader"] != "Lead test" or state["isLeader"] or len(state["members"]) != len(members):
+            raise Failure("the fed party is led by %r with %d members" % (state["leader"], len(state["members"])))
+        if any(l["kind"] == "info" for l in chat_lines(session)[lines:]):
+            raise Failure("a party the server lists on its own was told as news: %r" % chat_lines(session)[lines:])
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 3, "hp": 30, "max hp": 120})
+        feed(session, "SMSG_PARTY_UPDATE_COORDS", {"account id": base + 3, "x": 7, "y": 9})
+        shown = session.until("the party list", lambda: party_of(session)["list"]["shown"] and party_of(session)["list"], 3)
+        names = [row["name"] for row in shown["rows"]]
+        if len(names) != PARTY_ROWS or shown["more"] != len(others) - PARTY_ROWS or me["name"] in names:
+            raise Failure("the party list shows %r and %r more, of %d other members" % (names, shown["more"], len(others)))
+        if "Away test" in names or "Gone test" in names or names[0] != "Lead test":
+            raise Failure("the party list does not put first who is on this map: %r" % names)
+        if shown["rows"][0]["hp"] != 25 or any(row["hp"] is not None for row in shown["rows"][1:]):
+            raise Failure("the party list's bars are %r" % [row["hp"] for row in shown["rows"]])
+        lead = next(m for m in party_of(session)["members"] if m["name"] == "Lead test")
+        if (lead["hp"], lead["maxHp"], lead["x"], lead["y"]) != (30, 120, 7, 9):
+            raise Failure("the member's HP and place are kept as %r" % lead)
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-party-list-full.png")
+        box = session.read("controlBox('partyList')")
+        if box["width"] > 150 or box["height"] > 190:
+            raise Failure("the party list takes %d x %d px of a phone" % (box["width"], box["height"]))
+        for control in ("status", "quests", "settings", "minimap", "chat", "bag", "sit"):
+            if boxes_overlap(box, session.read("controlBox(%s)" % json.dumps(control))):
+                raise Failure("the full party list covers the control %s" % control)
+        # Fewer members here than rows: those elsewhere and offline show too, without a bar.
+        fed_party(session, "Fed party", members[:4])
+        rows = session.until("the party list of three", lambda: len(party_of(session)["list"]["rows"]) == 3
+                             and party_of(session)["list"]["rows"], 3)
+        by_name = {row["name"]: row for row in rows}
+        if [row["name"] for row in rows] != ["Lead test", "Away test", "Gone test"] or by_name["Lead test"]["hp"] != 25 \
+                or by_name["Away test"]["hp"] is not None or by_name["Away test"]["state"] != "elsewhere" \
+                or by_name["Gone test"]["state"] != "offline" or party_of(session)["list"]["more"]:
+            raise Failure("the party list of three shows %r" % rows)
+        result.append("party list: %d rows and +%d, who is here first, no bar offline or elsewhere" % (PARTY_ROWS, len(others) - PARTY_ROWS))
+
+        open_party_window(session, "partyList")
+        window = party_of(session)["window"]
+        states = {row["name"]: (row["state"], row["leader"], row["kick"]) for row in window["members"]}
+        if states != {me["name"]: ("online", False, False), "Lead test": ("online", True, False),
+                      "Away test": ("elsewhere", False, False), "Gone test": ("offline", False, False)}:
+            raise Failure("the party window lists %r" % states)
+        if "elsewhere-1" not in session.read("controlText('partyMember:%d')" % [row["name"] for row in window["members"]].index("Away test")):
+            raise Failure("the party window does not say which map a member elsewhere is on")
+        if window["canShare"] or window["sharing"] != {"experience": True, "items": True}:
+            raise Failure("the party window's sharing is %r (it can change: %r)" % (window["sharing"], window["canShare"]))
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-party-window-fed.png")
+        close_party_window(session)
+        # A computer: F11, the Mana client's key of its social window, and Escape.
+        session.desktop(True)
+        try:
+            press(session, "F11")
+            session.until("F11 to open the party window", lambda: window_open(session, "party"), 4)
+            if args.screenshots:
+                session.screenshot(args.screenshots / "desktop-party-window.png")
+            press(session, "Escape")
+            session.until("Escape to close the party window", lambda: not window_open(session, "party"), 4)
+            if not any("F11" in row["keys"] for row in session.read("keys()")):
+                raise Failure("the keys window does not list F11")
+        finally:
+            session.desktop(False)
+
+        # A member's line; an ignored member's; a line of someone the party does not list.
+        said, unheard = "%s fed line" % token(), "%s unheard" % token()
+        feed(session, "SMSG_PARTY_MESSAGE", {"account id": base + 3}, said)
+        line = session.until("the member's line", lambda: next((l for l in chat_lines(session) if l["text"] == said), None), 3)
+        if (line["kind"], line["speaker"]) != ("party", "Lead test"):
+            raise Failure("a member's line is in the history as %r" % line)
+        send_chat(session, "/ignore %s" % quoted("Lead test"))
+        session.until("the member ignored", lambda: "Lead test" in session.read("chat()")["ignored"], 3)
+        feed(session, "SMSG_PARTY_MESSAGE", {"account id": base + 3}, unheard)
+        session.wait(0.5)
+        if any(l["text"] == unheard for l in chat_lines(session)):
+            raise Failure("the party line of an ignored player reached the history")
+        send_chat(session, "/unignore %s" % quoted("Lead test"))
+        close_chat(session)
+        feed(session, "SMSG_PARTY_LEAVE", {"account id": base + 1, "char name": "Away test", "flag": 0})
+        told(session, text("party.memberLeft", name="Away test"), "a member leaving")
+        if "Away test" in member_names(session):
+            raise Failure("a member who left is still listed")
+        result.append("party window with who is where; a member's line, not an ignored one's; a member leaving told")
+
+        # The command without a party member to hear, and a lost connection.
+        session.js("window.webClient.dropConnection()")
+        session.until("the lost connection to forget the party", lambda: party_of(session)["name"] is None
+                      and not party_of(session)["list"]["shown"], 5)
+        back_in_game(session, "after a lost connection with a fed party")
+        session.wait(1.5)
+        if party_of(session)["name"] is not None or session.read("controlPoint('chatParty')"):
+            raise Failure("back from a lost connection, the client still has the party the server knows nothing of")
+        send_chat(session, "/p %s" % token())
+        noticed(session, text("party.notInParty"), "/p without a party")
+        close_chat(session)
+        result.append("a lost connection forgot the party; /p without a party said so")
+    finally:
+        if session.read("state()")["connected"]:
+            feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+            session.js("window.webClient.loseMapPackets([], [])")
+        try:
+            close_chat(session)
+            close_party_window(session)
+            for name in ("Lead test",):
+                if name in session.read("chat()")["ignored"]:
+                    send_chat(session, "/unignore %s" % quoted(name))
+                    close_chat(session)
+        except (Failure, SystemExit, KeyError, TypeError):
+            pass
+    return "; ".join(result)
+
+
 # --- character creation ----------------------------------------------------------------------------------
 # The account of this step must have no character when the step starts, on every run, whatever a run before
 # left: the test deletes them itself, speaking the few packets it takes straight to the login
@@ -6837,6 +7378,7 @@ GROUPS = {
     "players": "the second player: seeing each other, sitting, turning, PvP between the two",
     "chat": "chat, whispers, the online list, commands, typed lines, completion, ignored players, emotes",
     "trade": "trades between the two players",
+    "party": "parties: inviting, the invitation, the party list and window, party chat, sharing, kicking, leaving",
     "characters": "character creation and several characters on an account",
     "account": "logging in and out, a new account's password, the password change",
     "dialog": "dialogs with NPCs: lines, prompts, choices, by touch and by key",
@@ -6902,6 +7444,9 @@ STEPS = [
     Step("trade broken off", step_trade_broken_off, "trade", needs=SECOND),
     Step("trade pacing", step_trade_pacing, "trade", needs=SECOND),
     Step("trade confirming", step_trade_confirming, "trade keys", needs=SECOND),
+    Step("party", step_party, "party chat", needs=SECOND),
+    Step("party answers", step_party_answers, "party"),
+    Step("party members", step_party_members, "party chat connection"),
     Step("character creation", step_character_creation, "characters", wants=("creation_user",)),
     Step("several characters", step_characters, "characters connection", wants=("creation_user",)),
     Step("new account password", step_new_password, "account"),
