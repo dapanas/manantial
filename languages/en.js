@@ -76,7 +76,7 @@ export default {
   'connection.char': 'characters',
   'connection.map': 'map',
 
-  'game.dead': 'You are dead.',
+  'game.dead': 'You died.',
   'game.respawn': 'Respawn',
   'game.respawnAsk': 'Respawn now? A party member may come to help.',
   'game.respawnConfirm': 'Respawn',

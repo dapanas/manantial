@@ -23,3 +23,8 @@ Every text the player sees comes from `languages/es.js` or `languages/en.js` thr
 in the page, through the attributes `data-t`, `data-t-aria` and `data-t-placeholder`. A new text is added in both
 languages. The client's Spanish is neutral (it addresses the player as "tú"); a game that wants a regional
 form replaces those texts from its game file.
+
+The client says death plainly, the same in both languages ("You died.", "Respawn"). A game that tells it another
+way (a faint, a return to the village) rewords these keys in `texts`: `game.dead`, `game.respawn`,
+`game.respawnAsk`, `game.respawnConfirm`, `game.deadCannot`, `bag.dead`, `party.dead`, `trade.declinedDead` and
+`trade.cancelledDead`.
