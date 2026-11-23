@@ -553,6 +553,7 @@ export class World {
   close() {
     this._stopWatching();
     this.offline = true;
+    this.party.drop();           // its timers (an invitation that waits) must not outlive the session
     this.connection.close();
   }
 

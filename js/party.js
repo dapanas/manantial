@@ -38,6 +38,7 @@ export const PARTY_NAME_BYTES = 23;    // a party name travels in 24 bytes, the 
 export const INVITATION_WAIT_MS = 30000;   // an invitation without an answer is declined after this
 const CREATE_TRIES = 3;                // names tried before giving up
 const CREATE_WAIT_MS = 5000;           // how long the server has to answer a creation
+const LEAVE_WAIT_MS = 5000;            // a leave the server never answered can be asked again after this
 const JOIN_TOLD_MS = 5000;             // a member's joining, told by two packets, is said once
 // The server's flood limits (clif_parse_func_table rates), with the margin trade.js explains.
 const PACE_MS = { CMSG_PARTY_CREATE: 2100, CMSG_PARTY_INVITE: 2100, CMSG_PARTY_MESSAGE: 350 };
@@ -192,6 +193,11 @@ export class Party {
     if (!this.current || this._leaving) return;
     this._leaving = true;
     this._send('CMSG_PARTY_LEAVE');
+    setTimeout(() => {
+      if (!this.current || !this._leaving) return;
+      this._leaving = false;
+      this._changed();
+    }, LEAVE_WAIT_MS);
     this._changed();
   }
 

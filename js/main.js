@@ -3381,6 +3381,7 @@ function drawPartyWindow() {
 
 /** The party, its invitation or its creation changed. */
 function onParty() {
+  if (!world) return;
   if (!world.party.current) chatToParty = false;
   drawPartyList();
   drawPartyInvitation();
