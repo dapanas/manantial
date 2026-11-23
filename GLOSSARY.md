@@ -155,9 +155,38 @@ The player this client controls.
 _Avoid_: me, self, own player, hero
 
 **Party**:
-A group of players the server keeps together (tmwAthena's party). This client only shows the name of a player's
-party, when the server tells it.
+A group of players the server keeps together under a name (tmwAthena's party), who share a chat and, when set
+so, the experience of what they kill. A player is in one party at most, and the party lasts while it has a
+member, online or not. A player with no party gets one by inviting another player.
 _Avoid_: group, team, guild (that is another thing, which this server does not have)
+
+**Party member**:
+A player of a party, online or not, as the server lists it: its name, the map it is on, whether it is the
+party leader. The server holds one per account, so a party member is known by its account's id, which is
+also its being's id on the map.
+_Avoid_: partner (that is the other player of a trade), teammate, ally
+
+**Party leader**:
+The party member who created the party: the only one who can kick. A party whose leader left goes on
+without one.
+_Avoid_: owner, captain, master, admin
+
+**Party invitation**:
+The question a party member sends a player in sight to join its party. The other accepts or declines it; a
+player holds one unanswered at a time, and one that is not answered is declined after a while. An invitation
+from an ignored player is declined without showing it.
+_Avoid_: request (that is a trade's), invite (as a noun), offer
+
+**Kick**:
+To take another party member out of the party, which only the party leader can do (tmwAthena's and the Mana
+client's word).
+_Avoid_: expel, remove, ban, dismiss
+
+**Sharing**:
+The two things a party can be set to share, each on or off for the whole party: experience (what a monster
+killed gives is split evenly among the party members on that map) and items. The server turns experience
+sharing off, or refuses to turn it on, when the levels of the members online are too far apart.
+_Avoid_: loot rules, distribution, party options
 
 **Administrator**:
 A player whose account has a GM level of 60, or of 99 and above, that others may see (the levels the server
@@ -331,7 +360,7 @@ _Avoid_: deal, barter, swap, exchange
 **Trade request**:
 The question one player sends another to start a trade. The other accepts or declines it; one that is not
 answered is declined after a while. A request from an ignored player is declined without showing it.
-_Avoid_: invitation, invite, offer (that is what goes into the trade)
+_Avoid_: invitation (that is a party's), invite, offer (that is what goes into the trade)
 
 **Offer**:
 What one player puts into a trade: items, each with its amount, and coins. Items go in and cannot be taken out;
@@ -355,8 +384,8 @@ _Avoid_: trade dialog, trade panel
 
 **Player menu**:
 The small window that opens on tapping (or clicking) another player on the map: its name, its level, party and
-PvP channel when the server tells them, and what can be done with it: trade, whisper, ignore, and attack where
-PvP allows.
+PvP channel when the server tells them, and what can be done with it: trade, invite to the party, whisper,
+ignore, and attack where PvP allows.
 _Avoid_: popup menu, context menu, being menu
 
 **Hover card**:
@@ -388,8 +417,12 @@ What players say for everyone nearby to read.
 A chat line sent to one player only.
 _Avoid_: private message, PM, DM
 
+**Party chat**:
+What a party member says for the whole party to read, wherever each member is. It has no speech bubble.
+_Avoid_: party channel, party tab (the Mana client's), group chat
+
 **Recipient**:
-Who the next chat line goes to: everyone nearby, or the one player it is whispered to.
+Who the next chat line goes to: everyone nearby, the party, or the one player it is whispered to.
 _Avoid_: target (that is the monster being attacked), channel, tab
 
 **Speech bubble**:
@@ -397,8 +430,8 @@ A chat line drawn over the head of the being that said it, for a few seconds. A 
 _Avoid_: balloon, speech, floating text (that is the text that rises and fades)
 
 **Chat history**:
-The chat lines the client keeps for the session, oldest first, of every kind: said nearby, whispered, announced
-by the server.
+The chat lines the client keeps for the session, oldest first, of every kind: said nearby, whispered, said in the party chat,
+announced by the server.
 _Avoid_: chat log (that is the few recent lines shown over the map), backlog, scrollback
 
 **Chat log**:
@@ -611,8 +644,8 @@ _Avoid_: enable, activate, start
 ### Interface
 
 **HUD**:
-What stays on screen over the map while playing: the local player's name and bars, the coins, the minimap and
-the buttons.
+What stays on screen over the map while playing: the local player's name and bars, the coins, the minimap, the
+party list and the buttons.
 _Avoid_: toolbar, top bar, dashboard
 
 **Screen**:
@@ -636,12 +669,24 @@ character that will wear it exists, and each character's on the character select
 _Avoid_: portrait, avatar, thumbnail
 
 **Window**:
-A panel that opens over the map and closes again: bag, status, quests, settings, shop, chat, keys, trade, player
-menu.
+A panel that opens over the map and closes again: bag, status, quests, settings, party, shop, chat, keys, trade,
+player menu.
 _Avoid_: panel, modal, popup
 
 **Bag**:
 The window that shows the inventory.
+
+**Party list**:
+The short list of the HUD that shows, while the local player is in a party, the other party members: each
+one's name and, when the server tells it, its HP as a bar. Beyond a few rows it says how many more there are.
+Touching it opens the party window.
+_Avoid_: party frame, party bar, roster, member list (that is the party window's)
+
+**Party window**:
+The window of the local player's party: its name, every party member (who leads, who is offline, who is on
+another map), the sharing, and what can be done: leave, and for the party leader, kick. Without a party it
+says how to start one.
+_Avoid_: social window (the Mana client's), party panel, group window
 
 **Shortcut bar**:
 The row of the HUD that holds shortcuts in numbered places, so an item is used or equipped without opening the
