@@ -77,6 +77,8 @@ const WHISPER_ANSWER_WAIT = 10000;   // ms after which a whisper is taken as one
 const SERVER_NAME = 'Server';  // who the server's own whispers come from (tmwa/src/char/globals.cpp)
 // First letters of the orders other clients hide in chat (ManaPlus); the Mana client drops those lines too.
 const HIDDEN_ORDER = '\u0082';
+const FIRST_ACCOUNT_ID = 2000000;  // tmwa/src/login/login.hpp, START_ACCOUNT_NUM
+const PLAYER_NAMES_KEPT = 500;
 // Keeping an eye on the connection. The server answers every CMSG_MAP_PING at once (clif_parse_TickSend), so a
 // connection that brings nothing for a while is asked, and one that does not answer that either is lost. A page
 // that comes back from the background asks at once (probe()). The browser alone can take minutes to notice a
@@ -378,7 +380,9 @@ export class World {
    *   online(players), died(), mapChange(name, x, y), disconnected({takenOver, code}) when the connection is
    *   lost (takenOver: the server said another session took the account; code: the server's, if it gave one),
    *   trade() when the trade or its request changed (world.trade.current),
-   *   party() when the party, its invitation or its creation changed (world.party)
+   *   party() when the party, its invitation or its creation changed (world.party), partyHp() when only the
+   *   HP of a party member did, partyEnded() when the local player left the party or was taken out of it,
+   *   partyNaming() when the player asks to type a name for a party
    */
   constructor({ resources, data, map, session, events, trading = true }) {
     this.resources = resources;
@@ -390,6 +394,9 @@ export class World {
     this.characterId = session.character.id;
     this.trade = new Trade(this, trading);   // the trade with another player, or its request (trade.js)
     this.party = new Party(this);  // the local player's party, its invitation and its chat (party.js)
+    // The names of the players the server named in this session, by id (an account's id): who invites to a
+    // party from out of sight is known by it when the server does not answer in time.
+    this.playerNames = new Map();
     this.beings = new Map();
     this.floorItems = new Map();   // id -> {item, x, y, amount, icon}
     this.inventory = new Map();    // inventory slot -> {item, amount, isEquipment, type, positions, equipped}
@@ -1040,8 +1047,17 @@ export class World {
         this.events.quest(null, 0, 0);
         break;
       case 'SMSG_BEING_NAME_RESPONSE': {
-        const being = this.beings.get(p.n('block id'));
-        if (being) being.name = p.text('char name');
+        const id = p.n('block id');
+        const being = this.beings.get(id);
+        const name = p.text('char name');
+        if (being) being.name = name;
+        // Players have the ids of their accounts, which start where tmwAthena's START_ACCOUNT_NUM puts them.
+        if (name && (being ? being.type === 'player' : id >= FIRST_ACCOUNT_ID)) {
+          this.playerNames.delete(id);
+          this.playerNames.set(id, name);
+          if (this.playerNames.size > PLAYER_NAMES_KEPT) this.playerNames.delete(this.playerNames.keys().next().value);
+          this.party.named(id, name);
+        }
         break;
       }
       case 'SMSG_PLAYER_GUILD_PARTY_INFO': {
@@ -1051,6 +1067,10 @@ export class World {
         if (being) being.party = cleanText(p.text('party name')).trim();
         break;
       }
+      case 'SMSG_SKILL_FAILED':
+        // The only skills this client asks anything of are the ones a server may want for a party.
+        this.party.skillFailed();
+        break;
       case 'SMSG_NPC_MESSAGE':
         this.activeNpc = p.n('block id');
         this.events.dialog({ type: 'text', text: p.tail() });

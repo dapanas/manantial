@@ -275,6 +275,13 @@
       <button id="close-party" class="close" type="button" data-t-aria="party.close">✕</button>
     </header>
     <p id="party-none" hidden data-t="party.none">You are in no party.</p>
+    <form id="party-naming" hidden>
+      <label for="party-name-input" data-t="party.nameLabel">A name for the party</label>
+      <div>
+        <input id="party-name-input" type="text" maxlength="23" autocomplete="off" autocapitalize="words" enterkeyhint="done">
+        <button id="party-start" type="submit" data-t="party.nameStart">Start the party</button>
+      </div>
+    </form>
     <ul id="party-members" data-t-aria="party.members"></ul>
     <div id="party-kick" role="alertdialog" aria-labelledby="party-kick-text" hidden>
       <p id="party-kick-text"></p>
@@ -368,20 +375,22 @@
     <div id="dialog-buttons"></div>
   </section>
 
-  <div id="trade-request" role="alertdialog" aria-labelledby="trade-request-text" hidden>
-    <p id="trade-request-text"></p>
-    <div>
-      <button id="trade-accept" type="button" data-t="trade.accept">Accept</button>
-      <button id="trade-decline" type="button" class="secondary" data-t="trade.decline">Decline</button>
-      <button id="trade-request-cancel" type="button" class="secondary" data-t="trade.cancelRequest">Cancel</button>
+  <div id="cards">
+    <div id="trade-request" role="alertdialog" aria-labelledby="trade-request-text" hidden>
+      <p id="trade-request-text"></p>
+      <div>
+        <button id="trade-accept" type="button" data-t="trade.accept">Accept</button>
+        <button id="trade-decline" type="button" class="secondary" data-t="trade.decline">Decline</button>
+        <button id="trade-request-cancel" type="button" class="secondary" data-t="trade.cancelRequest">Cancel</button>
+      </div>
     </div>
-  </div>
-
-  <div id="party-invitation" role="alertdialog" aria-labelledby="party-invitation-text" hidden>
-    <p id="party-invitation-text"></p>
-    <div>
-      <button id="party-accept" type="button" data-t="party.accept">Accept</button>
-      <button id="party-decline" type="button" class="secondary" data-t="party.decline">Decline</button>
+    <div id="party-invitation" role="alertdialog" aria-labelledby="party-invitation-text" hidden>
+      <p id="party-invitation-text"></p>
+      <div>
+        <button id="party-accept" type="button" data-t="party.accept">Accept</button>
+        <button id="party-decline" type="button" class="secondary" data-t="party.decline">Decline</button>
+        <button id="party-decline-ignore" type="button" class="secondary" hidden data-t="party.declineIgnore">Decline and ignore</button>
+      </div>
     </div>
   </div>
 

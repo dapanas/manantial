@@ -109,6 +109,8 @@
   /* the phone's safe areas (not part of a theme) */
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
+  /* where the trade request and the party invitation go: under the party's place of the HUD (set by the code) */
+  --cards-top: calc(212px + var(--safe-top));
   font: 16px/1.4 var(--font-ui);
   color: var(--text);
 }
@@ -533,7 +535,7 @@ button.danger:active { background: var(--danger-strong); }
 
 /* A notice that carries a button: it takes touches, and stays long enough to be read and tapped. While one
    shows, the notices go under the minimap, where they cover no other control. */
-#notices:has(.notice.action) { top: calc(172px + var(--safe-top)); }
+#notices:has(.notice.action) { top: var(--cards-top); }
 
 .notice.action {
   display: flex;
@@ -597,11 +599,11 @@ button.danger:active { background: var(--danger-strong); }
 }
 
 /* While an announcement shows on a phone, a notice with a button goes under it. */
-#announcements:not(:empty) ~ #notices:has(.notice.action) { top: calc(250px + var(--safe-top)); }
+#announcements:not(:empty) ~ #notices:has(.notice.action) { top: max(calc(250px + var(--safe-top)), var(--cards-top)); }
 
 @media (min-width: 700px) {
   #announcements { top: calc(8px + var(--safe-top)); left: 220px; right: 220px; }
-  #announcements:not(:empty) ~ #notices:has(.notice.action) { top: calc(172px + var(--safe-top)); }
+  #announcements:not(:empty) ~ #notices:has(.notice.action) { top: var(--cards-top); }
 }
 
 #chat-log {
@@ -971,6 +973,10 @@ button.danger:active { background: var(--danger-strong); }
 /* --- party window: the members, the kick asked first, the sharing, leaving --- */
 #party { max-width: 480px; }
 #party-none { margin: 4px 0 8px; color: var(--text-muted); }
+#party-naming { display: grid; gap: 6px; margin: 4px 0 8px; }
+#party-naming div { display: flex; gap: 8px; }
+#party-naming button { flex: none; white-space: nowrap; }
+#party-naming input { flex: 1 1 auto; min-width: 0; min-height: 48px; padding: 0 12px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface-input); }
 #party-members { display: grid; gap: 6px; margin: 4px 0 10px; padding: 0; list-style: none; }
 #party-members li {
   display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 6px 4px 12px;
@@ -1012,26 +1018,34 @@ button.danger:active { background: var(--danger-strong); }
 
 /* --- trade: the request, under the minimap, and the window, from the bottom. The other player's offer comes
    first; the buttons stay at the bottom, under the thumb. A party invitation shows as the request does, and
-   under it when both wait. --- */
-#trade-request:not([hidden]) ~ #party-invitation { top: calc(286px + var(--safe-top)); }
-#trade-request, #party-invitation {
+   under it when both wait. The two cards go under the party's place of the HUD (the party list or its button),
+   wherever that ends, so that a tap meant for it never lands on a card; and under a notice with a button. --- */
+#cards {
   position: absolute;
-  top: calc(172px + var(--safe-top));
+  top: var(--cards-top);
   left: 8px;
   right: 8px;
+  display: grid;
+  gap: 8px;
   max-width: 420px;
   margin: 0 auto;
+  pointer-events: none;
+  z-index: 5;
+}
+#notices:has(.notice.action) ~ #cards { top: calc(var(--cards-top) + 84px); }
+#trade-request, #party-invitation {
+  pointer-events: auto;
   padding: 10px 12px 12px;
   border: 2px solid var(--highlight);
   border-radius: 14px;
   background: color-mix(in srgb, var(--callout) 92%, transparent);
   color: var(--text-on-overlay);
   box-shadow: var(--shadow);
-  z-index: 5;
 }
 
 :is(#trade-request, #party-invitation) p { margin: 0 0 8px; font-weight: 600; text-align: center; }
-:is(#trade-request, #party-invitation) div { display: flex; gap: 8px; }
+:is(#trade-request, #party-invitation) div { display: flex; flex-wrap: wrap; gap: 8px; }
+:is(#trade-request, #party-invitation) #party-decline-ignore { flex: 1 1 100%; }
 :is(#trade-request, #party-invitation) button { flex: 1 1 0; min-height: 44px; }
 :is(#trade-request, #party-invitation) button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
 

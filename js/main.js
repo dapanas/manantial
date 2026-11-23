@@ -931,6 +931,9 @@ async function startGame(session, user, say) {
     online: onOnlineList,
     trade: onTrade,
     party: onParty,
+    partyHp: () => drawPartyList(),
+    partyEnded: onPartyEnded,
+    partyNaming: namePartyInWindow,
     died: () => showOverlay(t('game.dead'), t('game.respawn'), () => world.respawn()),
     mapChange: onMapChange,
     disconnected: onConnectionLost,
@@ -1059,6 +1062,7 @@ function leaveGame() {
   chatRecipient = null;          // a shared device: the next account does not whisper to this one's partner
   chatPartner = null;
   chatToParty = false;
+  partyLineHeld = false;
   onlineShown = false;
   playerMenuFor = null;
   partyKickFor = null;
@@ -1715,7 +1719,7 @@ function draw(ms) {
     // An administrator's name in green, then a party member's in its own color (the Mana client's GM and party
     // colors and their order, userpalette.cpp and being.cpp, updateColors).
     const color = being.type === 'npc' ? theme.nameNpc : being.type === 'monster' ? theme.nameMonster
-      : being.gm ? theme.nameAdministrator : world.party.isMember(being.id) ? theme.nameParty : theme.namePlayer;
+      : being.gm ? theme.nameAdministrator : world.party.isMemberBeing(being) ? theme.nameParty : theme.namePlayer;
     outlinedText(being.name, box.x + box.width / 2, box.y, color, dpr);
     being.nameColor = color;
     // Where it was drawn, in screen points, through the canvas's real size on screen: the test API reports it.
@@ -2119,6 +2123,9 @@ function tradeKeys(e, key) {
 function onKeyDown(e) {
   if (!e.ctrlKey) attackHeld = false;       // a release that was missed (the page had lost the focus)
   if ($('license').open) return;            // the license notice takes the keys (Tab, Escape) while it shows
+  // F11 is the party window's key and, in a browser, full screen: while playing it is never the browser's,
+  // also where the key does nothing (in a text field, over a dialog or a shop).
+  if (e.key === 'F11' && world && !$('game-screen').hidden && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
   if (e.target instanceof Element && e.target.closest('input, textarea, select')) {
     if (e.key === 'Escape' && e.target === $('chat-input')) { e.preventDefault(); closeChat(); }
     return;
@@ -2405,7 +2412,7 @@ function playerFacts(being) {
   const level = being === world.localPlayer ? world.status.level : being.level;
   const channel = being === world.localPlayer ? 0 : world.pvpChannels.get(being.id) || 0;
   // A member of the local player's party is in it whatever the server last said with its name.
-  const party = world.party.isMember(being.id) ? world.party.current.name : being.party;
+  const party = world.party.isMemberBeing(being) ? world.party.current.name : being.party;
   return [party ? t('hover.party', { party }) : '', level > 1 ? t('hover.level', { level }) : '',
     channel >= 1 ? t('pvp.fact', { channel }) : ''].filter(Boolean);
 }
@@ -2533,6 +2540,7 @@ function updateButtons() {
   const inParty = !!world && !!world.party.current;
   $('open-party').hidden = !free || inParty;
   $('party-list').hidden = !free || !inParty;
+  placeCards();
   $('shortcut-bar').hidden = !free || !shortcutBar || !shortcutBar.length;
 }
 
@@ -2612,6 +2620,7 @@ function drawStatus() {
 const WINDOWS = ['bag', 'status', 'quests', 'keys', 'settings', 'party', 'player-menu'];
 
 function openWindow(id, draw) {
+  if (id === 'party') partyKickFor = null;     // the kick's question belongs to the window that asked it
   for (const other of WINDOWS) $(other).hidden = other !== id;
   updateButtons();
   draw();
@@ -3214,7 +3223,7 @@ function drawPlayerMenu() {
   $('player-menu-trade').hidden = !world.trade.enabled;
   $('player-menu-trade').disabled = !!world.trade.current;
   // Any party member may invite (the server asks for no leader); not who is in the party already.
-  $('player-menu-invite').hidden = world.party.isMember(playerMenuFor.id);
+  $('player-menu-invite').hidden = !!being && being.name === name && world.party.isMemberBeing(being);
   $('player-menu-invite').disabled = !!world.party.starting;
 }
 
@@ -3269,6 +3278,7 @@ const PARTY_LIST_EVERY_MS = 500; // who is in sight changes without a word of th
 let partyListDrawn = '';         // what the party list shows: it is rebuilt only when this changes
 let partyListNextTime = 0;
 let partyKickFor = null;         // {id, name}: the member the party window asks about kicking
+let cardsTop = 0;                // where the trade request and the party invitation were last put, in px
 
 /** The party list's rows: {name, hp: percent or null, state: 'here' | 'elsewhere' | 'offline', stale: its HP
  *  is the last told, the member being out of sight} and how many more members there are. */
@@ -3284,9 +3294,22 @@ function partyRows() {
   };
 }
 
+/** Puts the trade request and the party invitation under the party's place of the HUD, wherever it ends now
+ *  (the party list grows with its rows). While a window hides that place, they stay where they were. */
+function placeCards() {
+  const anchor = [$('party-list'), $('open-party')].find((element) => !element.hidden);
+  const box = anchor ? anchor.getBoundingClientRect() : null;
+  if (!box || !box.height) return;
+  const top = Math.round(box.bottom + 8);
+  if (top === cardsTop) return;
+  cardsTop = top;
+  $('game-screen').style.setProperty('--cards-top', `${top}px`);
+}
+
 function drawPartyList(now = Infinity) {
   if (!world || now < partyListNextTime) return;
   partyListNextTime = performance.now() + PARTY_LIST_EVERY_MS;
+  placeCards();
   const c = world.party.current;
   const { rows, more } = c ? partyRows() : { rows: [], more: 0 };
   const signature = JSON.stringify([c && c.name, rows, more]);
@@ -3313,12 +3336,17 @@ function drawPartyList(now = Infinity) {
   }));
   $('party-more').hidden = !more;
   $('party-more').textContent = more ? t('party.more', { n: more }) : '';
+  placeCards();
 }
 
 function drawPartyInvitation() {
   const invitation = world.party.invitation;
   $('party-invitation').hidden = !invitation;
   if (!invitation) return;
+  // From a party, or while one is being created, an invitation can only be declined: the server would take
+  // the yes and leave the player in neither. Who invites can be ignored from here, when it has a name.
+  $('party-accept').hidden = !world.party.canAccept;
+  $('party-decline-ignore').hidden = !invitation.from;
   $('party-invitation-text').textContent = invitation.from
     ? t('party.invites', { name: invitation.from, party: invitation.party })
     : t('party.invitesSomeone', { party: invitation.party });
@@ -3338,7 +3366,10 @@ function drawPartyWindow() {
   const party = world.party;
   const c = party.current;
   $('party-title').textContent = c ? c.name : t('party.title');
-  $('party-none').hidden = !!c;
+  const naming = !c && !!party.naming;
+  $('party-none').hidden = !!c || naming;
+  $('party-naming').hidden = !naming;
+  $('party-start').disabled = !!party.starting;
   for (const id of ['party-members', 'party-sharing', 'party-leave']) $(id).hidden = !c;
   if (partyKickFor && !(party.isLeader && party.isMember(partyKickFor.id))) partyKickFor = null;
   $('party-kick').hidden = !partyKickFor;
@@ -3379,16 +3410,33 @@ function drawPartyWindow() {
   $('party-leave').disabled = party.leaving;
 }
 
-/** The party, its invitation or its creation changed. */
+/** The party, its invitation or its creation changed. Who the next chat lines go to stays as the player chose
+ *  it: after a lost connection the server tells the party again. */
 function onParty() {
   if (!world) return;
-  if (!world.party.current) chatToParty = false;
   drawPartyList();
   drawPartyInvitation();
   if (!$('party').hidden) drawPartyWindow();
   if (!$('player-menu').hidden) drawPlayerMenu();
   drawChatRecipient();
   updateButtons();
+}
+
+/** The local player left the party or was taken out of it: the next chat line no longer goes to it, and one
+ *  being written for it is held back once (submitChat). */
+function onPartyEnded() {
+  if (chatToParty) partyLineHeld = true;
+  chatToParty = false;
+  drawChatRecipient();
+}
+
+/** The player asks to type a name for a party: the party window, with the focus in its name field. */
+function namePartyInWindow() {
+  if (!world || panelInTheWay()) return;
+  if (!$('chat').hidden) closeChat();
+  openWindow('party', drawPartyWindow);
+  $('party-name-input').value = '';
+  $('party-name-input').focus();
 }
 
 function setUpParty() {
@@ -3398,6 +3446,15 @@ function setUpParty() {
   $('close-party').addEventListener('click', () => { $('party').hidden = true; updateButtons(); });
   $('party-accept').addEventListener('click', () => world.party.respond(true));
   $('party-decline').addEventListener('click', () => world.party.respond(false));
+  $('party-decline-ignore').addEventListener('click', () => {
+    const from = world.party.invitation && world.party.invitation.from;
+    world.party.respond(false);
+    if (from && ignored && !ignored.has(from)) setIgnored(from, true);
+  });
+  $('party-naming').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (world.party.createNamed($('party-name-input').value)) $('party-name-input').blur();
+  });
   $('party-leave').addEventListener('click', () => world.party.leave());
   $('party-kick-confirm').addEventListener('click', () => {
     if (partyKickFor) world.party.kick(partyKickFor.id);
@@ -3668,6 +3725,7 @@ const CHAT_LOG_MS = 15000;       // how long each one stays
 let chatRecipient = null;        // name of the player the next lines are whispered to; null: everyone nearby
 let chatPartner = null;          // the last player chosen as recipient: stays one tap away
 let chatToParty = false;         // the next lines go to the party chat (the recipient is then nobody's name)
+let partyLineHeld = false;       // the party ended while the next line was going to it: that line is not sent
 let onlineShown = false;         // the chat window shows who is online in place of the history
 
 /** One line of chat as a list item: time (in the history), who, and the text. */
@@ -3757,6 +3815,7 @@ function drawChatRecipient() {
 /** The next lines go to the party chat, or stop going to it (then to everyone nearby). */
 function setChatToParty(on) {
   chatToParty = on && !!world.party.current;
+  partyLineHeld = false;
   if (chatToParty) chatRecipient = null;
   drawChatRecipient();
 }
@@ -3765,6 +3824,7 @@ function setChatToParty(on) {
 function setChatRecipient(name) {
   chatRecipient = name;
   chatToParty = false;
+  partyLineHeld = false;
   if (name !== null) chatPartner = name;
   drawChatRecipient();
 }
@@ -4036,10 +4096,20 @@ function onChatFieldKey(e) {
   }
 }
 
-/** What the player wrote in the chat field: a command, or a line for the current recipient. */
+/** What the player wrote in the chat field: a command, or a line for the current recipient. Returns false when
+ *  the line was not sent and stays in the field: one written for the party, with no party to hear it (the
+ *  player was kicked while writing, or the server has not told the party again after a lost connection). It
+ *  never goes to everyone instead. */
 function submitChat(typed) {
   const text = typed.trim();
-  if (!text) return;
+  if (!text) return true;
+  if ((chatToParty || partyLineHeld) && !world.party.current && !/^[/@]/.test(text)) {
+    showNotice(t('party.notInParty'));
+    partyLineHeld = false;
+    if (!world.offline) chatToParty = false;
+    drawChatRecipient();
+    return false;
+  }
   rememberTyped(text);
   if (text.startsWith('/')) {
     const space = text.indexOf(' ');
@@ -4050,6 +4120,7 @@ function submitChat(typed) {
   } else if (chatToParty && !text.startsWith('@')) world.partySay(text);
   else if (chatRecipient !== null && !text.startsWith('@')) world.whisper(chatRecipient, text);
   else sayToEveryone(text);
+  return true;
 }
 
 /** The overlay: a text, a main button (none with null), and optionally a detail line under the text (with
@@ -4218,8 +4289,7 @@ function setUpChat() {
   $('close-chat').addEventListener('click', closeChat);
   $('chat-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    submitChat($('chat-input').value);
-    $('chat-input').value = '';
+    if (submitChat($('chat-input').value)) $('chat-input').value = '';
   });
   $('chat-to-everyone').addEventListener('click', () => setChatRecipient(null));
   $('chat-to-player').addEventListener('click', () => setChatRecipient(chatPartner));
@@ -4332,7 +4402,8 @@ const TEST_CONTROLS = {
   party: 'open-party', partyList: 'party-list', closeParty: 'close-party', partyLeave: 'party-leave',
   partyShareExperience: 'party-share-experience', partyShareItems: 'party-share-items',
   partyKickConfirm: 'party-kick-confirm', partyKickCancel: 'party-kick-cancel', partyAccept: 'party-accept',
-  partyDecline: 'party-decline', partyInvitationText: 'party-invitation-text', chatParty: 'chat-to-party',
+  partyDecline: 'party-decline', partyDeclineIgnore: 'party-decline-ignore', partyInvitationText: 'party-invitation-text',
+  chatParty: 'chat-to-party', partyName: 'party-name-input', partyStart: 'party-start',
   closePlayerMenu: 'close-player-menu', tradeAccept: 'trade-accept', tradeDecline: 'trade-decline',
   tradeRequestCancel: 'trade-request-cancel', tradeLess: 'trade-less', tradeMore: 'trade-more', tradeAll: 'trade-all',
   tradeAdd: 'trade-add', tradeCoins: 'trade-coins-input', tradeCoinsSet: 'trade-coins-set', tradeConfirm: 'trade-confirm',
@@ -4766,7 +4837,8 @@ window.webClient = {
   /** The local player's party. name: null in no party. members, in the server's order: id, name, map, whether
    *  each is online, here (online, on the map played), the leader and the local player (self), its hp and maxHp
    *  (null until the server tells them) and its place x, y (null likewise). leader: its name; isLeader: the
-   *  local player leads. sharing: {experience, items}, each true, false or null (not told yet); null in no
+   *  local player leads; leaving: it asked to leave and the server has not answered; naming: no name tried for
+   *  a party was taken and the party window asks for one. sharing: {experience, items}, each true, false or null (not told yet); null in no
    *  party. invitation: the one that waits, {from: who invites, null when out of sight; party}. starting: a
    *  party being created, {name: the name asked for, attempt, invite: who will be invited}. list: the party
    *  list, whether it is shown, its rows in the order of partyRow:N ({name, hp: percent or null, state: here,
@@ -4782,7 +4854,8 @@ window.webClient = {
       members: c ? c.members.map((m) => ({ id: m.id, name: m.name, map: m.map, online: m.online,
         here: party.place(m) === 'here', leader: m.leader, self: m.id === self,
         hp: m.maxHp ? m.hp : null, maxHp: m.maxHp || null, x: m.x, y: m.y })) : [],
-      leader: party.leader ? party.leader.name : null, isLeader: party.isLeader,
+      leader: party.leader ? party.leader.name : null, isLeader: party.isLeader, leaving: party.leaving,
+      naming: !!party.naming,
       sharing: c ? { experience: c.experience, items: c.items } : null,
       invitation: party.invitation ? { from: party.invitation.from || null, party: party.invitation.party } : null,
       starting: party.starting ? { name: party.starting.name, attempt: party.starting.attempt, invite: party.starting.invite.name } : null,
@@ -4796,7 +4869,12 @@ window.webClient = {
   },
   /** Sends a packet to the map server as is (fields by name): lets a test play a client that does what this
    *  one never does. */
-  sendPacket: (name, values = {}) => world.connection.send(name, values),
+  sendPacket: (name, values = {}, tail = null) => world.connection.send(name, values, tail),
+  /** Shortens the client's own waits for a party, in ms by name (invitation, create, leave, name, quiet,
+   *  share: js/party.js), until the session ends; with null, its own again. */
+  setPartyWaits: (waits) => world.party.setWaits(waits),
+  /** Writes in the party window's name field. */
+  setPartyName: (text) => { $('party-name-input').value = String(text); },
   /** What the trade keeps between trades: tainted, while the server may still hold an offer of a trade that
    *  ended without its cancel; cleaning, while the client clears that before a request. */
   tradeSafety: () => ({ tainted: !!(world && world.trade.taint), cleaning: !!(world && world.trade.current && world.trade.current.cleaning) }),
