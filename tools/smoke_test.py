@@ -1157,8 +1157,8 @@ def step_camera_shake(session, args):
             session.js("window.webClient.setSetting('smoothCamera', true)")
         rest = camera_at_rest(session)
         shots = record_camera(session, 2000, death)
-        if not session.read("windows()")["overlay"]:
-            raise Failure("the death fed did not show its overlay")
+        if not death_shown(session):
+            raise Failure("the death fed did not show the death card")
         shaken = [s for s in shots if s["shaking"]]
         if not shaken:
             raise Failure("the local player's death did not shake the camera")
@@ -1188,7 +1188,7 @@ def step_camera_shake(session, args):
         if any(s["shaking"] or not on_goal(s) for s in again):
             raise Failure("a death told again while dead shook the camera again")
         session.js(alive)
-        session.until("the death fed to end", lambda: not session.read("windows()")["overlay"]
+        session.until("the death fed to end", lambda: not death_shown(session)
                       and session.read("state()")["canAct"], 4)
         # A new death shakes again, once the player was drawn alive: one that comes with the map change is the
         # death of a player moved while dead, which nobody saw happen.
@@ -1201,15 +1201,15 @@ def step_camera_shake(session, args):
         quiet = record_camera(session, 800, death)
         if any(s["shaking"] or not on_goal(s) for s in quiet):
             raise Failure("with the smooth camera off, a death shook the camera")
-        if not session.read("windows()")["overlay"]:
-            raise Failure("with the smooth camera off, the death fed did not show its overlay")
+        if not death_shown(session):
+            raise Failure("with the smooth camera off, the death fed did not show the death card")
         result.append("told again while dead it did not shake again, the next death did; with the smooth camera off nothing shook")
     finally:
         session.js(alive)
         session.js("window.webClient.loseMapPackets()")
         if settings(session).get("smoothCamera") != before.get("smoothCamera"):
             session.js("window.webClient.setSetting('smoothCamera', %s)" % json.dumps(bool(before.get("smoothCamera"))))
-    session.until("the death fed to end", lambda: not session.read("windows()")["overlay"]
+    session.until("the death fed to end", lambda: not death_shown(session)
                   and session.read("state()")["canAct"], 4)
     # The map changes fed took away the beings around, which the server does not know it should announce again:
     # the game entered after loading the page again has them back.
@@ -1220,6 +1220,403 @@ def step_camera_shake(session, args):
     if (now["x"], now["y"]) != (me["x"], me["y"]) or settings(session) != before:
         raise Failure("after the deaths fed and the page loaded again the player is at (%d, %d), not at (%d, %d), with "
                       "the settings %r" % (now["x"], now["y"], me["x"], me["y"], settings(session)))
+    return "; ".join(result)
+
+
+# --- death --------------------------------------------------------------------------------------------------
+# The server refuses a dead player's walk, attack, sitting, pick-up, talk to an NPC and every use, equipping or
+# dropping of an item (clif.cpp, the pc_isdead checks), and relays its chat, whispers, party chat and emotes as
+# anyone's. The deaths of these steps are fed: the server goes on holding the player alive, so what the client
+# must not send is counted, and what it may send is really sent.
+
+DEAD_PACKETS = ("CMSG_PLAYER_CHANGE_DEST", "CMSG_PLAYER_CHANGE_ACT", "CMSG_ITEM_PICKUP", "CMSG_NPC_TALK",
+                "CMSG_PLAYER_INVENTORY_USE", "CMSG_PLAYER_INVENTORY_DROP", "CMSG_PLAYER_EQUIP",
+                "CMSG_PLAYER_UNEQUIP", "CMSG_TRADE_REQUEST", "CMSG_PLAYER_CHANGE_DIR")
+
+
+def death_shown(session):
+    return session.read("windows()")["deathCard"]
+
+
+def death_of(session):
+    return session.read("death()")
+
+
+def sent_of(session, names):
+    sent = session.read("packetsSent()")
+    return {name: sent.get(name, 0) for name in names}
+
+
+def fed_death(session):
+    feed(session, "SMSG_BEING_REMOVE", {"block id": session.read("player()")["id"], "type": 1})
+    session.until("the death card", lambda: death_shown(session), 3)
+
+
+def card_clear(session, what, others=()):
+    """The death card covers no control of the HUD that shows, nor the other controls given, nor the local
+    player, and leaves most of the screen to the map."""
+    clear_of_hud(session, ("deathCard",), what)
+    box = session.read("controlBox('deathCard')")
+    for other in others:
+        there = session.read("controlBox(%s)" % json.dumps(other))
+        if not there:
+            raise Failure("%s: the control %s does not show" % (what, other))
+        if boxes_overlap(box, there):
+            raise Failure("%s: the death card covers the control %s: %r, %r" % (what, other, box, there))
+    me = session.read("player()")
+    feet = session.read("tilePoint(%d, %d)" % (me["x"], me["y"]))
+    if feet and box["x"] <= feet["x"] <= box["x"] + box["width"] and box["y"] <= feet["y"] <= box["y"] + box["height"]:
+        raise Failure("%s: the death card covers the local player: %r over %r" % (what, box, feet))
+    screen = session.js("innerWidth * innerHeight")
+    if box["width"] * box["height"] > screen * 0.2:
+        raise Failure("%s: the death card takes %d x %d px of the screen" % (what, box["width"], box["height"]))
+    return box
+
+
+def step_death(session, args):
+    """The local player dead, by a death fed: the death card shows instead of an overlay, small, clear of the
+    HUD, of the chat field and of the local player; a tap on the map and the sit button send nothing and say
+    why; the chat sends a line, Enter writes in it and respawns nothing, an emote goes out; the windows open
+    and the bag's items cannot be used, equipped or dropped; a trade request is declined unseen and a party
+    invitation shows beside the card; one tap respawns without a party, and in a party the card asks first;
+    the party list and window mark a member dead at HP 0 until its HP comes back; a change of character the
+    server refuses and a lost connection leave the card right."""
+    clear_windows(session)
+    close_chat(session)
+    no_party(session)
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+    text = lambda key, **values: session.read("text(%s, %s)" % (json.dumps(key), json.dumps(values)))
+    me = session.read("player()")
+    here = session.read("state()")["map"]
+    alive = fed_map_change(here, me["x"], me["y"])
+    base = 0x7fffff00
+    result = []
+
+    def respawned(what):
+        session.js(alive)
+        session.until("the death card to go (%s)" % what, lambda: not death_shown(session)
+                      and session.read("state()")["canAct"], 4)
+
+    try:
+        # The server holds the player alive: it must hear nothing of what is fed here.
+        session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(
+            PARTY_PACKETS + ["CMSG_MAP_LOADED", "CMSG_PLAYER_REBOOT", "CMSG_TRADE_RESPONSE", "CMSG_NAME_REQUEST"]))
+        camera_at_rest(session)
+        fed_death(session)
+        windows = session.read("windows()")
+        if windows["overlay"]:
+            raise Failure("the death fed covered the game with an overlay")
+        state = death_of(session)
+        if state["text"] != text("game.dead") or state["asking"]:
+            raise Failure("the death card says %r (asking: %r)" % (state["text"], state["asking"]))
+        if not session.read("player()")["dead"] or session.read("state()")["canAct"]:
+            raise Failure("the local player dead is told as %r, can act %r" % (
+                session.read("player()")["dead"], session.read("state()")["canAct"]))
+        session.wait(1.6)                       # the camera shake ends: the taps below go where they are aimed
+        camera_at_rest(session)
+        box = card_clear(session, "the death card")
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-death-card.png")
+        result.append("death card of %d x %d px instead of the overlay, clear of the HUD and of the player" % (box["width"], box["height"]))
+
+        # Nothing the server would refuse is sent: a tap on the ground, the sit button.
+        before = sent_of(session, DEAD_PACKETS)
+        goal = next(((me["x"] + dx, me["y"] + dy) for dx, dy in ((3, 0), (-3, 0), (0, 3), (0, -3), (2, 2), (-2, -2))
+                     if session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))), None)
+        if not goal:
+            raise Failure("no walkable tile near (%d, %d) to tap" % (me["x"], me["y"]))
+        session.tap(session.read("tilePoint(%d, %d)" % goal))
+        noticed(session, text("game.deadCannot"), "a tap on the map while dead")
+        session.tap_control("sit")
+        session.wait(0.6)
+        after = sent_of(session, DEAD_PACKETS)
+        now = session.read("player()")
+        if after != before or (now["x"], now["y"]) != (me["x"], me["y"]) or now["moving"]:
+            raise Failure("dead, a tap on the map and the sit button sent %r" % {
+                name: after[name] - before[name] for name in after if after[name] != before[name]})
+        result.append("a tap on the map and the sit button sent nothing and said why")
+
+        # The chat: a line goes out and comes back; the card leaves the field and its button free.
+        said = "%s said while dead" % token()
+        send_chat(session, said)
+        session.until("the line said while dead in the history",
+                      lambda: any(l["text"] == said and l["kind"] == "local" for l in chat_lines(session)), 5)
+        card_clear(session, "the death card with the chat open", ("chatInput", "chatSend"))
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-death-card-chat.png")
+        session.tap_control("chatWho")
+        session.until("the online list while dead", lambda: session.read("chat()")["online"] is not None, 5)
+        session.tap_control("closeChatOnline")
+        close_chat(session)
+        if not death_shown(session):
+            raise Failure("the death card went away with the chat")
+        # A computer: Enter writes in the chat and sends the line, and never respawns; an emote goes out.
+        session.desktop(True)
+        try:
+            reboots = sent_of(session, ("CMSG_PLAYER_REBOOT", "CMSG_PLAYER_EMOTE"))
+            card_clear(session, "the death card on a computer")
+            press(session, "Enter")
+            session.until("Enter to put the focus in the chat field while dead", lambda: session.read("chat()")["typing"], 3)
+            typed = "%s typed while dead" % token()
+            session.wait(CHAT_EVERY)
+            session.type(typed)
+            press(session, "Enter")
+            session.until("the line typed while dead in the history",
+                          lambda: any(l["text"] == typed for l in chat_lines(session)), 5)
+            press(session, "Escape")
+            session.until("Escape to close the chat", lambda: not session.read("chat()")["open"], 3)
+            press(session, "Enter")
+            session.until("Enter to open the chat again", lambda: session.read("chat()")["typing"], 3)
+            press(session, "Escape")
+            session.until("Escape to close the chat", lambda: not session.read("chat()")["open"], 3)
+            if sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] != reboots["CMSG_PLAYER_REBOOT"] \
+                    or not death_shown(session):
+                raise Failure("Enter pressed while dead respawned the player")
+            session.key("1", True, MODIFIERS["Alt"])
+            session.key("1", False, MODIFIERS["Alt"])
+            session.until("the emote of a dead player to go out", lambda: sent_of(
+                session, ("CMSG_PLAYER_EMOTE",))["CMSG_PLAYER_EMOTE"] == reboots["CMSG_PLAYER_EMOTE"] + 1, 3)
+            for key, name in (("F2", "status"), ("F3", "bag"), ("F9", "settings"), ("F11", "party")):
+                press(session, key)
+                session.until("%s to open its window while dead" % key, lambda: window_open(session, name), 4)
+                press(session, "Escape")
+                session.until("Escape to close the window", lambda: not window_open(session, name), 4)
+        finally:
+            session.desktop(False)
+        result.append("chat by touch and by Enter, the online list, an emote; Enter respawned nothing")
+
+        # The windows, by touch; the bag shows its items and offers nothing to do with them.
+        for control, name, close in (("status", "status", "closeStatus"), ("quests", "quests", "closeQuests"),
+                                     ("settings", "settings", "closeSettings"), ("party", "party", "closeParty")):
+            session.tap_control(control)
+            session.until("the %s window while dead" % name, lambda: window_open(session, name), 4)
+            session.tap_control(close)
+            session.until("the %s window to close" % name, lambda: not window_open(session, name), 4)
+        before = sent_of(session, DEAD_PACKETS)
+        session.tap_control("bag")
+        session.until("the bag while dead", lambda: session.read("bag()")["open"], 4)
+        bag = session.read("bag()")
+        if not bag["items"] or bag["available"]:
+            raise Failure("the bag of a dead player lists %d items, available: %r" % (len(bag["items"]), bag["available"]))
+        tried = 0
+        for index, entry in enumerate(bag["items"]):
+            if not (entry["usable"] or entry["equipment"]) and tried:
+                continue
+            session.tap_control("bagItem:%d" % index)
+            shown = session.until("the bag's detail of %s" % entry["name"], lambda: (lambda b: b["selected"]
+                                  and b["selected"]["slot"] == entry["slot"] and b)(session.read("bag()")), 3)
+            acts = [b for b in shown["buttons"] if b["action"]]
+            if not acts or any(not b["disabled"] for b in acts) or shown["note"] != text("bag.dead"):
+                raise Failure("the bag of a dead player offers %r for %s, and says %r" % (shown["buttons"], entry["name"], shown["note"]))
+            session.tap_control("bagButton:0")
+            tried += 1
+        session.wait(0.5)
+        if sent_of(session, DEAD_PACKETS) != before:
+            raise Failure("the bag of a dead player sent %r" % sent_of(session, DEAD_PACKETS))
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-death-bag.png")
+        session.tap_control("closeBag")
+        session.until("the bag to close", lambda: not session.read("bag()")["open"], 4)
+        result.append("status, quests, settings, party and bag open; %d bag items shown unavailable" % tried)
+
+        # A trade request is declined unseen, said in a notice; a party invitation shows beside the card.
+        answers = sent_of(session, ("CMSG_TRADE_RESPONSE",))["CMSG_TRADE_RESPONSE"]
+        feed(session, "SMSG_TRADE_REQUEST", {"char name": "Trader test"})
+        noticed(session, text("trade.declinedDead", name="Trader test"), "a trade request while dead")
+        if trade_of(session) is not None or session.read("windows()")["tradeRequest"] \
+                or sent_of(session, ("CMSG_TRADE_RESPONSE",))["CMSG_TRADE_RESPONSE"] != answers + 1:
+            raise Failure("a trade request while dead was not declined: %r" % trade_of(session))
+        add_fake_player(session, me["x"] + 1, me["y"], "Inviter test")
+        feed(session, "SMSG_PARTY_INVITED", {"account id": FAKE_PLAYER, "party name": "Fed party"})
+        session.until("the party invitation while dead", lambda: session.read("windows()")["partyInvitation"], 4)
+        card_clear(session, "the death card beside a party invitation", ("partyAccept", "partyDecline", "partyInvitationText"))
+        clear_of_hud(session, ("partyAccept", "partyDecline", "partyInvitationText"), "a party invitation beside the death card")
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-death-card-invitation.png")
+        session.tap_control("partyDecline")
+        session.until("the party invitation declined", lambda: not session.read("windows()")["partyInvitation"], 4)
+        result.append("a trade request declined unseen, a party invitation beside the card")
+
+        # Without a party one tap respawns: the request goes out once, and the card goes with the map change.
+        reboots = sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"]
+        session.tap_control("deathRespawn")
+        session.until("the respawn asked of the server", lambda: sent_of(
+            session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] == reboots + 1, 3)
+        if death_of(session)["asking"]:
+            raise Failure("without a party the death card asked before respawning")
+        respawned("the respawn without a party")
+
+        # In a party the card asks first; "Wait" leaves it as it was.
+        members = [(me["id"], me["name"], here, 0, 1), (base + 1, "Lead test", here, 1, 1), (base + 2, "Near test", here, 0, 1)]
+        fed_party(session, "Fed party", members)
+        session.until("the fed party", lambda: party_of(session)["name"] == "Fed party", 3)
+        fed_death(session)
+        session.wait(1.6)
+        card_clear(session, "the death card under the party list")
+        reboots = sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"]
+        session.tap_control("deathRespawn")
+        asked = session.until("the death card to ask before respawning in a party",
+                              lambda: (lambda d: d["asking"] and d)(death_of(session)), 3)
+        if asked["text"] != text("game.respawnAsk"):
+            raise Failure("the death card asks %r" % asked["text"])
+        card_clear(session, "the death card asking")
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-death-card-asking.png")
+        session.tap_control("deathCancel")
+        session.until("the question taken back", lambda: not death_of(session)["asking"], 3)
+        session.wait(0.4)
+        if sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] != reboots or not death_shown(session):
+            raise Failure("the question of the death card, or its cancel, respawned the player")
+        session.tap_control("deathRespawn")
+        session.until("the death card to ask again", lambda: death_of(session)["asking"], 3)
+        session.tap_control("deathConfirm")
+        session.until("the respawn asked of the server after the question", lambda: sent_of(
+            session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] == reboots + 1, 3)
+        respawned("the respawn in a party")
+        if death_of(session)["asking"]:
+            raise Failure("the death card still asks after the respawn")
+        result.append("one tap respawned without a party; in a party the card asked first, and Wait kept the player there")
+
+        # A party member at HP 0 is marked dead in the party list and window, until its HP comes back.
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 1, "hp": 0, "max hp": 120})
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 2, "hp": 40, "max hp": 120})
+        rows = session.until("the party list to mark the member dead", lambda: (lambda rows: rows.get("Lead test", {}).get("dead")
+                             and rows)({row["name"]: row for row in party_of(session)["list"]["rows"]}), 3)
+        if rows["Near test"]["dead"] or text("party.dead") not in session.read("controlText('partyRow:0')"):
+            raise Failure("the party list shows %r, the dead member's row saying %r" % (rows, session.read("controlText('partyRow:0')")))
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-party-list-dead.png")
+        clear_of_hud(session, ("partyList",), "the party list with a dead member")
+        open_party_window(session, "partyList")
+        listed = {row["name"]: row["dead"] for row in party_of(session)["window"]["members"]}
+        if listed != {me["name"]: False, "Lead test": True, "Near test": False}:
+            raise Failure("the party window marks dead %r" % listed)
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-party-window-dead.png")
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": base + 1, "hp": 60, "max hp": 120})
+        session.until("the party window to take the mark back", lambda: not any(
+            row["dead"] for row in party_of(session)["window"]["members"]), 3)
+        close_party_window(session)
+        session.until("the party list to take the mark back", lambda: not any(
+            row["dead"] for row in party_of(session)["list"]["rows"]), 3)
+        # The local player dead is marked in the party window too.
+        fed_death(session)
+        open_party_window(session, "partyList")
+        own = next(row for row in party_of(session)["window"]["members"] if row["name"] == me["name"])
+        if not own["dead"]:
+            raise Failure("the party window does not mark the local player dead: %r" % own)
+        close_party_window(session)
+        result.append("the party list and window marked a member dead at HP 0, and no longer when its HP came back")
+
+        # A change of character the server refuses: back to the game with the death card, no overlay left.
+        session.tap_control("settings")
+        session.until("the settings window", lambda: window_open(session, "settings"), 4)
+        session.tap_control("changeCharacter")
+        session.until("the change of character under way", lambda: session.read("windows()")["overlay"], 3)
+        feed(session, "SMSG_MAP_QUIT_RESPONSE", {"okay": 1})
+        noticed(session, text("characters.notNow"), "a change of character refused while dead")
+        if session.read("windows()")["overlay"] or not death_shown(session):
+            raise Failure("after a change of character refused while dead: overlay %r, death card %r" % (
+                session.read("windows()")["overlay"], death_shown(session)))
+        # A lost connection: the overlay of the reconnection takes the card's place, and the player comes back
+        # as the server has it, alive.
+        feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+        session.js("window.webClient.loseMapPackets([], [])")
+        session.js("window.webClient.dropConnection()")
+        session.until("the lost connection to take the death card away", lambda: not death_shown(session)
+                      and session.read("windows()")["overlay"], 5)
+        back_in_game(session, "after a lost connection while dead")
+        session.until("the game without a death card", lambda: not death_shown(session)
+                      and not session.read("windows()")["overlay"] and session.read("state()")["canAct"], 5)
+        result.append("a change of character refused left the card, a lost connection took it away")
+    finally:
+        if session.read("state()")["connected"]:
+            if party_of(session)["name"] is not None:
+                feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+            if session.read("player()")["dead"]:
+                session.js("window.webClient.loseMapPackets(['CMSG_MAP_LOADED'], [])")
+                session.js(alive)
+                session.wait(0.5)
+            session.js("window.webClient.loseMapPackets([], [])")
+        try:
+            close_chat(session)
+            for close, name in (("closeBag", "bag"), ("closeParty", "party"), ("closeSettings", "settings"),
+                                ("closeStatus", "status"), ("closeQuests", "quests")):
+                if window_open(session, name):
+                    session.tap_control(close)
+        except (Failure, SystemExit, KeyError, TypeError):
+            pass
+    now = session.read("player()")
+    if session.read("state()")["map"] != here or (now["x"], now["y"]) != (me["x"], me["y"]):
+        raise Failure("after the deaths fed the player is on %s at (%d, %d), not on %s at (%d, %d)" % (
+            session.read("state()")["map"], now["x"], now["y"], here, me["x"], me["y"]))
+    return "; ".join(result)
+
+
+def step_dead_player(session, args):
+    """What others see of a dead player: the second player, held dead by the first one's client through a
+    death fed, keeps its name over the map, and the line it really says shows in a bubble right above where it
+    lies, lower than over its head when standing; as a party member (fed) it is marked dead in the party list,
+    and no longer once it is told alive again."""
+    other = second_player(args)
+    clear_windows(session)
+    close_chat(session)
+    no_party(session)
+    me, them = session.read("player()"), other.read("player()")
+    here = session.read("state()")["map"]
+    seen = session.until("%s in sight" % them["name"], lambda: being(session, them["name"]), 8)
+    look = lambda: being(session, them["name"])
+    gap = lambda b: b["nameBox"]["y"] - (b["speechBox"]["y"] + b["speechBox"]["height"])
+    before = settings(session)
+    try:
+        for name in ("names", "bubbles"):
+            if not before.get(name):
+                session.js("window.webClient.setSetting(%s, true)" % json.dumps(name))
+        camera_at_rest(session)
+        standing_line = "%s standing" % token()
+        send_chat(other, standing_line)
+        close_chat(other)
+        standing = session.until("the bubble of the standing player", lambda: (lambda b: b and b["speechBox"]
+                                 and b["nameBox"] and b["speech"] == standing_line and b)(look()), 6)
+        feed(session, "SMSG_BEING_REMOVE", {"block id": seen["id"], "type": 1})
+        fallen = session.until("the name of the dead player", lambda: (lambda b: b and b["dead"] and b["nameBox"] and b)(look()), 4)
+        if fallen["nameColor"] != standing["nameColor"]:
+            raise Failure("the dead player's name is drawn in %r, not in %r" % (fallen["nameColor"], standing["nameColor"]))
+        dead_line = "%s lying" % token()
+        send_chat(other, dead_line)
+        close_chat(other)
+        lying = session.until("the bubble of the dead player", lambda: (lambda b: b and b["speechBox"]
+                              and b["nameBox"] and b["speech"] == dead_line and b)(look()), 6)
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-dead-player-bubble.png")
+        if gap(lying) < 0 or gap(lying) >= gap(standing):
+            raise Failure("the bubble of a dead player ends %d px above its name; of a standing one, %d px" % (
+                gap(lying), gap(standing)))
+        result = ["a dead player kept its name; its bubble ends %d px above it, %d px when standing" % (gap(lying), gap(standing))]
+        # As a party member in sight it is marked dead by what is seen of it, whatever HP was last told.
+        session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(PARTY_PACKETS))
+        fed_party(session, "Fed party", [(me["id"], me["name"], here, 1, 1), (them["id"], them["name"], here, 0, 1)])
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": them["id"], "hp": 50, "max hp": 100})
+        row = session.until("the party list's row of the dead player", lambda: next(
+            (r for r in party_of(session)["list"]["rows"] if r["name"] == them["name"] and r["dead"]), None), 4)
+        feed(session, "SMSG_BEING_RESURRECT", {"block id": seen["id"], "type": 0})
+        session.until("the player told alive again", lambda: not look()["dead"], 3)
+        session.until("the party list to take the mark back", lambda: not any(
+            r["dead"] for r in party_of(session)["list"]["rows"]), 3)
+        result.append("in the party list it was marked dead while it lay (%r), not once alive again" % row["name"])
+    finally:
+        feed(session, "SMSG_BEING_RESURRECT", {"block id": seen["id"], "type": 0})
+        if party_of(session)["name"] is not None:
+            feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+        session.js("window.webClient.loseMapPackets([], [])")
+        for name in ("names", "bubbles"):
+            if settings(session).get(name) != before.get(name):
+                session.js("window.webClient.setSetting(%s, %s)" % (json.dumps(name), json.dumps(bool(before.get(name)))))
+        try:
+            close_chat(session)
+            close_chat(other)
+        except (Failure, SystemExit, KeyError, TypeError):
+            pass
     return "; ".join(result)
 
 
@@ -4702,9 +5099,9 @@ def map_changes_fed(session, played, me):
                    "{'block id': %d, type: 1});" % me["id"])
         session.until("the map change fed back to %s" % here, lambda: session.read("state()")["map"] == here, 6)
         session.wait(0.3)
-        if not session.read("windows()")["overlay"] or session.read("state()")["canAct"]:
-            raise Failure("the death sent with a map change was lost: overlay %r, can act %r" % (
-                session.read("windows()")["overlay"], session.read("state()")["canAct"]))
+        if not death_shown(session) or session.read("state()")["canAct"]:
+            raise Failure("the death sent with a map change was lost: death card %r, can act %r" % (
+                death_shown(session), session.read("state()")["canAct"]))
     finally:
         session.js(change(here, at["x"], at["y"]))
         session.until("the map change fed back to %s" % here, lambda: session.read("state()")["map"] == here, 6)
@@ -4714,9 +5111,9 @@ def map_changes_fed(session, played, me):
     if session.read("state()")["map"] != here or (now["x"], now["y"]) != (at["x"], at["y"]):
         raise Failure("viewMap(null) after a map change brought back %s at (%d, %d)" % (
             session.read("state()")["map"], now["x"], now["y"]))
-    if shown_mask() != 1 or session.read("windows()")["overlay"] or not session.read("state()")["canAct"]:
-        raise Failure("after the map changes fed, %s shows mask %r, overlay %r, can act %r" % (
-            here, shown_mask(), session.read("windows()")["overlay"], session.read("state()")["canAct"]))
+    if shown_mask() != 1 or death_shown(session) or not session.read("state()")["canAct"]:
+        raise Failure("after the map changes fed, %s shows mask %r, death card %r, can act %r" % (
+            here, shown_mask(), death_shown(session), session.read("state()")["canAct"]))
     return ("map changes fed: a mask with one to %s landed on it, one within it started at 1, a mask with it won; "
             "a death with the one back showed; a map viewed before it was forgotten" % played)
 
@@ -7708,6 +8105,7 @@ STEPS = [
     Step("stall", step_stall, "walking"),
     Step("smooth camera", step_smooth_camera, "walking map windows"),
     Step("camera shake", step_camera_shake, "map effects"),
+    Step("death", step_death, "windows chat party items connection"),
     Step("screen changes", step_screen_changes, "windows theme"),
     Step("second player", step_second_player, "players", wants=("second_user",)),
     Step("players meet", step_players_meet, "players", needs=SECOND),
@@ -7728,6 +8126,7 @@ STEPS = [
     Step("trade pacing", step_trade_pacing, "trade", needs=SECOND),
     Step("trade confirming", step_trade_confirming, "trade keys", needs=SECOND),
     Step("party", step_party, "party chat", needs=SECOND),
+    Step("dead player", step_dead_player, "players beings party", needs=SECOND),
     Step("party answers", step_party_answers, "party"),
     Step("party members", step_party_members, "party chat connection"),
     Step("character creation", step_character_creation, "characters", wants=("creation_user",)),
