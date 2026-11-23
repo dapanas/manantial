@@ -155,4 +155,6 @@ values as defaults.
 | `--radius-panel` | The forms of the first screens | `14px` |
 | `--shadow` | The shadow of windows and forms | `0 6px 24px rgb(0 0 0 / 35%)` |
 
-The two variables `--safe-top` and `--safe-bottom` (the phone's safe areas) are part of the layout, not of a theme.
+The variables `--safe-top` and `--safe-bottom` (the phone's safe areas) and `--cards-top` (where the trade
+request and the party invitation go, which the code sets as the party list grows) are part of the layout, not of
+a theme.

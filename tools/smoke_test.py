@@ -92,7 +92,7 @@ Usage:
 
 One run at a time: a run locks the browser (its DevTools port) and the world (its login server) through two
 files in the system's temporary folder, and a second run against either says so and ends at once (status 2).
-The locks go with the process, however it ends. A full run against the test world takes about 10
+The locks go with the process, however it ends. A full run against the test world takes about 11
 minutes on a Raspberry Pi 5; each line says how many seconds its step took.
 
 The waits: a step waits for what it can observe (a window open, the player standing still, the server's answer)
@@ -5777,7 +5777,7 @@ NEUTRAL_PROBE = r"""(async () => {
     : value.replace(/var\((--[\w-]+)\)/g, (_, name) => resolve(defaults[name] ?? '', depth + 1));
   const squash = (v) => v.replace(/\s+/g, '').toLowerCase();
   const root = getComputedStyle(document.documentElement);
-  const changed = Object.keys(defaults).filter((name) => !name.startsWith('--safe-')
+  const changed = Object.keys(defaults).filter((name) => !name.startsWith('--safe-') && name !== '--cards-top'
     && squash(root.getPropertyValue(name)) !== squash(resolve(defaults[name])))
     .map((name) => `${name}: ${root.getPropertyValue(name).trim()} (default ${defaults[name]})`);
   const sheets = [...document.styleSheets].map((s) => s.href).filter((h) => h && !h.endsWith('/style.css'));

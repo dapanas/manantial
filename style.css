@@ -109,7 +109,8 @@
   /* the phone's safe areas (not part of a theme) */
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
-  /* where the trade request and the party invitation go: under the party's place of the HUD (set by the code) */
+  /* where the trade request and the party invitation go: under the party's place of the HUD. The code sets it
+     as that place moves (main.js, placeCards): part of the layout, not of a theme */
   --cards-top: calc(212px + var(--safe-top));
   font: 16px/1.4 var(--font-ui);
   color: var(--text);

@@ -54,7 +54,7 @@ step needs nothing more: the test world has one char server, so the step feeds t
 What it supposes, and the commands to start the three servers, the bridge and the file server, are in
 [`test-world/README.md`](../test-world/README.md).
 
-The full test takes about 10 minutes on a Raspberry Pi 5 (80 steps against the test world). It waits
+The full test takes about 11 minutes on a Raspberry Pi 5 (80 steps against the test world). It waits
 for what it can observe; the seconds it still counts are a pace the server enforces without a word (one login
 every 5 s per address, a trade request, a party creation or a party invitation every 2 s, a chat line, a click on an NPC, sitting, an emote, `@pvp`), the
 proof that something does not happen, a time the client itself takes, or the measure of a frame's cost. The
