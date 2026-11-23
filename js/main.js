@@ -4090,6 +4090,7 @@ const CHAT_COMMANDS = {
     if (!name) { showNotice(t('trade.noName')); return; }
     const being = playerInSight(name);
     if (!being) { showNotice(t('trade.notNear', { name })); return; }
+    if (deadRefusal()) return;
     closeChat();
     world.trade.request(being);
   },
