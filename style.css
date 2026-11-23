@@ -488,7 +488,7 @@ button.danger:active { background: var(--danger-strong); }
   height: auto;
   aspect-ratio: 1;
   transform: translate(-50%, -50%);
-  z-index: 5;
+  z-index: 6;                    /* over the cards, as every window (see #dialog, #bag…) */
   box-shadow: var(--shadow);
 }
 
@@ -869,6 +869,10 @@ button.danger:active { background: var(--danger-strong); }
 #chat-send { padding: 0 16px; }
 #close-chat { padding: 0 14px; background: var(--overlay-panel); }
 
+/* What the player opened is over the cards (the death card, the trade request, the party invitation: z-index
+   5), however tall a game's texts and controls make it: a card never takes a tap meant for a window. The cards
+   wait behind and show again when it closes. Under the overlay (10). */
+#dialog, #bag, #shop, #trade, .window, #chat { z-index: 6; }
 #dialog, #bag, #shop, #trade, .window {
   position: absolute;
   left: 8px;
@@ -1033,7 +1037,8 @@ button.danger:active { background: var(--danger-strong); }
    first; the buttons stay at the bottom, under the thumb. A party invitation shows as the request does, and
    under it when both wait; the death card, as both, and first. The cards go under the party's place of the HUD
    (the party list or its button), wherever that ends, so that a tap meant for it never lands on a card; and
-   under a notice with a button. Behind the windows and the chat: what the player opened comes first. --- */
+   under a notice with a button. Behind the windows, the chat and the enlarged minimap (z-index 6): what the
+   player opened comes first. --- */
 #cards {
   position: absolute;
   top: var(--cards-top);
