@@ -1341,6 +1341,9 @@ def step_death(session, args):
         send_chat(session, said)
         session.until("the line said while dead in the history",
                       lambda: any(l["text"] == said and l["kind"] == "local" for l in chat_lines(session)), 5)
+        # A line for everyone closes the chat, for its bubble to be seen: the dead player's own shows too.
+        session.until("the bubble of the line said while dead", lambda: session.read("player()")["speechBox"], 4)
+        open_chat(session)
         card_clear(session, "the death card with the chat open", ("chatInput", "chatSend"))
         if args.screenshots:
             session.screenshot(args.screenshots / "phone-death-card-chat.png")
@@ -1360,7 +1363,10 @@ def step_death(session, args):
             typed = "%s typed while dead" % token()
             session.wait(CHAT_EVERY)
             session.type(typed)
-            press(session, "Enter")
+            # Enter as a keyboard types it (with its character): that is what submits a field's form.
+            session.cdp.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter",
+                             windowsVirtualKeyCode=13, text="\r")
+            session.cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
             session.until("the line typed while dead in the history",
                           lambda: any(l["text"] == typed for l in chat_lines(session)), 5)
             press(session, "Escape")
@@ -1383,7 +1389,7 @@ def step_death(session, args):
                 session.until("Escape to close the window", lambda: not window_open(session, name), 4)
         finally:
             session.desktop(False)
-        result.append("chat by touch and by Enter, the online list, an emote; Enter respawned nothing")
+        result.append("chat by touch and by Enter with its bubble, the online list, an emote; Enter respawned nothing")
 
         # The windows, by touch; the bag shows its items and offers nothing to do with them.
         for control, name, close in (("status", "status", "closeStatus"), ("quests", "quests", "closeQuests"),
@@ -1404,7 +1410,7 @@ def step_death(session, args):
                 continue
             session.tap_control("bagItem:%d" % index)
             shown = session.until("the bag's detail of %s" % entry["name"], lambda: (lambda b: b["selected"]
-                                  and b["selected"]["slot"] == entry["slot"] and b)(session.read("bag()")), 3)
+                                  and b["selected"]["slot"] == entry["slot"] and b["selected"])(session.read("bag()")), 3)
             acts = [b for b in shown["buttons"] if b["action"]]
             if not acts or any(not b["disabled"] for b in acts) or shown["note"] != text("bag.dead"):
                 raise Failure("the bag of a dead player offers %r for %s, and says %r" % (shown["buttons"], entry["name"], shown["note"]))
