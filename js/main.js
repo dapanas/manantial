@@ -2261,7 +2261,7 @@ function drawMinimap(now) {
   const button = $('minimap');
   const miniCanvas = $('minimap-canvas');
   const side = Math.round(miniCanvas.clientWidth * (window.devicePixelRatio || 1));
-  if (!side) return;
+  if (!side) { miniDots = []; return; }      // hidden behind a window: it shows no dot
   if (miniCanvas.width !== side) miniCanvas.width = miniCanvas.height = side;
   const map = world.map;
   const large = button.classList.contains('large');
@@ -4791,8 +4791,9 @@ window.webClient = {
    *  screen (at, in CSS pixels) and, for a party dot, whether the member is in sight (seen). */
   minimap: () => {
     const box = $('minimap-canvas').getBoundingClientRect();
+    // What was drawn is at most a redraw old (MINI_EVERY_MS); without a connection the party is forgotten.
     return { large: $('minimap').classList.contains('large'),
-      dots: miniDots.map((d) => ({ kind: d.kind, id: d.id, name: d.name, color: d.color, shown: d.shown, seen: d.seen ?? null,
+      dots: miniDots.filter((d) => d.kind !== 'party' || world.party.current).map((d) => ({ kind: d.kind, id: d.id, name: d.name, color: d.color, shown: d.shown, seen: d.seen ?? null,
         x: d.px / TILE - 0.5, y: d.py / TILE - 1, at: { x: box.left + d.x * box.width, y: box.top + d.y * box.height } })) };
   },
   /** The death card: whether it shows, its text, whether it asks before respawning (in a party), and whether

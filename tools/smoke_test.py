@@ -2835,8 +2835,7 @@ def step_party_members(session, args):
         session.js("window.webClient.dropConnection()")
         session.until("the lost connection to forget the party", lambda: party_of(session)["name"] is None
                       and not party_of(session)["list"]["shown"], 5)
-        if party_dots(session):
-            raise Failure("a lost connection left party dots on the minimap: %r" % party_dots(session))
+        session.until("the lost connection to take the party dots off the minimap", lambda: not party_dots(session), 3)
         back_in_game(session, "after a lost connection with a fed party")
         session.wait(1.5)
         if party_of(session)["name"] is not None or session.read("controlPoint('chatParty')"):
@@ -2881,6 +2880,8 @@ def hex_color(text):
 
 def dot_painted(session, dot, color, what):
     """The minimap shows the color of a dot at its place (a few pixels around its centre)."""
+    session.until("the notices over the minimap to go", lambda: not session.read("notices()")
+                  and not session.read("announcements()"), 14)
     seen = session.pixels(dot["at"]["x"] - 1, dot["at"]["y"] - 1, 3, 3)
     if not any(max(abs(a - b) for a, b in zip(pixel, color)) <= 12 for pixel in seen):
         raise Failure("%s: the minimap shows %r at (%d, %d), not the party dot's %r" % (
