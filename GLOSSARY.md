@@ -659,6 +659,18 @@ What stays on screen over the map while playing: the local player's name and bar
 party list and the buttons.
 _Avoid_: toolbar, top bar, dashboard
 
+**Minimap**:
+The small map of the HUD: the ground around the local player and a dot per being in sight, each kind in its
+own color (the local player, NPCs, monsters, other players, party members). Touched, it becomes the enlarged
+minimap, which shows the whole map with the same dots; touched again, it shrinks.
+_Avoid_: radar, map (that is what is played on), world map, overview
+
+**Party dot**:
+The dot of a party member on the minimap, in a color of its own, for every other party member on the map
+played: where the being is while it is in sight, and where the server last told while it is not. It goes
+when the member leaves the party, the map or the game.
+_Avoid_: party marker (a marker is a quest's or a portal's), blip, ping, member pin
+
 **Screen**:
 One of the stages that fill the whole page, one at a time: login, character selection, character creation, game.
 _Avoid_: page, view, scene
