@@ -198,7 +198,7 @@ _Avoid_: GM (except in the server's own names), admin, moderator
 
 **Name**:
 A being's name, drawn under its feet over the map. Names that would overlap are stacked: a name goes below the
-names in its way.
+names in its way. A dead monster has none; a dead player keeps its own.
 _Avoid_: label, tag, nameplate
 
 **NPC**:
@@ -230,8 +230,16 @@ An item lying on a tile, which a player can pick up.
 _Avoid_: drop, loot, ground item
 
 **Dead**:
-The state of a being whose HP reached zero. The local player leaves it by respawning.
+The state of a being whose HP reached zero. A dead player lies where it fell, with its name and its speech
+bubbles, until it respawns; the server takes from it no walk, attack, sitting, pick-up, talk to an NPC, nor
+any use, equipping or dropping of an item, and this client asks for none, nor for a trade. It can still chat,
+show emotes and do everything of a party.
 _Avoid_: fainted, knocked out (a game's texts may say it another way)
+
+**Respawn**:
+What ends the local player's death: the server puts it, alive, on its save point (tmwAthena's restart). The
+player asks for it from the death card.
+_Avoid_: revive, resurrect (that is another's doing: a spell, an administrator), restart, return
 
 **Turn**:
 To face another way without walking. The server tells the players around.
@@ -428,7 +436,8 @@ Who the next chat line goes to: everyone nearby, the party, or the one player it
 _Avoid_: target (that is the monster being attacked), channel, tab
 
 **Speech bubble**:
-A chat line drawn over the head of the being that said it, for a few seconds. A whisper has none.
+A chat line drawn over the head of the being that said it, for a few seconds; over a dead player, right
+above where it lies. A whisper has none.
 _Avoid_: balloon, speech, floating text (that is the text that rises and fades)
 
 **Chat history**:
@@ -680,13 +689,13 @@ The window that shows the inventory.
 
 **Party list**:
 The short list of the HUD that shows, while the local player is in a party, the other party members: each
-one's name and, when the server tells it, its HP as a bar. Beyond a few rows it says how many more there are.
-Touching it opens the party window.
+one's name and, when the server tells it, its HP as a bar, or that it is dead. Beyond a few rows it says how
+many more there are. Touching it opens the party window.
 _Avoid_: party frame, party bar, roster, member list (that is the party window's)
 
 **Party window**:
 The window of the local player's party: its name, every party member (who leads, who is offline, who is on
-another map), the sharing, and what can be done: leave, and for the party leader, kick. Without a party it
+another map, who is dead), the sharing, and what can be done: leave, and for the party leader, kick. Without a party it
 says how to start one, and asks for the party's name when the server took none of those the client tried.
 _Avoid_: social window (the Mana client's), party panel, group window
 
@@ -726,8 +735,14 @@ _Avoid_: character sheet, profile, stats window
 
 **Overlay**:
 A message that covers the whole screen and stops play until its button is pressed or the client clears it, as
-on death or during a reconnection.
+during a reconnection.
 _Avoid_: veil, curtain, modal
+
+**Death card**:
+The small card that shows over the map while the local player is dead: that it died, and the button to
+respawn, which asks first when the local player is in a party (a party member may come to help). It leaves
+the map, the chat and the windows in view and in use.
+_Avoid_: death screen, death overlay, death dialog, respawn window
 
 **Notice**:
 A short message the client shows for a moment and then removes. It may carry one button, and then stays longer.
