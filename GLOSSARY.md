@@ -161,9 +161,9 @@ member, online or not. A player with no party gets one by inviting another playe
 _Avoid_: group, team, guild (that is another thing, which this server does not have)
 
 **Party member**:
-A player of a party, online or not, as the server lists it: its name, the map it is on, whether it is the
-party leader. The server holds one per account, so a party member is known by its account's id, which is
-also its being's id on the map.
+A player of a party, online or not, as the server tells it: its name, the map it is on, whether it is the
+party leader. The server holds one per account and knows it by the account's id, which is also the id of
+whichever character of that account is on the map: a being is the party member when it has its name.
 _Avoid_: partner (that is the other player of a trade), teammate, ally
 
 **Party leader**:
@@ -172,9 +172,11 @@ without one.
 _Avoid_: owner, captain, master, admin
 
 **Party invitation**:
-The question a party member sends a player in sight to join its party. The other accepts or declines it; a
-player holds one unanswered at a time, and one that is not answered is declined after a while. An invitation
-from an ignored player is declined without showing it.
+The question a party member sends another player to join its party; this client sends it to a player in
+sight. The other accepts or declines it; a player holds one unanswered at a time, and one that is not answered
+is declined after a while. An invitation from an ignored player is declined without showing it, and so are,
+for a while, those of an account whose invitation was just declined. One that arrives while in a party can
+only be declined.
 _Avoid_: request (that is a trade's), invite (as a noun), offer
 
 **Kick**:
@@ -685,7 +687,7 @@ _Avoid_: party frame, party bar, roster, member list (that is the party window's
 **Party window**:
 The window of the local player's party: its name, every party member (who leads, who is offline, who is on
 another map), the sharing, and what can be done: leave, and for the party leader, kick. Without a party it
-says how to start one.
+says how to start one, and asks for the party's name when the server took none of those the client tried.
 _Avoid_: social window (the Mana client's), party panel, group window
 
 **Shortcut bar**:

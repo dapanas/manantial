@@ -134,7 +134,8 @@ said this map is a PvP map) and `pvpSign` (`null`, or the PvP sign's `text` and 
 For the party: `party()` gives the local player's party: its `name` (`null` in no party), its `members` in the
 server's order (`id`, `name`, `map`, whether each is `online`, `here` (online, on the map played), the `leader`
 and the local player (`self`), its `hp` and `maxHp` and its place `x`, `y`, each `null` until the server tells
-it), the `leader`'s name, whether the local player leads (`isLeader`), the `sharing` (`experience`, `items`: true,
+it), the `leader`'s name, whether the local player leads (`isLeader`), whether it asked to leave and waits
+for the answer (`leaving`), whether the party window asks for a name (`naming`), the `sharing` (`experience`, `items`: true,
 false, or `null` while not told), the party `invitation` that waits (`from`, `null` when who invites is out of
 sight, and `party`), a party being created (`starting`: the `name` asked for, the `attempt` and who will be
 invited, `invite`), the party `list` (`shown`, its `rows` in the order of `partyRow:N`: `name`, `hp` as a
@@ -145,7 +146,11 @@ order of `partyKick:N`; the `sharing` its switches show and whether they can be 
 asks about `kicking`; the `text` it shows in no party). `chat()` says whether the next line goes to the party
 (`toParty`), and a party line has the kind `party`. Controls: `party` (the HUD's button, in no party),
 `partyList`, `closeParty`, `partyLeave`, `partyShareExperience`, `partyShareItems`, `partyKickConfirm`,
-`partyKickCancel`, `partyAccept`, `partyDecline`, `partyInvitationText`, `playerMenuInvite` and `chatParty`;
+`partyKickCancel`, `partyAccept`, `partyDecline`, `partyDeclineIgnore`, `partyInvitationText`, `partyName` (the
+name field, written with `setPartyName(text)`), `partyStart`, `playerMenuInvite` and `chatParty`;
+`setPartyWaits({invitation, create, leave, name, quiet, share})` shortens the client's own waits for a party
+(ms; `null` puts them back) so that a test sees them run out; `sendPacket` takes a third argument, the text of
+a variable-length packet;
 `windows()` says whether `party` and `partyInvitation` show; `theme()` carries `nameParty`. A party larger than
 the test's accounts is fed with `receivePacket('SMSG_PARTY_INFO', {'party name': …}, bytes)`, the members as
 the bytes of the packet's repeated part (a list of numbers).

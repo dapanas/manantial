@@ -16,7 +16,7 @@ It plays: login and account creation, several characters, walking by touch and b
 shops, quests, fighting monsters and other players, trade, parties, chat with whispers and emotes, sound, and coming back
 by itself after a lost connection. [docs/features.md](docs/features.md) describes each feature.
 
-It does not do everything the Mana client does: skills, parties, storage and the choice of server are missing,
+It does not do everything the Mana client does: skills and storage are missing,
 among others. [ROADMAP.md](ROADMAP.md) lists what is missing by priority, and
 [docs/mana-comparison.md](docs/mana-comparison.md) compares the two clients feature by feature.
 
