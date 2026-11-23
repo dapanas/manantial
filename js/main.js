@@ -934,7 +934,7 @@ async function startGame(session, user, say) {
     partyHp: () => drawPartyList(),
     partyEnded: onPartyEnded,
     partyNaming: namePartyInWindow,
-    died: () => showOverlay(t('game.dead'), t('game.respawn'), () => world.respawn()),
+    died: onDied,
     mapChange: onMapChange,
     disconnected: onConnectionLost,
   } });
@@ -1067,6 +1067,9 @@ function leaveGame() {
   playerMenuFor = null;
   partyKickFor = null;
   partyListDrawn = '';
+  deathCard.asking = false;
+  deathCard.drawn = '';
+  $('game-screen').classList.remove('local-dead');
   releaseMaps(null);
   if (world) world.close();
   world = null;
@@ -1077,7 +1080,7 @@ function leaveGame() {
   sound.playMusic(null);
   closeChat();
   hideWindows();
-  for (const id of ['overlay', 'dialog', 'shop', 'trade', 'trade-request', 'party-invitation', 'party-list']) $(id).hidden = true;
+  for (const id of ['overlay', 'dialog', 'shop', 'trade', 'death-card', 'trade-request', 'party-invitation', 'party-list']) $(id).hidden = true;
   $('chat-log').replaceChildren();
   $('notices').replaceChildren();
   statusIcons.clear();
@@ -1132,9 +1135,8 @@ async function changeCharacter() {
   try {
     answered = await playing.leaveForCharacterSelection();
   } catch (error) {
-    // The server said no: back to the game as it was, the death notice included if the character died meanwhile.
-    if (playing.localPlayer.dead) showOverlay(t('game.dead'), t('game.respawn'), () => playing.respawn());
-    else $('overlay').hidden = true;
+    // The server said no: back to the game as it was (the death card shows by itself while the player is dead).
+    $('overlay').hidden = true;
     changingCharacter = false;
     showNotice(error.message);
     return;
@@ -1463,7 +1465,6 @@ async function onMapChange(name, x, y) {
     if (gone()) return;
     releaseMaps(map);
     viewedMap = null;             // a map the test API was drawing is forgotten: viewMap(null) changes nothing now
-    // Before relocate: what waited for the new map (a death sent with the map change) may show the overlay again.
     $('overlay').hidden = true;
     playing.relocate(map, x, y);
     jumpCamera();
@@ -1522,6 +1523,7 @@ function frame(now) {
     draw(ms);
     drawMinimap(now);
     drawActions(now);
+    drawDeathCard();
     drawPartyList(now);
     updateHoverCard(now);
     frameCount++;
@@ -1707,7 +1709,8 @@ function draw(ms) {
   const names = [];
   for (const being of world.beings.values()) {
     being.nameBox = null;
-    if (!being.name || being === world.localPlayer || being.dead) continue;
+    // A dead monster has no name; a dead player keeps its own, under where it lies.
+    if (!being.name || being === world.localPlayer || (being.dead && being.type !== 'player')) continue;
     if (being.type === 'monster' && being.id !== world.target) continue;
     if (!settings.get('names') && being.id !== world.target) continue;     // names off: only the target's
     const [x, y] = toScreen(being.px, being.py);
@@ -1776,6 +1779,7 @@ function draw(ms) {
 const SPEECH_WIDTH = 168;        // widest line of a bubble, in screen points
 const SPEECH_LINES = 4;          // a longer text ends in an ellipsis
 const SPEECH_FADE_MS = 300;
+const LYING_HEIGHT = 20;         // how far above its feet line the body of a dead player reaches, in map pixels
 
 /** Breaks a text into lines no wider than `width` (with the font already set on ctx); long words are split. */
 function wrapSpeech(text, width) {
@@ -1802,7 +1806,9 @@ function wrapSpeech(text, width) {
 }
 
 function drawSpeech(being, now, dpr, toScreen) {
-  const speech = being.dead || !settings.get('bubbles') ? null : being.currentSpeech(now);
+  // A dead player still speaks (the server relays its chat); a dead monster or NPC shows nothing.
+  const lying = being.dead && being.type === 'player';
+  const speech = (being.dead && !lying) || !settings.get('bubbles') ? null : being.currentSpeech(now);
   if (!speech) { being.speechBox = null; return; }
   const size = Math.round(13 * dpr);
   const lineHeight = Math.round(17 * dpr);
@@ -1818,7 +1824,8 @@ function drawSpeech(being, now, dpr, toScreen) {
   // Over the head: the top of the sprite, but no more than two tiles above the feet (a frame with a raised
   // weapon must not make the bubble jump), and above what is already drawn there (HP bar, quest marker).
   const box = being.sprite ? being.sprite.bounds() : { y: -TILE };
-  const [cx, top] = toScreen(being.px, being.py + Math.max(box.y, -2 * TILE));
+  // Over a dead player, right above where it lies: its frame is as tall as a standing one's, the body is not.
+  const [cx, top] = toScreen(being.px, being.py + (lying ? -LYING_HEIGHT : Math.max(box.y, -2 * TILE)));
   let gap = 6 * dpr;
   if (being.type === 'monster' && being.maxHp) gap = 16 * dpr;
   else if (being.type === 'npc' && data.questMarker(world.map.name, being.species, world.quests)) gap = 32 * dpr;
@@ -2035,6 +2042,7 @@ function closeTopWindow() {
   if (!$('chat').hidden) { closeChat(); return true; }
   if (world.shop) { world.shopClose(); return true; }
   if ($('minimap').classList.contains('large')) { $('minimap').click(); return true; }
+  if (deathCard.asking) { deathCard.asking = false; drawDeathCard(); return true; }
   return false;
 }
 
@@ -2380,6 +2388,7 @@ function thingAt(clientX, clientY, minimum, self = false) {
 }
 
 function onTap(clientX, clientY) {
+  if (world && deadRefusal()) return;
   if (!world || !world.canAct()) return;
   const dpr = window.devicePixelRatio || 1;
   const minimum = (MIN_TOUCH_SIZE * dpr) / zoom;  // minimum side of anything tappable, in map pixels
@@ -2561,7 +2570,7 @@ function drawActions(now) {
 function setUpActions() {
   $('action-attack').addEventListener('click', () => world.attackNearest());
   $('action-pick-up').addEventListener('click', () => world.pickUpNearest());
-  $('action-sit').addEventListener('click', () => world.toggleSit());
+  $('action-sit').addEventListener('click', () => { if (!deadRefusal()) world.toggleSit(); });
 }
 
 // --- character status ------------------------------------------------------------------------------------
@@ -2938,12 +2947,23 @@ function drawBag() {
   const shortcut = (action || onBar)
     && createButton(t(onBar ? 'bag.removeShortcut' : 'bag.addShortcut'), () => toggleShortcut(entry.item), 'secondary');
   if (shortcut) shortcut.id = 'bag-shortcut';
+  // Dead, the items show and none can be used, equipped or dropped (the server refuses each): the buttons
+  // stay, unavailable, with a line that says why. The shortcut button is the client's own matter.
+  const dead = world.localPlayer.dead;
+  const act = (text, run, className = '') => {
+    const button = createButton(text, run, className);
+    button.dataset.action = 'item';
+    button.disabled = dead;
+    return button;
+  };
+  $('bag-note').hidden = !dead;
+  $('bag-note').textContent = dead ? t('bag.dead') : '';
   $('bag-buttons').replaceChildren(...[
-    action && createButton(t(ITEM_ACTIONS[action].text), () => ITEM_ACTIONS[action].run(index)),
+    action && act(t(ITEM_ACTIONS[action].text), () => ITEM_ACTIONS[action].run(index)),
     shortcut,
-    !entry.equipped && createButton(t('bag.drop'), () => world.dropItem(index, 1), 'secondary'),
+    !entry.equipped && act(t('bag.drop'), () => world.dropItem(index, 1), 'secondary'),
     !entry.equipped && entry.amount > 1
-      && createButton(t('bag.dropAll'), () => world.dropItem(index, entry.amount), 'secondary'),
+      && act(t('bag.dropAll'), () => world.dropItem(index, entry.amount), 'secondary'),
   ].filter(Boolean));
 }
 
@@ -3067,6 +3087,7 @@ function triggerShortcut(place) {
   const item = shortcutBar.places[place];
   if (item == null) return;
   const state = shortcutState(item);
+  if (state.amount && deadRefusal()) return;
   // Out of the item, the bag no longer shows it: the notice is where the shortcut can be removed.
   if (!state.amount) {
     showNotice(t('shortcuts.out', { name: state.name }),
@@ -3288,7 +3309,7 @@ function partyRows() {
     rows: others.slice(0, PARTY_ROWS).map((m) => {
       const hp = world.party.hpOf(m);
       return { name: m.name, hp: hp === null ? null : Math.round(hp * 100), state: world.party.place(m),
-        stale: hp !== null && !world.beings.has(m.id) };
+        stale: hp !== null && !world.beings.has(m.id), dead: world.party.isDead(m) };
     }),
     more: Math.max(0, others.length - PARTY_ROWS),
   };
@@ -3318,12 +3339,18 @@ function drawPartyList(now = Infinity) {
   $('party-list').setAttribute('aria-label', c ? t('party.listLabel', { party: c.name }) : '');
   $('party-rows').replaceChildren(...rows.map((row) => {
     const span = document.createElement('span');
-    span.className = `party-row ${row.state}${row.stale ? ' stale' : ''}`;
+    span.className = `party-row ${row.state}${row.stale ? ' stale' : ''}${row.dead ? ' dead' : ''}`;
     const name = document.createElement('span');
     name.className = 'name';
     name.textContent = row.name;
     span.append(name);
-    if (row.hp !== null) {
+    if (row.dead) {
+      // In words, where the bar would be: an empty bar says little, and a color alone says nothing to some.
+      const mark = document.createElement('span');
+      mark.className = 'dead-mark';
+      mark.textContent = t('party.dead');
+      span.append(mark);
+    } else if (row.hp !== null) {
       const bar = document.createElement('span');
       bar.className = 'bar';
       const fill = document.createElement('span');
@@ -3358,7 +3385,7 @@ function partyWindowRows() {
   const party = world.party;
   if (!party.current) return [];
   return party.current.members.map((m) => ({ id: m.id, name: m.name, leader: m.leader, map: m.map,
-    state: party.place(m) === 'here' ? 'online' : party.place(m),
+    state: party.place(m) === 'here' ? 'online' : party.place(m), dead: party.isDead(m),
     kick: party.isLeader && m.id !== world.localPlayer.id }));
 }
 
@@ -3377,12 +3404,16 @@ function drawPartyWindow() {
   if (!c) return;
   $('party-members').replaceChildren(...partyWindowRows().map((row) => {
     const li = document.createElement('li');
-    li.className = row.state;
+    li.className = `${row.state}${row.dead ? ' dead' : ''}`;
     const who = document.createElement('span');
     const name = document.createElement('strong');
     name.textContent = row.id === world.localPlayer.id ? t('party.self', { name: row.name }) : row.name;
     who.append(name);
-    if (row.state !== 'online') {
+    if (row.dead) {
+      const mark = document.createElement('small');
+      mark.textContent = t('party.dead');
+      who.append(mark);
+    } else if (row.state !== 'online') {
       const where = document.createElement('small');
       where.textContent = row.state === 'offline' ? t('party.offline') : t('party.onMap', { map: row.map });
       who.append(where);
@@ -3466,6 +3497,85 @@ function setUpParty() {
   for (const [id, key] of [['party-share-experience-input', 'experience'], ['party-share-items-input', 'items']]) {
     $(id).addEventListener('change', () => { world.party.share({ [key]: $(id).checked }); drawPartyWindow(); });
   }
+}
+
+// --- death card ------------------------------------------------------------------------------------------
+// While the local player is dead a small card says so and offers the respawn, where the trade request and the
+// party invitation show; the map stays in view (who comes near is seen), and so do the chat and the windows.
+// What a dead player cannot do is not asked of the server (world.js; clif.cpp's pc_isdead checks), and a tap
+// that would be lost says why. In a party the respawn is asked about first, in the card, as the kick is in the
+// party window: a party member may be on its way. The card takes no key, as the other cards: Enter goes on
+// writing in the chat, and never respawns; Escape, with nothing else to close, takes the question back.
+
+const DEAD_NOTICE_EVERY_MS = 2500;      // "you cannot do that while dead" is not said at every tap
+const RESPAWN_AGAIN_MS = 3000;          // a respawn the server did not answer can be asked again after this
+const deathCard = { asking: false, askedAt: -Infinity, drawn: '', noticeAt: -Infinity };
+
+/** Whether the local player is dead, which the death card shows: not during a reconnection, whose overlay
+ *  says what matters then (the server brings a dead player back alive, on its save point). */
+function localDead() { return !!world && world.localPlayer.dead && !world.offline; }
+
+/** The local player is dead and asks for something the server refuses the dead: says so (not at every tap)
+ *  and returns true. */
+function deadRefusal() {
+  if (!localDead()) return false;
+  const now = performance.now();
+  if (now - deathCard.noticeAt >= DEAD_NOTICE_EVERY_MS) {
+    deathCard.noticeAt = now;
+    showNotice(t('game.deadCannot'));
+  }
+  return true;
+}
+
+/** The server told the local player's death (also when it tells it again). */
+function onDied() {
+  // What the player was about to do with another player is over: a dead player trades with nobody.
+  if (!$('player-menu').hidden) closePlayerMenu();
+  drawDeathCard();
+}
+
+/** Puts the death card in line with the local player: shown while it is dead, asking or not. Every frame:
+ *  the death ends in several ways (a map change, a resurrection, a reconnection) and the party comes and goes. */
+function drawDeathCard() {
+  const dead = localDead();
+  const inParty = dead && !!world.party.current;
+  if (!dead || !inParty) deathCard.asking = false;
+  const waiting = dead && performance.now() - deathCard.askedAt < RESPAWN_AGAIN_MS;
+  const drawn = `${dead}|${deathCard.asking}|${waiting}`;
+  if (drawn === deathCard.drawn) return;
+  const was = deathCard.drawn.startsWith('true');
+  deathCard.drawn = drawn;
+  $('game-screen').classList.toggle('local-dead', dead);
+  $('death-card').hidden = !dead;
+  if (dead !== was) {
+    if (!dead) deathCard.askedAt = -Infinity;
+    // The bag's buttons and the shortcuts follow: unavailable while dead.
+    if (world) drawHud();
+  }
+  if (!dead) return;
+  $('death-text').textContent = t(deathCard.asking ? 'game.respawnAsk' : 'game.dead');
+  $('death-respawn').hidden = deathCard.asking;
+  $('death-respawn').disabled = waiting;
+  $('death-confirm').hidden = !deathCard.asking;
+  $('death-cancel').hidden = !deathCard.asking;
+}
+
+function respawn() {
+  if (!localDead()) return;
+  deathCard.asking = false;
+  deathCard.askedAt = performance.now();
+  world.respawn();
+  drawDeathCard();
+}
+
+function setUpDeathCard() {
+  $('death-respawn').addEventListener('click', () => {
+    if (!localDead()) return;
+    // In a party, the question first; with no party, one tap respawns.
+    if (world.party.current) { deathCard.asking = true; drawDeathCard(); } else respawn();
+  });
+  $('death-confirm').addEventListener('click', respawn);
+  $('death-cancel').addEventListener('click', () => { deathCard.asking = false; drawDeathCard(); });
 }
 
 // --- trade -----------------------------------------------------------------------------------------------
@@ -4355,6 +4465,7 @@ function init() {
   setUpParty();
   setUpPlayerMenu();
   setUpMinimap();
+  setUpDeathCard();
   setUpActions();
   setUpStatus();
   setUpQuests();
@@ -4408,12 +4519,13 @@ const TEST_CONTROLS = {
   tradeRequestCancel: 'trade-request-cancel', tradeLess: 'trade-less', tradeMore: 'trade-more', tradeAll: 'trade-all',
   tradeAdd: 'trade-add', tradeCoins: 'trade-coins-input', tradeCoinsSet: 'trade-coins-set', tradeConfirm: 'trade-confirm',
   tradeAgree: 'trade-agree', tradeCancel: 'trade-cancel', closeTrade: 'close-trade', tradeRequestText: 'trade-request-text',
-  keysWindow: 'keys',
+  keysWindow: 'keys', deathCard: 'death-card', deathRespawn: 'death-respawn', deathConfirm: 'death-confirm',
+  deathCancel: 'death-cancel',
 };
 const TEST_LISTS = {
   serverOption: '#server-list .server-option', gameWorld: '#game-world-list button',
   dialogButton: '#dialog-buttons button', shopItem: '#shop-slots button', shopConfirm: '#shop-buttons button',
-  bagItem: '#bag-slots button', statButton: '.stat button', notice: '#notices .notice',
+  bagItem: '#bag-slots button', bagButton: '#bag-buttons button', statButton: '.stat button', notice: '#notices .notice',
   chatLine: '#chat-history li', emote: '#emote-list button', onlinePlayer: '#chat-online-list button', creationColor: '#creation-colors button',
   characterCard: '#selection-list button', tradeBagItem: '#trade-bag button',
   partyRow: '#party-rows .party-row', partyMember: '#party-members li', partyKick: '#party-members button.kick',
@@ -4528,7 +4640,7 @@ window.webClient = {
   }),
   player: () => {
     const s = world.status, me = world.localPlayer;
-    return { id: me.id, ...testLook(me), ...testShown(me), emote: currentEmote(me), speech: testSpeech(me), speechBox: testSpeechBox(me), name: s.name, x: me.x, y: me.y, hp: s.hp, maxHp: s.maxHp, level: s.level, coins: s.coins,
+    return { id: me.id, ...testLook(me), ...testShown(me), emote: currentEmote(me), speech: testSpeech(me), speechBox: testSpeechBox(me), name: s.name, x: me.x, y: me.y, dead: me.dead, hp: s.hp, maxHp: s.maxHp, level: s.level, coins: s.coins,
       experience: s.experience, statPoints: s.statPoints, sitting: me.sitting, moving: me.isMoving(),
       statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0,
       weight: s.weight, maxWeight: s.maxWeight,
@@ -4573,14 +4685,19 @@ window.webClient = {
   floorItems: () => [...world.floorItems].map(([id, item]) => ({ id, item: item.item, x: item.x, y: item.y })),
   inventory: () => [...world.inventory].map(([slot, entry]) => testInventoryEntry(slot, entry)),
   /** The bag window: whether it is open, what it lists (in the order of bagItem:N), the entry selected (or
-   *  null) and what the bagShortcut control offers for it: 'add', 'remove', or null when it is not there. */
+   *  null) and what the bagShortcut control offers for it: 'add', 'remove', or null when it is not there.
+   *  available: whether its items can be used, equipped and dropped (not while the local player is dead);
+   *  note: the line that says why not, or ''; the selected entry carries its buttons, in the order of
+   *  bagButton:N ({text, disabled, action: it uses, equips, unequips or drops the item}). */
   bag: () => {
     const open = !$('bag').hidden;
     const items = open ? [...document.querySelectorAll(TEST_LISTS.bagItem)].map((b) => Number(b.dataset.index))
       .filter((slot) => world.inventory.has(slot)).map((slot) => testInventoryEntry(slot, world.inventory.get(slot))) : [];
     const selected = open && world.inventory.has(selectedSlot)
-      ? testInventoryEntry(selectedSlot, world.inventory.get(selectedSlot)) : null;
-    return { open, items, selected,
+      ? { ...testInventoryEntry(selectedSlot, world.inventory.get(selectedSlot)),
+        buttons: [...document.querySelectorAll(TEST_LISTS.bagButton)].map((b) => ({ text: b.textContent, disabled: b.disabled, action: b.dataset.action === 'item' })),
+        note: $('bag-note').hidden ? '' : $('bag-note').textContent } : null;
+    return { open, items, selected, available: !world.localPlayer.dead,
       shortcut: selected && $('bag-shortcut') ? (shortcutBar.has(selected.item) ? 'remove' : 'add') : null };
   },
   /** The shortcut bar: always one entry per place, in the order of shortcut:N, null for an empty place. Per
@@ -4651,7 +4768,12 @@ window.webClient = {
     settings: !$('settings').hidden, characterSelection: !$('selection-screen').hidden, trade: !$('trade').hidden,
     gameWorldChoice: !$('game-world-screen').hidden,
     tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open,
-    party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden }),
+    party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden, deathCard: !$('death-card').hidden }),
+  /** The death card: whether it shows, its text, whether it asks before respawning (in a party), and whether
+   *  the respawn was asked of the server and its answer is awaited. Its controls: deathCard, deathRespawn,
+   *  deathConfirm and deathCancel. */
+  death: () => ({ shown: !$('death-card').hidden, text: $('death-card').hidden ? '' : $('death-text').textContent,
+    asking: deathCard.asking, waiting: !$('death-card').hidden && $('death-respawn').disabled }),
   /** The license notice: whether it is filled (`ready`), all its text, the copyright, the address of the full
    *  license, the source address it links to, the
    *  titles of the credits' boxes and the game's credit lines ({text, url}). */
@@ -4852,7 +4974,7 @@ window.webClient = {
     return {
       name: c ? c.name : null,
       members: c ? c.members.map((m) => ({ id: m.id, name: m.name, map: m.map, online: m.online,
-        here: party.place(m) === 'here', leader: m.leader, self: m.id === self,
+        here: party.place(m) === 'here', leader: m.leader, self: m.id === self, dead: party.isDead(m),
         hp: m.maxHp ? m.hp : null, maxHp: m.maxHp || null, x: m.x, y: m.y })) : [],
       leader: party.leader ? party.leader.name : null, isLeader: party.isLeader, leaving: party.leaving,
       naming: !!party.naming,
@@ -4861,7 +4983,7 @@ window.webClient = {
       starting: party.starting ? { name: party.starting.name, attempt: party.starting.attempt, invite: party.starting.invite.name } : null,
       list: { shown: testVisible($('party-list')), ...(c ? partyRows() : { rows: [], more: 0 }) },
       window: { open: !$('party').hidden, title: $('party-title').textContent,
-        members: partyWindowRows().map(({ name, leader, state, map, kick }) => ({ name, leader, state, map, kick })),
+        members: partyWindowRows().map(({ name, leader, state, map, kick, dead }) => ({ name, leader, state, map, kick, dead })),
         sharing: c ? { experience: $('party-share-experience-input').checked, items: $('party-share-items-input').checked } : null,
         canShare: party.canShare, kicking: partyKickFor && !$('party-kick').hidden ? partyKickFor.name : null,
         text: $('party-none').hidden ? '' : $('party-none').textContent },

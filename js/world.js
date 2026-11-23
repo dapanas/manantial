@@ -736,11 +736,20 @@ export class World {
         const died = p.n('type') === 1;
         if (id === this.localPlayer.id) {
           if (died) {
-            this.localPlayer.dead = true;
+            // The server tells a death again whenever a dead player asks for what it refuses (clif.cpp, the
+            // pc_isdead checks): what follows must be safe to do twice.
+            const me = this.localPlayer;
+            const news = !me.dead;
+            me.dead = true;
+            me.sitting = false;
+            me.path = [];              // it falls where its step ends: the server stopped its walk
+            this.finalDestination = null;
+            this.awaitingArrival = false;
             this.target = null;
             this.attacking = false;
             this.pendingAction = null;
             this._dropDialog();
+            if (news) this.trade.died();
             this.events.died();
           }
           break;
@@ -757,6 +766,7 @@ export class World {
         }
         else {
           this.beings.delete(id);
+          this.party.outOfSight(id, p.n('type'));
           // Its PvP channel too: the id may come back as someone else, and the server tells the channel again
           // whenever a player comes into sight (clif_getareachar_pc).
           this.pvpChannels.delete(id);
@@ -1678,14 +1688,22 @@ export class World {
     };
   }
 
+  // The server refuses a dead player every use, equipping, unequipping and dropping of an item (clif.cpp,
+  // clif_parse_UseItem, EquipItem, UnequipItem, DropItem): none is asked for.
   useItem(slot) {
     if (this.localPlayer.dead) return;
     this.connection.send('CMSG_PLAYER_INVENTORY_USE', { ioff2: slot, 'unused id': this.localPlayer.id });
   }
 
-  equipItem(slot) { this.connection.send('CMSG_PLAYER_EQUIP', { ioff2: slot }); }
+  equipItem(slot) {
+    if (this.localPlayer.dead) return;
+    this.connection.send('CMSG_PLAYER_EQUIP', { ioff2: slot });
+  }
 
-  unequipItem(slot) { this.connection.send('CMSG_PLAYER_UNEQUIP', { ioff2: slot }); }
+  unequipItem(slot) {
+    if (this.localPlayer.dead) return;
+    this.connection.send('CMSG_PLAYER_UNEQUIP', { ioff2: slot });
+  }
 
   dropItem(slot, amount = 1) {
     if (this.localPlayer.dead) return;
@@ -1824,10 +1842,11 @@ export class World {
   }
 
   /** Shows an emote (its id in emotes.xml) over the local player, through the server, which sends it to everyone
-   *  near. One a second at most: a press that comes sooner is dropped. Returns whether it was sent. */
+   *  near, a dead player's too (clif_parse_Emotion asks nothing of who sends it). One a second at most: a
+   *  press that comes sooner is dropped. Returns whether it was sent. */
   sendEmote(id) {
     const now = performance.now();
-    if (this.offline || this.viewing || this.localPlayer.dead || now < (this._nextEmote || 0)) return false;
+    if (this.offline || this.viewing || now < (this._nextEmote || 0)) return false;
     this._nextEmote = now + EMOTE_EVERY_MS;
     this.connection.send('CMSG_PLAYER_EMOTE', { emote: id + 1 });
     return true;

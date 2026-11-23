@@ -170,6 +170,28 @@ export class Party {
     return member.map === this.world.map.name ? 'here' : 'elsewhere';
   }
 
+  /** Whether a member is dead, as far as this client can tell: one in sight, by what is seen of it; one out
+   *  of sight on this map, by an HP of 0 last told (the server tells the HP of the members in sight only, a
+   *  dead one's within a second of its death). */
+  isDead(member) {
+    if (this.place(member) !== 'here') return false;
+    const world = this.world;
+    if (member.id === world.localPlayer.id) return world.localPlayer.dead;
+    const being = world.beings.get(member.id);
+    if (this.isMemberBeing(being)) return being.dead;
+    return member.maxHp > 0 && member.hp === 0;
+  }
+
+  /** A being left the sight (SMSG_BEING_REMOVE; why: 0 it is out of reach, else it left the map, the game or
+   *  moved by a map change, as a respawn does). A dead member that left otherwise than by distance is dead
+   *  no more, and nobody will tell its HP from where it is: the HP of 0 last told is forgotten. */
+  outOfSight(id, why) {
+    const member = this.member(id);
+    if (!member || why === 0 || member.hp !== 0 || !member.maxHp) return;
+    member.maxHp = 0;
+    this.world.events.partyHp();
+  }
+
   /** A member's HP as a part of 1, or null when the server did not tell it or the member is not on this map. */
   hpOf(member) {
     if (!member.maxHp || this.place(member) !== 'here') return null;

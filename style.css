@@ -74,6 +74,8 @@
   --name-monster: #ffd0c8;
   --name-administrator: #00ff00;
   --name-party: #ff00d8;
+  --party-dead: var(--danger);
+  --party-dead-on-overlay: var(--danger-on-overlay);
   --name-outline: color-mix(in srgb, var(--outline) 75%, transparent);
   --bar-backdrop: color-mix(in srgb, var(--outline) 70%, transparent);
   --quest-new: var(--highlight);
@@ -651,6 +653,8 @@ button.danger:active { background: var(--danger-strong); }
 .shortcut.empty { background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-on-overlay) 22%, transparent); }
 .shortcut canvas { width: 32px; height: 32px; image-rendering: pixelated; pointer-events: none; }
 .shortcut.out canvas { opacity: 0.3; }
+/* While the local player is dead, what it cannot do is dimmed: the shortcuts, and sitting. */
+#game-screen.local-dead :is(.shortcut, #action-sit) { opacity: 0.45; }
 .shortcut.equipped { box-shadow: inset 0 0 0 2px var(--highlight); }
 
 .shortcut .amount {
@@ -736,6 +740,9 @@ button.danger:active { background: var(--danger-strong); }
 .party-row.stale .fill { opacity: 0.55; }
 .party-row.elsewhere .name, .party-row.offline .name { opacity: 0.6; }
 .party-row.offline .name { font-style: italic; }
+/* A dead member: said in words where its bar would be, and its name in the color of that. */
+.party-row.dead .name, .party-row .dead-mark { color: var(--party-dead-on-overlay); }
+.party-row .dead-mark { display: block; font: 600 11px/1.2 var(--font-ui); }
 #party-more { font-size: 12px; opacity: 0.8; }
 
 #actions {
@@ -987,6 +994,7 @@ button.danger:active { background: var(--danger-strong); }
 #party-members strong { display: block; overflow-wrap: anywhere; }
 #party-members small { display: block; color: var(--text-secondary); font-size: 13px; }
 #party-members li:is(.offline, .elsewhere) strong { color: var(--text-secondary); font-weight: 500; }
+#party-members li.dead small { color: var(--party-dead); font-weight: 600; }
 #party-members .leader { flex: none; color: var(--accent-strong); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 #party-members button { flex: none; min-height: 36px; padding: 0 12px; background: var(--surface-raised); color: var(--danger); border: 2px solid var(--border); font-size: 14px; }
 #party-kick { margin: 0 0 10px; padding: 10px 12px; border: 2px solid var(--danger-border); border-radius: var(--radius); background: var(--danger-surface); }
@@ -1019,8 +1027,9 @@ button.danger:active { background: var(--danger-strong); }
 
 /* --- trade: the request, under the minimap, and the window, from the bottom. The other player's offer comes
    first; the buttons stay at the bottom, under the thumb. A party invitation shows as the request does, and
-   under it when both wait. The two cards go under the party's place of the HUD (the party list or its button),
-   wherever that ends, so that a tap meant for it never lands on a card; and under a notice with a button. --- */
+   under it when both wait; the death card, as both, and first. The cards go under the party's place of the HUD
+   (the party list or its button), wherever that ends, so that a tap meant for it never lands on a card; and
+   under a notice with a button. Behind the windows and the chat: what the player opened comes first. --- */
 #cards {
   position: absolute;
   top: var(--cards-top);
@@ -1034,7 +1043,7 @@ button.danger:active { background: var(--danger-strong); }
   z-index: 5;
 }
 #notices:has(.notice.action) ~ #cards { top: calc(var(--cards-top) + 84px); }
-#trade-request, #party-invitation {
+#death-card, #trade-request, #party-invitation {
   pointer-events: auto;
   padding: 10px 12px 12px;
   border: 2px solid var(--highlight);
@@ -1044,11 +1053,11 @@ button.danger:active { background: var(--danger-strong); }
   box-shadow: var(--shadow);
 }
 
-:is(#trade-request, #party-invitation) p { margin: 0 0 8px; font-weight: 600; text-align: center; }
-:is(#trade-request, #party-invitation) div { display: flex; flex-wrap: wrap; gap: 8px; }
-:is(#trade-request, #party-invitation) #party-decline-ignore { flex: 1 1 100%; }
-:is(#trade-request, #party-invitation) button { flex: 1 1 0; min-height: 44px; }
-:is(#trade-request, #party-invitation) button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
+:is(#death-card, #trade-request, #party-invitation) p { margin: 0 0 8px; font-weight: 600; text-align: center; }
+:is(#death-card, #trade-request, #party-invitation) div { display: flex; flex-wrap: wrap; gap: 8px; }
+:is(#death-card, #trade-request, #party-invitation) #party-decline-ignore { flex: 1 1 100%; }
+:is(#death-card, #trade-request, #party-invitation) button { flex: 1 1 0; min-height: 44px; }
+:is(#death-card, #trade-request, #party-invitation) button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
 
 #trade {
   max-width: 640px;

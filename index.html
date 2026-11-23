@@ -202,6 +202,7 @@
       <strong id="bag-item-name"></strong>
       <p id="bag-item-description"></p>
       <ul id="bag-item-facts" class="item-facts" data-t-aria="item.facts"></ul>
+      <p id="bag-note" class="settings-help" hidden></p>
       <div id="bag-buttons"></div>
     </div>
   </section>
@@ -376,6 +377,14 @@
   </section>
 
   <div id="cards">
+    <div id="death-card" role="alertdialog" aria-labelledby="death-text" hidden>
+      <p id="death-text"></p>
+      <div>
+        <button id="death-respawn" type="button" data-t="game.respawn">Respawn</button>
+        <button id="death-confirm" type="button" hidden data-t="game.respawnConfirm">Respawn</button>
+        <button id="death-cancel" type="button" class="secondary" hidden data-t="game.respawnWait">Wait</button>
+      </div>
+    </div>
     <div id="trade-request" role="alertdialog" aria-labelledby="trade-request-text" hidden>
       <p id="trade-request-text"></p>
       <div>

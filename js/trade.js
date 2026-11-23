@@ -184,10 +184,21 @@ export class Trade {
     };
   }
 
+  /** The local player died. The server would go on with a trade (trade.cpp asks nothing of a dead player);
+   *  this client trades with nobody while dead: the trade under way is cancelled, a request withdrawn or
+   *  declined. */
+  died() {
+    const c = this.current;
+    if (!c) return;
+    this.world.events.notice(t('trade.cancelledDead', { name: c.partner }));
+    this.cancel();
+  }
+
   /** Answers a request: accept (true) or decline. */
   respond(accept) {
     const c = this.current;
     if (!c || c.state !== 'asked' || c.accepted) return;
+    if (this.world.localPlayer.dead) accept = false;
     this._send('CMSG_TRADE_RESPONSE', { type: accept ? ACCEPTED : DECLINED });
     if (!accept) { this._end(); return; }
     c.accepted = true;             // a second tap must not answer twice
@@ -348,6 +359,12 @@ export class Trade {
         // without showing it (tradehandler.cpp, PlayerPermissions::TRADE); the other player is told "declined".
         if (!this.enabled || this.world.events.ignores(name)) {
           this._send('CMSG_TRADE_RESPONSE', { type: DECLINED });
+          return true;
+        }
+        // No trading while dead (this client's rule, not the server's): declined, and the local player is told.
+        if (this.world.localPlayer.dead) {
+          this._send('CMSG_TRADE_RESPONSE', { type: DECLINED });
+          this.world.events.notice(t('trade.declinedDead', { name }));
           return true;
         }
         this.current = this._fresh('asked', name);
