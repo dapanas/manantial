@@ -9096,7 +9096,7 @@ GROUPS = {
     "core": "the page, the login and the last look at the session: always run, whatever is chosen",
     "walking": "walking by touch and by key, sitting, turning, a stall while walking, the smooth camera",
     "keys": "everything played with the keys of a computer",
-    "windows": "the windows and the screen: bag, status, quests, settings, license notice, hover card, screen changes, the death card",
+    "windows": "the windows and the screen: bag, status, quests, settings, license notice, hover card, screen changes, the death card, the HUD's bars",
     "notices": "what the client tells the player: notices of refusals, announcements, the message of the day",
     "effects": "particles: effects, status effects, floating text, missiles",
     "map": "what a map shows and keeps: tiles, chunks, masks, covered beings, map effects, ambient layers, a map change, the camera",
