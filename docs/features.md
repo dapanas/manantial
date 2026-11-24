@@ -437,41 +437,40 @@ were lost on the way while the page loaded).
   player menu does: a double tap, or a tap on its way to something else, never respawns. On a phone held
   sideways the cards go to the top of the screen, between the player card and the minimap, clear of the chat
   field (three cards at once do not fit there). Whatever the player opens is over the cards, however tall a
-  game's texts and controls make it: a window, the bag, a dialog, a shop, the trade window, the storage
-  window, the chat and the enlarged minimap; a card never takes a tap meant for them, and shows again when they close (a trade request
-  or a party invitation that arrives behind a tall window waits there, and is declined by itself after its 30 s
-  if never seen). The card takes
-  no key, as the other cards: Enter writes in the chat as always and never respawns, a button reached with Tab
-  is pressed with Enter or Space as on any page, and Escape, with nothing else to close, takes the question
-  back. It goes when the server says the player is alive again: the map change of the respawn, a resurrection
-  (`SMSG_BEING_RESURRECT`), or a reconnection, which the server answers with the player alive on its save
-  point (the reconnection's overlay takes the card's place meanwhile).
+  game's texts and controls make it: a window, the bag, a dialog, a shop, the trade window, the storage window,
+  the chat and the enlarged minimap; a card never takes a tap meant for them, and shows again when they close (a
+  trade request or a party invitation that arrives behind a tall window waits there, and is declined by itself
+  after its 30 s if never seen). The card takes no key, as the other cards: Enter writes in the chat as always
+  and never respawns, a button reached with Tab is pressed with Enter or Space as on any page, and Escape, with
+  nothing else to close, takes the question back. It goes when the server says the player is alive again: the
+  map change of the respawn, a resurrection (`SMSG_BEING_RESURRECT`), or a reconnection, which the server
+  answers with the player alive on its save point (the reconnection's overlay takes the card's place meanwhile).
   What the server refuses a dead player is not asked of it (tmwAthena answers each such packet by telling the
   death again; `clif.cpp`, the `pc_isdead` checks): walking, attacking, sitting, picking up, talking to an NPC,
   and using, equipping, unequipping or dropping an item. A tap on the map, on the sit button or on a shortcut
-  says "You cannot do that while dead" (once in a while, not at every tap), the shortcuts and the sit button
-  are dimmed, and the bag shows its items with their buttons unavailable and a line that says why; a dialog or
-  a shop open closes, as the server lets go of the NPC. What the server takes from a dead player works: the
-  chat, whispers and the party chat (it relays each as anyone's), emotes, the online list, raising a stat, and
+  says "You cannot do that while dead" (once in a while, not at every tap), the shortcuts and the sit button are
+  dimmed, and the bag shows its items with their buttons unavailable and a line that says why; a dialog or a
+  shop open closes, as the server lets go of the NPC. What the server takes from a dead player works: the chat,
+  whispers and the party chat (it relays each as anyone's), emotes, the online list, raising a stat, and
   everything of a party (inviting by `/party`, answering an invitation, leaving, kicking, the sharing); status,
   quests, settings, keys and the party window open as always. Trading is this client's own rule: the server
   would go on with a trade (`trade.cpp` asks nothing of a dead player), but a dead player trades with nobody
   here; a trade under way is cancelled at the death (said once: the server's cancel is no further news), a
-  request sent is withdrawn and one waiting for an answer declined, and a trade request that arrives while
-  dead is declined, with a notice that says so once per player and death. The player menu does not open while dead, and `/trade` says it cannot be done.
-  Others see a dead player lying where it fell with its name under it, in its usual color, and its speech
-  bubbles right above the body (20 map pixels over its feet line, not over a head that is no longer up there);
-  a dead monster shows neither, as before. In the party list a dead member has the word "Dead" beside its name,
-  both in the color of that, on the name's own line (the row is as tall as any, so nothing under the list
-  moves); the party window says it under the name, for the local player too. A member in sight is dead by
-  what is seen of it; one out of sight on the same map, when it was dead as it left the sight or by an HP of 0
-  last told (the server tells the HP of members in sight only, a dead one's within a second). Nobody tells
-  that a member out of sight lives again, so the client takes it from what it learns: the member left the
-  sight otherwise than by distance (the map change of its respawn, a log-out), the server told it at another
-  place than the one known (the dead do not move), it went to another map or offline and came back, or the
-  local player changed map. Then the mark goes, and the HP of 0 with it.
-  A character cannot enter the game dead: tmwAthena saves a dead player alive on its save point when it
-  leaves (`pc_makesavestatus`), and a death that comes with a map change is told after it and shows the card.
+  request sent is withdrawn and one waiting for an answer declined, and a trade request that arrives while dead
+  is declined, with a notice that says so once per player and death. The player menu does not open while dead,
+  and `/trade` says it cannot be done. Others see a dead player lying where it fell with its name under it, in
+  its usual color, and its speech bubbles right above the body (20 map pixels over its feet line, not over a
+  head that is no longer up there); a dead monster shows neither, as before. In the party list a dead member has
+  the word "Dead" beside its name, both in the color of that, on the name's own line (the row is as tall as any,
+  so nothing under the list moves); the party window says it under the name, for the local player too. A member
+  in sight is dead by what is seen of it; one out of sight on the same map, when it was dead as it left the
+  sight or by an HP of 0 last told (the server tells the HP of members in sight only, a dead one's within a
+  second). Nobody tells that a member out of sight lives again, so the client takes it from what it learns: the
+  member left the sight otherwise than by distance (the map change of its respawn, a log-out), the server told
+  it at another place than the one known (the dead do not move), it went to another map or offline and came
+  back, or the local player changed map. Then the mark goes, and the HP of 0 with it. A character cannot enter
+  the game dead: tmwAthena saves a dead player alive on its save point when it leaves (`pc_makesavestatus`), and
+  a death that comes with a map change is told after it and shows the card.
 - Trade between players (`js/trade.js`), as in the Mana client against tmwAthena. Tapping (or clicking)
   another player on the map opens the player menu: under its name, its level, party and PvP channel when the
   server tells them (what the hover card says on a computer), then "Trade", "Invite to party", "Whisper" and "Ignore", and "Attack" where the
@@ -518,53 +517,66 @@ were lost on the way while the page loaded).
     are marked "changed".
   The server's configuration can turn trading off: `serve.py --no-trade` writes `"trade": false` in
   `config.json`, and then the player menu offers no trade, `/trade` says it is off and requests are declined.
-- Storage (`js/storage.js`), as in the Mana client against tmwAthena: the items an account keeps on the
-  server, shared by its characters. A script opens it (`openstorage`: a banker's dialog, a chest with no
-  dialog), and so does an administrator's `@storage`. The server sends the stored items in two lists, neither
-  when it would be empty, and then `SMSG_PLAYER_STORAGE_STATUS` (slots used and slots there are), which is
-  what opens the storage window, as in the Mana client: the lists wait for it, and an empty storage opens on
-  it alone.
+- Storage (`js/storage.js`), as in the Mana client against tmwAthena: the items an account keeps on the server,
+  shared by its characters. A script opens it (`openstorage`: a banker's dialog, a chest with no dialog), and so
+  does an administrator's `@storage`. The server sends the stored items in two lists, neither when it would be
+  empty, and then `SMSG_PLAYER_STORAGE_STATUS` (slots used and slots there are), which is what opens the storage
+  window, as in the Mana client: the lists wait for it, and an empty storage opens on it alone. A list that
+  comes while the storage is open is all there is of its kind, and replaces what was told.
   The storage window: what is stored, with "used / maximum" as the server tells it, over what the character
-  carries (as the bag orders it), the same on a phone and on a computer; on a phone held sideways the two
-  lists go side by side. A search field narrows both lists to the items whose name holds what is typed (the
-  Mana client's storage window has one; a storage has 500 slots). A tap on an item there is one of moves it to
-  the other list; of an item with an amount above one the amount is chosen first, as in the trade window
-  (`−`, `+`, "All", then "Store N" or "Retrieve N"). The place where the amount is chosen is always there,
-  with a hint while nothing is picked, so that picking moves nothing under the finger; and for 350 ms after a
-  move the lists take no tap, since they flow anew and a double tap would move whatever came to stand there.
-  What is equipped is listed with its mark and can be stored: the server unequips it. No notice is shown per
-  item moved: the two lists show it.
+  carries (as the bag orders it), the same on a phone and on a computer; on a phone held sideways the two lists
+  go side by side. A search field narrows both lists to the items whose name holds what is typed (the Mana
+  client's storage window has one; a storage has 500 slots). A tap on an item there is one of moves it to the
+  other list; of an item with an amount above one the amount is chosen first: `−`, `+`, "All", or written in its
+  field (a numeric keyboard on a phone; whatever is typed is brought within what can be moved), then "Store N"
+  or "Retrieve N". The place where the amount is chosen is always there, with a hint while nothing is picked, so
+  that picking moves nothing under the finger. For 350 ms after a move is asked, and again after the lists flow
+  anew (the server's answer came, however late), they take no tap: a double tap would move whatever came to
+  stand there. While a move of a slot waits for its answer (up to 5 s) no other move of that slot is asked: the
+  server would drop it without a word. What is equipped is listed with its mark and can be stored: the server
+  unequips it. No notice is shown per item moved: the two lists show it.
   While the storage is open the server takes no walk, attack, sit or drop, and neither does the client ask
   (`canAct`); the HUD's buttons are hidden as under any window. A dialog whose script waits for the storage to
   close (a banker's that goes on afterwards) stays alive out of sight behind the window and shows again, with
-  the script's next lines, when it closes; its keys do nothing meanwhile. A script that closed its dialog
-  first (`close2`), or had none, leaves nothing behind.
-  Closing (the window's button, Escape) sends `CMSG_CLOSE_STORAGE` and closes at once; the server's
-  `SMSG_PLAYER_STORAGE_CLOSE` closes it too (it sends it when the player accepts a trade). The server also
-  closes the storage without a word on a map change, a respawn and the end of the session (`pc_setpos`,
-  `map_quit`): the client then closes its window and sends nothing, at the map change's packet and on a lost
-  connection (the Mana client keeps its window, whose moves the server then drops). A death alone closes
-  nothing on the server (as read in `pc_damage`; not played against it): the window stays, with the death
-  card behind it, and items can still be moved, until the respawn.
+  the script's next lines, when it closes; it takes no key meanwhile. A script that closed its dialog first
+  (`close2`), or had none, leaves nothing behind.
+  Closing (the window's button, Escape) sends `CMSG_CLOSE_STORAGE` and closes at once; a field of the window
+  that had the focus lets go of it. The server answers with `SMSG_PLAYER_STORAGE_CLOSE`; until that answer
+  comes, a status the server sent before it heard the close (that of a move just asked) does not open the window
+  again: it is held, and forgotten with the answer. With no answer in 3 s (the server held no storage open), a
+  status held opens the storage after all. The server takes one close every 100 ms: a second one within that
+  waits its turn. The server's `SMSG_PLAYER_STORAGE_CLOSE` also closes the window when it comes by itself: the
+  server sends it when the player answers a trade request, accepting or declining (`trade.cpp`,
+  `trade_tradeack`). The server closes the storage without a word on a map change, a respawn and the end of the
+  session (`pc_setpos`, `map_quit`): the client then closes its window and sends nothing, at the map change's
+  packet and on a lost connection (the Mana client keeps its window, whose moves the server then drops). A death
+  alone closes nothing on the server (as read in `pc_damage`; not played against it): the window stays, with the
+  death card behind it, and items can still be moved, until the respawn. One case leaves the window open over a
+  storage the server closed: a script that sends the player to a map the server does not have while the storage
+  is open (`pc_setpos` closes it and then gives up, sending nothing); the moves then do nothing, and the script
+  that opened the storage never goes on, in any client.
   What the server refuses without a word is not asked of it, and said instead: a new slot in a full storage,
   more than 30,000 of an item in a slot (the amount offered stops at what still fits; stackable items of the
-  same id share a slot, equipment never does), and anything while a trade request waits, since the server
-  drops both moves while it holds the player as trading. The server does not pace the two moves (their flood
-  rate is off, unlike the trade's packets), so nothing is queued. An item that cannot be stored (mode 8 of
-  the server's item table, which no client data tells) is refused by the server with a line in English: the
-  client takes that line, says "… cannot be stored." in its own text, dims the item in the list and does not
-  ask for it again in that session; a server that words its line otherwise has it shown in the chat. A
-  retrieve that the bag or the weight refuses comes as a refused pick-up (`SMSG_PLAYER_INVENTORY_ADD` with a
-  failure): the notice gives the reason and names the item last asked for.
-  `SMSG_PLAYER_STORAGE_ADD` carries the amount added, not the total, and no item type: amounts add up in the
-  slot, and whether a new slot holds equipment comes from the item data. A list from the server is drawn as
-  what holds of it: a slot told twice keeps the last, a slot outside the storage, without an item or without
-  an amount is left out, and names and amounts are only ever text. A slot already drawn is kept as it is and
-  where it is, so a move in a storage of hundreds of slots draws again only what it changed and the list
-  stays scrolled where the player left it.
-  Whoever asks a player for a trade while a script holds that player's storage open is told it is busy, by
-  the server. A trade request or a party invitation that does arrive (a storage opened by `@storage`) shows
-  as a card behind the window, as with any window.
+  same id share a slot, equipment never does), and anything while a trade request waits, the player's own or
+  another's, since the server drops both moves while it holds the player as trading. The server does not pace
+  the two moves (their flood rate is off, unlike the trade's packets), so nothing is queued. An item that cannot
+  be stored (mode 8 of the server's item table, which no client data tells) is refused by the server with a line
+  in English: the client takes that line, says "… cannot be stored." in its own text, dims the item in the list
+  and does not ask for it again in that session. Any other line of the server that comes while a store waits for
+  its answer (a server that words its refusal otherwise) is shown as it is, as a notice over the window and in
+  the chat, and marks nothing. A retrieve that the bag or the weight refuses comes as a refused pick-up
+  (`SMSG_PLAYER_INVENTORY_ADD` with a failure): the notice gives the reason and names the item last asked for.
+  `SMSG_PLAYER_STORAGE_ADD` carries the amount added, not the total, and no item type: amounts of the same item
+  add up in the slot, another item takes the slot alone, and whether a new slot holds equipment is what the
+  inventory said of the item just stored (the client data's type when nothing was). A list from the server is
+  drawn as what holds of it: a slot told twice keeps the last, a slot outside the storage, without an item or
+  without an amount is left out, and names and amounts are only ever text. The window is drawn again only when
+  the storage, the inventory, the search or the pick changed (not at every change of HP), and a slot already
+  drawn is kept as it is and where it is: a move in a storage of hundreds of slots makes anew only the slot it
+  changed.
+  Whoever asks a player for a trade while a script holds that player's storage open is told it is busy, by the
+  server. A trade request or a party invitation that does arrive (a storage opened by `@storage`) shows as a
+  card behind the window, as with any window.
 - Fighting between players, only where tmwAthena allows it (`battle.cpp` `battle_check_target`, `pc.cpp`
   `pc_iskiller`): on a PvP map, which the server says on entering it (`SMSG_PVP_MAP_MODE` 1; it sends nothing on
   entering another map, so every map change starts without it), or between two players of the same PvP

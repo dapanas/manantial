@@ -53,6 +53,8 @@ Without these a game built on the base data cannot be played whole.
 - **Twelve item shortcuts** instead of five, and the keys beyond `5` (`itemshortcut.cpp`).
 - **Outfits.** Sets of equipment put on with a key (`gui/outfitwindow.cpp`).
 - **A key to refuse every trade request** (`R` in the Mana client).
+- **An amount that can be written in the trade window and the shop**, as in the storage window, whose field
+  brings what is typed within what can be moved: those two have `−`, `+` and a button for all of it.
 - **More settings.** A volume for notifications, how many ambient layers to draw, turning map effects and
   portal markers off (the Mana client has all of them).
 - **The target's animated cursor** in three sizes and two colors (`actorsprite.cpp` `loadTargetCursor`), and an

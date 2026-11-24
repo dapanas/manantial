@@ -137,14 +137,17 @@ said this map is a PvP map) and `pvpSign` (`null`, or the PvP sign's `text` and 
 For the storage: `storage()` gives whether the storage window is `open`, the slots `used` and the `max` there
 are as the server told, `usedText` as the window writes them, what its `search` field holds, what it lists of
 the storage (`stored`, in the order of `storageItem:N`: `slot`, `item`, `name`, `amount`) and of the inventory
-(`bag`, in the order of `storageBagItem:N`: also `equipped`, and `refused` once the server refused to store
-it), how many slots the storage holds whatever the search (`kept`), the item `picked` (`null`, or `from`:
-`stored` or `bag`, `slot`, `amount` and `most`, how many can be moved), `emptyTexts` (what the lists that show
-nothing say, the storage's first), `dialogBehind` (a dialog waits out of sight behind the window: `dialog()`
-still says `open`, and the control `dialogWindow` does not show), `elements` (the kinds of element the two
-lists hold) and `scrolled` (how far down the storage's list is, in px). `setStorageSearch(text)` writes in the
-search field and `scrollStorageTo(n)` scrolls the storage's list until `storageItem:n` is in sight. Controls: `storageWindow`, `closeStorage`,
-`storageSearch`, `storageUsed`, `storagePick` (where the amount is chosen), `storageLess`, `storageMore`,
+(`bag`, in the order of `storageBagItem:N`: also `equipped`, and `refused` once the server refused to store it),
+how many slots the storage holds whatever the search (`kept`), the item `picked` (`null`, or `from`: `stored` or
+`bag`, `slot`, `amount` and `most`, how many can be moved), `emptyTexts` (what the lists that show nothing say,
+the storage's first), `dialogBehind` (a dialog waits out of sight behind the window: `dialog()` still says
+`open`, and the control `dialogWindow` does not show), `elements` (the kinds of element the two lists hold),
+`scrolled` (how far down the storage's list is, in px) and what drawing it costs: `draws` (how many times the
+window was drawn anew since the page loaded: not when nothing it shows changed), `made` (how many slots were
+made for it) and `drawMs` (what the last drawing took). `setStorageSearch(text)` writes in the search field,
+`setStorageAmount(text)` in the field of the amount, and `scrollStorageTo(n)` scrolls the storage's list until
+`storageItem:n` is in sight. Controls: `storageWindow`, `closeStorage`, `storageSearch`, `storageUsed`,
+`storagePick` (where the amount is chosen), `storageLess`, `storageCount` (the amount's field), `storageMore`,
 `storageAll`, `storageMove`; `windows()` says whether `storage` shows. A storage is fed with
 `receivePacket('SMSG_PLAYER_STORAGE_ITEMS', {}, bytes)` (18 bytes a record), `SMSG_PLAYER_STORAGE_EQUIP` (20)
 and `SMSG_PLAYER_STORAGE_STATUS`.
@@ -178,11 +181,11 @@ the minimap shows (`shown`), where it is on screen (`at`, CSS pixels) and, for a
 is in sight (`seen`); `theme()` carries `minimapParty`. A member's place is fed with
 `receivePacket('SMSG_PARTY_UPDATE_COORDS', {'account id': id, x, y})`.
 `controlOnTop(name)` says whether a touch anywhere on a control would reach it (a grid of points over it, each
-with the control or something inside it on top; `null` when it does not show); `stacksOver(name, other)`
-whether the first control is drawn over the second where both are, shown or not; `stretchWindows(px)` makes
-every window at least that tall, as a game's longer texts do (`null` puts their own height back). The windows
-themselves are the controls `bagWindow`, `statusWindow`, `questsWindow`, `settingsWindow`, `partyWindow`,
-`chatWindow`, `dialogWindow`, `shopWindow`, `tradeWindow` and `storageWindow`, and `cards` is what holds the death card, the
+with the control or something inside it on top; `null` when it does not show); `stacksOver(name, other)` whether
+the first control is drawn over the second where both are, shown or not; `stretchWindows(px)` makes every window
+at least that tall, as a game's longer texts do (`null` puts their own height back). The windows themselves are
+the controls `bagWindow`, `statusWindow`, `questsWindow`, `settingsWindow`, `partyWindow`, `chatWindow`,
+`dialogWindow`, `shopWindow`, `tradeWindow` and `storageWindow`, and `cards` is what holds the death card, the
 trade request and the party invitation.
 `controlOpacity(name)` gives how opaque a control is drawn, with what holds it (1: fully; `null` when it does
 not show): what the client dims cannot be used now, as the sit button and the shortcuts of a dead player.
