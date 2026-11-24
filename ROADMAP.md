@@ -58,7 +58,6 @@ Without these a game built on the base data cannot be played whole.
 - **A key to refuse every trade request** (`R` in the Mana client).
 - **More settings.** A volume for notifications, how many ambient layers to draw, turning map effects and
   portal markers off (the Mana client has all of them).
-- **Covered beings.** A being behind a high layer drawn again on top at 30 % opacity (`map.cpp` `Map::draw`).
 - **The target's animated cursor** in three sizes and two colors (`actorsprite.cpp` `loadTargetCursor`), and an
   NPC's name cut at its `#`.
 - **Bouncing damage text**, and the damage a monster took added up beside its name.

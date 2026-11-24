@@ -35,7 +35,7 @@ that taps the map after the player moved waits for that first. `emotes()` descri
 its button is `chatEmotes`. `setChatInput(text)` writes in the chat field and `chatIgnore` is the button that ignores the recipient.
 `missiles()` gives the missiles in flight (`flying`: `from` and `to`, the beings' ids, the `file`, where it is,
 and the `frame` a rotation particle shows) and how many `arrived` at their victim or were `lost`; `state()`
-carries `frameMs` and `particleMs`, the page's own work in a frame and its particles' part (mean of the last 60
+carries `frameMs`, `particleMs` and `coveredMs`, the page's own work in a frame, its particles' part and its covered beings' part (finding them and drawing them again) (mean of the last 60
 frames, in ms), `particleRoots`, the root particles alive, and `blowRoots`, those that blows started (missiles,
 their targets and hit effects). The keys window is the control `keysWindow`.
 `floatingTexts()` gives the floating texts rising (`text`, `kind`: `hitByLocalPlayer`, `hitByOther`,
@@ -76,7 +76,8 @@ chosen, a `checksum` of its pixels, which changes when the drawing does, and the
 draws, as `player()` gives it). Its controls are `creationName`, `creationPreviousStyle`, `creationNextStyle`,
 `creationColor:N`, `creationCreate` and `creationBack`; `setCreationName(name)` writes the name. `player()` and,
 for players, `beings()` carry the look the server reports: `hairStyle`, `hairColor` and `gender` (`F`, `M`, or
-`null` when the server gives neither). Every entry of `beings()` has `nameColor` (the color its name was last drawn in, or `null`), players
+`null` when the server gives neither). `player()` and every entry of `beings()` say whether the being was `covered` in the last frame (behind what a
+layer over the beings draws, and so drawn again over it). Every entry of `beings()` has `nameColor` (the color its name was last drawn in, or `null`), players
 have `gm` (an administrator), and every entry has `nameBox`, where its name was last drawn over the map (CSS pixels, measured
 through the size the drawing really has on screen; `null` when no name shows), and `sprites`: how many sprites the being is
 drawn with at the moment (an NPC of body, hair and three pieces of clothing has 5 once they are loaded).

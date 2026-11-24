@@ -208,6 +208,22 @@ were lost on the way while the page loaded).
   the beings too when the fringe layer itself is masked out; here they are still drawn. A client
   that draws every layer shows what it should not: a layer the map keeps hidden for a script (`visible="0"` with mask 2 on the base
   map `003-1`) showed from the start. What it adds to memory: a name and a mask per layer.
+- Covered beings: a being behind what a layer over the fringe layer draws (a roof, a treetop of an "Over"
+  layer) is drawn again over those layers at 30 % opacity, as the Mana client does after its last layer
+  (`map.cpp`, `Map::draw`), so the player does not lose it; under the particles and the ambient layers, as
+  there. The Mana client does it for every being of a single sprite, covered or not, and for no player (its
+  sprites would show through one another, `being.cpp` `drawnWhenBehind`). Here it is every being with a
+  sprite, the local player and the other players too: one of several sprites is put together whole first, on a
+  canvas kept for that, and that picture is drawn faint, so it looks as it does in the open. And only the
+  beings in view that a shown layer over them reaches are drawn again (`GameMap.covers`, asked tile by tile
+  over the box of the being's sprites: a tile's picture counts whole, its transparent parts too, so a being
+  beside a roof's edge may be drawn again where nothing covers it, which changes nothing of its opaque
+  pixels). Names, HP bars, quest markers and speech bubbles are drawn over the map anyway; floor items are
+  not drawn again, as there. There is no setting, as there. Cost, in a headless Chromium on a Raspberry Pi 5
+  on the base map `009-1` under a roof (phone viewport): 0.2 ms a frame for the local player alone, 0.7 to
+  0.9 ms with thirteen players under the roof, of a frame of 10 ms. Put together one by one, each on a canvas
+  then copied, the thirteen cost 2.8 ms: the browser copies a canvas whole when it is drawn from right after
+  being drawn on, so all of a frame's are put together side by side first and copied afterwards.
 - Ambient layers, as the Mana client (`resources/ambientlayer.cpp`, `map.cpp` `initializeAmbientLayers`): the
   images a map names in its properties `overlayN…` or `foregroundN…` (over everything of the map, the particles
   included) and `backgroundN…` (under it), repeated across the screen, each sliding on its own (`scrollX`,
