@@ -351,7 +351,10 @@ were lost on the way while the page loaded).
   client draws the new body, hair and clothes at once; what the server takes off the character because the
   new gender may not wear it comes as any unequipping does. From those descriptions of itself the local
   player takes its look (gender, hair, the equipment shown, the administrator mark) and nothing about where
-  it is. Nothing asks for a gender: not the new account (the server ignores it for new characters), not the
+  it is. Where the server shows it with something the inventory does not say (the weapon of a spell that
+  replaces its attack), that is what is drawn, and what its blows look and sound like, through the
+  inventory's changes, until the server says otherwise or the inventory changes that very slot. After a
+  reconnection the gender and the hair are the character list's again. Nothing asks for a gender: not the new account (the server ignores it for new characters), not the
   character creation (the protocol has no field).
 - The catalogs of the client data, whichever way it splits them into files: every `<include>` is followed from
   `settings.xml` down as the Mana client does (`file` beside the file that has it, `name` a path of the data, to
@@ -360,7 +363,11 @@ were lost on the way while the page loaded).
   for five hundred files to draw the five classes of its map. A class nobody described is looked for when a
   being of it shows up: the lists are read once (two small files), then the one file named after the class
   (`monsters/monster1002_Maggot.xml`, about 1 kB, kept by the browser). The being is drawn and named when
-  its file arrives, a moment after it came into view, with no name and no error before. Data with all its
+  its file arrives, a moment after it came into view, with no name and no error before. A file that did not
+  arrive (a phone between two networks) is asked for again when the server next tells of such a being, after
+  a wait that doubles from 1 s to 30 s; a file the data does not have is asked for once. A text that links to
+  a monster whose file is on its way (`@@m1002|@@`) waits for it, up to 1 s, and what the server sent after
+  it waits behind it; a monster the data does not have reads "unnamed", never the link as written. Data with all its
   monsters in `monsters.xml`, and a game's own file named in `settings.xml` (`monsters.d/…`), are read at the
   start as before, and their classes are not replaced by those found later. An index made by the file server,
   as for the items, was the other way: one request instead of one per class seen, but a file of some 60 kB
