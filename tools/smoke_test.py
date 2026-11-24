@@ -17,7 +17,8 @@ Needs a headless Chromium listening for the DevTools protocol (the caller starts
 Usage:
   smoke_test.py --url URL --account-prefix PREFIX --user USER [--character NAME] [--cdp-port 9333] [--npc NAME] [--prompt-npc NAME] [--shopkeeper NAME]
                 [--layered-npc NAME --layered-npc-sprites N --layered-npc-color RRGGBB]
-                [--summoner NAME] [--announcer NAME] [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
+                [--summoner NAME] [--announcer NAME] [--painter NAME --painter-item ID]
+                [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
                 [--second-user USER [--second-character NAME]]
                 [--creation-user USER [--creation-character NAME]] [--screenshots DIR]
                 [--servers-url URL --server NAME --silent-server NAME]
@@ -66,6 +67,12 @@ Usage:
                       signed with the NPC's name, the second one unsigned (announce in the script). Without it,
                       or while the server has not loaded it, the announcements of the server notices step are
                       fed to the client as packets and the step says SKIP
+  --painter NAME      an NPC whose lines carry text codes, as the test world's: a plain line; colors ##1 ##2 ##3
+                      ##0 and ##B ##b; ##4 to ##9; ##1##B; a plain line; an unknown code and a lone ## at the
+                      end; links to the item --painter-item ID (one of the character's, by its name and by a
+                      label) and a lone @@; text that would be markup in a page; a separator; ###keyTalk; and a
+                      key nobody has. Then a text prompt whose answer it says back, and a choice whose options
+                      carry codes
   --second-user USER  a second account, played in a second tab at the same time: the two players must see
                       each other, see each other sit, hear each other's chat, whisper to each other,
                       trade (both bags and coins end as they began) and make a party (both end in none). Its
@@ -4566,6 +4573,104 @@ def step_prompt(session, args):
     return "number and text prompts answered, shop opened from the dialog (%d items), menu left without choosing" % len(shop["items"] or [])
 
 
+def step_text_codes(session, args):
+    """The text codes of an NPC's lines are painted as the Mana client paints them, and never shown: each run of
+    a line in the color of its code's theme variable (the computed color of what is drawn, which follows the
+    variable when it changes), bold where ##B says so, every line starting plain again; a line without codes is
+    as the script wrote it; an unknown code only ends the color, a lone ## or @@ stays text; a link to an item
+    shows its label, or the item's name; ###key; the key's name; --- a separator. What a script or a player
+    writes is never markup: the dialog's text holds only the elements the client makes, and a prompt's answer
+    with a code and a tag in it comes back as text, painted. The options of a choice show no codes."""
+    item = next((i["name"] for i in session.read("inventory()") if i["item"] == args.painter_item), None)
+    if not item:
+        raise Failure("the character carries no item %d, whose name the painter's link must show" % args.painter_item)
+    npc = find_being(session, args.painter)
+    dialog = lambda: session.read("dialog()")
+    tap_being(session, npc["id"], lambda: dialog()["open"] and "to talk" in dialog()["text"], "the painter's lines")
+    shown = dialog()
+    if "lines" not in shown:
+        raise Failure("the test API's dialog() does not tell the lines as drawn; its text: %r" % shown["text"])
+    if shown["speaker"] != npc["name"]:
+        raise Failure("the dialog's speaker is %r, not %r" % (shown["speaker"], npc["name"]))
+    plain = lambda text: [(text, None, False)]
+    wanted = [
+        plain("A plain line: 2 # 3, a@b and [brackets]."),
+        [("red ", 1, False), ("green ", 2, False), ("blue", 3, False), (" black, ", 0, False), ("bold", 0, True),
+         (" plain.", 0, False)],
+        [("orange ", 4, False), ("yellow ", 5, False), ("pink ", 6, False), ("purple ", 7, False), ("gray ", 8, False),
+         ("brown", 9, False)],
+        [("red and bold", 1, True)],
+        plain("Plain again after a colored line."),
+        plain("An unknown  code, and a broken one at the end ##"),
+        plain("Items: [%s] and [a label], and @@ alone." % item),
+        plain("<b>not bold</b> <img src=x onerror=alert(1)> &amp;"),
+        None,                                                   # the separator
+        plain("Press T to talk, not Nothing."),
+    ]
+
+    def check(lines, wanted, colors):
+        """The lines as drawn against the runs wanted: (text, code, bold) each; None is a separator."""
+        if len(lines) != len(wanted):
+            raise Failure("the dialog shows %d lines, not %d: %r" % (len(lines), len(wanted), [l["text"] for l in lines]))
+        for line, runs in zip(lines, wanted):
+            if runs is None:
+                if not line["separator"]:
+                    raise Failure("a line of --- is not a separator: %r" % line)
+                continue
+            got = [(r["text"], r["code"], r["bold"]) for r in line["runs"]]
+            if line["separator"] or got != runs:
+                raise Failure("a line is drawn as %r, not as %r" % (got, runs))
+            for run in line["runs"]:
+                color = line["color"] if run["code"] is None else colors[run["code"]]
+                if run["color"] != color:
+                    raise Failure("%r (code %r) is drawn in %s, not in %s" % (run["text"], run["code"], run["color"], color))
+
+    def no_markup(shown):
+        foreign = sorted(set(shown["elements"]) - {"p", "span", "hr"})
+        if foreign:
+            raise Failure("the dialog's text holds elements the client does not make: %s" % ", ".join(foreign))
+
+    colors = session.read("textCodeColors()")
+    if len(colors) != 10 or len(set(colors[1:])) != 9:
+        raise Failure("the ten text code colors are not ten, or two of ##1 to ##9 are the same: %r" % colors)
+    check(shown["lines"], wanted, colors)
+    no_markup(shown)
+    if shown["lines"][0]["color"] in colors[1:]:
+        raise Failure("a plain line is drawn in a text code's color, %s" % shown["lines"][0]["color"])
+    if "##" in shown["text"].replace("at the end ##", "") or "@@" in shown["text"].replace("@@ alone", ""):
+        raise Failure("the dialog shows a code: %r" % shown["text"])
+    # The color is the theme variable's: changed while the dialog shows, the run follows.
+    try:
+        session.js("window.webClient.setThemeVariable('--text-code-1', '#123456')")
+        session.until("the ##1 run to take the variable's new color",
+                      lambda: dialog()["lines"][1]["runs"][0]["color"] == "rgb(18, 52, 86)", 3)
+        if dialog()["lines"][1]["runs"][1]["color"] != colors[2]:
+            raise Failure("changing --text-code-1 changed the ##2 run too")
+    finally:
+        session.js("window.webClient.setThemeVariable && window.webClient.setThemeVariable('--text-code-1', null)")
+    session.until("the ##1 run back in its color", lambda: dialog()["lines"][1]["runs"][0]["color"] == colors[1], 3)
+    if args.screenshots:
+        session.screenshot(args.screenshots / "phone-dialog-text-codes.png")
+
+    # A prompt's answer with a code, a tag and a code cut short: said back as text, painted.
+    session.tap_control("dialogButton:0")
+    session.until("the text prompt", lambda: dialog()["input"] == "text", 6)
+    session.js("window.webClient.setDialogInput('##2go<i>x</i>##. ')")
+    session.tap_control("dialogButton:0")
+    menu = session.until("the choice", lambda: len(dialog()["buttons"]) >= 3 and "You wrote" in dialog()["text"] and dialog(), 6)
+    check(menu["lines"], [[("You wrote ", None, False), ("go<i>x</i>", 2, False), (" . Which one?", None, False)]], colors)
+    no_markup(menu)
+    if menu["buttons"][:2] != ["A green option", "A bold one"]:
+        raise Failure("the options of the choice are %r" % menu["buttons"][:2])
+    session.tap_control("dialogButton:0")
+    close_dialog(session)
+    if not session.read("state()")["canAct"]:
+        raise Failure("the player is still locked after the dialog closed")
+    return ("%d lines drawn run by run in the colors of --text-code-0 to 9 (%s … %s), bold, a separator, the item's name "
+            "%r and a key's for their codes; a variable changed repainted its run; a prompt's answer with a code and a "
+            "tag said back as text; no element but the client's own" % (len(wanted), colors[0], colors[9], item))
+
+
 def dialog_sent(session):
     """How many answers to a dialog the client has sent so far, of any kind."""
     return sum(sent(session, p) for p in ("CMSG_NPC_NEXT_REQUEST", "CMSG_NPC_CLOSE", "CMSG_NPC_LIST_CHOICE",
@@ -8759,6 +8864,7 @@ STEPS = [
     Step("desktop keys", step_desktop_keys, "keys windows"),
     Step("npc dialog", step_npc, "dialog", option="npc"),
     Step("keys talk", step_keys_talk, "dialog keys", option="npc"),
+    Step("text codes", step_text_codes, "dialog theme", option="painter"),
     Step("layered npc", step_layered_npc, "beings", option="layered_npc"),
     Step("prompts and dialog shop", step_prompt, "dialog items", option="prompt_npc"),
     Step("dialog keys", step_dialog_keys, "dialog keys", option="prompt_npc"),
@@ -8980,6 +9086,8 @@ def main():
     parser.add_argument("--shopkeeper")
     parser.add_argument("--summoner")
     parser.add_argument("--announcer")
+    parser.add_argument("--painter")
+    parser.add_argument("--painter-item", type=int)
     parser.add_argument("--fight", nargs="?", const=True, default=False, metavar="X,Y")
     parser.add_argument("--portal", metavar="X,Y", help="a portal of the map played, for the map change step")
     parser.add_argument("--portal-back", metavar="X,Y", help="the portal back, on the map --portal leads to")
@@ -9015,6 +9123,8 @@ def main():
         parser.error("the following arguments are required: %s" % ", ".join(missing))
     if args.layered_npc and (not args.layered_npc_sprites or not args.layered_npc_color):
         parser.error("--layered-npc needs --layered-npc-sprites and --layered-npc-color")
+    if args.painter and not args.painter_item:
+        parser.error("--painter needs --painter-item")
     # Only test accounts: the test logs in with these, creates characters on them and deletes some. Anything
     # else (a person's account) is refused before anything is done.
     for option, account in (("--user", args.user), ("--second-user", args.second_user),
