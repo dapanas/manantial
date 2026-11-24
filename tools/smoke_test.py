@@ -256,7 +256,11 @@ class Session:
         self.wait(hold_ms / 1000.0)
         self.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
 
-    def tap_control(self, name):
+    def tap_control(self, name, settled=True):
+        """Taps a control. A button of a dialog is tapped once it takes taps (a dialog that came without the
+        player's doing takes none for a moment), unless settled is False."""
+        if settled and name.startswith("dialogButton"):
+            self.until("the dialog to take taps", lambda: not self.read("dialog()").get("deaf"), 2, step=0.03)
         self.tap(self.read("controlPoint(%s)" % json.dumps(name)))
 
     def click(self, point):
@@ -10161,6 +10165,127 @@ def step_storage_fed(session, args):
         feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
         session.until("the fed storage to close", lambda: not storage_of(session)["open"], 3)
         results.append("a death closes the window, tells the server and says so; dead, a storage the server opens is closed unseen; open again after the respawn")
+
+        # 10. The closes the client tells keep the server's pace (one every 100 ms, the rest dropped): three
+        # storages opened for a dead player one right after another, each closed by the server before the next,
+        # are answered by three closes apart. A close of the client's own that the server never answers, with
+        # no status since, is told once more, and only once.
+        fed_death(session)
+        closes = sent(session, "CMSG_CLOSE_STORAGE")
+        for last in (False, False, True):
+            feed_storage(session, 1, 500, [(0, slime, 3)])
+            if not last:
+                feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
+        session.until("the three closes of the storages opened for a dead player",
+                      lambda: sent(session, "CMSG_CLOSE_STORAGE") >= closes + 3, 3, step=0.05)
+        times = session.read("packetTimes('CMSG_CLOSE_STORAGE')")[-3:]
+        gaps = [round(b - a) for a, b in zip(times, times[1:])]
+        if len(times) < 3 or min(gaps) < 100:
+            raise Failure("three closes told one after another went out %r ms apart: the server drops what comes within 100 ms" % gaps)
+        feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
+        feed(session, "SMSG_PLAYER_WARP", {"map name": here, "x": me["x"], "y": me["y"]})
+        session.until("the respawn's map change", lambda: not session.read("windows()")["deathCard"]
+                      and session.read("state()")["canAct"], 6)
+        feed_storage(session, 1, 500, [(0, slime, 3)])
+        session.until("the fed storage", lambda: storage_of(session)["open"] and session.read("windows()")["storage"], 3)
+        closes = sent(session, "CMSG_CLOSE_STORAGE")
+        session.wait(STORAGE_DEAF_S)
+        session.tap_control("closeStorage")
+        session.until("the storage closed by the player", lambda: not storage_of(session)["open"]
+                      and sent(session, "CMSG_CLOSE_STORAGE") == closes + 1, 3, step=0.05)
+        session.wait(2.0)
+        if sent(session, "CMSG_CLOSE_STORAGE") != closes + 1:
+            raise Failure("a close was told again before the server had its time to answer")
+        session.until("the unanswered close told once more", lambda: sent(session, "CMSG_CLOSE_STORAGE") == closes + 2, 2.5, step=0.05)
+        session.wait(3.6)
+        if sent(session, "CMSG_CLOSE_STORAGE") != closes + 2 or storage_of(session)["open"]:
+            raise Failure("an unanswered close was told %d times, or the storage shows: %r" % (
+                sent(session, "CMSG_CLOSE_STORAGE") - closes, storage_of(session)["open"]))
+        # One the server answers is not told again.
+        feed_storage(session, 1, 500, [(0, slime, 3)])
+        session.until("the fed storage", lambda: storage_of(session)["open"] and session.read("windows()")["storage"], 3)
+        session.wait(STORAGE_DEAF_S)
+        session.tap_control("closeStorage")
+        session.until("the storage closed by the player", lambda: sent(session, "CMSG_CLOSE_STORAGE") == closes + 3, 3, step=0.05)
+        feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
+        session.wait(3.4)
+        if sent(session, "CMSG_CLOSE_STORAGE") != closes + 3:
+            raise Failure("a close the server answered was told again")
+        results.append("closes told one after another go out %r ms apart; an unanswered close is told once more, an answered one is not" % gaps)
+
+        # 11. The buttons of a dialog that comes without the player's doing take no tap for a moment; after the
+        # player's own answer the next ones answer at once. A dialog the server shows in the place of the
+        # storage window it closed is as deaf.
+        npc = 0x7fffff00 + 10
+        answers = lambda: sent_of(session, dialog_packets)
+        feed(session, "SMSG_NPC_MESSAGE", {"block id": npc}, "A line nobody asked for.\0")
+        feed(session, "SMSG_NPC_NEXT", {"block id": npc})
+        session.until("the fed dialog", lambda: session.read("dialog()")["buttons"], 3, step=0.02)
+        before = answers()
+        if not session.read("dialog()")["deaf"]:
+            raise Failure("a dialog that came unasked is not deaf: %r" % session.read("dialog()"))
+        session.tap_control("dialogButton:0", settled=False)
+        session.wait(0.15)
+        if answers() != before:
+            raise Failure("a tap right after a dialog came unasked answered it: %r" % answers())
+        session.until("the dialog to take taps", lambda: not session.read("dialog()")["deaf"], 2, step=0.05)
+        session.tap_control("dialogButton:0")
+        session.until("Next sent", lambda: sent(session, "CMSG_NPC_NEXT_REQUEST") == before["CMSG_NPC_NEXT_REQUEST"] + 1, 3, step=0.02)
+        feed(session, "SMSG_NPC_MESSAGE", {"block id": npc}, "The line after the player's answer.\0")
+        feed(session, "SMSG_NPC_NEXT", {"block id": npc})
+        session.until("the next fed line", lambda: session.read("dialog()")["buttons"], 3, step=0.02)
+        if session.read("dialog()")["deaf"]:
+            raise Failure("the dialog is deaf after the player's own answer")
+        session.tap_control("dialogButton:0", settled=False)
+        session.until("the second Next sent at once", lambda: sent(session, "CMSG_NPC_NEXT_REQUEST") == before["CMSG_NPC_NEXT_REQUEST"] + 2, 2, step=0.02)
+        feed_storage(session, 1, 500, [(0, slime, 3)])
+        session.until("the fed storage", lambda: storage_of(session)["open"] and session.read("windows()")["storage"], 3)
+        feed(session, "SMSG_NPC_MESSAGE", {"block id": npc}, "A line behind the storage.\0")
+        feed(session, "SMSG_NPC_CHOICE", {"block id": npc}, "One:Two:\0")
+        session.until("the fed choice behind the storage window", lambda: len(session.read("dialog()")["buttons"]) >= 3, 3)
+        session.wait(0.5)
+        before = answers()
+        feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
+        session.until("the dialog in sight once the server closed the storage", lambda: session.read("controlBox('dialogWindow')"), 3, step=0.02)
+        session.tap_control("dialogButton:0", settled=False)
+        session.wait(0.15)
+        if answers() != before or not session.read("dialog()")["open"]:
+            raise Failure("a tap right after the server closed the storage chose an option of the dialog behind it: %r" % answers())
+        results.append("a dialog that comes unasked, or in the place of a storage the server closed, takes no tap for a moment; after the player's answer it takes one at once")
+
+        # 12. A death covers the dialog and ends nothing: the server holds the NPC until the respawn. Dead, no
+        # key and no tap reaches it and the chat can be opened; resurrected where it fell, the player finds the
+        # dialog again, deaf for a moment, and answers it. A respawn's map change ends it.
+        fed_death(session)
+        covered = session.read("dialog()")
+        if covered["open"] or not covered["covered"] or session.read("controlBox('dialogWindow')"):
+            raise Failure("dead, the dialog shows or is gone: %r" % covered)
+        if not session.read("controlPoint('chat')"):
+            raise Failure("dead with a dialog covered, the chat cannot be opened")
+        for key in ("1", "2", " ", "Enter", "Escape"):
+            press(session, key)
+        session.wait(0.3)
+        if answers() != before:
+            raise Failure("keys pressed while dead reached the covered dialog: %r" % answers())
+        feed(session, "SMSG_BEING_RESURRECT", {"block id": session.read("player()")["id"]})
+        session.until("the dialog back after the resurrection", lambda: session.read("dialog()")["open"]
+                      and session.read("controlBox('dialogWindow')") and not death_shown(session), 3, step=0.02)
+        if not session.read("dialog()")["deaf"] or len(session.read("dialog()")["buttons"]) < 3:
+            raise Failure("the dialog back after a resurrection is not deaf or lost its options: %r" % session.read("dialog()"))
+        session.tap_control("dialogButton:1")
+        session.until("the option chosen after the resurrection",
+                      lambda: sent(session, "CMSG_NPC_LIST_CHOICE") == before["CMSG_NPC_LIST_CHOICE"] + 1, 3, step=0.02)
+        feed(session, "SMSG_NPC_MESSAGE", {"block id": npc}, "A line that waits.\0")
+        feed(session, "SMSG_NPC_NEXT", {"block id": npc})
+        session.until("the fed line", lambda: session.read("dialog()")["buttons"], 3)
+        fed_death(session)
+        feed(session, "SMSG_PLAYER_WARP", {"map name": here, "x": me["x"], "y": me["y"]})
+        session.until("the respawn's map change", lambda: not session.read("windows()")["deathCard"]
+                      and session.read("state()")["canAct"], 6)
+        after = session.read("dialog()")
+        if after["open"] or after["covered"] or after["buttons"]:
+            raise Failure("a respawn left the dialog: %r" % after)
+        results.append("a death covers the dialog, which a resurrection shows again and a respawn ends")
         if session.read("errors()"):
             raise Failure("the fed storage raised: %r" % session.read("errors()")[:3])
     finally:
