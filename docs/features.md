@@ -457,7 +457,8 @@ were lost on the way while the page loaded).
   would go on with a trade (`trade.cpp` asks nothing of a dead player), but a dead player trades with nobody
   here; a trade under way is cancelled at the death (said once: the server's cancel is no further news), a
   request sent is withdrawn and one waiting for an answer declined, and a trade request that arrives while dead
-  is declined, with a notice that says so once per player and death. The player menu does not open while dead,
+  is declined, with a notice that says so once per player and death. The storage follows the same rule: it
+  closes at the death and stays closed while dead (see the storage). The player menu does not open while dead,
   and `/trade` says it cannot be done. Others see a dead player lying where it fell with its name under it, in
   its usual color, and its speech bubbles right above the body (20 map pixels over its feet line, not over a
   head that is no longer up there); a dead monster shows neither, as before. In the party list a dead member has
@@ -550,8 +551,12 @@ were lost on the way while the page loaded).
   `trade_tradeack`). The server closes the storage without a word on a map change, a respawn and the end of the
   session (`pc_setpos`, `map_quit`): the client then closes its window and sends nothing, at the map change's
   packet and on a lost connection (the Mana client keeps its window, whose moves the server then drops). A death
-  alone closes nothing on the server (as read in `pc_damage`; not played against it): the window stays, with the
-  death card behind it, and items can still be moved, until the respawn. One case leaves the window open over a
+  alone closes nothing on the server, which would go on storing and retrieving for a dead player (as read in
+  `pc_damage` and `storage.cpp`; not played against it). The client keeps no storage open while the local player
+  is dead, as it trades with nobody then: at the death the window closes as if the player had closed it
+  (`CMSG_CLOSE_STORAGE`, so a banker's script goes on and nothing is left waiting), with the notice "The storage
+  was closed: you are dead."; a storage the server opens for a dead player (a script that opens it by itself: a
+  dead player talks to no NPC) is closed the same way at once, never shown and with no notice. One case leaves the window open over a
   storage the server closed: a script that sends the player to a map the server does not have while the storage
   is open (`pc_setpos` closes it and then gives up, sending nothing); the moves then do nothing, and the script
   that opened the storage never goes on, in any client.
