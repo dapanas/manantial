@@ -10382,6 +10382,11 @@ FAKE_NEWS = """(() => {
       const chunk = new TextEncoder().encode('x'.repeat(16383) + '\\n');
       return answer(new ReadableStream({ pull(controller) { controller.enqueue(chunk); } }), 200);
     }
+    if (mode.kind === 'stalled') {                  // its headers come, and nothing after them
+      return answer(new ReadableStream({ start(controller) {
+        init.signal.addEventListener('abort', () => { state.given++; controller.error(new DOMException('given up', 'AbortError')); });
+      } }), 200);
+    }
     return new Promise((resolve, reject) => {       // 'slow': it never comes
       init.signal.addEventListener('abort', () => { state.given++; reject(new DOMException('given up', 'AbortError')); });
     });
@@ -10515,6 +10520,16 @@ def step_news(session, args):
             other.tap_control("newsContinue")
             other.until("the news notice to close", lambda: not news_of(other)["open"], 3)
 
+        # The second account, made here when no step made it before (a run of this step alone on a new world):
+        # a login of the test API, which goes on from the news without the notice.
+        login_slot(session)
+        log_in(other, args.second_user, password, args.second_character or args.second_user)
+        in_view(other)
+        if news_of(other)["open"] or not news_of(other)["known"] or news_of(other)["mark"]:
+            raise Failure("a login of the test API met the news notice, has no news or marked it read: %r" % {
+                k: news_of(other)[k] for k in ("open", "known", "mark")})
+        log_out()
+
         # 1. The game's news file, new to this browser: the notice, before the game.
         log_in_to_news("the first login")
         shown = other.until("the text of the news", lambda: (lambda n: n["text"].strip() and n)(news_of(other)), 15)
@@ -10586,6 +10601,9 @@ def step_news(session, args):
 
         # 3. Enter goes on: the game, and the news remembered.
         told_host = news_of(other)["updateHost"]
+        if args.update_host and (told_host or "").rstrip("/") != args.update_host.rstrip("/"):
+            raise Failure("the login server announces the update host %r (--update-host) and the client read %r" % (
+                args.update_host, told_host))
         press(other, "Enter")
         other.until("Enter to close the news notice", lambda: not news_of(other)["open"], 3)
         entered("after the news")
@@ -10625,6 +10643,43 @@ def step_news(session, args):
             raise Failure("markup in the news: shown %r, elements %r, links %r, ran %r" % (
                 now["text"][:120], now["elements"], now["links"], other.js("window.smokeNewsRan")))
         close_notice()
+        # Links that mislead or run long: one with a user before its site is no link; a name written in another
+        # script shows as the browser will ask for it; a very long address leaves the question's buttons in sight.
+        long_site = ".".join(["a" * 60] * 4) + ".example"
+        long_address = "https://%s/%s?%s" % (long_site, "/".join(["path"] * 60), "&".join("k%d=v" % n for n in range(60)))
+        fake_news(other, {"kind": "text", "text": "@@https://accounts.example.com@other.example/|a user@@ \n"
+                                                  "@@https://b\u00fccher.example/x|a name@@ \n@@%s|a long one@@\n" % long_address})
+        now = read_again("news with misleading links")
+        if now["links"] != ["a name", "a long one"] or "a user" not in now["text"]:
+            raise Failure("links with a user, a name in another script and a long address: tappable %r" % now["links"])
+        other.wait(NEWS_DEAF_S)
+        other.tap_control("newsLink:0")
+        asking = other.until("the link question of the name", lambda: news_of(other)["asking"], 3)
+        if asking["site"] != "xn--bcher-kva.example" or "xn--bcher-kva.example" not in asking["address"]:
+            raise Failure("a name in another script is asked about as %r" % asking)
+        other.tap_control("newsCancel")
+        other.wait(NEWS_DEAF_S)
+        other.tap_control("newsLink:1")
+        asking = other.until("the link question of the long address", lambda: news_of(other)["asking"], 3)
+        if asking["address"] != long_address or asking["site"] != long_site:
+            raise Failure("the long address is asked about as %r" % asking["address"][:80])
+        long_sizes = news_screens(other, "the link question of a very long address", question=True)
+        other.tap_control("newsCancel")
+        # A browser's storage that takes nothing more: the page remembers what its player went on from.
+        before = news_of(other)["mark"]
+        other.js("window.smokeSetItem = Storage.prototype.setItem; "
+                 "Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }")
+        try:
+            close_notice()
+            kept_mark = news_of(other)["mark"]
+            stored = other.js("JSON.parse(localStorage.getItem('news') || '{}')")
+        finally:
+            other.js("Storage.prototype.setItem = window.smokeSetItem")
+        if kept_mark == before or kept_mark in stored.values():
+            raise Failure("with the browser's storage full the page remembers %r (before %r, stored %r)" % (kept_mark, before, stored))
+        results.append("a link with a user before its site is no link, a name in another script asked about as "
+                       "xn--bcher-kva.example, a 2,000-character address with its buttons in sight (%s); a full "
+                       "storage leaves the mark with the page" % long_sizes)
         # The character selection has the link too.
         name = other.read("player()")["name"]
         close_settings()
@@ -10666,13 +10721,23 @@ def step_news(session, args):
         changed = other.until("the changed news", lambda: (lambda n: n["text"].strip() and n)(news_of(other)), 10)
         if "Changed news" not in changed["text"] or changed["mode"] != "new":
             raise Failure("the changed news shows %r" % changed["text"][:120])
+        # The Enter that sent the login, pressed again as the notice comes, goes on from nothing.
+        early = news_of(other)["deaf"]
+        press(other, "Enter")
+        press(other, "Escape")
+        other.wait(0.15)
+        if early and not news_of(other)["open"]:
+            raise Failure("Enter or Escape right as the news notice came closed it")
+        if not early:
+            results.append("(the notice was past its first moment when the keys could be pressed: not checked)")
+        other.wait(NEWS_DEAF_S)
         press(other, "Escape")
         other.until("Escape to go on", lambda: not news_of(other)["open"], 3)
         entered("after the changed news")
 
         # 7. A file that never comes: the notice says so and gives up by itself; the game is entered.
         log_out()
-        fake_news(other, {"kind": "slow"})
+        fake_news(other, {"kind": "stalled"})
         other.js("window.webClient.forgetNews()")
         given = other.js("window.smokeNews.given")
         log_in_to_news("the login with a news file that never comes")
@@ -10688,6 +10753,7 @@ def step_news(session, args):
                 other.js("window.smokeNews.given") - given, news_of(other)["known"]))
         # And "Continue" gives it up at once.
         log_out()
+        fake_news(other, {"kind": "slow"})
         log_in_to_news("the login with a news file that never comes, given up by the player")
         if not news_of(other)["loading"]:
             raise Failure("the notice does not show the news loading")
@@ -10696,7 +10762,7 @@ def step_news(session, args):
         other.until("\"Continue\" to give the read up", lambda: not news_of(other)["open"]
                     and other.js("window.smokeNews.given") == given + 2, 1.5, step=0.05)
         entered("after giving the news up")
-        results.append("a news file that never comes: the notice loading, given up by itself after %.1f s and at once by \"Continue\"" % took)
+        results.append("a news file that stalls after its headers: the notice loading, given up by itself after %.1f s; one that never comes, at once by \"Continue\"" % took)
 
         # 8. No news file named by the game: news.txt at the server's update host, from another origin.
         log_out()
@@ -10720,23 +10786,70 @@ def step_news(session, args):
             entered("after the update host's news")
             results.append("the update host's news.txt read from another origin (%s, %s)" % (hosted["source"]["url"], how))
             log_out()
-        # An update host that is no http address is never asked, and one where nothing answers is no news.
+        # Which update hosts are asked at all: only a plain http or https address of the public web, unless the
+        # page itself is served from a private one; https for a page served so.
+        public, secure, home = ({"protocol": "http:", "hostname": "play.example"}, {"protocol": "https:", "hostname": "play.example"},
+                                {"protocol": "http:", "hostname": "192.168.1.20"})
+        table = [
+            ("http://updates.example/", public, "http://updates.example/news.txt"),
+            ("https://updates.example/a/b//", secure, "https://updates.example/a/b/news.txt"),
+            ("https://updates.example/a/../b", secure, "https://updates.example/b/news.txt"),
+            ("http://updates.example/", secure, None),
+            ("http://192.168.1.1/cgi?reboot=1&x=", home, None), ("http://updates.example/path#", public, None),
+            ("http://user:word@updates.example/", public, None), ("http://user@updates.example/", public, None),
+            ("javascript:window.smokeNewsRan=4//", public, None), ("ftp://updates.example/", public, None),
+            ("//updates.example/", public, None), ("updates.example", public, None), ("http://updates.example/a b", public, None),
+            ("http://localhost:8080/", public, None), ("http://127.0.0.1/", public, None), ("http://2130706433/", public, None),
+            ("http://0x7f.1/", public, None), ("http://10.0.0.5/", public, None), ("http://172.20.1.1/", public, None),
+            ("http://192.168.1.1/", public, None), ("http://169.254.169.254/latest", public, None), ("http://100.64.0.1/", public, None),
+            ("http://[::1]/", public, None), ("http://[fe80::1]/", public, None), ("http://[fd00::1]/", public, None),
+            ("http://[::ffff:192.168.1.1]/", public, None), ("http://router/", public, None), ("http://printer.local/", public, None),
+            ("http://nas.lan/", public, None), ("http://0.0.0.0/", public, None),
+            ("http://192.168.1.1/", home, "http://192.168.1.1/news.txt"), ("http://localhost:8080/up", home, "http://localhost:8080/up/news.txt"),
+            ("http://[2001:db8::1]/", public, "http://[2001:db8::1]/news.txt"),
+        ]
+        for host, page, wanted in table:
+            got = other.read("newsFileAt(%s, %s)" % (json.dumps(host), json.dumps(page)))
+            if got != wanted:
+                raise Failure("the update host %r, for a page at %s//%s, is asked as %r instead of %r" % (
+                    host, page["protocol"], page["hostname"], got, wanted))
+        somewhere = "http://127.0.0.1:9/updates"
+        if not other.read("newsSourceFor(%s)" % json.dumps(somewhere)) or other.read("newsSourceFor('javascript:1//')"):
+            raise Failure("the source of the news with an update host: %r" % other.read("newsSourceFor(%s)" % json.dumps(somewhere)))
+        other.js("window.webClient.setUpdateHostNews(false)")
+        off = other.read("newsSourceFor(%s)" % json.dumps(somewhere))
+        other.js("window.webClient.setUpdateHostNews(true)")
+        if off:
+            raise Failure("with the update host's news turned off the news would be read from %r" % off)
+        results.append("%d update hosts checked: asked only when a plain http(s) address that is public, or as "
+                       "private as the page; never with the game's switch off" % len(table))
+        # An update host that gives no news holds the login the same time whatever it does (nothing answers; it
+        # never answers), and the logins after that not at all.
+        waits = []
+        for what, mode in (("where nothing answers", None), ("that never answers", {"kind": "slow"})):
+            other.js("window.webClient.forgetNews()")
+            other.js("window.webClient.feedUpdateHost(%s)" % json.dumps(somewhere))
+            fake_news(other, mode)
+            log_in_to_news("the login with an update host " + what)
+            if news_of(other)["open"]:
+                raise Failure("an update host %s showed the news notice: %r" % (what, news_of(other)["status"]))
+            entered("with an update host " + what)
+            silent = news_of(other)
+            if silent["known"] or silent["source"]["kind"] != "updateHost" or other.js("window.smokeNewsRan"):
+                raise Failure("an update host %s: %r" % (what, {k: silent[k] for k in ("lastRead", "known", "source")}))
+            waits.append(silent["waited"])
+            log_out()
+        if min(waits) < 1450 or max(waits) > 1750:
+            raise Failure("logins with an update host that gives no news waited %r ms: not the same, or not the 1.5 s" % waits)
+        fake_news(other, None)
         reads = news_of(other)["reads"]
-        other.js("window.webClient.feedUpdateHost('javascript:window.smokeNewsRan=4//')")
-        log_in_to_news("the login with an update host that is no address")
-        if news_of(other)["open"] or news_of(other)["reads"] != reads or news_of(other)["source"]:
-            raise Failure("an update host that is no http address was read: %r" % news_of(other)["source"])
-        entered("with an update host that is no address")
-        log_out()
-        other.js("window.webClient.feedUpdateHost('http://127.0.0.1:9/updates')")
-        log_in_to_news("the login with an update host where nothing answers")
-        if news_of(other)["open"] and not news_of(other)["loading"]:
-            raise Failure("an update host where nothing answers showed news: %r" % news_of(other)["text"][:80])
-        entered("with an update host where nothing answers")
-        silent = news_of(other)
-        if silent["lastRead"] != "none" or silent["known"] or silent["source"]["kind"] != "updateHost" or other.js("window.smokeNewsRan"):
-            raise Failure("an update host where nothing answers: %r" % {k: silent[k] for k in ("lastRead", "known", "source")})
-        results.append("an update host that is no http address never asked; one where nothing answers is no news and the game is entered")
+        log_in_to_news("the login after an update host gave no news")
+        entered("after an update host gave no news")
+        after = news_of(other)
+        if after["waited"] > 50 or after["reads"] != reads + 1 or after["open"]:
+            raise Failure("the login after an update host gave no news waited %r ms and asked %d times" % (after["waited"], after["reads"] - reads))
+        results.append("an update host that gives no news holds the login %d and %d ms (nothing answers; never answers), "
+                       "the next login not at all" % (waits[0], waits[1]))
         if other.read("errors()"):
             raise Failure("JavaScript errors: %s" % "; ".join(other.read("errors()")[:3]))
         log_out()
@@ -10877,7 +10990,7 @@ STEPS = [
     Step("license notice", step_license, "windows"),
     Step("connection lost", step_connection_lost, "connection", wants=("shopkeeper",)),
     Step("cancelled login", step_cancelled_login, "connection account", wants=("second_user",), apart=True),
-    Step("news", step_news, "news account connection", wants=("second_user", "servers_url"), apart=True),
+    Step("news", step_news, "news account connection", wants=("second_user", "servers_url", "update_host"), apart=True),
     Step("one server", step_one_server, "servers account"),
     Step("server list", step_server_list, "servers account connection", wants=("servers_url", "second_user"),
          apart=True),
@@ -11086,6 +11199,9 @@ def main():
     parser.add_argument("--announcer")
     parser.add_argument("--painter")
     parser.add_argument("--painter-item", type=int)
+    parser.add_argument("--update-host", metavar="URL",
+                        help="the update host the login server announces: the news step fails unless the client "
+                             "reads it, and reads the server's news from it; without it the step feeds one")
     parser.add_argument("--banker")
     parser.add_argument("--storage-chest")
     parser.add_argument("--unstorable-item", type=int)

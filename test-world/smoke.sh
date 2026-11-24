@@ -17,6 +17,9 @@
 #   SMOKE_CDP_PORT   the port of the browser's DevTools protocol (default 9333)
 #   SMOKE_SERVERS_URL  where a second file server answers with the list of two servers that install.sh wrote
 #                    (README.md, "A page with two servers"); without it the server list step says SKIP
+#   SMOKE_UPDATE_HOST  the update host install.sh --update-host made the login server announce, which the news
+#                    step then requires the client to read; by default SMOKE_SERVERS_URL's game/updates, and
+#                    empty for a login server that announces none (the step then feeds the client one)
 #   SMOKE_PASSWORD   the password of the three test accounts; without it one is made up on the first run and
 #                    kept outside the repository, in ${XDG_STATE_HOME:-~/.local/state}/manantial/smoke-password.
 #                    The first run creates the accounts.
@@ -69,6 +72,9 @@ END
 
 several=()
 [ -z "${SMOKE_SERVERS_URL:-}" ] || several=(--servers-url "$SMOKE_SERVERS_URL")
+# The update host the login server announces: the second file server's game/updates, as README.md has it.
+update_host="${SMOKE_UPDATE_HOST-${SMOKE_SERVERS_URL:+${SMOKE_SERVERS_URL%/}/game/updates}}"
+[ -z "$update_host" ] || several+=(--update-host "$update_host")
 
 exec python3 "$HERE/../tools/smoke_test.py" --url "${SMOKE_URL:-http://127.0.0.1:8093/}" \
   --cdp-port "${SMOKE_CDP_PORT:-9333}" "${world[@]}" "${several[@]}" --fight "$@"
