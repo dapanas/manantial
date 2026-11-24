@@ -209,8 +209,9 @@ A being that players attack.
 _Avoid_: mob, enemy, creature
 
 **Target**:
-The being the local player has picked to act on: the monster it attacks, or the monster, NPC or player picked
-with a key. There is one at a time; stopping an attack drops it.
+The being the local player has picked to act on: the monster it attacks, the monster, NPC or player picked
+with a key, or the player whose player menu was opened while not attacking. There is one at a time; stopping an
+attack drops it. A spell shortcut names it.
 _Avoid_: prey, victim, enemy, selection, focus
 
 **Attacking**:
@@ -301,6 +302,11 @@ _Avoid_: encumbered, burdened, heavy
 A character's money.
 _Avoid_: zeny, gold, GP, money
 
+**Job level**, **Job experience**:
+tmwAthena's second level of a character, with its own experience, which grows apart from the level: each job
+level up gives a skill point. Shown only in the status window, as in the Mana client.
+_Avoid_: class level, profession, trade (a trade is between two players), job (alone)
+
 **Look**:
 What a player shows to others: gender, hair style, hair color and the equipment worn.
 _Avoid_: appearance, outfit, skin
@@ -316,6 +322,57 @@ non-binary, other (that is the client data's name for the neutral drawing, not t
 **Hair style**, **Hair color**:
 The two parts of a look a person picks when creating a character, each known by its number in the client data.
 _Avoid_: haircut, hairdo, hair dye
+
+### Skills and magic
+
+**Skill**:
+A numbered ability the server keeps for a character with a level above 0 (tmwAthena's skill): the basic ones
+(emote, trade, party), magic and its schools, the focus skills. The server lists the ones the character has
+whenever they change; one that is no longer listed is gone. Its name, icon and the description of each level
+come from the client data's `skills.xml`.
+_Avoid_: ability (the Mana client's word for another server's), talent, perk, stat (that is one of the six)
+
+**Skill set**:
+A group of skills that `skills.xml` names (`<set name>`): one tab of the skills window.
+_Avoid_: category, tree, school (that is a kind of magic, which is one skill)
+
+**Skill points**:
+What a character has left to spend on raising skills. Raising a skill costs as many points as its level, and
+only skills the server says can be raised (the focus skills, in The Mana World) take them.
+_Avoid_: stat points (those raise stats), job points
+
+**Focus skill**:
+A skill that only counts while it is activated (tmwAthena's pool skill); a script of the game activates it and
+deactivates it, and the server says which are active. The skills window marks those.
+_Avoid_: pool skill (except in the server's names), stance, passive, buff
+
+**Skills window**:
+The window of the local player's skills, as the Mana client's: a tab per skill set, each skill the character has
+with its icon, name, level and the description of the level it reached, the skill points and the button that
+raises the skill picked; and below, the spell shortcuts. `F5` opens it; its button shows only when the client data
+describes skills.
+_Avoid_: skill dialog, skill tree, abilities window, spell book
+
+**Spell**:
+A line of chat that a script of the game takes as an incantation (`registercmd`): its first word, by custom
+starting with `#`, then what follows (often the name of who it is cast on). The server swallows it: nobody sees
+it, and what it does shows as effects, MP spent, status effects and the script's messages. To send one is to
+cast it, from the chat or from a spell shortcut.
+_Avoid_: command (a chat command is the client's, with `/`), skill (a spell needs one, it is not one),
+incantation, invoke
+
+**Spell shortcut**:
+A shortcut that holds a spell's line instead of an item: a line the player writes in the skills window, or the one
+a skill of `skills.xml` gives (`invokeCmd`). A tap sends it, with `<TARGET>` in it replaced by the target's name,
+or dropped when there is no target. Nothing sends it but the player's tap or key, and never sooner than the
+server takes a chat line.
+_Avoid_: macro, spell slot, quick cast, hotkey
+
+**Skill failure**:
+The server's word that the local player may not do something for want of a skill (`SMSG_SKILL_FAILED`): what it
+was (trade, emote, party…) and why (the skill's level, MP, too soon…). The client says it in a notice and in the
+chat history, as the Mana client does.
+_Avoid_: skill error, cast failure (a spell's refusal is a script's message)
 
 ### Items
 
@@ -767,8 +824,8 @@ character that will wear it exists, and each character's on the character select
 _Avoid_: portrait, avatar, thumbnail
 
 **Window**:
-A panel that opens over the map and closes again: bag, status, quests, settings, party, shop, chat, keys, trade,
-storage, player menu.
+A panel that opens over the map and closes again: bag, status, skills, quests, settings, party, shop, chat, keys,
+trade, storage, player menu.
 _Avoid_: panel, modal, popup
 
 **Bag**:
@@ -788,12 +845,12 @@ _Avoid_: social window (the Mana client's), party panel, group window
 
 **Shortcut bar**:
 The row of the HUD that holds shortcuts in numbered places, so an item is used or equipped without opening the
-bag.
+bag, or a spell cast without typing it.
 _Avoid_: quick bar, hotbar, toolbar, quick slots
 
 **Shortcut**:
-An item set to one place of the shortcut bar. It stays set when the character runs out of that item, and keeps
-its place when another shortcut is removed.
+An item, or a spell's line (a spell shortcut), set to one place of the shortcut bar. An item's stays set when
+the character runs out of that item, and every shortcut keeps its place when another one is removed.
 _Avoid_: hotkey, quick slot, favorite
 
 **Place**:
@@ -817,7 +874,8 @@ for whoever uses it, whatever the account.
 _Avoid_: options, preferences, setup, config (that is the server's `config.json`)
 
 **Status**:
-The window that shows the local player's HP, experience and stats, and where stat points are spent.
+The window that shows the local player's HP, experience, job level and job experience, stats and skill points,
+and where stat points are spent.
 _Avoid_: character sheet, profile, stats window
 
 **Overlay**:
