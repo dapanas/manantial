@@ -1436,6 +1436,7 @@ export class World {
     this.pendingAction = null;
     if (a.type === 'talk') {
       this.trade.withdrawPending();      // talking to an NPC goes first: the server refuses requests meanwhile
+      this.storage.talked();       // what follows may be a storage opened anew
       this.connection.send('CMSG_NPC_TALK', { 'block id': a.id, unused: 0 });
     } else if (a.type === 'attack') {
       const being = this.beings.get(a.id);

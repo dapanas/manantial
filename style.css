@@ -1391,8 +1391,8 @@ button.link:active { background: var(--surface-pressed); }
 #news-question[hidden], #news-buttons[hidden], #news-body[hidden] { display: none; }
 #news-question p { margin: 0; font-size: 14px; }
 #news-ask { font-weight: 600; }
-#news-address { max-height: 5.8em; overflow-y: auto; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--surface); overflow-wrap: anywhere; user-select: text; }
-#news-site { color: var(--text-secondary); }
+#news-address { max-height: 4.4em; overflow-y: auto; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--surface); overflow-wrap: anywhere; user-select: text; }
+#news-site { max-height: 4.4em; overflow-y: auto; overflow-wrap: anywhere; color: var(--text-secondary); }
 .news-row { display: flex; gap: 8px; }
 .news-row button { flex: 1 1 0; }
 #news-buttons { flex: none; display: grid; padding: 10px 16px calc(10px + var(--safe-bottom)); border-top: 1px solid var(--border); }

@@ -115,6 +115,8 @@ async function loadConfig() {
       trade: e.trade !== false,
       // A news file of its own (a path of the page's server), read in place of the game's.
       news: typeof e.news === 'string' ? e.news : null,
+      // "updateHostNews": false: the news is never read from the update host this server announces.
+      updateHostNews: e.updateHostNews !== false,
     };
   };
   const { servers: listed, ...common } = c;
@@ -265,6 +267,7 @@ async function loadGame() {
   $('settings-sound-note').hidden = sound.supported;
   gameLicense = readGameLicense(game);
   news.gameFile = gameNewsFile(game.news);
+  news.fromUpdateHost = game.updateHostNews !== false;
   if (game.news !== undefined && !news.gameFile) console.warn('game.json: news must be a path inside the game\'s folder');
   if (game.themeColor) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', game.themeColor);
   const withTheme = new URLSearchParams(location.search).get('theme') !== 'none';
@@ -326,10 +329,11 @@ function setUpLogin() {
       // The news of the server, read while the login goes on and shown, when it is new, before the characters.
       const unseen = newsUnseen;
       newsUnseen = false;
+      const signal = leaving.signal;
       startNews();
       const result = await login(config, form, (text) => { log(`step: ${text}`); say(text); },
         { signal: leaving.signal, chooseGameWorld: askGameWorld,
-          beforeCharacters: (accepted) => newsBeforeCharacters(accepted, unseen) });
+          beforeCharacters: (accepted) => newsBeforeCharacters(accepted, signal, unseen) });
       if (result.characters) {
         log(`login: ${user} has ${result.characters.list.length} characters`);
         say('');
@@ -358,19 +362,29 @@ function setUpLogin() {
 // The news of the server played (news.js): read at every login from the login screen, while the login goes on,
 // and shown in the news notice before the characters are asked for, where the Mana client shows its updater
 // window (gui/updaterwindow.cpp), when its text is not the one this browser's player last went on from. The
-// notice has one button, "Continue"; Enter and Escape press it. A file that takes longer than NEWS_QUIET_MS shows
-// the notice meanwhile, so that its button gives the read up; one that never comes is given up by itself
-// (NEWS_WAIT_MS) and the login goes on. Once read in a session, the news can be read again from the character
+// notice has one button, "Continue"; Enter and Escape press it. A news file of the game that takes longer than
+// NEWS_QUIET_MS shows the notice meanwhile, so that its button gives the read up; one that never comes is given
+// up by itself (NEWS_WAIT_MS) and the login goes on.
+// The update host's news is another matter: its address is the server's choice, and how long the login takes to
+// go on would tell that server what the address did in the player's network (refused at once, silent, answered
+// with something else). So a login waits for it NEWS_HOST_WAIT_MS at most, and exactly that long whenever no
+// news came of it, whatever the reason; the browser then remembers that the server's update host gave nothing,
+// and the next logins do not wait at all: the file is asked for behind the login, and if it gives news after
+// all, the "News" link shows it and the login after that waits for it again. Once read in a session, the news can be read again from the character
 // selection and from the settings; a reconnection and a change of character never show it.
 // A link of the news that leads to an http or https address is a button: it asks first, showing the whole address
 // it leads to (never its label, which may say anything) and its site, and opens it in a new tab that knows
 // nothing of this page. Any other link is shown as its label or the name it stands for, as in a dialog.
 
 const NEWS_QUIET_MS = 400;         // a news file that arrives within this is never seen loading
+const NEWS_HOST_WAIT_MS = 1500;    // how long a login waits for an update host's news, and for its failure
+const NO_HOST_NEWS = '-';          // kept in place of a mark: the server's update host gave no news last time
 const NEWS_TAPS_AFTER_MS = 500;    // "Continue" and "Open" take no tap for this long after they come under the finger
 const newsRead = new NewsRead();
 const news = {
   gameFile: null,                  // the address of the news file the game file names
+  fromUpdateHost: true,            // false: the game file says never to read an update host's news
+  waited: 0,                       // for the test API: how long the last login waited for the news, in ms
   override: undefined,             // for the test API: the game file's "news" as a test gives it (null: none)
   early: null,                     // {url, promise, stop}: the read started with the login
   source: null,                    // {kind: 'game' | 'updateHost', url}: where this session's news is read from
@@ -395,15 +409,16 @@ function newsDeaf() { return performance.now() - news.deafSince < NEWS_TAPS_AFTE
 function newsSource(updateHost) {
   const named = news.override === undefined ? ownNewsFile(config.news) || news.gameFile : gameNewsFile(news.override);
   if (named) return { kind: 'game', url: named };
-  const hosted = hostNewsFile(updateHost);
+  const hosted = news.fromUpdateHost && config.updateHostNews ? hostNewsFile(updateHost) : null;
   return hosted ? { kind: 'updateHost', url: hosted } : null;
 }
 
-/** Starts reading a news file: {url, promise (its text or null), stop()}. */
-function readNews(url) {
+/** Starts reading a news file: {url, promise (its text or null), stop()}. An update host's must be where it was
+ *  asked for: the address checked is the one read. */
+function readNews(url, kind = 'game') {
   const control = new AbortController();
   const read = ++news.reads;
-  const promise = fetchNews(url, control.signal).then((text) => {
+  const promise = fetchNews(url, control.signal, { redirects: kind !== 'updateHost' }).then((text) => {
     if (read === news.reads) news.lastRead = text === null ? 'none' : 'text';
     log(`news: ${text === null ? 'none' : `${text.length} characters`}`);
     return text;
@@ -427,29 +442,62 @@ function drawNewsLinks() {
 /**
  * The login server accepted the account: the login goes on once this resolves. With no news, or news this
  * browser's player went on from already, at once; with new news, when the player presses "Continue".
+ * signal: the login's; once it aborts (the player left) nothing more is shown.
  * unseen: for the test API, a login that goes on from whatever news there is without the notice.
  */
-async function newsBeforeCharacters(accepted, unseen = false) {
+async function newsBeforeCharacters(accepted, signal, unseen = false) {
+  const started = performance.now();
+  const gone = () => signal.aborted;
   news.updateHost = accepted.toldUpdateHost || null;
   news.source = newsSource(accepted.updateHost);
   news.text = null;
+  news.waited = 0;
   drawNewsLinks();
   const early = news.early;
   news.early = null;
   if (!news.source) { if (early) early.stop(); return; }
+  const { kind, url } = news.source;
+  const server = config.name;
   let reading = early;
-  if (!reading || reading.url !== news.source.url) {
+  if (!reading || reading.url !== url) {
     if (early) early.stop();
-    reading = readNews(news.source.url);
+    reading = readNews(url, kind);
   }
-  const first = await Promise.race([reading.promise.then((text) => ({ text })),
-    new Promise((resolve) => { setTimeout(resolve, NEWS_QUIET_MS, null); })]);
-  if (unseen) { takeNews(await reading.promise); return; }
+  const within = (ms) => Promise.race([reading.promise.then((text) => ({ text })),
+    new Promise((resolve) => { setTimeout(resolve, Math.max(0, ms), null); })]);
+  let first;
+  if (kind === 'updateHost') {
+    if (newsRead.get(server) === NO_HOST_NEWS) {
+      // It gave nothing last time: the login does not wait for it. If it gives news now, the session has it,
+      // and the next login waits again.
+      reading.promise.then((text) => {
+        if (gone() || text === null) return;
+        if (newsRead.get(server) === NO_HOST_NEWS) newsRead.set(server, null);
+        if (news.source && news.source.url === url) takeNews(text);
+      });
+      return;
+    }
+    first = await within(NEWS_HOST_WAIT_MS);
+    if (!first || first.text === null) {
+      // No news, for whatever reason: the login goes on at the same moment in every case.
+      reading.stop();
+      await new Promise((resolve) => { setTimeout(resolve, Math.max(0, NEWS_HOST_WAIT_MS - (performance.now() - started))); });
+      if (!gone()) newsRead.set(server, NO_HOST_NEWS);
+      news.waited = performance.now() - started;
+      return;
+    }
+  } else if (unseen) first = { text: await reading.promise };
+  else first = await within(NEWS_QUIET_MS);
+  if (gone()) { reading.stop(); return; }
   if (first) {
     takeNews(first.text);
-    if (first.text === null || newsMark(first.text) === newsRead.get(config.name)) return;
+    if (unseen || first.text === null || newsMark(first.text) === newsRead.get(server)) {
+      news.waited = performance.now() - started;
+      return;
+    }
   }
   await new Promise((resolve) => { openNews('new', reading, null, resolve); });
+  news.waited = performance.now() - started;
 }
 
 /** The news read in this session, for the "News" links. */
@@ -504,6 +552,7 @@ async function showNewsText(text, reading) {
     if (news.reading !== reading) return;
   }
   drawNews(text);
+  if (news.mode === 'new') news.deafSince = performance.now();    // it came under the finger just now
 }
 
 /**
@@ -543,7 +592,7 @@ function closeNews() {
 /** Reads the news again, from one of its links. */
 function readNewsAgain(opener) {
   if ($('news').open || news.text === null || !news.source) return;
-  openNews('again', readNews(news.source.url), opener);
+  openNews('again', readNews(news.source.url, news.source.kind), opener);
 }
 
 function drawNewsQuestion() {
@@ -574,16 +623,18 @@ function answerNewsLink(open) {
 }
 
 function setUpNews() {
-  // A tap is held back for a moment after the button comes under the finger; a key is not (its click has no
-  // detail).
-  const tapped = (e) => !(e.detail > 0 && newsDeaf());
-  $('news-continue').addEventListener('click', (e) => { if (tapped(e)) closeNews(); });
-  $('news-open').addEventListener('click', (e) => { if (tapped(e)) answerNewsLink(true); });
+  // A tap is held back for a moment after the button comes under the finger. So is a key on the notice that
+  // came by itself, between the login and the characters: the Enter that sent the login, pressed again, must
+  // not go on from news nobody saw. On what the player opened, a key is not held back (its click has no detail).
+  const held = (e) => newsDeaf() && (e.detail > 0 || (news.mode === 'new' && !news.asking));
+  $('news-continue').addEventListener('click', (e) => { if (!held(e)) closeNews(); });
+  $('news-open').addEventListener('click', (e) => { if (!(e.detail > 0 && newsDeaf())) answerNewsLink(true); });
   $('news-cancel').addEventListener('click', () => answerNewsLink(false));
   // Escape: the browser's own "cancel" of a dialog. It takes the link question back first.
   $('news').addEventListener('cancel', (e) => {
     e.preventDefault();
-    if (news.asking) answerNewsLink(false); else closeNews();
+    if (news.asking) answerNewsLink(false);
+    else if (!(news.mode === 'new' && newsDeaf())) closeNews();
   });
   $('news').addEventListener('close', () => { if (news.mode) closeNews(); });
   // Enter goes on, wherever the focus is, unless it is on a link or on a button of the link question (which it
@@ -593,7 +644,7 @@ function setUpNews() {
     const button = e.target.closest('button');
     if (button && button !== $('news-continue')) return;
     e.preventDefault();
-    if (!e.repeat) closeNews();
+    if (!e.repeat && !(news.mode === 'new' && newsDeaf())) closeNews();
   });
   $('selection-news').addEventListener('click', () => readNewsAgain($('selection-news')));
   $('settings-news').addEventListener('click', () => readNewsAgain($('settings-news')));
@@ -5027,7 +5078,8 @@ function clearDialogText() {
 function onDialog(event) {
   const box = $('dialog');
   if (event.type === 'end') {
-    // The server dropped the dialog without notice (fainting, map change): it is closed without answering.
+    // The server dropped the dialog without notice (a map change, a respawn's too), or the script ended it: it
+    // is closed without answering.
     clearDialogText();
     talk.changes = [];
     drawChanges();
@@ -5720,7 +5772,7 @@ window.webClient = {
     asking: news.asking && { ...news.asking, address: $('news-address').textContent, siteLine: $('news-site').textContent },
     deaf: newsDeaf(), focused: document.activeElement ? document.activeElement.id : null,
     button: $('news-continue').textContent,
-    known: news.text !== null, source: news.source, updateHost: news.updateHost, reads: news.reads,
+    known: news.text !== null, source: news.source, updateHost: news.updateHost, reads: news.reads, waited: news.waited,
     lastRead: news.lastRead, mark: config ? newsRead.get(config.name) : null,
   }),
   /** The game file's "news" as a test wants it: a path inside the game's folder, null for a game that names no
@@ -5728,6 +5780,13 @@ window.webClient = {
   setNewsFile: (path) => { news.override = path; },
   /** Forgets what this browser remembers of the server's news: the next login finds it new. */
   forgetNews: () => { if (config) newsRead.set(config.name, null); },
+  /** The address news.txt would be asked for at an update host, by a page served from {protocol, hostname}
+   *  (this page's when not given); null when that host is never asked. */
+  newsFileAt: (host, page) => hostNewsFile(host, page || location),
+  /** Where the news would be read from with that update host announced ({kind, url} or null), and the game
+   *  file's switch for the update host's news (updateHostNews) as a test wants it. */
+  newsSourceFor: (host) => newsSource(host),
+  setUpdateHostNews: (on) => { news.fromUpdateHost = !!on; },
   /** The update host of every login server from now on (null: none; undefined: what each announces). */
   feedUpdateHost: (host) => feedUpdateHost(host),
   /** The character creation screen: whether it shows, the name typed, the look chosen, what there is to choose

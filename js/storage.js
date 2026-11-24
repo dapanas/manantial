@@ -37,8 +37,9 @@
 //   window again: lists and a status are held, and forgotten when the answer comes. With no answer within
 //   CLOSE_WAIT_MS (the server held no storage open), a status held opens the storage after all: it was a new
 //   one. The server takes one close every 100 ms and drops the rest: each close waits its turn after the one
-//   before it, sent or still waiting. A close the server never answers, with no status since, is told once
-//   more: the server answers every close of a storage it holds open, so the first one was lost or dropped.
+//   before it, sent or still waiting. A close the server never answers, with no status since and no NPC talked
+//   to since (which may open a storage anew), is told once more when that wait is over: the server answers
+//   every close of a storage it holds open, so the first one was lost or dropped.
 // - A death closes nothing on the server, which goes on moving a dead player's items. This client keeps no
 //   storage open while the local player is dead, as it trades with nobody then: the open one is closed at the
 //   death, telling the server and the player, and one the server opens for a dead player (a script that opens
@@ -70,7 +71,7 @@ export class Storage {
     // Stores and retrieves whose answer has not come: {kind, slot (of the inventory or of the storage), item,
     // isEquipment, at}.
     this._asked = [];
-    this._closing = null;          // {timer, status}: the client closed and the server has not answered yet
+    this._closing = null;          // {timer, status, talked}: the client closed and the server has not answered yet
     this._lastClose = -Infinity;   // when the last CMSG_CLOSE_STORAGE went out, or is due to go out
   }
 
@@ -300,28 +301,29 @@ export class Storage {
   }
 
   /** Tells the server to close the storage. Until it answers, a status is held: one sent before it heard this
-   *  close is forgotten with the answer; one that comes with no answer at all was a storage opened anew. With
-   *  neither an answer nor a status in CLOSE_WAIT_MS the close is told once more, and waited for as long. */
+   *  close is forgotten with the answer; one that comes with no answer at all was a storage opened anew, and
+   *  opens it once CLOSE_WAIT_MS are over. With neither an answer nor a status by then the close is told once
+   *  more, unless the player talked to an NPC meanwhile (a storage that opens then is one asked for, which a
+   *  second close must not shut); whatever comes after is taken as it comes. */
   _tellClose() {
     if (this.world.offline) return;
     this._sendClose();
     this._endClosing();
-    const closing = { status: null, again: false };
-    const expired = () => {
+    const closing = { status: null, talked: false };
+    closing.timer = setTimeout(() => {
       if (this._closing !== closing) return;
-      if (!closing.status && !closing.again && !this.world.offline) {
-        closing.again = true;
-        this._sendClose();
-        closing.timer = setTimeout(expired, CLOSE_WAIT_MS);
-        return;
-      }
       this._closing = null;
       if (closing.status) this._status(closing.status.used, closing.status.max);
-      else this._held = { items: null, equipment: null };
-    };
-    closing.timer = setTimeout(expired, CLOSE_WAIT_MS);
+      else {
+        this._held = { items: null, equipment: null };
+        if (!closing.talked && !this.world.offline) this._sendClose();
+      }
+    }, CLOSE_WAIT_MS);
     this._closing = closing;
   }
+
+  /** The player talked to an NPC: a storage the server opens from now on is one the player asked for. */
+  talked() { if (this._closing) this._closing.talked = true; }
 
   /** Closes the storage: the server is told, and a script that opened it goes on. */
   close() {

@@ -10,6 +10,9 @@
 // - or else, when neither names one, from news.txt at the update host the login server announces
 //   (SMSG_UPDATE_HOST), as the Mana client. That is another site's file: it arrives only when that site allows
 //   the page to read it (Access-Control-Allow-Origin) and, for a page served over https, is served over https.
+//   The server chooses that address and the player's browser asks for it: hostNewsFile() says which addresses
+//   are asked at all, and whoever serves it sees the player's own address, which the game server behind its
+//   bridge does not. A deployment can turn this source off.
 //
 // Whatever goes wrong (no file, a refusal, another kind of file, too large, too slow) there is no news, and
 // nothing is said: the login goes on. The text is never trusted: this file only reads and cuts it, and the page
@@ -38,26 +41,66 @@ export function ownNewsFile(path) {
   }
 }
 
-/** The address of news.txt at an update host, as the Mana client builds it (the host without its last
- *  slashes, then "/news.txt"); null when the host is no http or https address. */
-export function hostNewsFile(host) {
-  if (typeof host !== 'string') return null;
-  const address = linkAddress(`${host.trim().replace(/\/+$/, '')}/news.txt`);
-  return address && address.href;
+/** Whether a host name is of the machine itself or of a network of its own, which the public Internet does
+ *  not reach: localhost, a name without a dot or under .local, .localhost, .internal, .lan or .home.arpa, and
+ *  an address written out that is loopback, private, shared, link-local or unspecified. hostname: as URL gives
+ *  it (an IPv4 address in any spelling comes out dotted; an IPv6 one in brackets). A public name that resolves
+ *  to such an address is not caught here: a page cannot know what a name resolves to. */
+export function isLocalHost(hostname) {
+  const name = hostname.toLowerCase().replace(/\.$/, '');
+  if (name.startsWith('[')) {
+    const address = name.slice(1, -1);
+    // Everything but global unicast (2000::/3) is local or special; so is an IPv4 address carried inside one.
+    return !/^[23]/.test(address) || /^(2002|64:ff9b):/.test(address) || address.includes('.');
+  }
+  const ip = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(name);
+  if (ip) {
+    const [a, b] = [Number(ip[1]), Number(ip[2])];
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19));
+  }
+  return !name.includes('.') || /(^|\.)(localhost|local|internal|lan|home\.arpa)$/.test(name);
+}
+
+/**
+ * The address of news.txt at an update host, as the Mana client builds it (the host without its last slashes,
+ * then "/news.txt"); null when the host is not one this client asks. The login server chooses that address, and
+ * the browser asks for it from the player's own network, so it must be no more than a place on the public web:
+ * an http or https address (https when the page is served so) with no user, password, query or fragment, and
+ * no host of the machine itself or of a private network (isLocalHost), unless the page itself is served from
+ * such a host (a development machine, a game played inside a home network).
+ * page: where the page is served from ({protocol, hostname}), location by default.
+ */
+export function hostNewsFile(host, page = location) {
+  if (typeof host !== 'string' || !/^https?:\/\//i.test(host.trim()) || /[?#\s\\]/.test(host.trim())) return null;
+  let url;
+  try {
+    url = new URL(host.trim());
+  } catch {
+    return null;
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) return null;
+  if (url.username || url.password || url.search || url.hash) return null;
+  if (page.protocol === 'https:' && url.protocol !== 'https:') return null;
+  if (isLocalHost(url.hostname) && !isLocalHost(page.hostname)) return null;
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/news.txt`;
+  return url.href;
 }
 
 /**
  * What a link of the news leads to, when it may be opened: {href, site}, the whole address as the browser will
  * ask for it (not as it was written, and never its label) and the name of its site alone. Only an absolute
- * http or https address, written so (as the Mana client asks, gui/widgets/itemlinkhandler.cpp); anything else
- * (an item's id, javascript:, data:, ftp:, a path) gives null.
+ * http or https address, written so (as the Mana client asks, gui/widgets/itemlinkhandler.cpp) and without a
+ * user or a password in it; anything else (an item's id, javascript:, data:, ftp:, a path) gives null.
  */
 export function linkAddress(target) {
   if (typeof target !== 'string' || !/^https?:\/\//i.test(target.trim())) return null;
   try {
     const url = new URL(target.trim());
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    if (!url.hostname) return null;
+    // No user before the site's name: "https://bank.example@other.example/" reads as the first and leads to
+    // the second.
+    if (!url.hostname || url.username || url.password) return null;
     return { href: url.href, site: url.hostname };
   } catch {
     return null;
@@ -67,9 +110,10 @@ export function linkAddress(target) {
 /**
  * Reads a news file: resolves to its text, or to null when there is none to show (see the top of this file).
  * It never rejects. signal: an AbortSignal that gives up at once (the player went on); it gives up by itself
- * after NEWS_WAIT_MS. No credential and no referrer travel with the request.
+ * after `wait` ms. No credential and no referrer travel with the request. redirects: false for a file that
+ * must be where it was asked for (an update host's: the address asked is the one that was checked).
  */
-export async function fetchNews(url, signal = null, wait = NEWS_WAIT_MS) {
+export async function fetchNews(url, signal = null, { wait = NEWS_WAIT_MS, redirects = true } = {}) {
   const control = new AbortController();
   const stop = () => control.abort();
   const timer = setTimeout(stop, wait);
@@ -79,12 +123,14 @@ export async function fetchNews(url, signal = null, wait = NEWS_WAIT_MS) {
   }
   try {
     const response = await fetch(url, {
-      cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'follow', signal: control.signal,
+      cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: redirects ? 'follow' : 'error',
+      signal: control.signal,
     });
     if (!response.ok || !response.body) return null;
     // A page answered in the file's place (a server that answers every path with its front page) is no news.
-    const kind = (response.headers.get('Content-Type') || '').toLowerCase();
-    if (kind && !kind.startsWith('text/plain')) return null;
+    // So is a file sent without saying what it is.
+    const kind = (response.headers.get('Content-Type') || '').trim().toLowerCase();
+    if (!/^text\/plain(\s*;|$)/.test(kind)) return null;
     if (Number(response.headers.get('Content-Length')) > NEWS_MAX_BYTES) { control.abort(); return null; }
     const reader = response.body.getReader();
     const parts = [];
@@ -132,27 +178,31 @@ const KEY = 'news';
 /** The news each server's players read on this browser: the mark of the last text they went on from, by the
  *  server's name. Kept in the browser's storage; where that is blocked, for the page. */
 export class NewsRead {
-  constructor() { this.marks = {}; }
+  constructor() { this.own = new Map(); }       // what this page set: it holds for the page, whatever the storage keeps
 
-  /** What the storage holds now (another tab may have gone on from the news meanwhile), or else what this
-   *  page remembers. */
-  _load() {
+  _stored() {
     try {
       const stored = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-        this.marks = Object.fromEntries(Object.entries(stored).filter(([, mark]) => typeof mark === 'string'));
+        return Object.fromEntries(Object.entries(stored).filter(([, mark]) => typeof mark === 'string'));
       }
-    } catch { /* storage blocked or damaged: what this page remembers */ }
+    } catch { /* storage blocked or damaged: nothing kept */ }
+    return {};
   }
 
+  /** The mark kept for a server, or null: what this page set, else what the storage holds (another tab's, an
+   *  earlier visit's). */
   get(server) {
-    this._load();
-    return Object.hasOwn(this.marks, server) ? this.marks[server] : null;
+    if (this.own.has(server)) return this.own.get(server);
+    const stored = this._stored();
+    return Object.hasOwn(stored, server) ? stored[server] : null;
   }
 
+  /** Keeps a mark for a server (null: none). A storage that is blocked or full keeps it for this page only. */
   set(server, mark) {
-    this._load();
-    if (mark === null) delete this.marks[server]; else this.marks[server] = mark;
-    try { localStorage.setItem(KEY, JSON.stringify(this.marks)); } catch { /* storage blocked: for this page only */ }
+    this.own.set(server, mark);
+    const stored = this._stored();
+    if (mark === null) delete stored[server]; else stored[server] = mark;
+    try { localStorage.setItem(KEY, JSON.stringify(stored)); } catch { /* for this page only */ }
   }
 }

@@ -208,12 +208,12 @@ export async function checkServer(server, ms = SERVER_CHECK_WAIT) {
 let fedGameWorlds = null;
 export function feedGameWorlds(worlds) { fedGameWorlds = Array.isArray(worlds) && worlds.length ? worlds : null; }
 
-/** The login server's answer (SMSG_LOGIN_DATA) with the fed game worlds as its list. */
 /** For the test API: the update host of every login server from now on, whatever it announces (null: none);
  *  undefined gives the servers their word back. */
 let fedUpdateHost;
 export function feedUpdateHost(host) { fedUpdateHost = host === undefined || host === null ? host : String(host); }
 
+/** The login server's answer (SMSG_LOGIN_DATA) with the fed game worlds as its list. */
 function withFedGameWorlds(reply) {
   const { headLength, repeatLength, repeatFields: fields } = reply.def;
   const real = reply.records()[0];

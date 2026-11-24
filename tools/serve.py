@@ -547,8 +547,11 @@ class Handler(BaseHTTPRequestHandler):
             kind += "; charset=utf-8"
         stat = file.stat()
         modified = email.utils.formatdate(stat.st_mtime, usegmt=True)
+        # The news of an update host is read by pages of other origins: by the name asked for, not by what a
+        # link of the folder leads to.
+        shared = bool(game) and path.startswith("/game/") and path.rsplit("/", 1)[-1] == "news.txt"
         if self.headers.get("If-Modified-Since") == modified:
-            self._headers(304, kind, 0, modified=modified)      # the browser's copy is still good
+            self._headers(304, kind, 0, modified=modified, shared=shared)   # the browser's copy is still good
             return
         # A part of the file (Range): media elements ask for parts, and Safari plays no <audio> from a server
         # that answers them with the whole file. An If-Range that names another version gets the whole file.
@@ -560,8 +563,6 @@ class Handler(BaseHTTPRequestHandler):
             self._headers(416, kind, 0, modified=modified, content_range="bytes */%d" % stat.st_size)
             return
         start, end = part or (0, stat.st_size - 1)
-        # The news of an update host is read by pages of other origins.
-        shared = bool(game) and path.startswith("/game/") and file.name == "news.txt"
         if part:
             self._headers(206, kind, end - start + 1, modified=modified,
                           content_range="bytes %d-%d/%d" % (start, end, stat.st_size), shared=shared)
