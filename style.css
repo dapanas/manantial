@@ -68,6 +68,18 @@
   --chat-announcement: var(--highlight);
   --chat-party: #d9f7cf;
   --chat-party-speaker: #a4e58c;
+  /* text a script painted with a text code, ##0 to ##9, on a panel (the Mana client's black, red, green, blue,
+     orange, yellow, pink, purple, gray and brown, darkened to read on the surface) */
+  --text-code-0: var(--text);
+  --text-code-1: #c41c1c;
+  --text-code-2: #1a7a1a;
+  --text-code-3: #1a3fd6;
+  --text-code-4: #a35400;
+  --text-code-5: #7a6400;
+  --text-code-6: #c2109a;
+  --text-code-7: #7a1ad6;
+  --text-code-8: #5f6672;
+  --text-code-9: #8e4c17;
   /* drawn on the canvas (js/theme.js reads these) */
   --name-player: #ffffff;
   --name-npc: #cfe3ff;
@@ -1154,6 +1166,19 @@ button.danger:active { background: var(--danger-strong); }
 #shop-buttons button:disabled { opacity: 0.5; }
 #dialog-text { font-size: 17px; line-height: 1.45; max-height: 40vh; overflow: auto; }
 #dialog-text p { margin: 0 0 8px; }
+#dialog-text hr, .quest hr { width: 100%; margin: 0 0 8px; border: 0; border-top: 1px solid var(--border); }
+/* Text codes (js/text-codes.js): the runs of a script's text that a code colors or makes bold. */
+.text-code-0 { color: var(--text-code-0); }
+.text-code-1 { color: var(--text-code-1); }
+.text-code-2 { color: var(--text-code-2); }
+.text-code-3 { color: var(--text-code-3); }
+.text-code-4 { color: var(--text-code-4); }
+.text-code-5 { color: var(--text-code-5); }
+.text-code-6 { color: var(--text-code-6); }
+.text-code-7 { color: var(--text-code-7); }
+.text-code-8 { color: var(--text-code-8); }
+.text-code-9 { color: var(--text-code-9); }
+.text-bold { font-weight: 700; }
 #dialog-changes { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
 #dialog-changes:empty { display: none; }
 

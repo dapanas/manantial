@@ -12,6 +12,7 @@ import { Resources } from './resources.js';
 import { GameData } from './data.js';
 import { GameMap, TILE } from './map.js';
 import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS } from './world.js';
+import { parseTextCodes } from './text-codes.js';
 import { build } from './net.js';
 import { Particles } from './particles.js';
 import { loadSprite, Sprite } from './sprites.js';
@@ -2891,7 +2892,14 @@ function drawQuests() {
         const label = { questgiver: 'quests.giver', giver: 'quests.giver', coordinates: 'quests.where',
           reward: 'quests.reward' }[f.type];
         if (label) paragraph.className = 'info';
-        paragraph.textContent = label ? t(label, { text: f.text }) : f.text;
+        // A quest's text may carry text codes, painted as in a dialog (the Mana client's quest details are a
+        // BrowserBox too); the short facts under a label show without them.
+        if (label) paragraph.textContent = t(label, { text: cleanText(f.text, data) });
+        else {
+          const painted = paintedText(f.text);
+          if (painted.separator) { body.append(document.createElement('hr')); continue; }
+          paragraph.append(...painted.nodes);
+        }
         body.append(paragraph);
       }
       box.append(summary, body);
@@ -4315,6 +4323,43 @@ function drawChanges() {
   }));
 }
 
+// The keys the Mana client names in a script's text ("###keyTalk;", keyboardconfig.cpp) that this client has,
+// each as the keys window writes it: a text key, or the key's own name.
+const SCRIPT_KEYS = {
+  MoveUp: '↑', MoveDown: '↓', MoveLeft: '←', MoveRight: '→', Attack: 'keys.leftCtrl', TargetAttack: 'X',
+  Talk: 'T', Target: 'keys.leftShift', TargetMonster: 'A', TargetNPC: 'N', TargetPlayer: 'Q', Pickup: 'Z',
+  HideWindows: 'H', BeingSit: 'S', WindowHelp: 'F1', WindowStatus: 'F2', WindowInventory: 'F3',
+  WindowMinimap: 'F6', WindowChat: 'F7', WindowSetup: 'F9', WindowSocial: 'F11', Chat: 'keys.enter',
+  OK: 'keys.space',
+};
+
+/** What the text codes of a text stand for here: the names of items and monsters, and of keys. */
+const codeNames = {
+  link: (target) => (data ? data.linkName(target) : ''),
+  key: (action) => {
+    const key = Object.hasOwn(SCRIPT_KEYS, action) ? SCRIPT_KEYS[action] : '';
+    return key.startsWith('keys.') ? t(key) : key;
+  },
+};
+
+/**
+ * A text with its text codes painted (text-codes.js), as the Mana client's BrowserBox paints an NPC's line or a
+ * quest's: {separator, text, nodes}. The nodes are text nodes and spans made here, a span per run that has a
+ * color (class text-code-N, whose color is the theme variable --text-code-N) or is bold (text-bold): what a
+ * script or a player wrote is only ever text, never markup.
+ */
+function paintedText(text) {
+  const { separator, runs } = parseTextCodes(text, codeNames);
+  const nodes = runs.map((run) => {
+    if (run.color === null && !run.bold) return document.createTextNode(run.text);
+    const span = document.createElement('span');
+    span.className = [run.color === null ? '' : `text-code-${run.color}`, run.bold ? 'text-bold' : ''].filter(Boolean).join(' ');
+    span.textContent = run.text;
+    return span;
+  });
+  return { separator, text: runs.map((run) => run.text).join(''), nodes };
+}
+
 function onDialog(event) {
   const box = $('dialog');
   if (event.type === 'end') {
@@ -4335,13 +4380,17 @@ function onDialog(event) {
   }
   if (event.type === 'text') {
     if (talk.clearOnNext) { talk.lines = []; talk.clearOnNext = false; }
-    const text = cleanText(event.text).trim();
-    const speaker = /^\[(.+)\]$/.exec(text);     // the "[Name]" line that the script's mesn command writes
+    // Each line as the script wrote it: its text codes are painted when it is drawn.
+    const line = event.text.trim();
+    const { separator, text } = paintedText(line);
+    const speaker = separator ? null : /^\[(.+)\]$/.exec(text.trim());   // the "[Name]" line that the script's mesn command writes
     if (speaker) $('dialog-speaker').textContent = speaker[1];
-    else if (text) talk.lines.push(text);
-    $('dialog-text').replaceChildren(...talk.lines.map((line) => {
+    else if (separator || text.trim()) talk.lines.push(line);
+    $('dialog-text').replaceChildren(...talk.lines.map((written) => {
+      const painted = paintedText(written);
+      if (painted.separator) return document.createElement('hr');
       const p = document.createElement('p');
-      p.textContent = line;
+      p.append(...painted.nodes);
       return p;
     }));
     $('dialog-buttons').replaceChildren();
@@ -4372,7 +4421,7 @@ function onDialog(event) {
     // Up and Down move the highlight through the options (and "Leave"); Enter or Space picks it; the number
     // keys pick an option directly, and on a computer's screen each option shows its number.
     const options = event.options.map((option, i) => {
-      const b = button(cleanText(option), () => {
+      const b = button(cleanText(option, data), () => {
         talk.clearOnNext = true;
         $('dialog-buttons').replaceChildren();
         world.dialogChoose(i);
@@ -4742,6 +4791,19 @@ window.webClient = {
   quests: () => [...world.quests].map(([id, value]) => ({ id, value })),
   dialog: () => ({
     open: !$('dialog').hidden, speaker: $('dialog-speaker').textContent, text: $('dialog-text').innerText,
+    // The lines as drawn: a separator, or the runs of a line, each with its text, the text code that colors it
+    // (0 to 9, or null), and the color and weight it is drawn with; and every element the text holds.
+    lines: [...$('dialog-text').children].map((line) => ({
+      separator: line.tagName === 'HR', text: line.textContent, color: getComputedStyle(line).color,
+      runs: [...line.childNodes].map((node) => {
+        const element = node.nodeType === Node.ELEMENT_NODE ? node : line;
+        const code = /(?:^| )text-code-(\d)(?: |$)/.exec(node.nodeType === Node.ELEMENT_NODE ? node.className : '');
+        const style = getComputedStyle(element);
+        return { text: node.textContent, code: code ? Number(code[1]) : null, color: style.color,
+          bold: Number(style.fontWeight) >= 600 };
+      }),
+    })),
+    elements: [...$('dialog-text').querySelectorAll('*')].map((element) => element.tagName.toLowerCase()),
     buttons: [...document.querySelectorAll(TEST_LISTS.dialogButton)].map((b) => b.textContent),
     input: $('dialog-input') ? $('dialog-input').type : null,
     inputFocused: !!$('dialog-input') && document.activeElement === $('dialog-input'),
@@ -5187,6 +5249,19 @@ window.webClient = {
   /** The theme as the drawing uses it now (js/theme.js): colors by name ("#rrggbb", "rgb(r g b / a)" or, for a
    *  damage kind, "rainbow") and fontUi. */
   theme: () => ({ ...theme }),
+  /** The colors of the text codes ##0 to ##9 as the page resolves their theme variables (--text-code-0 to 9)
+   *  now, in the form a computed color has. */
+  textCodeColors: () => {
+    const probe = document.createElement('span');
+    probe.hidden = true;
+    document.body.append(probe);
+    const colors = Array.from({ length: 10 }, (_, code) => {
+      probe.style.color = `var(--text-code-${code})`;
+      return getComputedStyle(probe).color;
+    });
+    probe.remove();
+    return colors;
+  },
   /** Sets a theme variable on the page (setThemeVariable('--name-player', '#ff00ff')), or removes what this set
    *  with null, and has the drawing read the theme again, as when a game's style sheet loads. */
   setThemeVariable: (name, value) => {

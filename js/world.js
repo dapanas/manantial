@@ -9,6 +9,7 @@ import { t } from './texts.js';
 import { isCharacterName } from './session.js';
 import { Trade } from './trade.js';
 import { Party } from './party.js';
+import { plainText } from './text-codes.js';
 
 const DEFAULT_WALK_SPEED = 150;  // ms per tile (tmwa/src/mmo/consts.hpp, DEFAULT_WALK_SPEED)
 const ANIMATION_MAX_MS = 100;    // the most a sprite's animation moves on in one update
@@ -100,9 +101,11 @@ const SC_WEIGHT50 = 35;
 const ATTACKED_TOLD_EVERY_MS = 10000;   // how often another player's blows on the local player are told, per attacker
 export const EMOTE_MS = 1500;
 
-/** Text without the classic client's color codes (##0 to ##9, ##B…) and with item links @@id|name@@ as names. */
-export function cleanText(text) {
-  return text.replace(/##[0-9a-zA-Z]/g, '').replace(/@@\d+\|([^@]*)@@/g, '$1');
+/** A text without its text codes (text-codes.js): no "##" code, a link as its label or, with the client
+ *  `data`, as the name of the item or monster it stands for. For where codes are not painted: chat lines,
+ *  announcements, speech bubbles, the options of a choice. */
+export function cleanText(text, data = null) {
+  return plainText(text, data ? { link: (target) => data.linkName(target) } : {});
 }
 
 function direction(dx, dy, current) {
@@ -1208,7 +1211,7 @@ export class World {
         this._serverSpoke = true;
         const signed = `${SERVER_NAME} : `;
         if (first && text.startsWith(signed)) {
-          const said = cleanText(text.slice(signed.length)).trim();
+          const said = cleanText(text.slice(signed.length), this.data).trim();
           if (this._daysMessages.has(said)) break;
           this._daysMessages.add(said);
           this._chatLine('messageOfTheDay', said, { speaker: SERVER_NAME });
@@ -1773,7 +1776,7 @@ export class World {
   /** Adds a line to the chat history and tells the interface. Returns the line, or null if it had no text. */
   _chatLine(kind, text, { speaker = '', to = '', status = '' } = {}) {
     const line = { time: Date.now(), kind, speaker: cleanText(speaker).replace(/#.*$/, '').trim(), to,
-      text: cleanText(text).trim(), status };
+      text: cleanText(text, this.data).trim(), status };
     if (!line.text) return null;
     this.chatHistory.push(line);
     while (this.chatHistory.length > CHAT_HISTORY) this.chatHistory.shift();

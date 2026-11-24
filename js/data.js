@@ -365,6 +365,14 @@ export class GameData {
 
   item(id) { return this.items.get(id) || { ...NO_DATA, name: t('item.unnamed', { id }) }; }
 
+  /** What a link of a text stands for, as the Mana client's ItemLinkHandler::captionForLink: an item's name by
+   *  its id, a monster's by "m" and its id; '' when it is neither or the data does not have it. */
+  linkName(target) {
+    const monster = /^m(\d+)/.exec(target);
+    if (monster) return this.monsters.get(Number(monster[1]))?.name || '';
+    return this.items.get(parseInt(target, 10))?.name || '';
+  }
+
   /** Image of an item's icon, already dyed; null if it has none. Returned as a promise. */
   icon(id) {
     const path = this.item(id).icon;
