@@ -54,7 +54,7 @@ BROWSER_IMAGE=chromedp/headless-shell:158.0.8127.18
 # put together so that the jobs take about as long as each other.
 JOBS=(
   "world: walking map effects beings theme sound"
-  "interface: windows notices dialog items storage keys characters"
+  "interface: windows notices dialog items storage keys characters skills"
   "players: players chat trade party attacking"
   "session: account connection news servers"
 )

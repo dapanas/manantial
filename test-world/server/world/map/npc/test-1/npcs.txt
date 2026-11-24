@@ -191,3 +191,102 @@ L_Neutral:
     set Sex, 3;
     close;
 }
+
+// --teacher: its menu, in this order: magic (level 1), a school of magic (war, level 1), the focus skill
+// that lets one focus be active and two focus skills (brawling and speed, level 1), with 5 skill points,
+// job level 3 and 7 of job experience, and full MP; brawling activated as a focus; deactivated; every
+// skill, skill point and job level taken away (job level 1).
+test-1,26,30,0|script|Teacher|200
+{
+    mesn;
+    mes "Skills come and go here.";
+    menu
+        "Teach me.", L_Teach,
+        "Focus on brawling.", L_Focus,
+        "Stop focusing.", L_Unfocus,
+        "Forget it all.", L_Forget;
+
+L_Teach:
+    setskill SKILL_MAGIC, 1;
+    setskill SKILL_MAGIC_WAR, 1;
+    setskill SKILL_POOL, 1;
+    setskill SKILL_BRAWLING, 1;
+    setskill SKILL_SPEED, 1;
+    if (JOBLEVEL < 3) set JOBLEVEL, 3;
+    set JOBEXP, 7;
+    set SKILLPOINT, 5;
+    set Sp, MaxSp;
+    close;
+
+L_Focus:
+    poolskill SKILL_BRAWLING;
+    close;
+
+L_Unfocus:
+    unpoolskill SKILL_BRAWLING;
+    close;
+
+L_Forget:
+    unpoolskill SKILL_BRAWLING;
+    setskill SKILL_MAGIC, 0;
+    setskill SKILL_MAGIC_WAR, 0;
+    setskill SKILL_POOL, 0;
+    setskill SKILL_BRAWLING, 0;
+    setskill SKILL_SPEED, 0;
+    set SKILLPOINT, 0;
+    set JOBLEVEL, 1;
+    close;
+}
+
+// --spells: "#glow" spends 5 MP, puts a cooldown of 2000 ms and plays an effect on whoever casts it, then says on
+// whom it was cast (the name written after it, or yourself); "#dart" spends 3 MP and turns the next 3 attacks
+// into a spell that reaches 4 tiles and does 7 damage, drawn as the item 1704. Without magic, or without the MP,
+// each says why in a script's message.
+-|script|SpellGlow|32767
+{
+    if (getskilllv(SKILL_MAGIC) < 1) goto L_NoMagic;
+    if (Sp < 5) goto L_NoMana;
+    set Sp, Sp - 5;
+    sc_start SC_COOLDOWN, 2000, 0, BL_ID;
+    misceffect 540, strcharinfo(0);
+    if (@args$ == "") set @args$, "yourself";
+    message strcharinfo(0), "Glow cast on " + @args$ + ".";
+    end;
+
+L_NoMagic:
+    smsg SMSG_FAILURE, "You know no magic.";
+    end;
+
+L_NoMana:
+    smsg SMSG_FAILURE, "Not enough MP for the glow.";
+    end;
+
+OnInit:
+    registercmd "#glow", strnpcinfo(0);
+    end;
+}
+
+-|script|SpellDart|32767
+{
+    if (getskilllv(SKILL_MAGIC) < 1) goto L_NoMagic;
+    if (Sp < 3) goto L_NoMana;
+    set Sp, Sp - 3;
+    overrideattack 600, 4, ATTACK_ICON_GENERIC, 1704, strnpcinfo(0) + "::OnAttack", 3;
+    end;
+
+L_NoMagic:
+    smsg SMSG_FAILURE, "You know no magic.";
+    end;
+
+L_NoMana:
+    smsg SMSG_FAILURE, "Not enough MP for the dart.";
+    end;
+
+OnAttack:
+    injure BL_ID, @target_id, 7;
+    end;
+
+OnInit:
+    registercmd "#dart", strnpcinfo(0);
+    end;
+}

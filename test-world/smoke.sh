@@ -65,6 +65,7 @@ print("\n".join([
     "--banker", at("banker"), "--unstorable-item", str(npcs["banker"]["lends"]["id"]),
     "--storage-chest", at("chest"),
     "--gender-npc", at("changer"), "--gendered-item", str(npcs["changer"]["genderedItem"]),
+    "--teacher", at("teacher"),
     "--portal", "%d,%d" % (here["x"], here["y"]), "--portal-back", "%d,%d" % (back["x"], back["y"]),
     "--server", world["servers"]["live"]["name"], "--silent-server", world["servers"]["silent"]["name"],
 ]))

@@ -33,9 +33,13 @@ the test room (24 x 24), joined by a portal each way. On the field:
 | Banker | `--banker`, `--unstorable-item` | Opens the storage from its dialog: with the dialog waiting behind, which goes on when the storage closes, or after closing it; lends the one item of the base that no storage takes, and takes it back, with whatever the character carries of its supplies beyond what the world gives (a test that failed with a supply stored makes the next login hand out another) |
 | Chest | `--storage-chest` | Opens the storage with no dialog |
 | Changer | `--gender-npc`, `--gendered-item` | Gives whoever asks the gender chosen: female, male or neutral (`set Sex`); the item is the supplies' shirt, which the base draws differently on a female character |
+| Teacher | `--teacher` | Gives magic, a school of magic and two focus skills with skill points, a job level and full MP; activates and deactivates a focus skill; takes it all away. Beside it live two spells of the world's own, `#glow` (cast on oneself or on whoever is named) and `#dart` (an attack spell), registered by scripts that need none of the base |
 
 Five Maggots live in a corner of the field. A hidden NPC gives every character that logs in what the test
 needs to carry: coins, a shirt and five of an item that is neither used nor worn (`supplies` in `world.json`).
+
+The world's `skills.xml` stands in front of the base's: sets of basic skills, magic and focus skills, and in a
+file it includes, the two spells, each with the line its spell shortcut sends.
 
 There is no quest: the quest log window is only opened by the test.
 

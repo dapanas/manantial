@@ -11,6 +11,7 @@ monsters and items rows of The Mana World's server data.
 Written, next to this file:
   client/maps/NAME.tmx                    the maps the client draws (they name the base's tilesets)
   client/catalogs*/…xml                   two tiny sets of client data, to test how catalog files include others
+  client/skills.xml, client/skills.d/     the skills the skills window describes, in front of the base's
   server/world/map/data/NAME.wlk          where the server lets beings walk
   server/world/map/data/test-resnametable.txt
   server/world/map/npc/test-scripts.conf  the list of maps and scripts
@@ -307,7 +308,147 @@ L_Neutral:
     close;
 }
 """ % (place(n["changer"]), n["changer"]["name"], n["changer"]["class"])
+    return text + teacher_script(world)
+
+
+def teacher_script(world):
+    """--teacher: an NPC that gives and takes skills, skill points and a job level, and activates and
+    deactivates a focus skill; and the two spells of the test world, written here so that they need no script
+    of the base: one cast on oneself (or on the player named after it), one that turns the attack into a spell."""
+    npc = world["npcs"]["teacher"]
+    glow, dart = npc["spells"]["self"], npc["spells"]["attack"]
+    skills = ["SKILL_MAGIC", "SKILL_MAGIC_WAR", "SKILL_POOL", "SKILL_BRAWLING", "SKILL_SPEED"]
+    text = ("\n// --teacher: its menu, in this order: magic (level 1), a school of magic (war, level 1), the focus skill\n"
+            "// that lets one focus be active and two focus skills (brawling and speed, level 1), with %d skill points,\n"
+            "// job level %d and %d of job experience, and full MP; brawling activated as a focus; deactivated; every\n"
+            "// skill, skill point and job level taken away (job level 1).\n"
+            % (npc["skillPoints"], npc["jobLevel"], npc["jobExperience"]))
+    text += """%s|script|%s|%d
+{
+    mesn;
+    mes "Skills come and go here.";
+    menu
+        "Teach me.", L_Teach,
+        "Focus on brawling.", L_Focus,
+        "Stop focusing.", L_Unfocus,
+        "Forget it all.", L_Forget;
+
+L_Teach:
+%s    if (JOBLEVEL < %d) set JOBLEVEL, %d;
+    set JOBEXP, %d;
+    set SKILLPOINT, %d;
+    set Sp, MaxSp;
+    close;
+
+L_Focus:
+    poolskill SKILL_BRAWLING;
+    close;
+
+L_Unfocus:
+    unpoolskill SKILL_BRAWLING;
+    close;
+
+L_Forget:
+    unpoolskill SKILL_BRAWLING;
+%s    set SKILLPOINT, 0;
+    set JOBLEVEL, 1;
+    close;
+}
+""" % (place(npc), npc["name"], npc["class"],
+       "".join("    setskill %s, 1;\n" % skill for skill in skills),
+       npc["jobLevel"], npc["jobLevel"], npc["jobExperience"], npc["skillPoints"],
+       "".join("    setskill %s, 0;\n" % skill for skill in skills))
+    text += """
+// --spells: "%s" spends %d MP, puts a cooldown of %d ms and plays an effect on whoever casts it, then says on
+// whom it was cast (the name written after it, or yourself); "%s" spends %d MP and turns the next %d attacks
+// into a spell that reaches %d tiles and does %d damage, drawn as the item %d. Without magic, or without the MP,
+// each says why in a script's message.
+-|script|SpellGlow|32767
+{
+    if (getskilllv(SKILL_MAGIC) < 1) goto L_NoMagic;
+    if (Sp < %d) goto L_NoMana;
+    set Sp, Sp - %d;
+    sc_start SC_COOLDOWN, %d, 0, BL_ID;
+    misceffect %d, strcharinfo(0);
+    if (@args$ == "") set @args$, "yourself";
+    message strcharinfo(0), "Glow cast on " + @args$ + ".";
+    end;
+
+L_NoMagic:
+    smsg SMSG_FAILURE, "You know no magic.";
+    end;
+
+L_NoMana:
+    smsg SMSG_FAILURE, "Not enough MP for the glow.";
+    end;
+
+OnInit:
+    registercmd "%s", strnpcinfo(0);
+    end;
+}
+
+-|script|SpellDart|32767
+{
+    if (getskilllv(SKILL_MAGIC) < 1) goto L_NoMagic;
+    if (Sp < %d) goto L_NoMana;
+    set Sp, Sp - %d;
+    overrideattack %d, %d, ATTACK_ICON_GENERIC, %d, strnpcinfo(0) + "::OnAttack", %d;
+    end;
+
+L_NoMagic:
+    smsg SMSG_FAILURE, "You know no magic.";
+    end;
+
+L_NoMana:
+    smsg SMSG_FAILURE, "Not enough MP for the dart.";
+    end;
+
+OnAttack:
+    injure BL_ID, @target_id, %d;
+    end;
+
+OnInit:
+    registercmd "%s", strnpcinfo(0);
+    end;
+}
+""" % (glow["words"], glow["mp"], glow["cooldownMs"], dart["words"], dart["mp"], dart["charges"], dart["range"],
+       dart["damage"], dart["look"],
+       glow["mp"], glow["mp"], glow["cooldownMs"], glow["effect"], glow["words"],
+       dart["mp"], dart["mp"], dart["delayMs"], dart["range"], dart["look"], dart["charges"], dart["damage"],
+       dart["words"])
     return text
+
+
+def skills_files(world):
+    """The test world's skills.xml, which stands in front of the base's: sets of basic skills, magic and focus
+    skills (names, icons of the base and a description per level), and, in a file it includes, a set of the
+    test world's two spells, each with the line a spell shortcut sends (invokeCmd)."""
+    spells = world["npcs"]["teacher"]["spells"]
+    head = '<?xml version="1.0"?>\n<!-- %s -->\n' % NOTE
+
+    def skill(number, name, icon, description, level=None, extra=""):
+        return '    <skill id="%d" name="%s"%s icon="graphics/skills/%s.png" description="%s"%s/>\n' % (
+            number, name, ' level="%d"' % level if level else "", icon, description, extra)
+
+    main = head + "<skills>\n"
+    main += ('  <set name="Basic">\n' + skill(1, "Emote", "basic/emote", "Shows emotes.")
+             + skill(2, "Trade", "basic/trade", "Trades with others.") + skill(3, "Party", "basic/party", "Joins a party.")
+             + "  </set>\n")
+    main += ('  <set name="Magic">\n'
+             + "".join(skill(340, "Magic", "magic/basic", "Casts level %d spells." % level, level) for level in (1, 2, 3))
+             + skill(342, "War Magic", "magic/war", "Casts war spells of level 1.", 1)
+             + skill(342, "War Magic", "magic/war", "Casts war spells of level 2.", 2) + "  </set>\n")
+    main += ('  <set name="Focus">\n' + skill(339, "Focusing", "focus/focus", "Keeps one focus skill active.")
+             + skill(350, "Brawling", "focus/brawling", "Fists hit harder.", 1)
+             + skill(350, "Brawling", "focus/brawling", "Fists hit much harder.", 2)
+             + skill(352, "Speed", "focus/speed", "Walks and attacks faster.") + "  </set>\n")
+    main += '  <include file="skills.d/spells.xml"/>\n</skills>\n'
+    own = (head + '<skills>\n  <set name="Spells">\n'
+           + skill(20001, "Glow", "magic/life", "A light on whoever is named.",
+                   extra=' invokeCmd="%s &lt;TARGET&gt;"' % spells["self"]["words"])
+           + skill(20002, "Dart", "magic/war", "The next attacks fly.", extra=' invokeCmd="%s"' % spells["attack"]["words"])
+           + "  </set>\n</skills>\n")
+    return {"client/skills.xml": main, "client/skills.d/spells.xml": own}
 
 
 def supplies_script(world):
@@ -417,6 +558,7 @@ def catalog_files():
 def files(world):
     """Every generated file: {path relative to this folder: bytes}."""
     out = {"client/%s" % path: text for path, text in catalog_files().items()}
+    out.update(skills_files(world))
     maps = sorted(world["maps"])
     mob, start = world["monsters"], world["start"]
     out["server/world/map/data/test-resnametable.txt"] = "".join("%s#%s.wlk#\n" % (m, m) for m in maps)

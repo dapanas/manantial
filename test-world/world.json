@@ -17,7 +17,12 @@
     "banker": {"name": "Banker", "map": "test-1", "x": 20, "y": 26, "class": 200,
                "lends": {"item": "AnchoredAnchorStone", "id": 5383, "function": "useAnchorStone"}},
     "chest": {"name": "Chest", "map": "test-1", "x": 24, "y": 26, "class": 111},
-    "changer": {"name": "Changer", "map": "test-1", "x": 22, "y": 29, "class": 200, "genderedItem": 1202}
+    "changer": {"name": "Changer", "map": "test-1", "x": 22, "y": 29, "class": 200, "genderedItem": 1202},
+    "teacher": {"name": "Teacher", "map": "test-1", "x": 26, "y": 30, "class": 200, "jobLevel": 3, "jobExperience": 7,
+                "skillPoints": 5,
+                "spells": {"self": {"words": "#glow", "mp": 5, "cooldownMs": 2000, "effect": 540},
+                           "attack": {"words": "#dart", "mp": 3, "delayMs": 600, "range": 4, "look": 1704,
+                                      "charges": 3, "damage": 7}}}
   },
   "monsters": {"map": "test-1", "name": "Maggot", "id": 1002, "x": 40, "y": 33, "width": 18, "height": 18,
                "count": 5, "respawnMs": 30000},
