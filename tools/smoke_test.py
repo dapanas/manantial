@@ -6133,6 +6133,118 @@ def step_map_effects(session, args):
     return "; ".join(result)
 
 
+# A base map with a roof over walkable tiles: where the local player is put (under the roof), a tile under
+# the same roof three tiles away, a tile under the open sky, and the tiles of the roof for a crowd.
+COVER_MAP, COVER_AT, COVER_UNDER, COVER_CLEAR = "009-1", (78, 26), (81, 26), (75, 25)
+COVER_CROWD = [(x, y) for y in (25, 27) for x in range(78, 83)] + [(80, 26), (82, 26)]
+COVER_ALPHA = 0.3                  # the Mana client's (map.cpp, Map::draw)
+COVER_MS = 3.0                     # what the covered beings of a frame may cost, a crowd of them included
+
+
+def step_covered_beings(session, args):
+    """A being behind something a layer over the fringe layer draws is drawn again on top at 30 % opacity, as the
+    Mana client's Map::draw does, so it is not lost behind a roof. On a base map, a player that only this client
+    sees stands under the open sky (its pixels on screen are its sprite's) and then under a roof: there each of
+    its pixels shows as 30 % of itself over 70 % of the roof, none is hidden and none is whole; the test API
+    says which beings are covered, the local player under the same roof too, and none under the sky. Then what
+    the covered beings of a frame cost, with a crowd under the roof."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    played = session.read("state()")["map"]
+    fake = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_PLAYER), None)
+
+    def region(tile):
+        """The colors on screen where a player standing on a tile is drawn: a tile wide, a tile and a half tall."""
+        point = session.read("tilePoint(%d, %d)" % tile)
+        return session.pixels(point["x"] - 16, point["y"] - 32, 32, 48)
+
+    def with_fake(tile):
+        """The same place without and with the fake player on it: (without, with, the being as the API tells it)."""
+        empty = region(tile)
+        add_fake_player(session, tile[0], tile[1], "Covered")
+        session.until("the fake player's sprites", lambda: (fake() or {}).get("sprites", 0) >= 2, 5)
+        session.wait(0.4)
+        try:
+            return empty, region(tile), fake()
+        finally:
+            remove_fakes(session)
+            session.until("the fake player to go", lambda: fake() is None, 3)
+            session.wait(0.2)
+
+    result = []
+    crowd = [0x7fffff00 + i for i in range(len(COVER_CROWD))]
+    try:
+        if view_map(session, COVER_MAP, COVER_AT) != COVER_MAP:
+            raise Failure("the client did not draw %s" % COVER_MAP)
+        session.wait(1.0)
+        if "coveredMs" not in session.read("state()"):
+            raise Failure("the test API does not tell what the covered beings cost (state().coveredMs)")
+        sky, standing, seen = with_fake(COVER_CLEAR)
+        if seen.get("covered") is not False:
+            raise Failure("under the open sky the test API says covered: %r" % seen.get("covered"))
+        sprite = [i for i, (a, b) in enumerate(zip(sky, standing)) if max(abs(x - y) for x, y in zip(a, b)) > 8]
+        if len(sprite) < 200:
+            raise Failure("only %d pixels of the player show under the open sky at %r" % (len(sprite), COVER_CLEAR))
+        roof, under, seen = with_fake(COVER_UNDER)
+        if seen.get("covered") is not True:
+            raise Failure("under the roof the test API says covered: %r" % seen.get("covered"))
+        if not session.read("player()").get("covered"):
+            raise Failure("the local player stands under the roof and is not told as covered")
+        close = lambda a, b, by: all(abs(x - y) <= by for x, y in zip(a, b))
+        through = hidden = whole = told = 0
+        for i in sprite:
+            own, behind, drawn = standing[i], roof[i], under[i]
+            if max(abs(x - y) for x, y in zip(own, behind)) < 40:
+                continue                                    # too like the roof to tell
+            told += 1
+            mixed = tuple(COVER_ALPHA * o + (1 - COVER_ALPHA) * b for o, b in zip(own, behind))
+            if close(drawn, mixed, 6):
+                through += 1
+            elif close(drawn, behind, 3):
+                hidden += 1
+            elif close(drawn, own, 3):
+                whole += 1
+        if told < 150:
+            raise Failure("only %d of the player's %d pixels differ enough from the roof to tell" % (told, len(sprite)))
+        if through < 0.9 * told or hidden > 0.02 * told or whole > 0.02 * told:
+            raise Failure("of %d pixels of the player under the roof, %d show at %d %% over the roof, %d are hidden "
+                          "and %d are whole" % (told, through, COVER_ALPHA * 100, hidden, whole))
+        result.append("on %s a player under a roof shows at %d %% in %d of its %d pixels that can be told from the "
+                      "roof (%d hidden, %d whole); under the sky it is not drawn again" % (
+                          COVER_MAP, COVER_ALPHA * 100, through, told, hidden, whole))
+        alone = sorted(session.read("state()")["coveredMs"] for _ in range(3) if session.wait(1.2) is None)[1]
+        for i, (x, y) in enumerate(COVER_CROWD):
+            feed(session, "SMSG_PLAYER_UPDATE_1", {"block id": crowd[i], "species": 0, "speed": 150, "pos": pos1(x, y, 0),
+                                                   "sex": 1, "hair style": 1 + i % 3, "hair color": 1 + i % 5, "gm bits": 0})
+        covered = lambda: [b for b in session.read("beings()") if b["id"] in crowd and b.get("covered")]
+        session.until("the crowd under the roof to be covered", lambda: len(covered()) == len(crowd), 5)
+        costs = sorted((c["coveredMs"], c["frameMs"]) for c in (
+            session.read("state()") for _ in range(3) if session.wait(1.2) is None))
+        if costs[1][0] > COVER_MS:
+            raise Failure("the covered beings of a frame cost %.2f ms with %d of them (limit %.1f)" % (
+                costs[1][0], len(crowd) + 1, COVER_MS))
+        result.append("the covered beings cost %.3f ms a frame with the local player alone and %.3f ms with %d players "
+                      "under the roof, of a frame of %.2f ms (medians of 3)" % (alone, costs[1][0], len(crowd) + 1, costs[1][1]))
+        for being in crowd:
+            feed(session, "SMSG_BEING_REMOVE", {"block id": being, "type": 0})
+        # The local player under the open sky.
+        view_map(session, COVER_MAP, COVER_CLEAR)
+        session.wait(0.5)
+        if session.read("player()").get("covered") is not False:
+            raise Failure("the local player under the open sky is told as covered")
+    finally:
+        for being in crowd:
+            feed(session, "SMSG_BEING_REMOVE", {"block id": being, "type": 0})
+        remove_fakes(session)
+        view_map(session, None)
+    if session.read("state()")["map"] != played:
+        raise Failure("the map played (%s) did not come back" % played)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
 def step_viewed_map(session, args):
     """While viewMap draws a map, it is only a drawing test: the client takes no game action (a tap on the ground
     sends no walk with that map's coordinates, and it says it cannot act); viewMap(null) gives the actions back.
@@ -8829,6 +8941,7 @@ STEPS = [
     Step("wide tiles", step_wide_tiles, "map"),
     Step("map effects", step_map_effects, "map effects"),
     Step("layer masks", step_layer_masks, "map"),
+    Step("covered beings", step_covered_beings, "map beings"),
     Step("viewed map", step_viewed_map, "map connection"),
     Step("map memory", step_map_memory, "map"),
     Step("ambient layers", step_ambient_layers, "map"),
