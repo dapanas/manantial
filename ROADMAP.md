@@ -61,8 +61,10 @@ Without these a game built on the base data cannot be played whole.
   NPC's name cut at its `#`.
 - **Bouncing damage text**, and the damage a monster took added up beside its name.
 - **Equipment glows.** Particles attached to a worn item (`being.cpp` `addSpriteParticles`).
-- **Gender.** The protocol gives the client no way to set it at character creation (`CMSG_CHAR_CREATE` has no
-  field for it; only a script changes it), so every player is drawn with one body until the server says another.
+- **The gender mark by a name.** The Mana client's "Show gender" setting adds ♀ or ♂ after a player's name
+  (`being.cpp` `updateName`); here nothing marks it. Choosing a gender is not the client's to offer: the
+  protocol has no field for it at character creation and the server ignores a new account's; a script of the
+  game gives it.
 - **Game controller** (`joystick.cpp`).
 - **Deleting the account**, which the Mana client offers beside the password change.
 

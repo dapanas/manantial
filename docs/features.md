@@ -201,7 +201,7 @@ were lost on the way while the page loaded).
 - Character creation: an account that has no character (a new one, or one whose character was never created)
   gets the character creation screen after the login: name, hair style (previous and next, going round) and
   hair color (one swatch each, in the hair's own tone), with a preview that is a being like those of the map,
-  dressed and drawn by the same code, with the body the game will draw, updated on every change. The hair styles and hair colors
+  dressed and drawn by the same code, with the neutral body the game will draw, updated on every change. The hair styles and hair colors
   offered are the ones `charcreation.xml` allows (`<hairstyle>` and `<haircolor>`, `min` and `max`) among those
   the client data has; without that file, every hair style of `items/hairsprite` and the hair colors of
   `itemcolors.xml` that belong to the first race. The screen opens on a hair style and a hair color picked at
@@ -339,6 +339,20 @@ were lost on the way while the page loaded).
   `GmLevel::get_public_word` in `tmwa/src/mmo/ids.hpp`) leaves the name white. An NPC or a monster whose class lists
   several sprites in the client data (body, hair and clothes; a monster and its shadow) is drawn with all of
   them, in that order, each with its dye and its `variant`.
+- Gender, in three values as the server keeps it: 0 female, 1 male, anything else neutral, which is how every
+  character is created. Each is drawn with its own body, its own drawing of the hair style and of every worn
+  piece that has one, picked from the client data's `<sprite gender>`: `female`, `male`, and `other` (or
+  `hidden`) for neutral; `unisex`, or no gender written, serves whoever has none of its own (in the base: three
+  bodies, three drawings of every hair style, and a female drawing of some 630 pieces). The local player and
+  the players in view are read the same way. The local player's gender is its character's, as the character
+  list or the creation's answer gives it, so the cards of the character selection, the game, a reconnection
+  and the next login all agree; the preview of a new character is neutral. A script of the game changes it
+  (`set Sex`): the server then describes the player again to everyone in view, itself included, and the
+  client draws the new body, hair and clothes at once; what the server takes off the character because the
+  new gender may not wear it comes as any unequipping does. From those descriptions of itself the local
+  player takes its look (gender, hair, the equipment shown, the administrator mark) and nothing about where
+  it is. Nothing asks for a gender: not the new account (the server ignores it for new characters), not the
+  character creation (the protocol has no field).
 - The catalogs of the client data, whichever way it splits them into files: every `<include>` is followed from
   `settings.xml` down as the Mana client does (`file` beside the file that has it, `name` a path of the data, to
   any depth, no file twice). What a `<monsters>` or an `<npcs>` file includes is left for later: The Mana

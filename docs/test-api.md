@@ -93,11 +93,11 @@ notice shows.
 `characterCreation()` describes the character creation screen: `open`, the `name` typed, the look chosen
 (`hairStyle`, `hairColor`), what there is to choose from (`hairStyles`, `hairColors`, as the numbers of the
 client data), its `status` line (`text`, `error`, `busy`) and the `preview` (`ready` once it shows the look
-chosen, a `checksum` of its pixels, which changes when the drawing does, and the `gender` of the body it
-draws, as `player()` gives it). Its controls are `creationName`, `creationPreviousStyle`, `creationNextStyle`,
+chosen, a `checksum` of its pixels, which changes when the drawing does, the `gender` of the body it
+draws, as `player()` gives it, and that `body`). Its controls are `creationName`, `creationPreviousStyle`, `creationNextStyle`,
 `creationColor:N`, `creationCreate` and `creationBack`; `setCreationName(name)` writes the name. `player()` and,
 for players, `beings()` carry the look the server reports: `hairStyle`, `hairColor` and `gender` (`F`, `M`, or
-`null` when the server gives neither). `player()` and every entry of `beings()` say whether the being was `covered` in the last frame (behind what a
+`null` for neutral), and what is drawn for it: `body`, the sprite of the client data drawn as its body, and `pieces`, `{slot: sprite}` for the equipment slots that show something (`head` is the hair), each as the data writes it, with its dye; the cards of `characterSelection()` carry the same. `dataFile(path)` gives the text of a file of the client data, or `null`. `player()` and every entry of `beings()` say whether the being was `covered` in the last frame (behind what a
 layer over the beings draws, and so drawn again over it). Every entry of `beings()` has `nameColor` (the color its name was last drawn in, or `null`), players
 have `gm` (an administrator), and every entry has `nameBox`, where its name was last drawn over the map (CSS pixels, measured
 through the size the drawing really has on screen; `null` when no name shows), and `sprites`: how many sprites the being is
