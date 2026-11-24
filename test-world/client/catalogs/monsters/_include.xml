@@ -4,6 +4,13 @@
   <include name="monsters/monster2001_First.xml"/>
   <include name="monsters/monster2002_Second.xml"/>
   <include name="monsters/several.xml"/>
+  <include name="monsters/missing.xml"/>
+  <include name="monsters/broken.xml"/>
+  <include name="monsters/monster2040_Gone.xml"/>
+  <include name="monsters/first/_include.xml"/>
+  <include name="monsters/more.xml"/>
+  <include name="monsters/monster2060_Earlier.xml"/>
+  <include name="monsters/later/monster2060_Later.xml"/>
   <include name="monsters/shifted.xml"/>
   <include file="deeper/_include.xml"/>
 </monsters>

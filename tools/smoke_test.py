@@ -592,7 +592,85 @@ def step_genders_in_view(session, args):
         remove_fakes(session)
     if session.read("errors()"):
         raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
-    return "players of sex 0, 1, 3, 2 and 4 drawn female, male and neutral (%s), a change followed" % distinct_drawings(wanted)
+    said = ["players of sex 0, 1, 3, 2 and 4 drawn female, male and neutral (%s), a change followed" % distinct_drawings(wanted)]
+    # What each gender wears of pieces drawn for some genders only: the test world's own items (generate.py,
+    # catalog_files), through the item index the file server builds of them.
+    got = session.js("window.webClient.catalogs('catalogs', [], [], {items: [9101, 9102, 9103, 9104]})")
+    if got:
+        chest = lambda name: "equipment/chest/%s.xml" % name
+        worn = {
+            "9101": {"F": chest("hers"), "M": chest("all"), "N": chest("theirs")},      # a drawing for each
+            "9102": {"F": chest("hers"), "M": chest("his"), "N": chest("his")},          # none for neutral: it still shows
+            "9103": {"F": chest("all"), "M": chest("all"), "N": chest("all")},           # another race's are not this one's
+            "9104": {"F": chest("all"), "M": chest("all"), "N": chest("all")},           # the last written wins
+        }
+        if got["pieces"] != worn:
+            wrong = {k: v for k, v in got["pieces"].items() if worn.get(k) != v}
+            raise Failure("the test items are worn as %r, not %r" % (wrong, {k: worn.get(k) for k in wrong}))
+        said.append("of the test items: a neutral drawing where there is one, another gender's where there is none "
+                    "nor one for all, none of another race, the last written of two")
+    return "; ".join(said)
+
+
+def step_own_updates(session, args):
+    """What the server tells the local player about itself, as it tells the others in view (clif_fixpcpos: after
+    a spell replaces its attack, after a script changes its gender), fed: its look is taken (a weapon in place
+    of the one held, which stays through a change of the inventory and goes when the server says so; gender
+    and hair), and where it stands or walks is not."""
+    clear_windows(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    before = session.read("player()")
+    index = item_index(session)
+    weapon = next((int(i) for i, e in sorted(index.items(), key=lambda p: int(p[0]))
+                   if e.get("t") in ("equip-1hand", "equip-2hand") and e.get("s")), None)
+    if weapon is None:
+        raise Skip("the item index has no weapon with a sprite")
+    shown = before["shown"]
+    if shown.get("weapon"):
+        raise Skip("the character holds a weapon: the step needs its hands free")
+    fields = {"hair style": before["hairStyle"], "hair color": before["hairColor"],
+              "sex": {"F": 0, "M": 1}.get(before["gender"], 3), "shield": shown.get("shield", 0),
+              "head bottom": shown.get("legs", 0), "head top": shown.get("hat", 0), "head mid": shown.get("torso", 0)}
+    me = before["id"]
+    still = lambda: (lambda p: (p["x"], p["y"], p["moving"]) == (before["x"], before["y"], False) and p)(session.read("player()"))
+
+    def told(packet, what, look, **place):
+        feed(session, packet, dict(fields, **{"block id": me, "species": 0, "speed": 150}, **look, **place))
+        session.wait(0.3)
+        now = still()
+        if not now:
+            raise Failure("%s moved the local player: %r, was at (%d, %d)" % (what, position(session), before["x"], before["y"]))
+        return now
+
+    said = []
+    try:
+        told("SMSG_PLAYER_UPDATE_1", "an update about itself that places it elsewhere", {"weapon": weapon},
+             pos=pos1(before["x"] + 4, before["y"] + 3))
+        session.until("the weapon the server told", lambda: session.read("player()")["shown"].get("weapon") == weapon
+                      and session.read("player()")["pieces"].get("weapon"), 5)
+        # The inventory changes (fed: something taken from a slot it does not have): the weapon told stays.
+        feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": 999, "amount": 1})
+        session.wait(0.4)
+        if session.read("player()")["shown"].get("weapon") != weapon:
+            raise Failure("a change of the inventory took away the weapon the server told the local player shows: %r"
+                          % session.read("player()")["shown"])
+        said.append("a weapon told by the server (%d) is shown and stays through a change of the inventory" % weapon)
+        other_gender = "F" if before["gender"] != "F" else "M"
+        told("SMSG_PLAYER_MOVE", "a walk told about itself", {"weapon": 0, "sex": {"F": 0, "M": 1}[other_gender]},
+             pos2=pos2(before["x"], before["y"], before["x"] + 5, before["y"]))
+        now = session.until("the weapon gone and the gender told", lambda: (lambda p: not p["shown"].get("weapon")
+                            and p["gender"] == other_gender and p)(session.read("player()")), 5)
+        if not still():
+            raise Failure("a walk told about itself moved the local player to %r" % (position(session),))
+        said.append("it goes when the server says so, with the gender told by a walk; neither moved the player")
+    finally:
+        feed(session, "SMSG_PLAYER_UPDATE_1", dict(fields, **{"block id": me, "species": 0, "speed": 150, "weapon": 0,
+                                                              "pos": pos1(before["x"], before["y"])}))
+    after = session.until("the look of before", lambda: (lambda p: p["gender"] == before["gender"]
+                          and p["shown"] == before["shown"] and p)(session.read("player()")), 5)
+    if (after["x"], after["y"]) != (before["x"], before["y"]):
+        raise Failure("the local player ended at %r" % ((after["x"], after["y"]),))
+    return "; ".join(said)
 
 
 def step_gender(session, args):
@@ -678,6 +756,20 @@ def step_gender(session, args):
                   lambda: connection(session)["comebacks"] > comebacks and connection(session)["status"] == "connected", 60)
     both_see("F")
     said.append("after a reconnection")
+    # A gender changed while the connection was lost: the char server's list says male at the next reconnection
+    # (fed: the server still has female), and the local player is drawn male without any packet about itself.
+    comebacks = connection(session)["comebacks"]
+    session.js("window.webClient.feedReconnectionLook({gender: 1})")
+    session.js("window.webClient.dropConnection()")
+    session.until("the client to come back after a second lost connection",
+                  lambda: connection(session)["comebacks"] > comebacks and connection(session)["status"] == "connected", 60)
+    try:
+        session.until("the local player to be male as the character list said", lambda: session.read("player()")["gender"] == "M"
+                      and session.read("player()")["body"] == wanted["M"]["body"], 8)
+    except Failure:
+        drawn_as(session.read("player()"), wanted, "M", slot, "the local player after a reconnection whose character list says male")
+        raise
+    said.append("and the gender the character list gives at a reconnection is taken")
     give(2, None)
     said.append("neutral again with the data's neutral drawings")
     for player in (session, other):
@@ -4700,7 +4792,8 @@ def create_a_character(session, other, args, user, password, name, existed):
     body = creation(other)["preview"].get("gender", "missing")
     # ...which is the neutral one, as the server creates every character.
     neutral = gender_sprites(other, 1, 0)[None]["body"]
-    if body is not None or (neutral and creation(other)["preview"].get("body") != neutral):
+    if body is not None or "gender" not in creation(other)["preview"] or (
+            neutral and creation(other)["preview"].get("body") != neutral):
         raise Failure("the preview of a new character has the gender %r and the body %r, not the neutral one (%r)"
                       % (body, creation(other)["preview"].get("body"), neutral))
 
@@ -5976,14 +6069,19 @@ def step_catalog_includes(session, args):
     ("file" beside the file that has it, "name" as a path of the data, lists of lists) without reading at the
     start the hundreds of files a monster or an NPC file may include: one per class is read when the class
     shows up. First with the test world's own tiny sets of data (test-world/generate.py, catalog_files), which
-    lay it out every way; then with the game's data, whichever way it keeps its monsters: a monster of a class
-    not seen yet shows up, is drawn and named once its file is there, and its name is never anything else."""
-    got = session.js("window.webClient.catalogs('catalogs', [2002, 2005, 2001, 2003, 2030, 2999, 2002], [900])")
+    lay it out every way: which of two files with the same class wins, a file that is missing or is not XML,
+    one that does not arrive the first time, what is really asked of the server. Then with the game's data,
+    whichever way it keeps its monsters: a monster of a class not seen yet shows up, is drawn and named once
+    its file is there, and its name is never anything else; a text that links to another such monster shows
+    its name."""
+    text = lambda key: session.read("text(%s, {})" % json.dumps(key))
+    looked_for = [2002, 2005, 2001, 2003, 2030, 2999, 2002, 2010, 2040, 2050, 2060, 2070]
+    got = session.js("window.webClient.catalogs('catalogs', %s, [900], {links: ['m2002', 'm2999']})" % json.dumps(looked_for))
     said = []
     if not got:
         said.append("no test catalogs in this data: only the game's own were tried")
     else:
-        start, found, files = got["start"], got["found"], got["files"]
+        start, found, files, reads = got["start"], got["found"], got["files"], got["reads"]
         if start["monsters"] != {"2001": "Own first", "2010": "Own second"}:
             raise Failure("monsters known at the start: %r, not the two of the game's own file" % start["monsters"])
         early = [f for f in start["files"] if f.startswith(("monsters/", "npcs/"))]
@@ -5991,26 +6089,59 @@ def step_catalog_includes(session, args):
             raise Failure("files a monster or NPC file includes were read at the start: %r" % early)
         if 9001 not in got["effects"]:
             raise Failure("the effect of a file included by a file included by settings.xml is unknown (files read: %r)" % files)
-        wanted = {"2002": "Second", "2005": "Deep", "2001": "Own first", "2003": "Third", "2030": "Shifted", "2999": None}
+        # 2003 is in two files of several classes and 2050 in a list's own file and in the next list: the last
+        # read wins, as in the Mana client; 2060 in two files named after it: the last written; 2010 is the
+        # game's own and stays; 2040's file is missing and 2070's is not XML.
+        wanted = {"2002": "Second", "2005": "Deep", "2001": "Own first", "2003": "Third again", "2030": "Shifted",
+                  "2999": None, "2010": "Own second", "2040": None, "2050": "Outer", "2060": "Later", "2070": None}
         if found["monsters"] != wanted:
-            raise Failure("monsters found in the included files: %r, not %r (files read: %r)" % (found["monsters"], wanted, files))
+            wrong = {k: v for k, v in found["monsters"].items() if wanted.get(k, "?") != v}
+            raise Failure("monsters found in the included files: %r where %r were expected (files read: %r)" % (
+                wrong, {k: wanted.get(k) for k in wrong}, files))
         if found["npcs"] != {"900": 1}:
             raise Failure("NPC 900 of an included file has %r sprites, not 1" % found["npcs"])
-        unasked = [f for f in ("monsters/monster2001_First.xml", "npcs/npc901.xml") if f in files]
+        unasked = [f for f in ("monsters/monster2001_First.xml", "monsters/monster2060_Earlier.xml", "npcs/npc901.xml")
+                   if f in reads]
         if unasked:
-            raise Failure("files of classes nobody asked for were read: %r" % unasked)
-        twice = sorted(f for f in set(files) if files.count(f) > 1)
+            raise Failure("files of classes nobody asked for were asked of the server: %r" % unasked)
+        twice = sorted(f for f, count in reads.items() if count > 1)
         if twice:
-            raise Failure("files read twice: %r" % twice)
+            raise Failure("files asked of the server more than once: %r" % {f: reads[f] for f in twice})
+        outside = sorted(f for f in reads if ".." in f)
+        if outside:
+            raise Failure("an include written with '..' was asked for as written: %r" % outside)
         for needed in ("monsters/_include.xml", "monsters/several.xml", "monsters/deeper/_include.xml",
-                       "monsters/deeper/monster2005_Deep.xml", "monsters/monster2002_Second.xml", "npcs/npc900.xml"):
-            if needed not in files:
-                raise Failure("%s was not read (files read: %r)" % (needed, files))
+                       "monsters/deeper/monster2005_Deep.xml", "monsters/monster2002_Second.xml", "npcs/npc900.xml",
+                       "monsters/missing.xml", "monsters/broken.xml", "monsters/monster2040_Gone.xml"):
+            if needed not in reads:
+                raise Failure("%s was not asked of the server (asked: %r)" % (needed, sorted(reads)))
+        unnamed = text("monster.unnamed")
+        if got["links"] != {"m2002": unnamed, "m2999": unnamed}:
+            raise Failure("links to monsters nobody showed yet read %r, not %r" % (got["links"], unnamed))
         plain = session.js("window.webClient.catalogs('catalogs-plain')")["start"]["monsters"]
         if plain != {"1007": "Plain"}:
             raise Failure("with no <monsters offset> a monster of id 5 is %r, not class 1007 as in the Mana client" % plain)
-        said.append("test catalogs: %d files read for 5 classes of 8, none at the start, none twice; no offset is 1002"
-                    % len([f for f in files if f.startswith(("monsters/", "npcs/"))]))
+        # A file that does not arrive (the network failed) is asked for again by a later look, not at once.
+        for failing, monsters, npcs, gone, back in (
+                (["monsters/_include.xml", "npcs/npc900.xml"], [2002, 2003], [900],
+                 {"monsters": {"2002": None, "2003": None}, "npcs": {"900": 0}},
+                 {"monsters": {"2002": "Second", "2003": "Third again"}, "npcs": {"900": 1}}),
+                (["monsters/monster2002_Second.xml"], [2002, 2005], [],
+                 {"monsters": {"2002": None, "2005": "Deep"}, "npcs": {}},
+                 {"monsters": {"2002": "Second", "2005": "Deep"}, "npcs": {}})):
+            lost = session.js("window.webClient.catalogs('catalogs', %s, %s, {failOnce: %s})" % (
+                json.dumps(monsters), json.dumps(npcs), json.dumps(failing)))
+            if lost["first"] != gone:
+                raise Failure("with %r not arriving, the first look found %r, not %r" % (failing, lost["first"], gone))
+            if lost["found"] != back:
+                raise Failure("after %r did not arrive once, a later look found %r, not %r (asked: %r)" % (
+                    failing, lost["found"], back, lost["reads"]))
+            if any(lost["reads"].get(f) != 2 for f in failing):
+                raise Failure("a file that did not arrive once was asked for %r times, not twice" % {f: lost["reads"].get(f) for f in failing})
+        said.append("test catalogs: %d files asked for 9 classes of 14, none at the start, none twice; the last read of a "
+                    "class wins but over the game's own; a missing file and one that is not XML harm nothing; one that "
+                    "did not arrive is asked for again later; no offset is 1002"
+                    % len([f for f in reads if f.startswith(("monsters/", "npcs/"))]))
     clear_windows(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
     me = session.read("player()")
@@ -6039,6 +6170,17 @@ def step_catalog_includes(session, args):
         UNSEEN_MONSTER_SPECIES, seen["name"],
         "from its own file (%d of one class read so far, %d new)" % (len(per_class), len(set(after) - set(before)))
         if per_class else "from a file read at the start"))
+    # A text that links to a monster nobody showed yet waits a moment for its name: neither the link as written
+    # nor the word for a monster without a name is shown. The line after it comes after it.
+    mark = token()
+    feed(session, "SMSG_GM_CHAT", {}, "Beware of @@m%d|@@ %s" % (LINKED_MONSTER_SPECIES, mark))
+    feed(session, "SMSG_GM_CHAT", {}, "And then %s" % mark)
+    lines = session.until("the two announcements", lambda: (lambda found: len(found) == 2 and found)(
+        [a["text"] for a in session.read("announcements()") if mark in a["text"]]), 5)
+    if not lines[0].startswith("Beware") or "m%d" % LINKED_MONSTER_SPECIES in lines[0] \
+            or text("monster.unnamed") in lines[0] or not lines[0][len("Beware of "):-len(mark) - 1].strip():
+        raise Failure("a text that links to a monster not seen yet, and the one after it, show as %r" % lines)
+    said.append("a text linking to class %d shows %r" % (LINKED_MONSTER_SPECIES, lines[0][:-len(mark) - 1]))
     return "; ".join(said)
 
 
@@ -6048,6 +6190,8 @@ FAKE_MONSTER, FAKE_PLAYER, FAKE_NEIGHBOUR = 0x7ffffff0, 0x7ffffff1, 0x7ffffff2  
 FAKE_MONSTER_SPECIES = 1002
 # A monster of the base data that no other step and no test world puts in view: the Scorpion.
 UNSEEN_MONSTER_SPECIES = 1003
+# Another one, which only a text links to: the Red Scorpion.
+LINKED_MONSTER_SPECIES = 1004
 
 
 def pos1(x, y, direction=0):
@@ -6899,7 +7043,17 @@ def step_covered_beings(session, args):
     try:
         if view_map(session, COVER_MAP, COVER_AT) != COVER_MAP:
             raise Failure("the client did not draw %s" % COVER_MAP)
+        # Without the map's ambient layers: its clouds drift over everything, and a cloud that comes or goes
+        # between two readings of a place would be taken for a being's pixels.
+        session.js("window.webClient.showAmbientLayers(false)")
         session.wait(1.0)
+        for tile in (COVER_CLEAR, COVER_UNDER):
+            once = region(tile)
+            session.wait(0.6)
+            moved = sum(1 for a, b in zip(once, region(tile)) if max(abs(x - y) for x, y in zip(a, b)) > 8)
+            if moved:
+                raise Failure("with no being on it and no ambient layer, %d pixels of the map at %r changed in 0.6 s "
+                              "(ambient layers: %r)" % (moved, tile, session.read("mapDrawing()")["ambientLayers"]))
         if "coveredMs" not in session.read("state()"):
             raise Failure("the test API does not tell what the covered beings cost (state().coveredMs)")
         player_pixels, player_standing = in_the_open(put_player, "a player", 200)
@@ -6964,6 +7118,7 @@ def step_covered_beings(session, args):
         for being in crowd:
             feed(session, "SMSG_BEING_REMOVE", {"block id": being, "type": 0})
         remove_fakes(session)
+        session.js("window.webClient.showAmbientLayers(true)")
         view_map(session, None)
     if session.read("state()")["map"] != played:
         raise Failure("the map played (%s) did not come back" % played)
@@ -11213,6 +11368,7 @@ STEPS = [
     Step("theme on canvas", step_theme_canvas, "theme beings"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
+    Step("own updates", step_own_updates, "gender beings"),
     Step("stall", step_stall, "walking"),
     Step("smooth camera", step_smooth_camera, "walking map windows"),
     Step("camera shake", step_camera_shake, "map effects"),

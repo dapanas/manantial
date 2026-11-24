@@ -22,6 +22,7 @@ Uses only the Python 3 standard library.
 import json
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -325,11 +326,13 @@ def supplies_script(world):
 
 
 def catalog_files():
-    """Two sets of client data that only say which monsters, NPCs and effects there are, laid out every way the
-    client must follow (tools/smoke_test.py, the step "catalog includes"): a file included by "file" (beside the
-    one that has it) and by "name" (a path of the data), lists of lists, a file per class named after it, a file
-    of several classes, a file that includes itself, a game's own file read at the start, and a monster offset.
-    The sprites are the base's; nothing here is drawn."""
+    """Two sets of client data that only say which monsters, NPCs, effects and items there are, laid out every
+    way the client must follow (tools/smoke_test.py, the steps "catalog includes" and "genders in view"): a
+    file included by "file" (beside the one that has it) and by "name" (a path of the data, also one written
+    with ".."), lists of lists, a file per class named after it, files of several classes, the same class in
+    two files, a file that includes itself, one that is missing and one that is not XML, a game's own file
+    read at the start, a monster offset; and items with a drawing for some genders only. The item index of
+    the first set is the one tools/serve.py builds from it. The sprites are the base's; nothing here is drawn."""
     def xml(root, *lines, attributes=""):
         return '<?xml version="1.0"?>\n<!-- %s -->\n<%s%s>\n%s</%s>\n' % (
             NOTE, root, attributes, "".join("  %s\n" % line for line in lines), root)
@@ -340,27 +343,56 @@ def catalog_files():
     def npc(number):
         return '<npc id="%d"><sprite>npcs/npc.xml</sprite></npc>' % number
 
+    def item(number, name, *sprites):
+        return '<item id="%d" name="%s" type="equip-torso">%s</item>' % (number, name, "".join(
+            "<sprite%s>equipment/chest/%s.xml</sprite>" % ("".join(' %s="%s"' % pair for pair in attributes), file)
+            for file, *attributes in sprites))
+
     zero = ' offset="0"'
-    return {
-        "catalogs/settings.xml": xml("settings", '<include file="monsters.xml"/>', '<include file="npcs.xml"/>',
-                                     '<include file="monsters.d/own.xml"/>', '<include file="effects.d/more.xml"/>'),
+    out = {
+        "catalogs/settings.xml": xml("settings", '<include file="items.xml"/>', '<include file="monsters.xml"/>',
+                                     '<include file="npcs.xml"/>', '<include file="monsters.d/own.xml"/>',
+                                     '<include file="effects.d/more.xml"/>'),
+        # What each gender wears: a drawing for each; none for the neutral one nor for all; one of another race
+        # written first; one for all written after the female one, which then wins, as in the Mana client.
+        "catalogs/items.xml": xml(
+            "items",
+            item(9101, "Each its own", ("all", ("gender", "unisex")), ("hers", ("gender", "female")),
+                 ("theirs", ("gender", "other"))),
+            item(9102, "Two only", ("his", ("gender", "male")), ("hers", ("gender", "female"))),
+            item(9103, "Another race first", ("elsewhere", ("race", "1"), ("gender", "female")), ("all",),
+                 ("elsewhere", ("race", "1"), ("gender", "other"))),
+            item(9104, "For all, written last", ("hers", ("gender", "female")), ("all", ("gender", "unisex")))),
         "catalogs/monsters.xml": xml("monsters", '<include name="monsters/_include.xml"/>',
                                      '<include file="monsters.xml"/>', attributes=zero),
         "catalogs/monsters/_include.xml": xml(
             "monsters", '<include name="monsters/monster2001_First.xml"/>',
             '<include name="monsters/monster2002_Second.xml"/>', '<include name="monsters/several.xml"/>',
+            '<include name="monsters/missing.xml"/>', '<include name="monsters/broken.xml"/>',
+            '<include name="monsters/monster2040_Gone.xml"/>',
+            '<include name="monsters/first/_include.xml"/>', '<include name="monsters/more.xml"/>',
+            '<include name="monsters/monster2060_Earlier.xml"/>', '<include name="monsters/later/monster2060_Later.xml"/>',
             '<include name="monsters/shifted.xml"/>', '<include file="deeper/_include.xml"/>', attributes=zero),
         "catalogs/monsters/monster2001_First.xml": xml("monsters", monster(2001, "First"), attributes=zero),
         "catalogs/monsters/monster2002_Second.xml": xml("monsters", monster(2002, "Second"), attributes=zero),
+        # 2010 is the game's own, read at the start: this one, read later, does not replace it.
         "catalogs/monsters/several.xml": xml("monsters", monster(2003, "Third"), monster(2004, "Fourth"),
-                                             attributes=zero),
+                                             monster(2010, "Second, late"), attributes=zero),
+        "catalogs/monsters/broken.xml": '<?xml version="1.0"?>\n<!-- %s -->\n<monsters>\n  <monster id="2070"\n' % NOTE,
+        # The same class in two files: the last read wins, a list's own files being read before the next list.
+        "catalogs/monsters/first/_include.xml": xml("monsters", '<include file="inner.xml"/>', attributes=zero),
+        "catalogs/monsters/first/inner.xml": xml("monsters", monster(2050, "Inner"), attributes=zero),
+        "catalogs/monsters/more.xml": xml("monsters", monster(2003, "Third again"), monster(2050, "Outer"),
+                                          attributes=zero),
+        "catalogs/monsters/monster2060_Earlier.xml": xml("monsters", monster(2060, "Earlier"), attributes=zero),
+        "catalogs/monsters/later/monster2060_Later.xml": xml("monsters", monster(2060, "Later"), attributes=zero),
         "catalogs/monsters/shifted.xml": xml("monsters", monster(2020, "Shifted"), attributes=' offset="10"'),
         "catalogs/monsters/deeper/_include.xml": xml("monsters", '<include file="monster2005_Deep.xml"/>',
                                                      '<include file="../_include.xml"/>'),
         "catalogs/monsters/deeper/monster2005_Deep.xml": xml("monsters", monster(2005, "Deep")),
         "catalogs/monsters.d/own.xml": xml("monsters", monster(2001, "Own first"), monster(2010, "Own second")),
         "catalogs/npcs.xml": xml("npcs", '<include name="npcs/_include.xml"/>'),
-        "catalogs/npcs/_include.xml": xml("npcs", '<include name="npcs/npc900.xml"/>',
+        "catalogs/npcs/_include.xml": xml("npcs", '<include name="../../npcs/npc900.xml"/>',
                                           '<include name="npcs/npc901.xml"/>'),
         "catalogs/npcs/npc900.xml": xml("npcs", npc(900)),
         "catalogs/npcs/npc901.xml": xml("npcs", npc(901)),
@@ -370,6 +402,16 @@ def catalog_files():
         "catalogs-plain/settings.xml": xml("settings", '<include file="monsters.d/own.xml"/>'),
         "catalogs-plain/monsters.d/own.xml": xml("monsters", monster(5, "Plain")),
     }
+    # The item index of the first set, as the file server would build it.
+    sys.path.insert(0, str(HERE.parent / "tools"))
+    import serve
+    with tempfile.TemporaryDirectory() as folder:
+        for path, text in out.items():
+            (Path(folder) / path).parent.mkdir(parents=True, exist_ok=True)
+            (Path(folder) / path).write_text(text, encoding="utf-8")
+        index = serve.item_index([(Path(folder) / "catalogs").resolve()])
+    out["catalogs/index/items.json"] = json.dumps(index, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n"
+    return out
 
 
 def files(world):

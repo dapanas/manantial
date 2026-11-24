@@ -3,4 +3,5 @@
 <monsters offset="0">
   <monster id="2003" name="Third"><sprite>monsters/maggot.xml</sprite></monster>
   <monster id="2004" name="Fourth"><sprite>monsters/maggot.xml</sprite></monster>
+  <monster id="2010" name="Second, late"><sprite>monsters/maggot.xml</sprite></monster>
 </monsters>
