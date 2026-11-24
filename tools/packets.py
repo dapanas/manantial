@@ -25,15 +25,32 @@ OUTPUT = CLIENT / "js" / "packets.js"
 
 BLOCK = re.compile(r"^    (\w+)_user\.([rs])\((0x[0-9a-f]{4}), '([^']*)',\n(.*?)\n    \)", re.M | re.S)
 FIELD = re.compile(r"at\((\d+), (\w+), '([^']*)'\)")
+# A packet's name: its define, not one left in a comment above it (0x010e keeps "# define='SMSG_GUILD_SKILL_UP'").
+DEFINE = re.compile(r"^\s*define='(\w+)'", re.M)
+# A structure that packets carry as one field (the skills' SkillInfo, a character's Stats6): its own fields,
+# all at fixed offsets, and its size.
+STRUCT = re.compile(r"^    (\w+) = ctx\.struct\(\s*'\w+',\s*\[(.*?)\],\s*size=(\d+),", re.M | re.S)
 
 
-def fields(text, total):
-    """{name: [offset, size]}; the size comes from the next field or from the total."""
-    found = [(int(o), n) for o, _type, n in FIELD.findall(text)]
+def structs(text):
+    """{variable: {field: [offset, size]}} of the structures whose fields all have fixed offsets."""
+    found = {}
+    for variable, body, size in STRUCT.findall(text):
+        if "at(None" not in body:
+            found[variable] = fields(body, int(size))
+    return found
+
+
+def fields(text, total, known=None):
+    """{name: [offset, size]}; the size comes from the next field or from the total. A field that is a known
+    structure also gives each of its fields, as "field.member", at its place inside the packet."""
+    found = [(int(o), kind, n) for o, kind, n in FIELD.findall(text)]
     result = {}
-    for i, (offset, name) in enumerate(found):
+    for i, (offset, kind, name) in enumerate(found):
         following = found[i + 1][0] if i + 1 < len(found) else total
         result[name] = [offset, following - offset]
+        for member, (inner, size) in (known or {}).get(kind, {}).items():
+            result["%s.%s" % (name, member)] = [offset + inner, size]
     return result
 
 
@@ -48,23 +65,25 @@ def generate():
     if not PROTOCOL.exists():
         raise SystemExit("FAIL: %s: does not exist; give the server's protocol.py in TMWA_PROTOCOL_PY" % PROTOCOL)
     packets = {}
-    for m in BLOCK.finditer(PROTOCOL.read_text(encoding="utf-8")):
+    text = PROTOCOL.read_text(encoding="utf-8")
+    known = structs(text)
+    for m in BLOCK.finditer(text):
         body = m.group(5)
-        define = re.search(r"define='(\w+)'", body)
+        define = DEFINE.search(body)
         if not define:
             continue
         ident = int(m.group(3), 16)
         fixed, fixed_size = section(body, "fixed")
         entry = {"id": ident, "description": m.group(4)}
         if fixed is not None:
-            entry.update(length=fixed_size, fields=fields(fixed, fixed_size))
+            entry.update(length=fixed_size, fields=fields(fixed, fixed_size, known))
         else:
             head, head_size = section(body, "head")
             repeat, repeat_size = section(body, "repeat")
             if head is None:
                 continue
-            entry.update(length=-1, headLength=head_size, fields=fields(head, head_size), repeatLength=repeat_size,
-                         repeatFields=fields(repeat or "", repeat_size))
+            entry.update(length=-1, headLength=head_size, fields=fields(head, head_size, known), repeatLength=repeat_size,
+                         repeatFields=fields(repeat or "", repeat_size, known))
         packets[define.group(1)] = entry
     # The only packet to the client without a name in protocol.py ("special hold notify", 4 bytes).
     packets["SMSG_SPECIAL_HOLD"] = {"id": 0x8000, "description": "special hold notify", "length": 4,

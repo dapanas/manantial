@@ -32,6 +32,30 @@ export const PACKETS = {
    "stats": [
     26,
     6
+   ],
+   "stats.agi": [
+    27,
+    1
+   ],
+   "stats.dex": [
+    30,
+    1
+   ],
+   "stats.int_": [
+    29,
+    1
+   ],
+   "stats.luk": [
+    31,
+    1
+   ],
+   "stats.str": [
+    26,
+    1
+   ],
+   "stats.vit": [
+    28,
+    1
    ]
   },
   "id": 103,
@@ -249,57 +273,6 @@ export const PACKETS = {
   },
   "id": 100,
   "length": 55
- },
- "CMSG_LOGIN_REGISTER2": {
-  "description": "deal skill damage",
-  "fields": {
-   "damage": [
-    24,
-    4
-   ],
-   "ddelay": [
-    20,
-    4
-   ],
-   "div": [
-    30,
-    2
-   ],
-   "dst id": [
-    8,
-    4
-   ],
-   "packet id": [
-    0,
-    2
-   ],
-   "sdelay": [
-    16,
-    4
-   ],
-   "skill id": [
-    2,
-    2
-   ],
-   "skill level": [
-    28,
-    2
-   ],
-   "src id": [
-    4,
-    4
-   ],
-   "tick": [
-    12,
-    4
-   ],
-   "type or hit": [
-    32,
-    1
-   ]
-  },
-  "id": 478,
-  "length": 33
  },
  "CMSG_MAP_LOADED": {
   "description": "map loaded",
@@ -1724,6 +1697,142 @@ export const PACKETS = {
     2,
     106
    ],
+   "char select.base exp": [
+    6,
+    4
+   ],
+   "char select.base level": [
+    60,
+    2
+   ],
+   "char select.cape": [
+    26,
+    2
+   ],
+   "char select.char id": [
+    2,
+    4
+   ],
+   "char select.char name": [
+    76,
+    24
+   ],
+   "char select.char num": [
+    106,
+    1
+   ],
+   "char select.gloves": [
+    24,
+    2
+   ],
+   "char select.hair color": [
+    72,
+    2
+   ],
+   "char select.hair style": [
+    56,
+    2
+   ],
+   "char select.head bottom": [
+    64,
+    2
+   ],
+   "char select.head mid": [
+    70,
+    2
+   ],
+   "char select.head top": [
+    68,
+    2
+   ],
+   "char select.hp": [
+    44,
+    2
+   ],
+   "char select.job exp": [
+    14,
+    4
+   ],
+   "char select.job level": [
+    18,
+    4
+   ],
+   "char select.karma": [
+    34,
+    4
+   ],
+   "char select.manner": [
+    38,
+    4
+   ],
+   "char select.max hp": [
+    46,
+    2
+   ],
+   "char select.max sp": [
+    50,
+    2
+   ],
+   "char select.misc1": [
+    28,
+    2
+   ],
+   "char select.misc2": [
+    74,
+    2
+   ],
+   "char select.option": [
+    30,
+    2
+   ],
+   "char select.sex": [
+    107,
+    1
+   ],
+   "char select.shield": [
+    66,
+    2
+   ],
+   "char select.shoes": [
+    22,
+    2
+   ],
+   "char select.skill point": [
+    62,
+    2
+   ],
+   "char select.sp": [
+    48,
+    2
+   ],
+   "char select.species": [
+    54,
+    2
+   ],
+   "char select.speed": [
+    52,
+    2
+   ],
+   "char select.stats": [
+    100,
+    6
+   ],
+   "char select.status point": [
+    42,
+    2
+   ],
+   "char select.unused": [
+    32,
+    2
+   ],
+   "char select.weapon": [
+    58,
+    2
+   ],
+   "char select.zeny": [
+    10,
+    4
+   ],
    "packet id": [
     0,
     2
@@ -1781,6 +1890,142 @@ export const PACKETS = {
    "char select": [
     0,
     106
+   ],
+   "char select.base exp": [
+    4,
+    4
+   ],
+   "char select.base level": [
+    58,
+    2
+   ],
+   "char select.cape": [
+    24,
+    2
+   ],
+   "char select.char id": [
+    0,
+    4
+   ],
+   "char select.char name": [
+    74,
+    24
+   ],
+   "char select.char num": [
+    104,
+    1
+   ],
+   "char select.gloves": [
+    22,
+    2
+   ],
+   "char select.hair color": [
+    70,
+    2
+   ],
+   "char select.hair style": [
+    54,
+    2
+   ],
+   "char select.head bottom": [
+    62,
+    2
+   ],
+   "char select.head mid": [
+    68,
+    2
+   ],
+   "char select.head top": [
+    66,
+    2
+   ],
+   "char select.hp": [
+    42,
+    2
+   ],
+   "char select.job exp": [
+    12,
+    4
+   ],
+   "char select.job level": [
+    16,
+    4
+   ],
+   "char select.karma": [
+    32,
+    4
+   ],
+   "char select.manner": [
+    36,
+    4
+   ],
+   "char select.max hp": [
+    44,
+    2
+   ],
+   "char select.max sp": [
+    48,
+    2
+   ],
+   "char select.misc1": [
+    26,
+    2
+   ],
+   "char select.misc2": [
+    72,
+    2
+   ],
+   "char select.option": [
+    28,
+    2
+   ],
+   "char select.sex": [
+    105,
+    1
+   ],
+   "char select.shield": [
+    64,
+    2
+   ],
+   "char select.shoes": [
+    20,
+    2
+   ],
+   "char select.skill point": [
+    60,
+    2
+   ],
+   "char select.sp": [
+    46,
+    2
+   ],
+   "char select.species": [
+    52,
+    2
+   ],
+   "char select.speed": [
+    50,
+    2
+   ],
+   "char select.stats": [
+    98,
+    6
+   ],
+   "char select.status point": [
+    40,
+    2
+   ],
+   "char select.unused": [
+    30,
+    2
+   ],
+   "char select.weapon": [
+    56,
+    2
+   ],
+   "char select.zeny": [
+    8,
+    4
    ]
   },
   "repeatLength": 106
@@ -1894,37 +2139,6 @@ export const PACKETS = {
    ]
   },
   "repeatLength": 1
- },
- "SMSG_GUILD_SKILL_UP": {
-  "description": "skill raise result",
-  "fields": {
-   "can raise": [
-    10,
-    1
-   ],
-   "level": [
-    4,
-    2
-   ],
-   "packet id": [
-    0,
-    2
-   ],
-   "range": [
-    8,
-    2
-   ],
-   "skill id": [
-    2,
-    2
-   ],
-   "sp": [
-    6,
-    2
-   ]
-  },
-  "id": 270,
-  "length": 11
  },
  "SMSG_ITEM_DROPPED": {
   "description": "item dropped notify",
@@ -3403,9 +3617,72 @@ export const PACKETS = {
    "info": [
     0,
     37
+   ],
+   "info.can raise": [
+    36,
+    1
+   ],
+   "info.flags": [
+    4,
+    2
+   ],
+   "info.level": [
+    6,
+    2
+   ],
+   "info.range": [
+    10,
+    2
+   ],
+   "info.skill id": [
+    0,
+    2
+   ],
+   "info.sp": [
+    8,
+    2
+   ],
+   "info.type or inf": [
+    2,
+    2
+   ],
+   "info.unused": [
+    12,
+    24
    ]
   },
   "repeatLength": 37
+ },
+ "SMSG_PLAYER_SKILL_UP": {
+  "description": "skill raise result",
+  "fields": {
+   "can raise": [
+    10,
+    1
+   ],
+   "level": [
+    4,
+    2
+   ],
+   "packet id": [
+    0,
+    2
+   ],
+   "range": [
+    8,
+    2
+   ],
+   "skill id": [
+    2,
+    2
+   ],
+   "sp": [
+    6,
+    2
+   ]
+  },
+  "id": 270,
+  "length": 11
  },
  "SMSG_PLAYER_STATUS_CHANGE": {
   "description": "player option notify",
@@ -4333,6 +4610,57 @@ export const PACKETS = {
   },
   "id": 30001,
   "length": 10
+ },
+ "SMSG_SKILL_DAMAGE": {
+  "description": "deal skill damage",
+  "fields": {
+   "damage": [
+    24,
+    4
+   ],
+   "ddelay": [
+    20,
+    4
+   ],
+   "div": [
+    30,
+    2
+   ],
+   "dst id": [
+    8,
+    4
+   ],
+   "packet id": [
+    0,
+    2
+   ],
+   "sdelay": [
+    16,
+    4
+   ],
+   "skill id": [
+    2,
+    2
+   ],
+   "skill level": [
+    28,
+    2
+   ],
+   "src id": [
+    4,
+    4
+   ],
+   "tick": [
+    12,
+    4
+   ],
+   "type or hit": [
+    32,
+    1
+   ]
+  },
+  "id": 478,
+  "length": 33
  },
  "SMSG_SKILL_FAILED": {
   "description": "skill failed",
