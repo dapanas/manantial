@@ -5,7 +5,7 @@ import { log, enable } from './diagnostics.js';
 import { t, applyTexts, configureTexts, currentLanguage } from './texts.js';
 import {
   login, backToCharacters, startingStats, isRefusal, isCancelled, isNewPassword, MAX_CHARACTERS, NEW_PASSWORD_MIN,
-  checkServer, feedGameWorlds,
+  checkServer, feedGameWorlds, feedUpdateHost,
 } from './session.js';
 import { Reconnection } from './reconnection.js';
 import { Resources } from './resources.js';
@@ -13,6 +13,7 @@ import { GameData } from './data.js';
 import { GameMap, TILE } from './map.js';
 import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS } from './world.js';
 import { parseTextCodes } from './text-codes.js';
+import { NewsRead, fetchNews, gameNewsFile, ownNewsFile, hostNewsFile, linkAddress, newsRows, newsMark } from './news.js';
 import { build } from './net.js';
 import { Particles } from './particles.js';
 import { loadSprite, Sprite } from './sprites.js';
@@ -81,9 +82,9 @@ function bridgeAddress(text) {
 
 /**
  * /config.json: the deployment's server list. Without "servers" it describes one server, as it always did
- * (gameHost, gamePort, bridge or bridgeHere or bridgePort, data, trade), and the login screen shows no server
- * choice. "servers" is a list of objects with those same keys plus "name" and "description" (and "itemIndex",
- * where the item index of a data folder of its own is served); what an entry leaves out is taken from the keys
+ * (gameHost, gamePort, bridge or bridgeHere or bridgePort, data, trade, news), and the login screen shows no
+ * server choice. "servers" is a list of objects with those same keys plus "name" and "description" (and
+ * "itemIndex", where the item index of a data folder of its own is served); what an entry leaves out is taken from the keys
  * outside the list. Every address is one the page itself can reach; a data folder is a path of the page's
  * server.
  */
@@ -112,6 +113,8 @@ async function loadConfig() {
       // Trading between players, on unless the server's configuration turns it off ("trade": false): then the
       // player menu offers no trade and requests are declined.
       trade: e.trade !== false,
+      // A news file of its own (a path of the page's server), read in place of the game's.
+      news: typeof e.news === 'string' ? e.news : null,
     };
   };
   const { servers: listed, ...common } = c;
@@ -261,6 +264,8 @@ async function loadGame() {
   applySoundSettings();
   $('settings-sound-note').hidden = sound.supported;
   gameLicense = readGameLicense(game);
+  news.gameFile = gameNewsFile(game.news);
+  if (game.news !== undefined && !news.gameFile) console.warn('game.json: news must be a path inside the game\'s folder');
   if (game.themeColor) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', game.themeColor);
   const withTheme = new URLSearchParams(location.search).get('theme') !== 'none';
   if (withTheme && game.style && /^[\w./-]+\.css$/.test(game.style) && !game.style.includes('..')) {
@@ -318,8 +323,13 @@ function setUpLogin() {
       await serversReady;
       log(`connecting through ${config.bridge} to ${config.gameHost}:${config.gamePort}`);
       const form = { user, password, isNew };
+      // The news of the server, read while the login goes on and shown, when it is new, before the characters.
+      const unseen = newsUnseen;
+      newsUnseen = false;
+      startNews();
       const result = await login(config, form, (text) => { log(`step: ${text}`); say(text); },
-        { signal: leaving.signal, chooseGameWorld: askGameWorld });
+        { signal: leaving.signal, chooseGameWorld: askGameWorld,
+          beforeCharacters: (accepted) => newsBeforeCharacters(accepted, unseen) });
       if (result.characters) {
         log(`login: ${user} has ${result.characters.list.length} characters`);
         say('');
@@ -339,8 +349,254 @@ function setUpLogin() {
       $('login-button').disabled = false;
       $('server-choice').disabled = false;
       gameWorldChoice.worlds = [];
+      if (news.mode === 'new') closeNews();        // the login ended some other way: its notice goes with it
     }
   });
+}
+
+// --- news ------------------------------------------------------------------------------------------------
+// The news of the server played (news.js): read at every login from the login screen, while the login goes on,
+// and shown in the news notice before the characters are asked for, where the Mana client shows its updater
+// window (gui/updaterwindow.cpp), when its text is not the one this browser's player last went on from. The
+// notice has one button, "Continue"; Enter and Escape press it. A file that takes longer than NEWS_QUIET_MS shows
+// the notice meanwhile, so that its button gives the read up; one that never comes is given up by itself
+// (NEWS_WAIT_MS) and the login goes on. Once read in a session, the news can be read again from the character
+// selection and from the settings; a reconnection and a change of character never show it.
+// A link of the news that leads to an http or https address is a button: it asks first, showing the whole address
+// it leads to (never its label, which may say anything) and its site, and opens it in a new tab that knows
+// nothing of this page. Any other link is shown as its label or the name it stands for, as in a dialog.
+
+const NEWS_QUIET_MS = 400;         // a news file that arrives within this is never seen loading
+const NEWS_TAPS_AFTER_MS = 500;    // "Continue" and "Open" take no tap for this long after they come under the finger
+const newsRead = new NewsRead();
+const news = {
+  gameFile: null,                  // the address of the news file the game file names
+  override: undefined,             // for the test API: the game file's "news" as a test gives it (null: none)
+  early: null,                     // {url, promise, stop}: the read started with the login
+  source: null,                    // {kind: 'game' | 'updateHost', url}: where this session's news is read from
+  updateHost: null,                // the update host the login server announced, as it wrote it
+  text: null,                      // the news read in this session
+  mode: null,                      // why the notice shows: 'new' (a login waits for it) or 'again' (asked for)
+  reading: null,                   // the read the notice waits for
+  shown: null,                     // the text the notice shows
+  done: null,                      // what the login waits for: called when the notice closes
+  asking: null,                    // the link question: {href, site}
+  deafSince: -Infinity,
+  opener: null,
+  reads: 0,                        // for the test API: reads started, and what the last one ended gave
+  lastRead: null,
+};
+let newsUnseen = false;            // for the test API: its next login goes on from news as if it had been read
+
+function newsDeaf() { return performance.now() - news.deafSince < NEWS_TAPS_AFTER_MS; }
+
+/** Where the news of the server chosen is read from, given the update host its login server announced: its
+ *  own news file, else the game's, else news.txt at the update host; null when there is none. */
+function newsSource(updateHost) {
+  const named = news.override === undefined ? ownNewsFile(config.news) || news.gameFile : gameNewsFile(news.override);
+  if (named) return { kind: 'game', url: named };
+  const hosted = hostNewsFile(updateHost);
+  return hosted ? { kind: 'updateHost', url: hosted } : null;
+}
+
+/** Starts reading a news file: {url, promise (its text or null), stop()}. */
+function readNews(url) {
+  const control = new AbortController();
+  const read = ++news.reads;
+  const promise = fetchNews(url, control.signal).then((text) => {
+    if (read === news.reads) news.lastRead = text === null ? 'none' : 'text';
+    log(`news: ${text === null ? 'none' : `${text.length} characters`}`);
+    return text;
+  });
+  return { url, promise, stop: () => control.abort() };
+}
+
+/** A login starts: the news file the game or the deployment names is asked for at once, so that it is there by
+ *  the time the login server has answered. The update host's is only known then. */
+function startNews() {
+  if (news.early) news.early.stop();
+  const source = newsSource(null);
+  news.early = source ? readNews(source.url) : null;
+}
+
+/** The "News" links show once the session has news to read again. */
+function drawNewsLinks() {
+  for (const id of ['selection-news', 'settings-news']) $(id).hidden = news.text === null;
+}
+
+/**
+ * The login server accepted the account: the login goes on once this resolves. With no news, or news this
+ * browser's player went on from already, at once; with new news, when the player presses "Continue".
+ * unseen: for the test API, a login that goes on from whatever news there is without the notice.
+ */
+async function newsBeforeCharacters(accepted, unseen = false) {
+  news.updateHost = accepted.toldUpdateHost || null;
+  news.source = newsSource(accepted.updateHost);
+  news.text = null;
+  drawNewsLinks();
+  const early = news.early;
+  news.early = null;
+  if (!news.source) { if (early) early.stop(); return; }
+  let reading = early;
+  if (!reading || reading.url !== news.source.url) {
+    if (early) early.stop();
+    reading = readNews(news.source.url);
+  }
+  const first = await Promise.race([reading.promise.then((text) => ({ text })),
+    new Promise((resolve) => { setTimeout(resolve, NEWS_QUIET_MS, null); })]);
+  if (unseen) { takeNews(await reading.promise); return; }
+  if (first) {
+    takeNews(first.text);
+    if (first.text === null || newsMark(first.text) === newsRead.get(config.name)) return;
+  }
+  await new Promise((resolve) => { openNews('new', reading, null, resolve); });
+}
+
+/** The news read in this session, for the "News" links. */
+function takeNews(text) {
+  if (text !== null) news.text = text;
+  drawNewsLinks();
+}
+
+/** The nodes of a row of the news: text, spans for what a text code colors or makes bold, and a button for the
+ *  label of a link that may be opened. What the file says is only ever put in text nodes. */
+function newsRowNodes(row) {
+  const { separator, runs } = parseTextCodes(row, { link: codeNames.link, links: true });
+  if (separator) return null;
+  return runs.map((run) => {
+    const address = run.link === null ? null : linkAddress(run.link);
+    const classes = [run.color === null ? '' : `text-code-${run.color}`, run.bold ? 'text-bold' : ''].filter(Boolean);
+    if (!address && !classes.length) return document.createTextNode(run.text);
+    const node = document.createElement(address ? 'button' : 'span');
+    if (address) {
+      node.type = 'button';
+      classes.push('news-link');
+      node.addEventListener('click', () => askNewsLink(address));
+    }
+    node.className = classes.join(' ');
+    node.textContent = run.text;
+    return node;
+  });
+}
+
+/** Puts a text in the notice, or what is said in its place (loading, nothing to read). */
+function drawNews(text, status = '') {
+  news.shown = text;
+  $('news-status').textContent = status;
+  $('news-status').hidden = !status;
+  $('news-body').replaceChildren(...(text === null ? [] : newsRows(text).map((row) => {
+    const nodes = row ? newsRowNodes(row) : [];
+    if (nodes === null) return document.createElement('hr');
+    const line = document.createElement('p');
+    if (!row) line.className = 'blank';
+    line.append(...nodes);
+    return line;
+  })));
+  $('news-body').hidden = text === null;
+  $('news-body').scrollTop = 0;
+}
+
+/** A text arrived for the notice: shown, once the names its links may stand for are known (a link to an item
+ *  without a label shows the item's name, which the client data gives). */
+async function showNewsText(text, reading) {
+  if (!data && /@@[^|@]*\|@@/.test(text)) {
+    try { await loadData(); } catch { /* the names stay unknown: the links show what they were written as */ }
+    if (news.reading !== reading) return;
+  }
+  drawNews(text);
+}
+
+/**
+ * Opens the news notice. mode 'new': a login waits; the read's text is shown when it comes, and the notice
+ * closes by itself when there is none or it is what the player went on from already. mode 'again': the
+ * session's news at once, and whatever the file says now when that comes.
+ */
+function openNews(mode, reading, opener = null, done = null) {
+  if ($('news').open) closeNews();
+  Object.assign(news, { mode, reading, opener, done, asking: null, deafSince: performance.now() });
+  $('news-continue').textContent = t(mode === 'new' ? 'news.continue' : 'news.close');
+  drawNewsQuestion();
+  if (mode === 'again') drawNews(news.text); else drawNews(null, t('news.loading'));
+  $('news').showModal();
+  $('news-continue').focus();
+  reading.promise.then((text) => {
+    if (news.reading !== reading) return;
+    takeNews(text);
+    if (mode === 'new' && (text === null || newsMark(text) === newsRead.get(config.name))) { closeNews(); return; }
+    if (text !== null && text !== news.shown) showNewsText(text, reading);
+  });
+}
+
+/** Closes the notice, however it was asked: the read it waited for is given up, the text it showed is the one
+ *  this browser's player went on from, and the login that waited goes on. */
+function closeNews() {
+  const { reading, shown, done, opener } = news;
+  Object.assign(news, { mode: null, reading: null, shown: null, done: null, asking: null, opener: null });
+  if (reading) reading.stop();
+  if (shown !== null && config) newsRead.set(config.name, newsMark(shown));
+  if ($('news').open) $('news').close();
+  $('news-body').replaceChildren();
+  if (opener && opener.isConnected && !opener.closest('[hidden]')) opener.focus();
+  if (done) done();
+}
+
+/** Reads the news again, from one of its links. */
+function readNewsAgain(opener) {
+  if ($('news').open || news.text === null || !news.source) return;
+  openNews('again', readNews(news.source.url), opener);
+}
+
+function drawNewsQuestion() {
+  const asking = news.asking;
+  $('news-question').hidden = !asking;
+  $('news-buttons').hidden = !!asking;
+  $('news-address').textContent = asking ? asking.href : '';
+  $('news-site').textContent = asking ? t('news.linkSite', { site: asking.site }) : '';
+}
+
+/** The link question: the whole address a link leads to, before anything is opened. */
+function askNewsLink(address) {
+  if (newsDeaf()) return;
+  news.asking = address;
+  news.deafSince = performance.now();
+  drawNewsQuestion();
+  $('news-cancel').focus();
+}
+
+function answerNewsLink(open) {
+  const asking = news.asking;
+  if (!asking) return;
+  news.asking = null;
+  drawNewsQuestion();
+  $('news-continue').focus();
+  // A new tab that cannot reach this page nor learn where it came from.
+  if (open) window.open(asking.href, '_blank', 'noopener,noreferrer');
+}
+
+function setUpNews() {
+  // A tap is held back for a moment after the button comes under the finger; a key is not (its click has no
+  // detail).
+  const tapped = (e) => !(e.detail > 0 && newsDeaf());
+  $('news-continue').addEventListener('click', (e) => { if (tapped(e)) closeNews(); });
+  $('news-open').addEventListener('click', (e) => { if (tapped(e)) answerNewsLink(true); });
+  $('news-cancel').addEventListener('click', () => answerNewsLink(false));
+  // Escape: the browser's own "cancel" of a dialog. It takes the link question back first.
+  $('news').addEventListener('cancel', (e) => {
+    e.preventDefault();
+    if (news.asking) answerNewsLink(false); else closeNews();
+  });
+  $('news').addEventListener('close', () => { if (news.mode) closeNews(); });
+  // Enter goes on, wherever the focus is, unless it is on a link or on a button of the link question (which it
+  // presses, as the browser has it).
+  $('news').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || news.asking) return;
+    const button = e.target.closest('button');
+    if (button && button !== $('news-continue')) return;
+    e.preventDefault();
+    if (!e.repeat) closeNews();
+  });
+  $('selection-news').addEventListener('click', () => readNewsAgain($('selection-news')));
+  $('settings-news').addEventListener('click', () => readNewsAgain($('settings-news')));
 }
 
 // --- game world choice -----------------------------------------------------------------------------------
@@ -1097,6 +1353,11 @@ function leaveGame() {
 
 /** Forgets the account of the session: its password, what was typed, who it ignores, its characters. */
 function forgetAccount() {
+  if ($('news').open) closeNews();
+  if (news.early) { news.early.stop(); news.early = null; }
+  news.text = null;              // the next login reads its own server's news
+  news.source = null;
+  drawNewsLinks();
   leaving.abort();               // a login under way stops at once and sends nothing more
   leaving = new AbortController();
   account = null;
@@ -2260,7 +2521,7 @@ function storageKeys(e, key) {
 
 function onKeyDown(e) {
   if (!e.ctrlKey) attackHeld = false;       // a release that was missed (the page had lost the focus)
-  if ($('license').open) return;            // the license notice takes the keys (Tab, Escape) while it shows
+  if ($('license').open || $('news').open) return;   // the license notice and the news notice take the keys (Tab, Escape) while they show
   // F11 is the party window's key and, in a browser, full screen: while playing it is never the browser's,
   // also where the key does nothing (in a text field, over a dialog or a shop).
   if (e.key === 'F11' && world && !$('game-screen').hidden && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
@@ -4937,6 +5198,7 @@ function init() {
   setUpSound();
   setUpSettings();
   setUpLicense();
+  setUpNews();
   markKeyboardFirst();
   FINE_POINTER.addEventListener('change', markKeyboardFirst);
   TOUCH_POINTER.addEventListener('change', markKeyboardFirst);
@@ -4983,7 +5245,9 @@ const TEST_CONTROLS = {
   creationCreate: 'creation-create', creationBack: 'creation-back', bagShortcut: 'bag-shortcut',
   noticeButton: 'notice-button', closeKeys: 'close-keys', overlaySecondButton: 'overlay-second-button',
   changeCharacter: 'change-character', logOut: 'log-out', loginLicense: 'login-license',
-  settingsLicense: 'settings-license', closeLicense: 'close-license', licenseBody: 'license-body', newAccount: 'new-account', loginPassword: 'password',
+  settingsLicense: 'settings-license', closeLicense: 'close-license', licenseBody: 'license-body',
+  newsNotice: 'news', newsBody: 'news-body', newsContinue: 'news-continue', newsOpen: 'news-open', newsCancel: 'news-cancel',
+  newsAddress: 'news-address', selectionNews: 'selection-news', settingsNews: 'settings-news', newAccount: 'new-account', loginPassword: 'password',
   loginButton: 'login-button', loginUser: 'user', serverCheck: 'server-check', gameWorldBack: 'game-world-back',
   selectionEnter: 'selection-enter', selectionNew: 'selection-new', selectionDelete: 'selection-delete',
   selectionBack: 'selection-back', deleteName: 'selection-delete-name', deleteConfirm: 'selection-delete-confirm',
@@ -5012,7 +5276,7 @@ const TEST_CONTROLS = {
 };
 const TEST_LISTS = {
   serverOption: '#server-list .server-option', gameWorld: '#game-world-list button',
-  dialogButton: '#dialog-buttons button', shopItem: '#shop-slots button', shopConfirm: '#shop-buttons button',
+  dialogButton: '#dialog-buttons button', newsLink: '#news-body button.news-link', shopItem: '#shop-slots button', shopConfirm: '#shop-buttons button',
   bagItem: '#bag-slots button', bagButton: '#bag-buttons button', statButton: '.stat button', notice: '#notices .notice',
   chatLine: '#chat-history li', emote: '#emote-list button', onlinePlayer: '#chat-online-list button', creationColor: '#creation-colors button',
   characterCard: '#selection-list button', tradeBagItem: '#trade-bag button',
@@ -5282,7 +5546,7 @@ window.webClient = {
     overlay: !$('overlay').hidden, minimapLarge: $('minimap').classList.contains('large'), keys: !$('keys').hidden,
     settings: !$('settings').hidden, characterSelection: !$('selection-screen').hidden, trade: !$('trade').hidden,
     gameWorldChoice: !$('game-world-screen').hidden,
-    tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open,
+    tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open, news: $('news').open,
     party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden, deathCard: !$('death-card').hidden,
     storage: !$('storage').hidden }),
   /** The minimap: whether it is enlarged, and the dots it last drew, each with its kind (localPlayer, npc, monster,
@@ -5424,19 +5688,48 @@ window.webClient = {
   loginStatus: () => ({ text: $('login-status').textContent, error: $('login-status').classList.contains('error'),
     busy: $('login-button').disabled }),
   /** Fills the login form as a player with an account would ("new account" not ticked) and submits it. */
-  login: (user, password) => {
+  login: (user, password, { news: withNews = false } = {}) => {
     $('user').value = user;
     $('password').value = password;
     if ($('new-account').checked) $('new-account').click();
+    newsUnseen = !withNews;
     $('login-form').requestSubmit();
   },
   /** Fills the form as a new player would (ticks "new account") and submits it. */
-  createAccount: (user, password) => {
+  createAccount: (user, password, { news: withNews = false } = {}) => {
     $('user').value = user;
     $('password').value = password;
     if (!$('new-account').checked) $('new-account').click();
+    newsUnseen = !withNews;
     $('login-form').requestSubmit();
   },
+  /** The news and its notice. open, mode ('new': a login waits for it; 'again': asked for), loading (no text
+   *  yet), status (what it says in place of a text), text (all of it, as drawn), lines (as dialog().lines),
+   *  elements (every element its text holds), links (the labels that can be tapped, in the order of newsLink:N),
+   *  asking (the link question: {href, site, address and siteLine as shown} or null), deaf (its buttons take no
+   *  tap yet), focused (the id of the element with the focus), button (the text of its one button). Outside
+   *  the notice: known (the session has news, so the "News" links show), source ({kind: 'game' or 'updateHost',
+   *  url}) and updateHost (what the login server announced, fed or not), reads (news files asked for so far),
+   *  lastRead ('text' or 'none': what the last one gave) and mark (what this browser remembers for the server). */
+  news: () => ({
+    open: $('news').open, mode: news.mode, loading: $('news').open && news.shown === null && news.mode === 'new',
+    status: $('news-status').hidden ? '' : $('news-status').textContent,
+    text: $('news-body').innerText, lines: testPaintedLines([...$('news-body').children]),
+    elements: [...new Set([...$('news-body').querySelectorAll('*')].map((element) => element.tagName.toLowerCase()))],
+    links: [...document.querySelectorAll(TEST_LISTS.newsLink)].map((b) => b.textContent),
+    asking: news.asking && { ...news.asking, address: $('news-address').textContent, siteLine: $('news-site').textContent },
+    deaf: newsDeaf(), focused: document.activeElement ? document.activeElement.id : null,
+    button: $('news-continue').textContent,
+    known: news.text !== null, source: news.source, updateHost: news.updateHost, reads: news.reads,
+    lastRead: news.lastRead, mark: config ? newsRead.get(config.name) : null,
+  }),
+  /** The game file's "news" as a test wants it: a path inside the game's folder, null for a game that names no
+   *  news file, undefined for the game's own again. It also sets aside a server's own news file. */
+  setNewsFile: (path) => { news.override = path; },
+  /** Forgets what this browser remembers of the server's news: the next login finds it new. */
+  forgetNews: () => { if (config) newsRead.set(config.name, null); },
+  /** The update host of every login server from now on (null: none; undefined: what each announces). */
+  feedUpdateHost: (host) => feedUpdateHost(host),
   /** The character creation screen: whether it shows, the name typed, the look chosen, what there is to choose
    *  from (hairStyles in the order the previous and next controls go through, hairColors in the order of
    *  creationColor:N), its status line (text, whether it reports an error, whether a creation is under way)

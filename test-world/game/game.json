@@ -4,6 +4,7 @@
   "description": "A small world that exists only to test the web client.",
   "language": "en",
   "style": "theme.css",
+  "news": "news.txt",
   "credits": [
     { "text": "Tilesets, NPC classes, monsters, items and sounds: The Mana World client data and server data, GPLv2 (their COPYING); each graphic's authors and license (GPLv2, CC BY-SA, CC0) are in the client data's license file", "url": "https://git.themanaworld.org/tmw/clientdata" }
   ],

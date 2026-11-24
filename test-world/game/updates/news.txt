@@ -1,0 +1,3 @@
+##BNews from the update host##b
+ 
+This text is served by the test world's second file server, as a server's update host would serve its news.txt.

@@ -9,7 +9,7 @@
 #
 # Usage: test-world/install.sh --serverdata DIR --target DIR [--ip 127.0.0.1]
 #          [--login-port 6901] [--char-port 6122] [--map-port 5122]
-#          [--bridge 127.0.0.1:8092] [--silent-port 6909] [--servers-data DIR]...
+#          [--bridge 127.0.0.1:8092] [--silent-port 6909] [--servers-data DIR]... [--update-host URL]
 #   --serverdata  a clone of The Mana World's server data (the folder that holds login/, world/)
 #   --target      where the world is assembled; the three servers are started from its folders (README.md)
 #   --ip          the address the servers announce to the clients and reach each other by: the machine's own
@@ -19,12 +19,15 @@
 #                 where nothing must listen, and this world's, both behind the bridge at --bridge; with
 #                 --servers-data (repeatable, the game's folder first) this world's server gets those client
 #                 data folders as its own, written as the file server will find them
+#   --update-host the address the login server announces as its update host (update_host), where a client
+#                 looks for news.txt: for the test world, the folder game/updates of a file server that is not
+#                 the page's (http://127.0.0.1:8094/game/updates). Without it the login server announces none
 # Needs bash 4 or later, GNU coreutils and findutils (cp -t, realpath -m), sed and Python 3.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 SERVERDATA="" TARGET="" IP=127.0.0.1 LOGIN_PORT=6901 CHAR_PORT=6122 MAP_PORT=5122
-BRIDGE=127.0.0.1:8092 SILENT_PORT=6909 SERVERS_DATA=()
+BRIDGE=127.0.0.1:8092 SILENT_PORT=6909 SERVERS_DATA=() UPDATE_HOST=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --serverdata) SERVERDATA="$2" ;;
@@ -36,12 +39,13 @@ while [ "$#" -gt 0 ]; do
     --bridge) BRIDGE="$2" ;;
     --silent-port) SILENT_PORT="$2" ;;
     --servers-data) SERVERS_DATA+=("$2") ;;
-    *) sed -n '5,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    --update-host) UPDATE_HOST="$2" ;;
+    *) sed -n '5,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1 ;;
   esac
   shift 2
 done
 if [ -z "$SERVERDATA" ] || [ -z "$TARGET" ]; then
-  sed -n '5,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '5,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 1
 fi
 if [ ! -f "$SERVERDATA/world/map/conf/tmwa-map.conf" ]; then
@@ -53,6 +57,10 @@ case "$IP" in
 esac
 [[ "$IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "FAIL: --ip $IP: not an IPv4 address"; exit 1; }
 [[ "$BRIDGE" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]] || { echo "FAIL: --bridge $BRIDGE: not IP:PORT"; exit 1; }
+if [ -n "$UPDATE_HOST" ] && ! [[ "$UPDATE_HOST" =~ ^https?://[A-Za-z0-9._~:/-]{1,200}$ ]]; then
+  echo "FAIL: --update-host $UPDATE_HOST: not an http or https address"
+  exit 1
+fi
 for port in "$LOGIN_PORT" "$CHAR_PORT" "$MAP_PORT" "$SILENT_PORT"; do
   if ! [[ "$port" =~ ^[0-9]{1,5}$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
     echo "FAIL: port $port: not a number from 1 to 65535"
@@ -143,6 +151,8 @@ main_server: Test world
 userid: testsrv
 passwd: $SERVER_PASSWORD
 END
+# The update host, announced to every client that logs in (login.cpp sends it before its answer).
+[ -z "$UPDATE_HOST" ] || printf 'update_host: %s\n' "$UPDATE_HOST" >>"$TARGET/login/conf/login_local.conf"
 # "LAN" for the login server is only this machine, by the address given. Three rules of the login server force
 # it (tmwa, src/login/login.cpp):
 #   - it gives a client the "lan_char_ip" address or the one the char server registered according to the

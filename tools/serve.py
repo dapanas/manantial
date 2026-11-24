@@ -33,6 +33,9 @@ port then reaches the page and, with --bridge, the game server's login.
 With --game, serves the game's own files from that folder: /game.json (name, language, texts it changes),
 /icons/ and /game/ (for example its theme's stylesheet), and builds /manifest.webmanifest from that data.
 The client itself carries nothing of any game.
+A file of the game's folder called news.txt (/game/news.txt, /game/updates/news.txt) is served to pages of any
+origin (Access-Control-Allow-Origin: *): it is what a server's update host serves, public by its nature, and a
+page whose game names no news file reads it from there (docs/features.md, "News").
 With --game-host, /config.json tells the client which game server IP to ask the bridge to take it to (the only
 one the bridge allows); so the page works when opened through any address of the machine (local network,
 a VPN, a name). Without that option the client uses the name the page was opened with.
@@ -557,11 +560,13 @@ class Handler(BaseHTTPRequestHandler):
             self._headers(416, kind, 0, modified=modified, content_range="bytes */%d" % stat.st_size)
             return
         start, end = part or (0, stat.st_size - 1)
+        # The news of an update host is read by pages of other origins.
+        shared = bool(game) and path.startswith("/game/") and file.name == "news.txt"
         if part:
             self._headers(206, kind, end - start + 1, modified=modified,
-                          content_range="bytes %d-%d/%d" % (start, end, stat.st_size))
+                          content_range="bytes %d-%d/%d" % (start, end, stat.st_size), shared=shared)
         else:
-            self._headers(200, kind, stat.st_size, modified=modified)
+            self._headers(200, kind, stat.st_size, modified=modified, shared=shared)
         if with_body:
             with file.open("rb") as f:
                 f.seek(start)
@@ -573,7 +578,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
                     left -= len(chunk)
 
-    def _headers(self, status, kind, length, encoding=None, modified=None, content_range=None):
+    def _headers(self, status, kind, length, encoding=None, modified=None, content_range=None, shared=False):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         if status != 304:
@@ -585,6 +590,8 @@ class Handler(BaseHTTPRequestHandler):
         if modified:
             self.send_header("Last-Modified", modified)
         self.send_header("X-Content-Type-Options", "nosniff")
+        if shared:
+            self.send_header("Access-Control-Allow-Origin", "*")
         if encoding:
             self.send_header("Content-Encoding", encoding)
         # Everything is revalidated: a change in the repo shows on reloading the page, and a file that did not

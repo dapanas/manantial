@@ -1,0 +1,7 @@
+##BNews of the test world##b
+ 
+A ##1red##0 word, a ##2green##0 one and a ##3blue##0 one, then a line under them.
+---
+@@http://example.com:8080/a/path?x=1#part|https://example.org/the-label@@ is a link; an item, @@505|@@.
+No links: @@javascript:alert(1)|a script@@, @@ftp://example.com/file|a file@@ and @@data:text/html,x|some data@@.
+This paragraph is long on purpose, so that the news notice has something to wrap and to scroll on a small screen: the test world has two maps, a handful of test NPCs, a few monsters and nothing of any game; every line of this file is here for the smoke test to find it drawn as the Mana client would draw it, with its colors, its bold words and its links. every line of this file is here for the smoke test to find it drawn as the Mana client would draw it, with its colors, its bold words and its links. every line of this file is here for the smoke test to find it drawn as the Mana client would draw it, with its colors, its bold words and its links. every line of this file is here for the smoke test to find it drawn as the Mana client would draw it, with its colors, its bold words and its links. every line of this file is here for the smoke test to find it drawn as the Mana client would draw it, with its colors, its bold words and its links. every line of this file is here for the smoke test to find it drawn as the Mana client would draw it, with its colors, its bold words and its links.

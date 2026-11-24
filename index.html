@@ -95,6 +95,7 @@
       </div>
     </div>
     <button id="selection-back" type="button" class="secondary" data-t="selection.back">Log out</button>
+    <button id="selection-news" type="button" class="link" aria-haspopup="dialog" hidden data-t="news.open">News</button>
     <p id="selection-status" role="status" aria-live="polite"></p>
   </form>
 </main>
@@ -253,6 +254,7 @@
       <button id="change-character" type="button" class="secondary" data-t="settings.changeCharacter">Change character</button>
       <button id="log-out" type="button" class="secondary" data-t="settings.logOut">Log out</button>
     </div>
+    <button id="settings-news" type="button" class="link" aria-haspopup="dialog" hidden data-t="news.open">News</button>
     <button id="settings-license" type="button" class="link" aria-haspopup="dialog" data-t="license.open">License and source</button>
   </section>
 
@@ -469,6 +471,28 @@
     <div id="license-credits" lang="en"></div>
     <h3 id="license-game-title" hidden data-t="license.gameTitle">This game</h3>
     <ul id="license-game-credits" hidden></ul>
+  </div>
+</dialog>
+
+<!-- The news notice: the news of the server, between the login and the characters when it is new, and again
+     when asked for. Its text is another's (a game's file, a server's update host): only ever text nodes. -->
+<dialog id="news" aria-labelledby="news-title">
+  <header>
+    <h2 id="news-title" data-t="news.title">News</h2>
+  </header>
+  <p id="news-status" role="status" aria-live="polite" hidden></p>
+  <div id="news-body" tabindex="0"></div>
+  <div id="news-question" role="group" aria-labelledby="news-ask" hidden>
+    <p id="news-ask" data-t="news.linkAsk">Open this address in a new tab?</p>
+    <p id="news-address"></p>
+    <p id="news-site"></p>
+    <div class="news-row">
+      <button id="news-open" type="button" data-t="news.linkOpen">Open</button>
+      <button id="news-cancel" type="button" class="secondary" data-t="news.linkCancel">Cancel</button>
+    </div>
+  </div>
+  <div id="news-buttons">
+    <button id="news-continue" type="button">Continue</button>
   </div>
 </dialog>
 

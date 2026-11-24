@@ -1340,6 +1340,65 @@ button.link:active { background: var(--surface-pressed); }
 .license-credit dd { margin: 0; }
 #license-game-credits { margin: 4px 0; padding-left: 20px; }
 
+/* --- news notice: over the login screen, the character selection or the game; its text scrolls inside it and
+   its button stays in sight --- */
+#news {
+  width: min(100% - 16px, 640px);
+  max-width: none;
+  max-height: calc(100% - 16px - var(--safe-top) - var(--safe-bottom));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+}
+#news[open] { display: flex; flex-direction: column; }
+#news::backdrop { background: var(--overlay-cover); }
+#news header { flex: none; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+#news h2 { margin: 0; font-size: 17px; color: var(--accent-strong); }
+#news-status { flex: none; margin: 0; padding: 16px; color: var(--text-secondary); }
+#news-body {
+  flex: 1 1 auto;
+  min-height: 48px;
+  overflow-y: auto;
+  padding: 4px 16px 12px;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#news-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#news-body p { margin: 6px 0; }
+#news-body p.blank { min-height: 1.45em; }
+#news-body hr { margin: 10px 0; border: 0; border-top: 1px solid var(--border); }
+#news-body button.news-link {
+  display: inline;
+  min-height: 0;
+  padding: 6px 2px;
+  margin: -6px 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--accent-strong);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+#news-body button.news-link:active { background: var(--surface-pressed); }
+#news-question { flex: none; display: grid; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--surface-raised); }
+#news-question[hidden], #news-buttons[hidden], #news-body[hidden] { display: none; }
+#news-question p { margin: 0; font-size: 14px; }
+#news-ask { font-weight: 600; }
+#news-address { max-height: 5.8em; overflow-y: auto; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--surface); overflow-wrap: anywhere; user-select: text; }
+#news-site { color: var(--text-secondary); }
+.news-row { display: flex; gap: 8px; }
+.news-row button { flex: 1 1 0; }
+#news-buttons { flex: none; display: grid; padding: 10px 16px calc(10px + var(--safe-bottom)); border-top: 1px solid var(--border); }
+#selection-news { justify-self: center; }
+#settings-news { display: block; margin: 8px auto 0; }
+
 @media (prefers-reduced-motion: reduce) {
   .notice, #chat-log li { animation-duration: 0.01s; animation-delay: 2.5s; }
   .announcement { animation: none; }

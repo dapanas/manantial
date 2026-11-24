@@ -209,6 +209,11 @@ let fedGameWorlds = null;
 export function feedGameWorlds(worlds) { fedGameWorlds = Array.isArray(worlds) && worlds.length ? worlds : null; }
 
 /** The login server's answer (SMSG_LOGIN_DATA) with the fed game worlds as its list. */
+/** For the test API: the update host of every login server from now on, whatever it announces (null: none);
+ *  undefined gives the servers their word back. */
+let fedUpdateHost;
+export function feedUpdateHost(host) { fedUpdateHost = host === undefined || host === null ? host : String(host); }
+
 function withFedGameWorlds(reply) {
   const { headLength, repeatLength, repeatFields: fields } = reply.def;
   const real = reply.records()[0];
@@ -225,6 +230,17 @@ function withFedGameWorlds(reply) {
     view.setUint16(base + fields.users[0], world.players || 0, true);
   });
   return new Packet(reply.def, bytes);
+}
+
+/** What the person is asked while a login waits (a promise): its answer, or Cancelled once the signal aborts
+ *  (the player left). */
+function untilAnswered(asked, signal) {
+  return new Promise((resolve, reject) => {
+    const leave = () => reject(new Cancelled('the player left'));
+    if (signal) signal.addEventListener('abort', leave, { once: true });
+    Promise.resolve(asked).then(resolve, reject)
+      .finally(() => { if (signal) signal.removeEventListener('abort', leave); });
+  }).then((answer) => { checkpoint(signal); return answer; });
 }
 
 /**
@@ -245,13 +261,7 @@ async function settleGameWorld(account, form, choose = null, signal = null) {
     world = same.find((w) => w.ip === form.world.ip && w.port === form.world.port) || same[0];
     if (!world) throw new Error(t('error.gameWorldGone', { name: form.world.name }));
   } else if (choose) {
-    world = await new Promise((resolve, reject) => {
-      const leave = () => reject(new Cancelled('the player left'));
-      if (signal) signal.addEventListener('abort', leave, { once: true });
-      Promise.resolve(choose(worlds)).then(resolve, reject)
-        .finally(() => { if (signal) signal.removeEventListener('abort', leave); });
-    });
-    checkpoint(signal);
+    world = await untilAnswered(choose(worlds), signal);
   } else [world] = worlds;
   form.world = { name: world.name, ip: world.ip, port: world.port, listed: worlds.length };
   account.world = world;
@@ -260,13 +270,15 @@ async function settleGameWorld(account, form, choose = null, signal = null) {
 
 /**
  * The login server: checks the account, or creates it when `register` is true. Returns
- * {accountId, id1, id2, gender, worlds}, worlds being the game worlds it lists ({name, players, ip, port});
+ * {accountId, id1, id2, gender, worlds, updateHost}, worlds being the game worlds it lists ({name, players, ip,
+ * port}) and updateHost the address of its update host, or null when it announced none;
  * settleGameWorld() then gives it its `world`. A refusal carries the server's code.
  */
 async function authenticate(config, user, password, register, onProgress, signal = null) {
   checkpoint(signal);
   onProgress(t('session.connecting'));
   let reply;
+  let updateHost = null;
   for (let attempt = 0; ; attempt++) {
     const login = await new Connection(config.bridge, config.gameHost, config.gamePort, 'login').open();
     try {
@@ -280,9 +292,13 @@ async function authenticate(config, user, password, register, onProgress, signal
           'account pass': password,
           flags: LOGIN_FLAGS,
         });
+        // Before its answer the login server may say where its update host is (login.cpp, when its
+        // configuration has one): the Mana client downloads its news and data there; this one reads the news.
         const finals = ['SMSG_LOGIN_DATA', 'SMSG_LOGIN_ERROR', 'SMSG_CONNECTION_PROBLEM'];
         const first = await login.waitFor([...finals, 'SMSG_UPDATE_HOST']);
-        return first.name === 'SMSG_UPDATE_HOST' ? login.waitFor(finals) : first;
+        if (first.name !== 'SMSG_UPDATE_HOST') return first;
+        updateHost = first.tail().replace(/\0[^]*$/, '').trim() || null;
+        return login.waitFor(finals);
       });
     } finally {
       login.close();
@@ -306,7 +322,7 @@ async function authenticate(config, user, password, register, onProgress, signal
   if (!worlds.length) throw new Error(t('error.noWorld'));
   return {
     accountId: reply.n('account id'), id1: reply.n('login id1'), id2: reply.n('login id2'), gender: reply.n('sex'),
-    worlds,
+    worlds, updateHost: fedUpdateHost === undefined ? updateHost : fedUpdateHost, toldUpdateHost: updateHost,
   };
 }
 
@@ -627,6 +643,9 @@ function requireName(name) {
  * options: {characterId}: enter with that character (a reconnection), or a refusal if the account no longer
  * has it; {choose: true}: never enter by itself; {signal}: an AbortSignal that aborts when the player leaves (goes
  * back to the login screen): then nothing more is sent, every wait ends at once, and Cancelled is thrown;
+ * {beforeCharacters(account)}: called once the login server accepted the account and its game world is settled,
+ * before the char server is asked for the characters; the login goes on when what it returns resolves (the
+ * news notice). Only a login from the login screen gives one: a reconnection and a change of character never do.
  * {chooseGameWorld(worlds)}: asked, the first time a session meets a login server that lists several game worlds,
  * which one to enter (it resolves to one of `worlds`); the choice stays in form.world (see settleGameWorld).
  *
@@ -635,7 +654,7 @@ function requireName(name) {
  * character, several, or choose) returns {characters: Characters}, for the character selection or creation.
  */
 export async function login(config, form, onProgress = () => {},
-  { characterId = null, choose = false, signal = null, chooseGameWorld = null } = {}) {
+  { characterId = null, choose = false, signal = null, chooseGameWorld = null, beforeCharacters = null } = {}) {
   if (form.isNew) {
     // The user travels with the suffix _M or _F in a 24-byte field.
     if (!/^[\x21-\x7e]{4,21}$/.test(form.user)) {
@@ -653,6 +672,9 @@ export async function login(config, form, onProgress = () => {},
       form.isNew && tries === 1 ? await authenticate(config, form.user, form.password, true, onProgress, signal)
         : await authenticateForm(config, form, onProgress, signal),
       form, chooseGameWorld, signal);
+    // Between the login server and the char server, where the Mana client shows its updater window: only the
+    // first time round, not when the login is made again for an earlier session.
+    if (beforeCharacters && tries === 1) await untilAnswered(beforeCharacters(account), signal);
     const { char, characters } = await openCharServer(config, account, onProgress, signal);
     let chosen = null;
     if (characterId !== null) {
