@@ -2359,6 +2359,187 @@ def clear_of_hud(session, controls, what):
                 raise Failure("%s: %s covers the control %s" % (what, control, other))
 
 
+SP_EXPERIENCE, SP_MP, SP_MAX_MP, SP_LEVEL, SP_NEXT_EXPERIENCE = 1, 7, 8, 11, 22   # tmwa's SP numbers
+
+
+def hud_bars_placed(session, what):
+    """The three bars of the player card are inside it, one under another without touching, thin (MP and
+    experience), and the card covers no other control of the HUD."""
+    card = session.read("controlBox('status')")
+    boxes = [session.read("controlBox(%s)" % json.dumps(name)) for name in ("hpBar", "mpBar", "experienceBar")]
+    if not card or not all(boxes):
+        raise Failure("%s: the player card or one of its bars does not show: %r, %r" % (what, card, boxes))
+    for name, box in zip(("HP", "MP", "experience"), boxes):
+        if box["x"] < card["x"] or box["y"] < card["y"] or box["x"] + box["width"] > card["x"] + card["width"] \
+                or box["y"] + box["height"] > card["y"] + card["height"]:
+            raise Failure("%s: the %s bar is not inside the player card: %r in %r" % (what, name, box, card))
+    for above, below in zip(boxes, boxes[1:]):
+        if below["y"] < above["y"] + above["height"] + 1:
+            raise Failure("%s: two bars of the player card touch: %r, %r" % (what, above, below))
+    if boxes[1]["height"] > 6 or boxes[2]["height"] > 6 or boxes[1]["width"] != boxes[0]["width"]:
+        raise Failure("%s: the MP and experience bars are %r and %r, the HP bar %r" % (what, boxes[1], boxes[2], boxes[0]))
+    if card["height"] > 72:
+        raise Failure("%s: the player card is %d px tall" % (what, card["height"]))
+    clear_of_hud(session, ("status",), what)
+    return card
+
+
+def step_hud_bars(session, args):
+    """MP and experience always in view: two thin bars under the HP bar of the player card, as the Mana client's
+    mini status shows HP, MP and experience (ministatuswindow.cpp), with no number in sight on any screen (the
+    numbers are the status window's) and an accessible name and value each. They show what the status window's
+    numbers say; stat updates fed move them (MP down and up, past its maximum, a maximum of 0; experience
+    gained, past what the level needs, a level-up that starts it over, a next level of 0, which is the last
+    level: full, as there); and the card with them stays clear of the HUD on a phone, sideways, on a computer
+    and with the party list showing."""
+    clear_windows(session)
+    close_chat(session)
+    no_party(session)
+    text = lambda key, **values: session.read("text(%s, %s)" % (json.dumps(key), json.dumps(values)))
+    if not session.js("typeof window.webClient.bars === 'function'"):
+        raise Failure("the test API does not tell the HUD's bars (bars())")
+    bars = lambda: session.read("bars()")
+    me = session.read("player()")
+    if me.get("maxMp") is None or me.get("nextExperience") is None:
+        raise Failure("player() does not tell the MP or what the next level needs: %r, %r" % (me.get("maxMp"), me.get("nextExperience")))
+    stat = lambda sp, value: feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": sp, "value": value})
+    share = lambda value, most: 100.0 if most <= 0 else max(0.0, min(100.0, 100.0 * value / most))
+    near = lambda bar, percent: abs(bars()[bar]["percent"] - percent) <= 1.0
+
+    def status_rows():
+        session.tap_control("status")
+        session.until("the status window", lambda: window_open(session, "status"), 4)
+        rows = {row["name"]: row["value"] for row in session.read("statusWindow()")["rows"]}
+        session.tap_control("closeStatus")
+        session.until("the status window to close", lambda: not window_open(session, "status"), 4)
+        return rows
+
+    def of_row(value):
+        """A row's "12 / 40" as its share in percent; a number alone has no maximum."""
+        parts = [int(n) for n in value.replace(",", "").split("/")]
+        return share(parts[0], parts[1]) if len(parts) == 2 else 100.0
+
+    # 1. What the server told: the bars against the status window's numbers.
+    rows = status_rows()
+    names = {"hp": text("status.hp"), "mp": text("status.mana"), "experience": text("status.experience")}
+    missing = [name for name in names.values() if name not in rows]
+    if missing:
+        raise Failure("the status window has no row %s: %r" % (", ".join(missing), rows))
+    shown = bars()
+    for bar, name in names.items():
+        if abs(shown[bar]["percent"] - of_row(rows[name])) > 1.0:
+            raise Failure("the %s bar is %.1f %% wide and the status window says %s" % (bar, shown[bar]["percent"], rows[name]))
+    for bar in ("mp", "experience"):
+        if shown[bar]["text"] or shown[bar]["title"]:
+            raise Failure("the %s bar shows %r (title %r): its numbers are the status window's alone" % (
+                bar, shown[bar]["text"], shown[bar]["title"]))
+    labels = {"hp": text("hud.hp"), "mp": text("hud.mp"), "experience": text("hud.experience")}
+    for bar, label in labels.items():
+        if shown[bar]["label"] != label or shown[bar]["role"] != "progressbar" or not shown[bar]["valueText"] \
+                or abs(shown[bar]["now"] - shown[bar]["percent"]) > 1.5:
+            raise Failure("the %s bar's accessible name and value are %r" % (bar, shown[bar]))
+    if shown["mp"]["valueText"] != "%d / %d" % (me["mp"], me["maxMp"]):
+        raise Failure("the MP bar's value is told as %r with %d of %d MP" % (shown["mp"]["valueText"], me["mp"], me["maxMp"]))
+    if len({shown[bar]["color"] for bar in shown}) != 3:
+        raise Failure("two of the three bars are the same color: %r" % {bar: shown[bar]["color"] for bar in shown})
+    result = ["HP %s, MP %s and experience %s in the status window and bars of %.0f, %.0f and %.0f %%, the two thin "
+              "ones without a number" % (rows[names["hp"]], rows[names["mp"]], rows[names["experience"]],
+                                         shown["hp"]["percent"], shown["mp"]["percent"], shown["experience"]["percent"])]
+    card = hud_bars_placed(session, "the player card on a phone")
+
+    # 2. Stat updates fed, as the server sends them.
+    try:
+        stat(SP_MAX_MP, 40)
+        stat(SP_MP, 10)
+        session.until("the MP bar at a quarter", lambda: near("mp", 25), 3)
+        if bars()["mp"]["valueText"] != "10 / 40":
+            raise Failure("10 of 40 MP are told as %r" % bars()["mp"]["valueText"])
+        stat(SP_MP, 30)
+        session.until("the MP bar at three quarters", lambda: near("mp", 75), 3)
+        stat(SP_MP, 55)
+        session.until("the MP bar full with more MP than its maximum", lambda: near("mp", 100), 3)
+        stat(SP_MP, 0)
+        session.until("the MP bar empty", lambda: near("mp", 0), 3)
+        stat(SP_MAX_MP, 0)
+        session.until("the MP bar full with a maximum of 0, as the Mana client's", lambda: near("mp", 100), 3)
+        if not session.read("controlBox('mpBar')"):
+            raise Failure("with a maximum MP of 0 the MP bar went away")
+        stat(SP_NEXT_EXPERIENCE, 200)
+        stat(SP_EXPERIENCE, 50)
+        session.until("the experience bar at a quarter", lambda: near("experience", 25), 3)
+        stat(SP_EXPERIENCE, 150)
+        session.until("the experience bar at three quarters after a gain", lambda: near("experience", 75), 3)
+        stat(SP_EXPERIENCE, 250)
+        session.until("the experience bar full with more than the level needs", lambda: near("experience", 100), 3)
+        # A level-up, as the server tells it: the level, what the next one needs, the experience left over.
+        stat(SP_LEVEL, me["level"] + 1)
+        stat(SP_NEXT_EXPERIENCE, 400)
+        stat(SP_EXPERIENCE, 50)
+        session.until("the experience bar started over after the level-up", lambda: near("experience", 12.5), 3)
+        if session.read("player()")["level"] != me["level"] + 1:
+            raise Failure("the level fed did not arrive")
+        fed = status_rows()
+        if fed[names["experience"]].replace(" ", "") != "50/400":
+            raise Failure("the status window says %r of experience after the level-up fed" % fed[names["experience"]])
+        stat(SP_NEXT_EXPERIENCE, 0)
+        session.until("the experience bar full at the last level (a next level of 0)", lambda: near("experience", 100), 3)
+        result.append("fed: MP 10, 30, 55 and 0 of 40 gave 25, 75, 100 and 0 %, a maximum of 0 a full bar; experience 50, "
+                      "150 and 250 of 200 gave 25, 75 and 100 %, a level-up started it over at 12.5 %, a next level "
+                      "of 0 filled it")
+    finally:
+        stat(SP_LEVEL, me["level"])
+        stat(SP_NEXT_EXPERIENCE, me["nextExperience"])
+        stat(SP_EXPERIENCE, me["experience"])
+        stat(SP_MAX_MP, me["maxMp"])
+        stat(SP_MP, me["mp"])
+    session.until("the bars back where the server has them",
+                  lambda: near("mp", share(me["mp"], me["maxMp"])) and near("experience", share(me["experience"], me["nextExperience"])), 3)
+
+    # 3. The card with its three bars, clear of the HUD wherever it is drawn.
+    here = session.read("state()")["map"]
+    base = 0x7fffff00
+    try:
+        session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(PARTY_PACKETS))
+        fed_party(session, "Bars party", [(me["id"], me["name"], here, 1, 1)] + [
+            (base + n, "Bars test %d" % n, here, 0, 1) for n in range(1, 6)])
+        session.until("the party list", lambda: party_of(session)["list"]["shown"], 3)
+        hud_bars_placed(session, "the player card with the party list")
+        clear_of_hud(session, ("partyList",), "the party list under the player card")
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-hud-bars-party.png")
+        landscape = dict(PHONE, width=PHONE["height"], height=PHONE["width"])
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **landscape)
+        try:
+            session.until("the screen turned", lambda: session.js("innerWidth") == landscape["width"], 3)
+            session.frames(3)
+            sideways = hud_bars_placed(session, "the player card on a phone held sideways, the party list showing")
+            clear_of_hud(session, ("partyList",), "the party list on a phone held sideways")
+        finally:
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+            session.until("the screen upright again", lambda: session.js("innerWidth") == PHONE["width"], 3)
+            session.frames(3)
+    finally:
+        feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+        session.js("window.webClient.loseMapPackets([], [])")
+    session.until("the fed party to go", lambda: party_of(session)["name"] is None, 3)
+    session.desktop(True)
+    try:
+        desktop = hud_bars_placed(session, "the player card on a computer")
+        hover(session, session.read("controlPoint('mpBar')"))
+        session.wait(0.6)
+        shown = bars()
+        if any(shown[bar]["text"] or shown[bar]["title"] for bar in ("mp", "experience")):
+            raise Failure("on a computer the MP and experience bars show %r and %r" % (shown["mp"], shown["experience"]))
+    finally:
+        session.desktop(False)
+    result.append("the card of %d x %d px on a phone (%d x %d sideways, %d x %d on a computer) clear of the HUD, also with "
+                  "the party list; nothing shown under the pointer" % (
+                      card["width"], card["height"], sideways["width"], sideways["height"], desktop["width"], desktop["height"]))
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
 def step_party(session, args):
     """A party between the two players, against the server: inviting from the player menu creates it, with
     experience shared and items not; the party invitation shows and is declined; invited again with /party and
@@ -5262,6 +5443,7 @@ def step_fight(session, args):
             session.wait(2.0)
     if not session.read("controlPoint('attack')"):
         raise Failure("no monster came near enough to attack (the Attack button never showed)")
+    started = session.read("player()")
     session.tap_control("attack")
     hurt = lambda: any(m["maxHp"] and m["hp"] < m["maxHp"] for m in monsters()) or session.read("floorItems()")
     deadline = time.time() + 45
@@ -5277,6 +5459,21 @@ def step_fight(session, args):
         session.tap_control("pickUp")
         session.until("the loot to be picked up", lambda: len(session.read("floorItems()")) < before, 10)
         result += " and picked up its loot"
+    # The kill's experience, as the server gives it: the number rises and the HUD's bar says the same share.
+    gained = lambda: (lambda now: (now["level"], now["experience"]) > (started["level"], started["experience"]) and now)(
+        session.read("player()"))
+    deadline = time.time() + 40
+    while time.time() < deadline and not gained():
+        session.wait(1.0)
+        if not any(m["attacked"] for m in monsters()) and session.read("controlPoint('attack')"):
+            session.tap_control("attack")
+    now = gained()
+    if not now:
+        raise Failure("no experience gained in 40 s of fighting: still %d at level %d" % (started["experience"], started["level"]))
+    wanted = 100.0 if not now["nextExperience"] else min(100.0, 100.0 * now["experience"] / now["nextExperience"])
+    session.until("the experience bar to show the gain", lambda: abs(session.read("bars()")["experience"]["percent"] - wanted) <= 1.0, 3)
+    result += "; experience %d to %d of %d, the bar at %.1f %%" % (started["experience"], now["experience"],
+                                                                 now["nextExperience"], wanted)
     return result
 
 
@@ -8957,6 +9154,7 @@ STEPS = [
     Step("smooth camera", step_smooth_camera, "walking map windows"),
     Step("camera shake", step_camera_shake, "map effects"),
     Step("death", step_death, "windows chat party items connection"),
+    Step("hud bars", step_hud_bars, "windows party"),
     Step("windows over cards", step_windows_over_cards, "windows party trade"),
     Step("screen changes", step_screen_changes, "windows theme"),
     Step("second player", step_second_player, "players", wants=("second_user",)),
