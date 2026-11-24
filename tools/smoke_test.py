@@ -1117,27 +1117,26 @@ def step_spells(session, args):
         session.until("the dart's look, icon and reach", lambda: (lambda p: p["shown"].get("weapon") == OVERRIDE_DART
                       and p["attackRange"] == 4)(session.read("player()"))
                       and any(i["id"] == ATTACK_ICON and i["drawn"] for i in session.read("statusIcons()")), 5)
-        arrived = session.read("missiles()")["arrived"]
-        flown = []
-        hurt = lambda: any(m["maxHp"] and m["hp"] < m["maxHp"] for m in monsters())
+        mine = session.read("player()")["id"]
+        # The test API keeps the last 16 missiles and blows: the dart's are the last three of the player's.
         session.until("the attack button", lambda: session.read("controlPoint('attack')"), 5)
         session.tap_control("attack")
-        deadline = time.time() + 20
-        mine = session.read("player()")["id"]
-        while time.time() < deadline and not (hurt() and flown):
-            flown += [m["file"] for m in session.read("missiles()")["flying"] if m["from"] == mine and m["file"] not in flown]
-            session.wait(0.03)
-        if not flown or not all(f.endswith("dart.particle.xml") for f in flown):
-            raise Failure("the dart's attacks fired %r (missiles arrived: %d; a monster hurt: %s; the player: %r)" % (
-                flown, session.read("missiles()")["arrived"] - arrived, hurt(),
-                {k: session.read("player()")[k] for k in ("shown", "attackRange", "mp")}))
-        if not hurt():
-            raise Failure("the dart's attacks hurt no monster")
+        session.until("the dart's charges spent", lambda: session.read("player()")["shown"].get("weapon") != OVERRIDE_DART, 20)
+        press(session, "Shift")      # the attack goes on with the fists: stopped, so that their blows are few
+        session.wait(0.5)
+        # Its blows and missiles among the player's last ones (a blow of the fists may follow them).
+        flown = [m["file"] for m in session.read("missiles()")["fired"] if m["from"] == mine][-5:]
+        dealt = [b["damage"] for b in session.read("blows()") if b["from"] == mine][-5:]
+        if sum(f.endswith("dart.particle.xml") for f in flown) < 3:
+            raise Failure("the dart's attacks fired %r and dealt %r" % (flown, dealt))
+        if dealt.count(7) < 3:
+            raise Failure("the dart's attacks dealt %r, not 7 three times" % dealt)
+        flown = [f for f in flown if f.endswith("dart.particle.xml")]
         session.until("the dart spent and the weapon back", lambda: (lambda p: p["shown"].get("weapon") == weapon
                       and p["attackRange"] < 4)(session.read("player()"))
                       and not any(i["id"] == ATTACK_ICON for i in session.read("statusIcons()")), 15)
         press(session, "Shift")
-        said.append("the dart: weapon %d, status icon %d and reach 4 as told; its missiles (%s) hurt the monster; "
+        said.append("the dart: weapon %d, status icon %d and reach 4 as told; its three missiles (%s) each did 7 damage to the monster; "
                     "after its charges the weapon and the reach came back" % (OVERRIDE_DART, ATTACK_ICON, flown[0].split("/")[-1]))
     finally:
         close_chat(session)
@@ -3723,7 +3722,8 @@ def step_party_answers(session, args):
         creates = sent("CMSG_PARTY_CREATE")
         invite_by_menu(session, guest)
         session.until("the party creation to be asked", lambda: sent("CMSG_PARTY_CREATE") == creates + 1, 6)
-        feed(session, "SMSG_SKILL_FAILED", {"skill id": 1, "btype": 0, "type": 4})
+        # As the server sends it (clif_skill_fail(sd, ONE, 0, 4): type 0, btype 4, the party's).
+        feed(session, "SMSG_SKILL_FAILED", {"skill id": 1, "btype": 4, "type": 0})
         noticed(session, text("party.createNoSkill"), "a creation refused for want of a skill")
         if party_of(session)["starting"] or party_of(session)["name"]:
             raise Failure("after a creation refused for want of a skill the client is left with %r" % party_of(session))
@@ -8151,8 +8151,10 @@ def step_hover_card(session, args):
             shown = session.until("the hover card over a floor item",
                                   lambda: card()["open"] and card()["lines"] == wanted and card(), 3)["lines"]
             result.append("floor item: %s" % shown[0])
-            far = next((me["x"] + dx, me["y"] + dy) for dx, dy in ((0, -4), (0, 4), (-4, 0), (4, 0), (-5, -5))
-                       if session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy)))
+            others = session.read("beings()")
+            far = next((me["x"] + dx, me["y"] + dy) for dx, dy in ((0, -4), (0, 4), (-4, 0), (4, 0), (-5, -5), (5, 5), (-5, 5), (5, -5))
+                       if session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))
+                       and not any(abs(b["x"] - me["x"] - dx) <= 1 and -1 <= b["y"] - me["y"] - dy <= 2 for b in others))
             hover(session, session.read("tilePoint(%d, %d)" % far))
             session.until("the hover card to go over the bare ground", lambda: not card()["open"], 3)
             hover(session, session.read("beingPoint(%d)" % FAKE_PLAYER))
