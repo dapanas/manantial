@@ -588,6 +588,10 @@ def log_in(session, user, password, character=None):
     if at_creation(session):
         if not character:
             raise Failure("the account has no character and the test was given no name to create one")
+        # The button takes no tap until the client data gave the looks to choose from and the preview shows one
+        # (on a machine that never loaded that data, some seconds).
+        session.until("the character creation ready", lambda: creation(session)["preview"]["ready"]
+                      and not creation(session)["status"]["busy"], 60)
         session.js("window.webClient.setCreationName(%s)" % json.dumps(character))
         session.tap_control("creationCreate")
         session.until("the new character to enter the game", lambda: in_game(session) or creation_refused(session), 90)
