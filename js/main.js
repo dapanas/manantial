@@ -1779,13 +1779,16 @@ function draw(ms) {
 }
 
 // --- covered beings --------------------------------------------------------------------------------------
-// A being behind what a layer over the fringe layer draws (a roof, a treetop) is drawn again over those layers
-// at 30 % opacity, as the Mana client does after its last layer (map.cpp, Map::draw) so that beings are "visible
-// even when covered by a wall". The Mana client does it for every being of a single sprite, covered or not, and
-// for none of several (being.cpp, drawnWhenBehind: its sprites would show through one another). Here it is every
-// being with a sprite, the players too, and only those some layer over them reaches (asked tile by tile,
-// GameMap.covers): a being of several sprites is put together first, whole, and that picture is drawn faint,
-// so it looks as it does in the open. Names and speech bubbles are over the map already.
+// A being behind something drawn after it is drawn again over the map at 30 % opacity, as the Mana client does
+// after its last layer (map.cpp, Map::draw) so that beings are "visible even when covered by a wall". The Mana
+// client does it for every being of a single sprite, covered or not, whole, and for none of several (being.cpp,
+// drawnWhenBehind: its sprites would show through one another). Here it is every being with a sprite, the
+// players too, and only where something covers it: the tiles of the layers over the fringe layer, and the
+// fringe tiles of the rows below its own (a trunk, a wall), asked tile by tile (GameMap.covering). The second
+// drawing is cut to those tiles' pictures, so beside a roof's edge nothing is drawn twice (a shadow would get
+// darker) nor over what stands in front where no tile covers. Not asked: another being or a floor item in front.
+// A being of several sprites is put together first, whole, and that picture is drawn faint, so it looks as it
+// does in the open. Names and speech bubbles are over the map already.
 // Those of several sprites are put together side by side on one canvas and copied from it afterwards: a canvas
 // drawn from right after it was drawn on is copied whole by the browser each time, which cost more than the
 // drawing itself (measured: 0.21 ms per being one by one, in a headless Chromium on a Raspberry Pi 5).
@@ -1793,22 +1796,45 @@ function draw(ms) {
 const COVERED_ALPHA = 0.3;
 const COVERED_ROW = 2048;        // widest row of beings put together at once, in pixels: more go in a next row
 let coveredCanvas = null;        // where the beings of several sprites are put together
+const coveredBox = {};           // a being's box, read into here
+const coveredTiles = [];         // the pictures of the tiles that cover the beings of this frame: x, y, width, height each
+const coveredPool = [];          // the entries of covered beings, kept from frame to frame
+const covered = [];              // those of this frame
+let coveredMarked = false;       // whether the last frame told any being as covered
+let coveredRows = 0;             // for the test API: the rows the last frame put together
 
 function drawCoveredBeings(map, view) {
-  const covered = [];
+  coveredRows = 0;
+  if (!map.canCover()) {
+    // Nothing of this map can be over a being: nothing to ask of each one.
+    if (coveredMarked) for (const being of world.beings.values()) being.covered = false;
+    coveredMarked = false;
+    return;
+  }
+  covered.length = 0;
+  coveredTiles.length = 0;
   for (const being of world.beings.values()) {
     being.covered = false;
     if (!being.sprite) continue;
     // Only those in view, as the rows of beings drawn (three rows below it: sprites are taller than a tile).
     const tx = being.px / TILE, ty = being.py / TILE;
     if (tx < view.x0 - 2 || tx > view.x1 + 3 || ty < view.y0 - 1 || ty > view.y1 + 5) continue;
-    const box = being.bounds();
-    if (!map.covers(being.px + box.x, being.py + box.y, box.width, box.height)) continue;
+    const box = being.boundsInto(coveredBox);
+    const from = coveredTiles.length;
+    if (!map.covering(being.px + box.x, being.py + box.y, box.width, box.height, Math.floor((being.py - 1) / TILE), coveredTiles)) continue;
     being.covered = true;
+    if (covered.length === coveredPool.length) coveredPool.push({});
+    const one = coveredPool[covered.length];
+    one.being = being;
     // On whole pixels of the map, as its sprites are drawn there: the copy lands where the being is.
-    covered.push({ being, left: Math.floor(being.px + box.x) - 1, top: Math.floor(being.py + box.y) - 1,
-      width: Math.ceil(box.width) + 3, height: Math.ceil(box.height) + 3 });
+    one.left = Math.floor(being.px + box.x) - 1; one.top = Math.floor(being.py + box.y) - 1;
+    one.width = Math.ceil(box.width) + 3; one.height = Math.ceil(box.height) + 3;
+    one.from = from; one.to = coveredTiles.length;
+    one.whole = map.coversWhole;
+    one.at = -1;
+    covered.push(one);
   }
+  coveredMarked = covered.length > 0;
   if (!covered.length) return;
   covered.sort((a, b) => a.being.py - b.being.py);
   for (let from = 0; from < covered.length;) {
@@ -1830,20 +1856,29 @@ function drawCoveredBeings(map, view) {
       c.clearRect(0, 0, wide, tall);
       for (let i = from; i < to; i++) {
         const one = covered[i];
-        if (one.at === undefined) continue;
+        if (one.at < 0) continue;
         c.setTransform(1, 0, 0, 1, one.at - one.left, -one.top);
         one.being.draw(c);
       }
+      coveredRows++;
     }
-    ctx.globalAlpha = COVERED_ALPHA;
     for (let i = from; i < to; i++) {
       const one = covered[i];
-      if (one.at === undefined) one.being.draw(ctx);
+      // Only where a tile covers it: cut to those tiles, unless they take its whole box.
+      ctx.save();
+      if (!one.whole) {
+        ctx.beginPath();
+        for (let r = one.from; r < one.to; r += 4) ctx.rect(coveredTiles[r], coveredTiles[r + 1], coveredTiles[r + 2], coveredTiles[r + 3]);
+        ctx.clip();
+      }
+      ctx.globalAlpha = COVERED_ALPHA;
+      if (one.at < 0) one.being.draw(ctx);
       else ctx.drawImage(coveredCanvas, one.at, 0, one.width, one.height, one.left, one.top, one.width, one.height);
+      ctx.restore();
     }
-    ctx.globalAlpha = 1;
     from = to;
   }
+  for (const one of covered) one.being = null;     // the pool keeps no being of a world left
 }
 
 // --- speech bubbles --------------------------------------------------------------------------------------
@@ -4437,7 +4472,8 @@ const codeNames = {
 
 /**
  * A text with its text codes painted (text-codes.js), as the Mana client's BrowserBox paints an NPC's line or a
- * quest's: {separator, text, nodes}. The nodes are text nodes and spans made here, a span per run that has a
+ * quest's: {separator, text, nodes}. keys: whether "###keyTalk;" is read as a key's name, which the Mana client
+ * does in a dialog and not in a quest's text. The nodes are text nodes and spans made here, a span per run that has a
  * color (class text-code-N, whose color is the theme variable --text-code-N) or is bold (text-bold): what a
  * script or a player wrote is only ever text, never markup.
  */
@@ -4829,6 +4865,7 @@ window.webClient = {
     particleMs: frameCosts.length ? frameCosts.reduce((sum, c) => sum + c.particles, 0) / frameCosts.length : 0,
     // What the covered beings took of that: finding them among the beings in view and drawing them again.
     coveredMs: frameCosts.length ? frameCosts.reduce((sum, c) => sum + c.covered, 0) / frameCosts.length : 0,
+    coveredRows,                 // how many rows of beings of several sprites the last frame put together
     loginStatus: $('login-status').textContent,
   }),
   player: () => {

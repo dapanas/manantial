@@ -294,16 +294,20 @@ export class Being {
     for (const layer of this.extras) layer.draw(ctx, this.px, this.py);
   }
 
-  /** The box all its sprites take up now, relative to (px, py): {x, y, width, height}. */
-  bounds() {
-    const box = this.sprite.bounds();
-    let left = box.x, top = box.y, right = box.x + box.width, bottom = box.y + box.height;
-    for (const layer of this.extras) {
-      const b = layer.bounds();
-      left = Math.min(left, b.x); top = Math.min(top, b.y);
-      right = Math.max(right, b.x + b.width); bottom = Math.max(bottom, b.y + b.height);
+  /** The box all its sprites take up now, relative to (px, py), written into `out`: {x, y, width, height}.
+   *  It makes no object: the covered beings ask it of every being in view, every frame. */
+  boundsInto(out) {
+    this.sprite.boundsInto(out);
+    let left = out.x, top = out.y, right = out.x + out.width, bottom = out.y + out.height;
+    for (let i = 0; i < this.extras.length; i++) {
+      const b = this.extras[i].boundsInto(LAYER_BOX);
+      if (b.x < left) left = b.x;
+      if (b.y < top) top = b.y;
+      if (b.x + b.width > right) right = b.x + b.width;
+      if (b.y + b.height > bottom) bottom = b.y + b.height;
     }
-    return { x: left, y: top, width: right - left, height: bottom - top };
+    out.x = left; out.y = top; out.width = right - left; out.height = bottom - top;
+    return out;
   }
 }
 

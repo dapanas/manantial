@@ -164,11 +164,19 @@ export class Sprite {
   }
 
   /** Box the current frame takes up, relative to the same point as draw(): {x, y, width, height}. */
-  bounds() {
+  bounds() { return this.boundsInto({}); }
+
+  /** The same box written into `out`, which it returns: for what asks every frame and keeps no object. */
+  boundsInto(out) {
     const a = this.anim;
     const set = a && this.def.imagesets.get(a.frames[this.frame].imageset);
-    if (!set) return { x: -TILE / 2, y: -TILE, width: TILE, height: TILE };
+    if (!set) {
+      out.x = -TILE / 2; out.y = -TILE; out.width = TILE; out.height = TILE;
+      return out;
+    }
     const f = a.frames[this.frame];
-    return { x: -set.width / 2 + f.dx + set.dx, y: -set.height + f.dy + set.dy, width: set.width, height: set.height };
+    out.x = -set.width / 2 + f.dx + set.dx; out.y = -set.height + f.dy + set.dy;
+    out.width = set.width; out.height = set.height;
+    return out;
   }
 }

@@ -599,32 +599,57 @@ export class GameMap {
     this._drawChunks(ctx, 'upper', this.shownUpper, view);
   }
 
+  /** Whether anything of this map, as it shows now, can be drawn over a being: a layer over the fringe layer,
+   *  or a fringe tile taller than a tile, which reaches up from the rows below. */
+  canCover() {
+    return this.shownUpper.length > 0 || (this.fringeShown && this.maxTileHeight > TILE);
+  }
+
   /**
-   * Whether a layer over the beings that shows now draws something in a rectangle of map pixels: a tile of its
-   * own there, or the picture of a wide one from its left or of a tall one from below. It asks tile by tile,
-   * not pixel by pixel: a tile's picture counts whole, its transparent parts too.
+   * What is drawn over a being whose sprites take the rectangle (left, top, width, height) of map pixels and
+   * that is drawn with the row `row` of the fringe layer: the tiles of the layers over the fringe layer that show,
+   * and the fringe tiles of the rows below `row`, which are drawn after it (tall ones reach up into its
+   * rectangle: a trunk, a wall). Each one's picture, cut to the rectangle, is added to `out` as four numbers (x,
+   * y, width, height), once however many layers have a tile there. Returns how many were added, and says in
+   * `coversWhole` whether they take the whole rectangle (told only of tiles no larger than a tile, which never
+   * overlap; with a larger one it says no). It asks tile by tile, not pixel by pixel: a tile's picture counts
+   * whole, its transparent parts too.
    */
-  covers(left, top, width, height) {
-    if (!this.shownUpper.length) return false;
+  covering(left, top, width, height, row, out) {
+    const start = out.length;
+    let area = 0, large = false;
     const right = left + width, bottom = top + height;
     const x0 = Math.max(0, Math.floor(left / TILE) - Math.ceil(this.maxTileWidth / TILE) + 1);
     const x1 = Math.min(this.width - 1, Math.floor((right - 1) / TILE));
     const y0 = Math.max(0, Math.floor(top / TILE));
     const y1 = Math.min(this.height - 1, Math.floor((bottom - 1) / TILE) + Math.ceil(this.maxTileHeight / TILE) - 1);
-    for (const gids of this.shownUpper) {
-      for (let y = y0; y <= y1; y++) {
+    const layers = this.shownUpper.length + (this.fringeShown ? 1 : 0);
+    for (let l = 0; l < layers; l++) {
+      const fringe = l === this.shownUpper.length;
+      const gids = fringe ? this.fringeLayer : this.shownUpper[l];
+      for (let y = fringe ? Math.max(y0, row + 1) : y0; y <= y1; y++) {
         for (let x = x0; x <= x1; x++) {
           const gid = gids[y * this.width + x];
           if (!gid) continue;
-          // A tile on the rectangle's own columns and rows is in it, whatever its tileset (x <= x1 and y >= y0
-          // already hold: it starts left of the rectangle's right edge and ends below its top).
-          if ((x + 1) * TILE > left && y * TILE < bottom) return true;
           const c = this._tilesetOf(gid);
-          if (c && x * TILE + c.width > left && (y + 1) * TILE - c.height < bottom) return true;
+          if (!c) continue;
+          // The picture of the tile, which rests on the bottom edge of its tile, cut to the rectangle.
+          const px0 = Math.max(left, x * TILE), px1 = Math.min(right, x * TILE + c.width);
+          const py0 = Math.max(top, (y + 1) * TILE - c.height), py1 = Math.min(bottom, (y + 1) * TILE);
+          if (px1 <= px0 || py1 <= py0) continue;
+          let known = false;
+          for (let i = start; i < out.length && !known; i += 4) {
+            known = out[i] === px0 && out[i + 1] === py0 && out[i + 2] === px1 - px0 && out[i + 3] === py1 - py0;
+          }
+          if (known) continue;
+          out.push(px0, py0, px1 - px0, py1 - py0);
+          area += (px1 - px0) * (py1 - py0);
+          if (c.width > TILE || c.height > TILE) large = true;
         }
       }
     }
-    return false;
+    this.coversWhole = !large && area > width * height - 0.5;
+    return (out.length - start) / 4;
   }
 
   /** The places of chunks (cx0..cx1, cy0..cy1) within NEAR_VIEW tiles of a view. */
