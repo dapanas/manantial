@@ -2700,7 +2700,7 @@ function drawStatus() {
   };
   $('status-bars').replaceChildren(
     ...row(t('status.hp'), `${s.hp} / ${s.maxHp}`),
-    ...(s.maxMp ? row(t('status.mana'), `${s.mp} / ${s.maxMp}`) : []),
+    ...row(t('status.mana'), `${s.mp} / ${s.maxMp ?? 0}`),      // always there, as the HUD's bar and the Mana client's
     ...row(t('status.experience'), s.nextExperience ? `${s.experience} / ${s.nextExperience}` : String(s.experience)),
     ...(s.maxWeight ? row(t('status.weight'), `${s.weight} / ${s.maxWeight}`) : []),
   );
