@@ -2143,7 +2143,10 @@ def step_death(session, args):
             session.wait(0.25)
             session.key(key, False)
         # A tap on an NPC in view (a banker, a chest): no talk is sent.
-        npc = next((b for b in session.read("beings()") if b["type"] == "npc" and session.read("beingPoint(%d)" % b["id"])), None)
+        # The nearest one: one at the edge of the screen may be under a button of the HUD, which the tap would press.
+        standing = session.read("player()")
+        npc = min((b for b in session.read("beings()") if b["type"] == "npc" and session.read("beingPoint(%d)" % b["id"])),
+                  key=lambda b: max(abs(b["x"] - standing["x"]), abs(b["y"] - standing["y"])), default=None)
         if npc:
             session.tap(session.read("beingPoint(%d)" % npc["id"]))
             session.wait(0.3)
