@@ -1273,8 +1273,8 @@ button.danger:active { background: var(--danger-strong); }
 #storage-amount { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 #storage-amount button:not(#storage-move) { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
 #storage-amount button:disabled { opacity: 0.55; }
-#storage-move { flex: 1 1 auto; min-width: 0; min-height: 44px; }
-#storage-count { min-width: 2em; font-size: 18px; font-weight: 700; text-align: center; }
+#storage-move { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 8px; }
+#storage-count { flex: 0 1 4.6em; width: 4.6em; min-width: 3em; min-height: 44px; padding: 0 4px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input); font-size: 18px; font-weight: 700; text-align: center; }
 @media (max-height: 500px) and (min-width: 700px) {
   #storage { max-width: 760px; }
   #storage-lists { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

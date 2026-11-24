@@ -15,26 +15,38 @@
 //   flood rate is off), so nothing is queued here. The server answers a store with the amount added to a slot
 //   (SMSG_PLAYER_STORAGE_ADD, which carries no item type) and the amount taken from the inventory, and a
 //   retrieve with the amount removed and the item arriving in the inventory. It unequips an equipped item
-//   that is stored.
+//   that is stored. While a move of a slot waits for its answer, no other move of that slot is asked: the
+//   server would drop it without a word (the slot is empty by then) and nothing would ever answer it.
+// - Whether an item is equipment (which never shares a slot) is the server's to say, by the item's type in its
+//   own table: the lists say it of what is stored (one list each), and the inventory of what is carried; an
+//   amount added to a slot never told is what was just stored, and takes it from there, or else from the
+//   client data's type.
 // - What the server refuses without a word, the client does not ask: a new slot in a full storage, more than
 //   STACK_MAX of an item in one slot (stackable items of the same id share a slot; equipment never does), an
 //   amount that is not there, and anything while a trade request waits (the server drops both moves while it
 //   holds the player as trading).
 // - An item that cannot be stored (the server data's mode 8, which no client data tells) is refused with a line
 //   of the server in English: it is taken here and said in the client's words, and the item is not asked again
-//   in this session. A server that words it otherwise has its line shown in the chat, as any other.
+//   in this session. A server that words it otherwise has its line shown as it is, over the window (the chat
+//   is under it) and in the chat: any line of the server that comes while a store waits for its answer.
 // - A retrieve that the bag or the weight refuses comes as the refusal of a pick-up
 //   (SMSG_PLAYER_INVENTORY_ADD with a failure and no item): world.js names the item last asked for.
 // - Closing: the client says CMSG_CLOSE_STORAGE and closes at once; the server answers
-//   SMSG_PLAYER_STORAGE_CLOSE, and a script that opened the storage goes on from there. The server also closes
-//   it itself (on accepting a trade), with that packet, and on a map change, a respawn or the end of the
-//   session without any: the client then closes without a word (drop). A death alone closes nothing on the
-//   server, and nothing here.
+//   SMSG_PLAYER_STORAGE_CLOSE, and a script that opened the storage goes on from there. Until that answer
+//   comes, what the server sent before it heard the close (the status of a move just asked) must not open the
+//   window again: lists and a status are held, and forgotten when the answer comes. With no answer within
+//   CLOSE_WAIT_MS (the server held no storage open), a status held opens the storage after all: it was a new
+//   one. The server takes one close every 100 ms and drops the rest: a second one waits its turn.
+// - The server also closes the storage itself with that packet (when the player answers a trade request,
+//   accepting or declining), and on a map change, a respawn or the end of the session without any: the client
+//   then closes without a word (drop). A death alone closes nothing on the server, and nothing here.
 
 import { t } from './texts.js';
 
 export const STACK_MAX = 30000;        // of one item in one slot (MAX_AMOUNT in tmwa/src/mmo/consts.hpp)
-const ANSWER_WAIT_MS = 5000;           // how long a store or a retrieve asked waits for the server's refusal
+const ANSWER_WAIT_MS = 5000;           // how long a store or a retrieve asked waits for the server's answer
+const CLOSE_WAIT_MS = 3000;            // how long the server has to answer the client's close
+const CLOSE_EVERY_MS = 150;            // the server takes one close every 100 ms (clif_check_packet_flood)
 // What the server writes in the chat when an item cannot be stored (storage_storageadd), in English.
 const NOT_STORABLE = "This item can't be stored.";
 
@@ -47,11 +59,19 @@ export class Storage {
     this.used = 0;                 // slots used and slots there are, as the server last told
     this.max = 0;
     this.refused = new Set();      // the items the server refused to store in this session
+    this.version = 0;              // goes up with every change: what draws it knows whether to draw again
     this._held = { items: null, equipment: null };   // the lists that came before the status
-    this._asked = [];              // stores and retrieves whose refusal may still come: {kind, item, at}
+    // Stores and retrieves whose answer has not come: {kind, slot (of the inventory or of the storage), item,
+    // isEquipment, at}.
+    this._asked = [];
+    this._closing = null;          // {timer, status}: the client closed and the server has not answered yet
+    this._lastClose = -Infinity;   // when the last CMSG_CLOSE_STORAGE went out
   }
 
-  _changed() { this.world.events.storage(); }
+  _changed() {
+    this.version++;
+    this.world.events.storage();
+  }
 
   _valid(slot, item, amount) { return slot >= 0 && slot < this.max && item > 0 && amount > 0; }
 
@@ -65,17 +85,55 @@ export class Storage {
     this._changed();
   }
 
-  /** The store or retrieve asked longest ago whose answer may still come; taken out of the list. */
-  _oldest(kind) {
+  /** The moves of a kind that still wait for their answer, oldest first. */
+  _waiting(kind) {
     const now = performance.now();
     this._asked = this._asked.filter((asked) => now - asked.at < ANSWER_WAIT_MS);
-    const index = this._asked.findIndex((asked) => asked.kind === kind);
-    return index < 0 ? null : this._asked.splice(index, 1)[0];
+    return this._asked.filter((asked) => asked.kind === kind);
   }
 
-  _answered(kind, item) {
-    const index = this._asked.findIndex((asked) => asked.kind === kind && asked.item === item);
-    if (index >= 0) this._asked.splice(index, 1);
+  /** The first move of a kind that waits and matches is answered: taken out of the list and returned. */
+  _answered(kind, matches = () => true) {
+    const asked = this._waiting(kind).find(matches);
+    if (asked) this._asked.splice(this._asked.indexOf(asked), 1);
+    return asked || null;
+  }
+
+  /** Whether a move of that slot waits for its answer. */
+  _moving(kind, slot) { return this._waiting(kind).some((asked) => asked.slot === slot); }
+
+  /** The storage is open from now on, with the lists held: each list is all there is of its kind (the server
+   *  sends none for a kind it has nothing of when it opens the storage). */
+  _status(used, max) {
+    this.used = used;
+    this.max = max;
+    const fresh = !this.open;
+    if (fresh) {
+      this.open = true;
+      this.items.clear();
+      this._asked = [];
+    }
+    for (const [list, isEquipment] of [[this._held.items, false], [this._held.equipment, true]]) {
+      if (!list) continue;
+      for (const [slot, entry] of [...this.items]) if (entry.isEquipment === isEquipment) this.items.delete(slot);
+      // A slot told twice keeps what was told last; one outside the storage, or with no item or amount, is
+      // left out.
+      for (const { slot, item, amount } of list) {
+        if (this._valid(slot, item, amount)) this.items.set(slot, { item, amount, isEquipment });
+      }
+    }
+    this._held = { items: null, equipment: null };
+    // Whatever a smaller maximum no longer holds goes too.
+    for (const slot of [...this.items.keys()]) if (slot >= this.max) this.items.delete(slot);
+    this._changed();
+  }
+
+  _endClosing() {
+    if (!this._closing) return null;
+    const { timer, status } = this._closing;
+    clearTimeout(timer);
+    this._closing = null;
+    return status;
   }
 
   // --- what the server says --------------------------------------------------------------------------------
@@ -92,37 +150,25 @@ export class Storage {
           { slot: r.n('soff1') - 1, item: r.n('name id'), amount: 1, isEquipment: true }));
         return true;
       case 'SMSG_PLAYER_STORAGE_STATUS': {
-        this.used = p.n('current slots');
-        this.max = p.n('max slots');
-        if (!this.open) {
-          this.open = true;
-          this.items.clear();
-          this._asked = [];
-        }
-        // A slot told twice keeps what was told last; one outside the storage, or with no item or amount, is
-        // left out, as is whatever a smaller maximum no longer holds.
-        for (const record of [...(this._held.items || []), ...(this._held.equipment || [])]) {
-          const { slot, item, amount, isEquipment } = record;
-          if (this._valid(slot, item, amount)) this.items.set(slot, { item, amount, isEquipment });
-        }
-        this._held = { items: null, equipment: null };
-        for (const slot of [...this.items.keys()]) if (slot >= this.max) this.items.delete(slot);
-        this._changed();
+        const used = p.n('current slots'), max = p.n('max slots');
+        // Sent before the server heard the client's close, most likely: it waits for that close's answer.
+        if (this._closing) this._closing.status = { used, max };
+        else this._status(used, max);
         return true;
       }
       case 'SMSG_PLAYER_STORAGE_ADD': {
-        // The amount added, not the total; no item type: whether it is equipment comes from the item data.
+        // The amount added, not the total, and no item type.
         const slot = p.n('soff1') - 1, item = p.n('name id'), amount = p.n('amount');
         if (!this.open || !this._valid(slot, item, amount)) return true;
+        const asked = this._answered('store', (a) => a.item === item);
         const existing = this.items.get(slot);
-        if (existing) {
-          existing.item = item;
-          existing.amount += amount;
-        } else {
+        if (existing && existing.item === item) existing.amount += amount;
+        else {
+          // A slot never told, or one that held another item: this is all it holds now.
           const type = this.world.data.item(item).type;
-          this.items.set(slot, { item, amount, isEquipment: type.startsWith('equip') && type !== 'equip-ammo' });
+          const isEquipment = asked ? asked.isEquipment : type.startsWith('equip') && type !== 'equip-ammo';
+          this.items.set(slot, { item, amount, isEquipment });
         }
-        this._answered('store', item);
         this._changed();
         return true;
       }
@@ -132,12 +178,16 @@ export class Storage {
         if (!existing) return true;
         existing.amount -= p.n('amount');
         if (existing.amount <= 0) this.items.delete(slot);
-        this._answered('retrieve', existing.item);
+        this._answered('retrieve', (a) => a.slot === slot);
         this._changed();
         return true;
       }
       case 'SMSG_PLAYER_STORAGE_CLOSE':
-        // Also the answer to the client's own close, which closed already.
+        // The answer to the client's own close, which closed already: what came before it is forgotten.
+        if (this._closing) {
+          this._endClosing();
+          this._held = { items: null, equipment: null };
+        }
         if (this.open) this._shut();
         return true;
       default:
@@ -145,23 +195,28 @@ export class Storage {
     }
   }
 
-  /** A line the server writes to this player alone: its refusal to store an item is taken here, in the client's
-   *  words, and the item is not asked of it again. Returns whether it was taken. */
+  /**
+   * A line the server writes to this player alone, while a store waits for its answer: the server's refusal.
+   * 'taken': the refusal it words as this client knows, said in the client's words, the item not asked of it
+   * again. 'said': a line in other words, which the caller shows over the window as it is, besides the chat.
+   * null: not the storage's.
+   */
   takesServerLine(text) {
-    if (!this.open || text !== NOT_STORABLE) return false;
-    const asked = this._oldest('store');
-    if (!asked) return false;
+    if (!this.open) return null;
+    const asked = this._answered('store');
+    if (!asked) return null;
+    if (text !== NOT_STORABLE) return 'said';
     this.refused.add(asked.item);
     this.world.events.notice(t('storage.cannotStore', { name: this.world.data.item(asked.item).name }));
     this._changed();
-    return true;
+    return 'taken';
   }
 
   /** The server refused to put something in the bag while the storage is open: the item of the retrieve asked
    *  longest ago, or null when none waits. */
   retrieveRefused() {
     if (!this.open) return null;
-    const asked = this._oldest('retrieve');
+    const asked = this._answered('retrieve');
     return asked ? asked.item : null;
   }
 
@@ -197,13 +252,14 @@ export class Storage {
   store(slot, amount) {
     const entry = this.world.inventory.get(slot);
     if (!entry || !Number.isInteger(amount) || amount < 1 || amount > entry.amount || !this._canMove()) return false;
+    if (this._moving('store', slot)) return false;
     const name = this.world.data.item(entry.item).name;
     if (this.refused.has(entry.item)) { this.world.events.notice(t('storage.cannotStore', { name })); return false; }
     if (amount > this.storeLimit(slot)) {
       this.world.events.notice(this._stackOf(entry) ? t('storage.stackFull', { name }) : t('storage.full'));
       return false;
     }
-    this._asked.push({ kind: 'store', item: entry.item, at: performance.now() });
+    this._asked.push({ kind: 'store', slot, item: entry.item, isEquipment: entry.isEquipment, at: performance.now() });
     this.world.connection.send('CMSG_MOVE_TO_STORAGE', { ioff2: slot, amount });
     return true;
   }
@@ -212,7 +268,8 @@ export class Storage {
   retrieve(slot, amount) {
     const entry = this.items.get(slot);
     if (!entry || !Number.isInteger(amount) || amount < 1 || amount > entry.amount || !this._canMove()) return false;
-    this._asked.push({ kind: 'retrieve', item: entry.item, at: performance.now() });
+    if (this._moving('retrieve', slot)) return false;
+    this._asked.push({ kind: 'retrieve', slot, item: entry.item, at: performance.now() });
     this.world.connection.send('CMSG_MOVE_FROM_STORAGE', { soff1: slot + 1, amount });
     return true;
   }
@@ -220,13 +277,34 @@ export class Storage {
   /** Closes the storage: the server is told, and a script that opened it goes on. */
   close() {
     if (!this.open) return;
-    if (!this.world.offline) this.world.connection.send('CMSG_CLOSE_STORAGE');
+    if (!this.world.offline) {
+      const connection = this.world.connection;
+      const send = () => {
+        if (this.world.connection !== connection || this.world.offline) return;
+        this._lastClose = performance.now();
+        connection.send('CMSG_CLOSE_STORAGE');
+      };
+      const wait = this._lastClose + CLOSE_EVERY_MS - performance.now();
+      if (wait > 0) setTimeout(send, wait); else send();
+      // Until the server answers, a status is held: one sent before it heard this close is forgotten with
+      // the answer; one that comes with no answer at all was a storage opened anew.
+      this._endClosing();
+      const closing = { status: null };
+      closing.timer = setTimeout(() => {
+        if (this._closing !== closing) return;
+        this._closing = null;
+        if (closing.status) this._status(closing.status.used, closing.status.max);
+        else this._held = { items: null, equipment: null };
+      }, CLOSE_WAIT_MS);
+      this._closing = closing;
+    }
     this._shut();
   }
 
   /** The server closed the storage without a word (a map change, a respawn, the end of the session): so does
-   *  the client. Lists that waited for a status are forgotten too. */
+   *  the client. Lists that waited for a status are forgotten too, and so is a close that waited its answer. */
   drop() {
+    this._endClosing();
     this._held = { items: null, equipment: null };
     if (this.open) this._shut();
   }

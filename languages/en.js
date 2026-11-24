@@ -461,7 +461,8 @@ export default {
   'storage.cannotStore': '{name} cannot be stored.',
   'storage.full': 'The storage is full.',
   'storage.stackFull': 'The storage holds as many of {name} as it can.',
-  'storage.tradeFirst': 'Answer the trade request first.',
+  'storage.tradeFirst': 'Not while a trade request waits for its answer.',
+  'storage.amount': 'How many',
 
   'trade.window': 'Trade',
   'trade.title': 'Trade with {name}',

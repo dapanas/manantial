@@ -1249,7 +1249,12 @@ export class World {
         // The first of a connection, signed by the server, is its message of the day (pc_show_motd, sent once
         // on entering): kept once per session, since a reconnection brings it again.
         const text = p.tail();
-        if (this.trade.takesServerLine(text) || this.storage.takesServerLine(text)) break;
+        if (this.trade.takesServerLine(text)) break;
+        // The server's answer to a store: its known refusal is said by storage.js; a line in other words shows
+        // over the storage window too, which covers the chat.
+        const stored = this.storage.takesServerLine(text);
+        if (stored === 'taken') break;
+        if (stored === 'said') this.events.notice(cleanText(text, this.data).trim());
         const first = !this._serverSpoke;
         this._serverSpoke = true;
         const signed = `${SERVER_NAME} : `;

@@ -462,7 +462,8 @@ export default {
   'storage.cannotStore': '{name} no se puede guardar.',
   'storage.full': 'El almacén está lleno.',
   'storage.stackFull': 'En el almacén no caben más de {name}.',
-  'storage.tradeFirst': 'Responde primero el pedido de intercambio.',
+  'storage.tradeFirst': 'No mientras haya un pedido de intercambio sin responder.',
+  'storage.amount': 'Cuántos',
 
   'trade.window': 'Intercambio',
   'trade.title': 'Intercambio con {name}',

@@ -2264,10 +2264,16 @@ function onKeyDown(e) {
   if (e.key === 'F11' && world && !$('game-screen').hidden && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
   if (e.target instanceof Element && e.target.closest('input, textarea, select')) {
     if (e.key === 'Escape' && e.target === $('chat-input')) { e.preventDefault(); closeChat(); }
-    // In the storage window's search field Escape empties it first, and closes the window when it is empty.
-    if (e.key === 'Escape' && e.target === $('storage-search') && world && !e.repeat) {
-      e.preventDefault();
-      if (e.target.value) { e.target.value = ''; drawStorage(); } else world.storage.close();
+    // In the storage window's fields: Escape closes the window, after emptying the search field if it holds
+    // something; Enter in the amount's field presses the button that moves that many.
+    if (world && !e.repeat && $('storage').contains(e.target)) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (e.target === $('storage-search') && e.target.value) { e.target.value = ''; drawStorage(); } else world.storage.close();
+      } else if (e.key === 'Enter' && e.target === $('storage-count')) {
+        e.preventDefault();
+        $('storage-move').click();
+      }
     }
     return;
   }
@@ -3962,7 +3968,10 @@ const storagePick = { from: null, slot: null, amount: 1 };   // the item picked 
 // A move makes the lists flow anew under the finger: for a moment after one they take no tap, or the second
 // tap of a double tap would move whatever came to stand there. The player menu and the death card do the same.
 const STORAGE_TAPS_AFTER_MS = 350;
-let storageMovedAt = -Infinity;
+let storageMovedAt = -Infinity;  // when a move was asked, or the lists last flowed anew (the server's answer came)
+let storageOrder = '';           // the slots the two lists show, in order
+let storageDrawn = null;         // what the window was last drawn from: nothing is done again while it holds
+const storageCost = { draws: 0, made: 0, ms: 0 };   // for the test API: draws done, slots made, the last draw's cost
 
 /** What the storage window lists, as [slot, entry] pairs: the storage by slot, and the inventory as the bag
  *  orders it (what is equipped first); with a search, only the items whose name holds what was typed. */
@@ -3994,6 +4003,7 @@ function drawStorageSlots(list, entries, from) {
     let b = drawn.get(signature);
     if (!b) {
       b = createSlot(e.item, e.amount, () => storageTap(from, e.slot), e.classes);
+      storageCost.made++;
       b.dataset.drawn = signature;
       b.setAttribute('aria-label', e.name);
       if (e.label) b.dataset.label = e.label;
@@ -4005,6 +4015,12 @@ function drawStorageSlots(list, entries, from) {
   wanted.forEach((b, i) => { if (list.children[i] !== b) list.insertBefore(b, list.children[i] || null); });
 }
 
+/** What the storage window is drawn from, as one text: the storage, the inventory, the search and the pick. */
+function storageShows() {
+  return [world.storage.version, $('storage-search').value, storagePick.from, storagePick.slot, storagePick.amount,
+    ...[...world.inventory].map(([slot, entry]) => `${slot}:${entry.item}:${entry.amount}:${entry.equipped}`)].join('|');
+}
+
 function drawStorage() {
   const storage = world ? world.storage : null;
   const box = $('storage');
@@ -4012,7 +4028,10 @@ function drawStorage() {
   $('game-screen').classList.toggle('storage-open', open);
   if (!open) {
     if (box.hidden) return;
+    // A field of the window that has the focus lets go of it: hidden with it, it would keep a phone's keyboard up.
+    if (box.contains(document.activeElement)) document.activeElement.blur();
     box.hidden = true;
+    storageDrawn = null;
     storagePick.from = null;
     $('storage-search').value = '';
     $('storage-stored').replaceChildren();
@@ -4026,10 +4045,22 @@ function drawStorage() {
     box.hidden = false;
     storagePick.from = null;
     storageMovedAt = -Infinity;
+    storageOrder = '';
+    storageDrawn = null;
     $('storage-search').value = '';
     updateButtons();
   }
+  // The HUD asks for this at every change of the character (its HP, its coins): nothing is done again unless
+  // the storage, the inventory, the search or the pick changed.
+  const from = storageShows();
+  if (from === storageDrawn) return;
+  const started = performance.now();
   const lists = storageLists();
+  // The lists flow anew (the server's answer to a move came, or the search changed): for a moment they take no
+  // tap, whatever stands now where the finger was.
+  const order = `${lists.stored.map(([slot]) => slot).join(',')}|${lists.bag.map(([slot]) => slot).join(',')}`;
+  if (storageOrder && order !== storageOrder) storageMovedAt = performance.now();
+  storageOrder = order || ' ';
   // What a search hides, or the server took away, is no longer picked.
   if (storagePick.from && !lists[storagePick.from].some(([slot]) => slot === storagePick.slot)) storagePick.from = null;
   let picked = storagePicked();
@@ -4061,14 +4092,25 @@ function drawStorage() {
   // nothing under the finger.
   $('storage-hint').hidden = !!picked;
   $('storage-pick-detail').hidden = !picked;
-  if (!picked) return;
-  storagePick.amount = Math.max(1, Math.min(storagePick.amount, picked.most));
-  $('storage-pick-name').textContent = data.item(picked.entry.item).name;
-  $('storage-count').textContent = storagePick.amount;
-  $('storage-less').disabled = storagePick.amount <= 1;
-  $('storage-more').disabled = storagePick.amount >= picked.most;
-  $('storage-all').disabled = storagePick.amount >= picked.most;
-  $('storage-move').textContent = t(storagePick.from === 'stored' ? 'storage.retrieve' : 'storage.store', { n: storagePick.amount });
+  if (picked) {
+    storagePick.amount = Math.max(1, Math.min(storagePick.amount, picked.most));
+    $('storage-pick-name').textContent = data.item(picked.entry.item).name;
+    // The amount can be written: while it is being typed the field is left alone, unless it holds a number
+    // that is not the amount (more than can be moved).
+    const count = $('storage-count');
+    count.max = String(picked.most);
+    if (document.activeElement !== count || (count.value !== '' && Number(count.value) !== storagePick.amount)) {
+      count.value = String(storagePick.amount);
+    }
+    $('storage-less').disabled = storagePick.amount <= 1;
+    $('storage-more').disabled = storagePick.amount >= picked.most;
+    $('storage-all').disabled = storagePick.amount >= picked.most;
+    $('storage-move').textContent = t(storagePick.from === 'stored' ? 'storage.retrieve' : 'storage.store', { n: storagePick.amount });
+  }
+  // The pick may have been taken away or its amount brought within what can be moved: drawn from what it is now.
+  storageDrawn = storageShows();
+  storageCost.draws++;
+  storageCost.ms = performance.now() - started;
 }
 
 /** Asks the server to move the amount and takes the pick away; what cannot be moved is said by storage.js. */
@@ -4097,6 +4139,15 @@ function setUpStorage() {
   $('storage-search').addEventListener('input', () => drawStorage());
   $('storage-less').addEventListener('click', () => { storagePick.amount--; drawStorage(); });
   $('storage-more').addEventListener('click', () => { storagePick.amount++; drawStorage(); });
+  $('storage-count').addEventListener('input', () => {
+    const picked = storagePicked();
+    if (!picked) return;
+    const typed = Math.trunc(Number($('storage-count').value));
+    storagePick.amount = Number.isFinite(typed) ? Math.max(1, Math.min(typed, picked.most)) : 1;
+    drawStorage();
+  });
+  // Left empty or at 0, the field says the amount again once the focus leaves it.
+  $('storage-count').addEventListener('blur', () => { storageDrawn = null; drawStorage(); });
   $('storage-all').addEventListener('click', () => {
     const picked = storagePicked();
     if (picked) { storagePick.amount = picked.most; drawStorage(); }
@@ -4915,6 +4966,7 @@ const TEST_CONTROLS = {
   chatWindow: 'chat', bagWindow: 'bag', statusWindow: 'status', questsWindow: 'quests', settingsWindow: 'settings',
   partyWindow: 'party', storageWindow: 'storage', closeStorage: 'close-storage', storageSearch: 'storage-search',
   storageUsed: 'storage-used', storagePick: 'storage-pick', storageLess: 'storage-less', storageMore: 'storage-more',
+  storageCount: 'storage-count',
   storageAll: 'storage-all', storageMove: 'storage-move',
 };
 const TEST_LISTS = {
@@ -5481,7 +5533,9 @@ window.webClient = {
    *  the item whose amount is being chosen, {from: 'stored' or 'bag', slot, amount, most: how many can be
    *  moved}, or null; emptyTexts: what the lists that show nothing say, the storage's first; dialogBehind: a
    *  dialog waits out of sight behind the window; elements: the kinds of element its two lists hold; scrolled:
-   *  how far down the list of the storage is scrolled, in px. */
+   *  how far down the list of the storage is scrolled, in px; draws: how many times the window was drawn
+   *  anew since the page loaded (not when nothing it shows changed); made: how many slots were made for it;
+   *  drawMs: what its last drawing took. */
   storage: () => {
     const storage = world && world.storage;
     const open = !!storage && storage.open && !$('storage').hidden;
@@ -5496,8 +5550,14 @@ window.webClient = {
       picked: picked ? { from: storagePick.from, slot: storagePick.slot, amount: storagePick.amount, most: picked.most } : null,
       emptyTexts: ['storage-stored-empty', 'storage-bag-empty'].filter((id) => testVisible($(id))).map((id) => $(id).textContent),
       dialogBehind: open && !$('dialog').hidden, scrolled: $('storage-stored').scrollTop,
+      draws: storageCost.draws, made: storageCost.made, drawMs: storageCost.ms,
       elements: [...new Set([...document.querySelectorAll('#storage-stored *, #storage-bag *')].map((e) => e.tagName.toLowerCase()))],
     };
+  },
+  /** Writes in the field of the storage window's amount, as typing would. */
+  setStorageAmount: (text) => {
+    $('storage-count').value = String(text);
+    $('storage-count').dispatchEvent(new Event('input'));
   },
   /** Scrolls the storage window's list of the storage until storageItem:N is in sight, as a finger would. */
   scrollStorageTo: (index) => {
