@@ -61,7 +61,6 @@ Without these a game built on the base data cannot be played whole.
 - **The target's animated cursor** in three sizes and two colors (`actorsprite.cpp` `loadTargetCursor`), and an
   NPC's name cut at its `#`.
 - **Bouncing damage text**, and the damage a monster took added up beside its name.
-- **Mana in view**, beside HP and experience.
 - **Equipment glows.** Particles attached to a worn item (`being.cpp` `addSpriteParticles`).
 - **Gender.** The protocol gives the client no way to set it at character creation (`CMSG_CHAR_CREATE` has no
   field for it; only a script changes it), so every player is drawn with one body until the server says another.

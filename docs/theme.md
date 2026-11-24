@@ -91,6 +91,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--action` | The action buttons (attack), mixed at 88 % | `var(--accent)` |
 | `--action-pick-up` | The pick-up button, mixed at 88 % | `var(--success)` |
 | `--hp` | The HP bar: the local player's, a monster's, a party member's in the party list | `#c93c3c` |
+| `--mp` | The MP bar of the player card (a lighter blue than the Mana client's `#1a66e6`: 6.4:1 on `--overlay`, 3.5:1 on the bar's own track) | `#5b9bf5` |
 | `--experience` | The experience bar | `var(--highlight)` |
 | `--pvp-sign` | The PvP sign on the player card | `var(--danger)` |
 | `--text-on-pvp-sign` | Its text | `var(--text-on-accent)` |

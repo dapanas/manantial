@@ -183,6 +183,13 @@ otherwise); in `party()` every member, every row of the party `list` and every r
 whether that member is `dead`. A death is fed with `receivePacket('SMSG_BEING_REMOVE', {'block id': id, type:
 1})`, the local player's or another being's, and ended with a map change fed (`SMSG_PLAYER_WARP`) or
 `SMSG_BEING_RESURRECT`.
+For the bars of the player card: `bars()` gives `hp`, `mp` and `experience` as drawn: the share of the bar its
+fill takes (`percent`), the fill's `color`, any `text` in sight and what a resting pointer would show (`title`;
+both empty for MP and experience), and what a screen reader is told (`role`, `label`, `now` and `valueText`);
+their controls are `hpBar`, `mpBar` and `experienceBar`, inside `status`, the player card. `player()` carries
+`mp`, `maxMp` and `nextExperience` (the last two `null` until the server tells them); `statusWindow()` gives
+whether the status window is `open` and its first `rows` (`name` and `value` as written: HP, MP, experience,
+weight). A stat is fed with `receivePacket('SMSG_PLAYER_STAT_UPDATE_1', {'sp type': n, value})`.
 `tradeSafety()` gives whether an offer of a broken trade may be left on the server (`tainted`) and whether a
 request is clearing it (`cleaning`); `sendPacket(name, fields)` sends the map server any packet as it is, to
 play a client that does what this one never does;

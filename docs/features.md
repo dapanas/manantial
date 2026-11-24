@@ -310,7 +310,7 @@ were lost on the way while the page loaded).
   arrows equipped is told to equip arrows first, and the attack stops (the server would answer every blow the
   same way) and does not start again by itself while Left Ctrl stays down, only when it is pressed anew, once the equipment changes (another weapon) or once
   arrows are equipped; equipping arrows says so (`SMSG_PLAYER_ARROW_MESSAGE` 0 and 3; the Mana client tells only 0). When
-  the weight carried reaches half of the maximum, a notice says that HP and mana no longer come back over time
+  the weight carried reaches half of the maximum, a notice says that HP and MP no longer come back over time
   (the server stops the natural regeneration while weight × 2 ≥ maximum, `natural_heal_weight_rate` 50), once
   per crossing, not on every weight update. The server starts its status effect "weight 50%" (35) at the same
   moment: when the client data gives that effect a start message, that message is the one said and the
@@ -636,7 +636,23 @@ were lost on the way while the page loaded).
   them and the reward, read from `quests.d/*.xml`. A "!" appears over an NPC that has something new and a "?" if
   it is waiting (the `<effect>` elements of the same file). It gives a notice when a quest starts, advances and
   is completed.
-- Character status (by tapping the player card at the top): HP, mana, experience, weight, the six stats with
+- HP, MP and experience always in view, on the player card, as the Mana client's mini status
+  (`gui/ministatuswindow.cpp`): the HP bar with its numbers and, under it, two thin bars, MP (`--mp`) and
+  experience towards the next level (`--experience`). The two thin bars carry no number, on a phone or on a
+  computer, nor under a resting pointer (the Mana client writes each bar's numbers on it and in a text under
+  the pointer): the numbers are the status window's. Each bar is a `progressbar` with its name from the texts
+  (`hud.hp`, `hud.mp`, `hud.experience`) and its value for a screen reader (`aria-valuenow`, the share, and
+  `aria-valuetext`, the numbers). They follow the server's stat updates (`SMSG_PLAYER_STAT_UPDATE_1` and
+  `_2`: MP 7, maximum MP 8, experience 1, what the next level needs 22), as the status window does. The edges
+  are the Mana client's (`gui/statuswindow.cpp`): more than the maximum is a full bar; a maximum MP of 0 is a
+  full bar; a next level of 0, the last level, is a full bar; a level-up starts the experience over, since the
+  server counts it within the level. Until the server tells a maximum, its bar is empty. The MP bar is always
+  there, whatever the game: the Mana client shows it for every tmwAthena server (`canUseMagicBar`), and the
+  server tells nothing that would say a game has no magic (its maximum MP comes from the level and
+  intelligence and is never 0 by itself; the Mana client's gray bar for a magic attack of 0 never shows
+  either, since intelligence is at least 1). Job experience, which the Mana client shows only in its status
+  window and tmwAthena sends, is not shown. The card is 7 px taller for the MP bar (160 x 67 px on a phone).
+- Character status (by tapping the player card at the top): HP, MP, experience, weight, the six stats with
   their button to spend stat points, and the combat values. A "+" on the card shows that there are stat points
   to spend.
 - Combat in view: a ring under the monster being attacked and an HP bar on wounded monsters (the server sends
