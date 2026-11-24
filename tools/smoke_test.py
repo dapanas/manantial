@@ -9385,6 +9385,30 @@ def wear(session, item, on):
     close_bag(session)
 
 
+def drop_spares(session, item):
+    """Drops, through the bag, every piece of an equipment item but one. A run that failed with the piece stored
+    made the world hand the character another at its next login (the test world gives what is missing from the
+    bag), and the piece retrieved afterwards is one too many for the steps that count it."""
+    dropped = 0
+    while sum(1 for e in session.read("inventory()") if e["item"] == item) > 1:
+        if not session.read("windows()")["bag"]:
+            session.tap_control("bag")
+            session.until("the bag window", lambda: session.read("windows()")["bag"], 4)
+            session.wait(0.3)
+        listed = session.read("bag()")["items"]
+        index = next(i for i, e in enumerate(listed) if e["item"] == item and not e["equipped"])
+        session.tap_control("bagItem:%d" % index)
+        shown = session.until("the spare piece selected", lambda: (lambda b: b["selected"] and b["selected"]["slot"]
+                              == listed[index]["slot"] and b["selected"])(session.read("bag()")), 4)
+        button = next(i for i, b in enumerate(shown["buttons"]) if b["text"] == page_text(session, "bag.drop"))
+        before = len(session.read("inventory()"))
+        session.tap_control("bagButton:%d" % button)
+        session.until("the spare piece dropped", lambda: len(session.read("inventory()")) == before - 1, 5)
+        dropped += 1
+    close_bag(session)
+    return dropped
+
+
 def banker_menu(session, spec, option, opened, what):
     """Talks to the banker and picks an option of its menu (0: storage with the dialog waiting, 1: storage
     after closing the dialog, 2: lend what cannot be stored, 3: take it back); waits for `opened()`."""
@@ -9426,7 +9450,8 @@ def step_storage(session, args):
     if not piece or not heap or heap["amount"] < 3:
         raise Failure("the character needs a piece of equipment and 3 or more of another item: %r" % mine)
     shirt, slime, many = piece["item"], heap["item"], heap["amount"]
-    worn_at_start = piece["equipped"]
+    spares = drop_spares(session, shirt)
+    worn_at_start = any(e["item"] == shirt and e["equipped"] for e in session.read("inventory()"))
     # What a run that failed half way left in the bag goes back to the banker, as what it left stored is retrieved.
     if args.banker and args.unstorable_item and args.unstorable_item in carried(session):
         banker_menu(session, args.banker, 3, lambda: args.unstorable_item not in carried(session), "the banker to take back what an earlier run left")
@@ -9451,8 +9476,9 @@ def step_storage(session, args):
         raise Failure("the HUD's buttons show under the storage window")
     if args.screenshots:
         session.screenshot(args.screenshots / "phone-storage-empty.png")
-    results.append("opened by the chest, empty (0 / %d)%s, no walk sent" % (
-        opened["max"], ", %d item(s) of an earlier run retrieved" % left if left else ""))
+    results.append("opened by the chest, empty (0 / %d)%s%s, no walk sent" % (
+        opened["max"], ", %d item(s) of an earlier run retrieved" % left if left else "",
+        ", %d spare piece(s) it left dropped" % spares if spares else ""))
 
     # 2. An equipped item shows as such in the bag's list and is stored by one tap: the server unequips it.
     worn = next(e for e in storage_of(session)["bag"] if e["item"] == shirt)
