@@ -108,7 +108,7 @@ Usage:
 
 One run at a time: a run locks the browser (its DevTools port) and the world (its login server) through two
 files in the system's temporary folder, and a second run against either says so and ends at once (status 2).
-The locks go with the process, however it ends. A full run against the test world takes about 13
+The locks go with the process, however it ends. A full run against the test world takes about 15
 minutes on a Raspberry Pi 5; each line says how many seconds its step took.
 
 The waits: a step waits for what it can observe (a window open, the player standing still, the server's answer)
@@ -9816,6 +9816,18 @@ def step_storage_fed(session, args):
         feed(session, "SMSG_PLAYER_STORAGE_ITEMS", {}, storage_records([(n, slime if n % 2 else unknown, n + 2) for n in range(500)]))
         feed(session, "SMSG_PLAYER_STORAGE_STATUS", {"current slots": 500, "max slots": 500})
         session.until("500 slots listed", lambda: len(storage_of(session)["stored"]) == 500, 5)
+
+        # The list stays scrolled where the player left it when the HUD is drawn again and when a slot changes.
+        session.js("window.webClient.scrollStorageTo(400)")
+        session.frames(2)
+        scrolled = storage_of(session)["scrolled"]
+        feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 5, "value": me["hp"]})
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 451, "amount": 1, "name id": slime})
+        session.until("the amount added far down the list", lambda: storage_of(session)["stored"][450]["amount"] == 453, 3)
+        session.frames(2)
+        if scrolled < 200 or storage_of(session)["scrolled"] != scrolled or not session.read("controlOnTop('storageItem:400')"):
+            raise Failure("the storage's list was scrolled to %r and is at %r after an item changed" % (scrolled, storage_of(session)["scrolled"]))
+        session.js("window.webClient.scrollStorageTo(0)")
 
         def screen(what):
             session.frames(3)
