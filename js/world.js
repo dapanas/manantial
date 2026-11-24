@@ -279,6 +279,18 @@ export class Being {
     this.sprite.draw(ctx, this.px, this.py);
     for (const layer of this.extras) layer.draw(ctx, this.px, this.py);
   }
+
+  /** The box all its sprites take up now, relative to (px, py): {x, y, width, height}. */
+  bounds() {
+    const box = this.sprite.bounds();
+    let left = box.x, top = box.y, right = box.x + box.width, bottom = box.y + box.height;
+    for (const layer of this.extras) {
+      const b = layer.bounds();
+      left = Math.min(left, b.x); top = Math.min(top, b.y);
+      right = Math.max(right, b.x + b.width); bottom = Math.max(bottom, b.y + b.height);
+    }
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  }
 }
 
 /**

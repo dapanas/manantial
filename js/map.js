@@ -599,6 +599,34 @@ export class GameMap {
     this._drawChunks(ctx, 'upper', this.shownUpper, view);
   }
 
+  /**
+   * Whether a layer over the beings that shows now draws something in a rectangle of map pixels: a tile of its
+   * own there, or the picture of a wide one from its left or of a tall one from below. It asks tile by tile,
+   * not pixel by pixel: a tile's picture counts whole, its transparent parts too.
+   */
+  covers(left, top, width, height) {
+    if (!this.shownUpper.length) return false;
+    const right = left + width, bottom = top + height;
+    const x0 = Math.max(0, Math.floor(left / TILE) - Math.ceil(this.maxTileWidth / TILE) + 1);
+    const x1 = Math.min(this.width - 1, Math.floor((right - 1) / TILE));
+    const y0 = Math.max(0, Math.floor(top / TILE));
+    const y1 = Math.min(this.height - 1, Math.floor((bottom - 1) / TILE) + Math.ceil(this.maxTileHeight / TILE) - 1);
+    for (const gids of this.shownUpper) {
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const gid = gids[y * this.width + x];
+          if (!gid) continue;
+          // A tile on the rectangle's own columns and rows is in it, whatever its tileset (x <= x1 and y >= y0
+          // already hold: it starts left of the rectangle's right edge and ends below its top).
+          if ((x + 1) * TILE > left && y * TILE < bottom) return true;
+          const c = this._tilesetOf(gid);
+          if (c && x * TILE + c.width > left && (y + 1) * TILE - c.height < bottom) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /** The places of chunks (cx0..cx1, cy0..cy1) within NEAR_VIEW tiles of a view. */
   _nearView(view) {
     return { cx0: Math.floor(Math.max(0, view.x0 - NEAR_VIEW) / CHUNK), cy0: Math.floor(Math.max(0, view.y0 - NEAR_VIEW) / CHUNK),

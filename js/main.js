@@ -1494,6 +1494,7 @@ const FRAME_COSTS_KEPT = 60;     // the last frames measured, for the test API
 const frameCosts = [];           // {work, particles}: ms of the page's own work in each of the last frames
 let worstFrame = 0;              // ms of the page's own work in the slowest frame since the test API asked
 let particleWork = 0;            // ms the particles took so far in this frame
+let coveredWork = 0;             // ms the covered beings took in this frame: finding them and drawing them again
 
 // After a stall (a slow phone, a tab in the background) the beings catch up at once with all the time that
 // passed, so they are where the server has them; what only looks (animations, particles, the walk marker)
@@ -1529,10 +1530,11 @@ function frame(now) {
     updateHoverCard(now);
     frameCount++;
     // What this frame cost the page, and its particles' part (updating them here, drawing them in draw()).
-    frameCosts.push({ work: performance.now() - now, particles: particleWork });
+    frameCosts.push({ work: performance.now() - now, particles: particleWork, covered: coveredWork });
     worstFrame = Math.max(worstFrame, frameCosts[frameCosts.length - 1].work);
     if (frameCosts.length > FRAME_COSTS_KEPT) frameCosts.shift();
     particleWork = 0;
+    coveredWork = 0;
   }
 }
 
@@ -1693,6 +1695,10 @@ function draw(ms) {
     }
   });
 
+  const coveredDrawn = performance.now();
+  drawCoveredBeings(map, view);
+  coveredWork += performance.now() - coveredDrawn;
+
   const particlesDrawn = performance.now();
   if (particles) particles.draw(ctx);       // for now always above the beings
   particleWork += performance.now() - particlesDrawn;
@@ -1770,6 +1776,74 @@ function draw(ms) {
     outlinedText(f.text, x, y, damageColor(f.kind, f.age), dpr);
   }
   ctx.globalAlpha = 1;
+}
+
+// --- covered beings --------------------------------------------------------------------------------------
+// A being behind what a layer over the fringe layer draws (a roof, a treetop) is drawn again over those layers
+// at 30 % opacity, as the Mana client does after its last layer (map.cpp, Map::draw) so that beings are "visible
+// even when covered by a wall". The Mana client does it for every being of a single sprite, covered or not, and
+// for none of several (being.cpp, drawnWhenBehind: its sprites would show through one another). Here it is every
+// being with a sprite, the players too, and only those some layer over them reaches (asked tile by tile,
+// GameMap.covers): a being of several sprites is put together first, whole, and that picture is drawn faint,
+// so it looks as it does in the open. Names and speech bubbles are over the map already.
+// Those of several sprites are put together side by side on one canvas and copied from it afterwards: a canvas
+// drawn from right after it was drawn on is copied whole by the browser each time, which cost more than the
+// drawing itself (measured: 0.21 ms per being one by one, in a headless Chromium on a Raspberry Pi 5).
+
+const COVERED_ALPHA = 0.3;
+const COVERED_ROW = 2048;        // widest row of beings put together at once, in pixels: more go in a next row
+let coveredCanvas = null;        // where the beings of several sprites are put together
+
+function drawCoveredBeings(map, view) {
+  const covered = [];
+  for (const being of world.beings.values()) {
+    being.covered = false;
+    if (!being.sprite) continue;
+    // Only those in view, as the rows of beings drawn (three rows below it: sprites are taller than a tile).
+    const tx = being.px / TILE, ty = being.py / TILE;
+    if (tx < view.x0 - 2 || tx > view.x1 + 3 || ty < view.y0 - 1 || ty > view.y1 + 5) continue;
+    const box = being.bounds();
+    if (!map.covers(being.px + box.x, being.py + box.y, box.width, box.height)) continue;
+    being.covered = true;
+    // On whole pixels of the map, as its sprites are drawn there: the copy lands where the being is.
+    covered.push({ being, left: Math.floor(being.px + box.x) - 1, top: Math.floor(being.py + box.y) - 1,
+      width: Math.ceil(box.width) + 3, height: Math.ceil(box.height) + 3 });
+  }
+  if (!covered.length) return;
+  covered.sort((a, b) => a.being.py - b.being.py);
+  for (let from = 0; from < covered.length;) {
+    // A row of them: each of several sprites gets a place on the canvas, `at` pixels from its left.
+    let to = from, wide = 0, tall = 0;
+    for (; to < covered.length && (to === from || wide + covered[to].width <= COVERED_ROW); to++) {
+      const one = covered[to];
+      if (!one.being.extras.length) continue;
+      one.at = wide;
+      wide += one.width;
+      tall = Math.max(tall, one.height);
+    }
+    if (wide) {
+      if (!coveredCanvas) coveredCanvas = document.createElement('canvas');
+      if (coveredCanvas.width < wide) coveredCanvas.width = wide;
+      if (coveredCanvas.height < tall) coveredCanvas.height = tall;
+      const c = coveredCanvas.getContext('2d');
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, wide, tall);
+      for (let i = from; i < to; i++) {
+        const one = covered[i];
+        if (one.at === undefined) continue;
+        c.setTransform(1, 0, 0, 1, one.at - one.left, -one.top);
+        one.being.draw(c);
+      }
+    }
+    ctx.globalAlpha = COVERED_ALPHA;
+    for (let i = from; i < to; i++) {
+      const one = covered[i];
+      if (one.at === undefined) one.being.draw(ctx);
+      else ctx.drawImage(coveredCanvas, one.at, 0, one.width, one.height, one.left, one.top, one.width, one.height);
+    }
+    ctx.globalAlpha = 1;
+    from = to;
+  }
 }
 
 // --- speech bubbles --------------------------------------------------------------------------------------
@@ -4716,11 +4790,13 @@ window.webClient = {
     pvpSign: $('pvp-sign').hidden ? null : { text: $('pvp-sign').textContent, label: $('pvp-sign').getAttribute('aria-label') },
     frameMs: frameCosts.length ? frameCosts.reduce((sum, c) => sum + c.work, 0) / frameCosts.length : 0,
     particleMs: frameCosts.length ? frameCosts.reduce((sum, c) => sum + c.particles, 0) / frameCosts.length : 0,
+    // What the covered beings took of that: finding them among the beings in view and drawing them again.
+    coveredMs: frameCosts.length ? frameCosts.reduce((sum, c) => sum + c.covered, 0) / frameCosts.length : 0,
     loginStatus: $('login-status').textContent,
   }),
   player: () => {
     const s = world.status, me = world.localPlayer;
-    return { id: me.id, ...testLook(me), ...testShown(me), emote: currentEmote(me), speech: testSpeech(me), speechBox: testSpeechBox(me), name: s.name, x: me.x, y: me.y, dead: me.dead, hp: s.hp, maxHp: s.maxHp, level: s.level, coins: s.coins,
+    return { id: me.id, ...testLook(me), ...testShown(me), emote: currentEmote(me), speech: testSpeech(me), speechBox: testSpeechBox(me), name: s.name, x: me.x, y: me.y, dead: me.dead, covered: !!me.covered, hp: s.hp, maxHp: s.maxHp, level: s.level, coins: s.coins,
       experience: s.experience, statPoints: s.statPoints, sitting: me.sitting, moving: me.isMoving(),
       statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0,
       weight: s.weight, maxWeight: s.maxWeight,
@@ -4728,7 +4804,7 @@ window.webClient = {
   },
   beings: () => [...world.beings.values()].filter((b) => b !== world.localPlayer).map((b) => ({
     id: b.id, type: TEST_TYPES[b.type] || b.type, name: b.name, x: b.x, y: b.y, hp: b.hp, maxHp: b.maxHp,
-    dead: b.dead, sitting: b.sitting, target: b.id === world.target, attacked: b.id === world.target && world.attacking,
+    dead: b.dead, sitting: b.sitting, covered: !!b.covered, target: b.id === world.target, attacked: b.id === world.target && world.attacking,
     sprites: (b.sprite ? 1 : 0) + b.extras.length, nameBox: testCanvasBox(b.nameBox),
     nameColor: b.nameBox ? b.nameColor : null,
     ...(b.type === 'player' ? { ...testLook(b), ...testShown(b), gm: !!b.gm, pvpChannel: world.pvpChannels.get(b.id) || 0 } : {}), emote: currentEmote(b), speech: testSpeech(b), speechBox: testSpeechBox(b),
