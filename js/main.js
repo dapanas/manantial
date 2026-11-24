@@ -2598,14 +2598,32 @@ function drawPvpSign() {
   $('player-card').setAttribute('aria-label', label ? `${t('hud.status')}. ${label}` : t('hud.status'));
 }
 
+/** One bar of the player card: its fill, 0 to 100 % whatever the value (more than the maximum is a full bar),
+ *  and what a screen reader is told of it. */
+function hudBar(name, percent, valueText) {
+  const share = Math.max(0, Math.min(100, percent));
+  $(`${name}-fill`).style.width = `${share}%`;
+  const bar = $(`${name}-bar`);
+  bar.setAttribute('aria-valuemin', '0');
+  bar.setAttribute('aria-valuemax', '100');
+  bar.setAttribute('aria-valuenow', String(Math.round(share)));
+  bar.setAttribute('aria-valuetext', valueText);
+}
+
 function drawHud() {
   const s = world.status;
   $('player-name').textContent = t('hud.nameLevel', { name: s.name, level: s.level });
-  $('hp-fill').style.width = `${s.maxHp ? Math.max(0, Math.min(100, (100 * s.hp) / s.maxHp)) : 0}%`;
+  // The three bars, as the Mana client's mini status (ministatuswindow.cpp: HP, MP, experience; its job bar is
+  // only in its status window). The numbers are the status window's: here only HP shows its own; a screen
+  // reader is told each bar's.
+  hudBar('hp', s.maxHp ? (100 * s.hp) / s.maxHp : 0, `${s.hp} / ${s.maxHp}`);
   $('hp-text').textContent = `${s.hp} / ${s.maxHp}`;
+  // A maximum of 0 fills the bar, as there (statuswindow.cpp, updateMPBar and updateProgressBar): for the
+  // experience it is the last level. Until the server tells the maximum the bar is empty.
+  hudBar('mp', s.maxMp === null ? 0 : s.maxMp > 0 ? (100 * s.mp) / s.maxMp : 100, `${s.mp} / ${s.maxMp ?? 0}`);
+  hudBar('experience', s.nextExperience === null ? 0 : s.nextExperience > 0 ? (100 * s.experience) / s.nextExperience : 100,
+    s.nextExperience ? `${s.experience} / ${s.nextExperience}` : String(s.experience));
   $('coins').textContent = s.coins.toLocaleString(currentLanguage());
-  const progress = s.nextExperience ? Math.max(0, Math.min(100, (100 * s.experience) / s.nextExperience)) : 0;
-  $('experience-fill').style.width = `${progress}%`;
   $('stat-points-badge').hidden = !canRaiseAny();
   $('stat-points-badge').textContent = '+';
   $('action-sit').textContent = t(world.localPlayer.sitting ? 'hud.stand' : 'hud.sit');
@@ -2682,7 +2700,7 @@ function drawStatus() {
   };
   $('status-bars').replaceChildren(
     ...row(t('status.hp'), `${s.hp} / ${s.maxHp}`),
-    ...(s.maxMana ? row(t('status.mana'), `${s.mana} / ${s.maxMana}`) : []),
+    ...(s.maxMp ? row(t('status.mana'), `${s.mp} / ${s.maxMp}`) : []),
     ...row(t('status.experience'), s.nextExperience ? `${s.experience} / ${s.nextExperience}` : String(s.experience)),
     ...(s.maxWeight ? row(t('status.weight'), `${s.weight} / ${s.maxWeight}`) : []),
   );
@@ -4640,7 +4658,7 @@ init();
 
 const TEST_TYPES = { player: 'player', npc: 'npc', monster: 'monster' };
 const TEST_CONTROLS = {
-  bag: 'open-bag', closeBag: 'close-bag', status: 'player-card', closeStatus: 'close-status', statusIcons: 'status-icons',
+  bag: 'open-bag', closeBag: 'close-bag', status: 'player-card', hpBar: 'hp-bar', mpBar: 'mp-bar', experienceBar: 'experience-bar', closeStatus: 'close-status', statusIcons: 'status-icons',
   quests: 'open-quests', closeQuests: 'close-quests', chat: 'open-chat', sit: 'action-sit',
   attack: 'action-attack', pickUp: 'action-pick-up', minimap: 'minimap', closeShop: 'close-shop',
   shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', overlayButton: 'overlay-button',
@@ -4796,7 +4814,7 @@ window.webClient = {
   }),
   player: () => {
     const s = world.status, me = world.localPlayer;
-    return { id: me.id, ...testLook(me), ...testShown(me), emote: currentEmote(me), speech: testSpeech(me), speechBox: testSpeechBox(me), name: s.name, x: me.x, y: me.y, dead: me.dead, covered: !!me.covered, hp: s.hp, maxHp: s.maxHp, level: s.level, coins: s.coins,
+    return { id: me.id, ...testLook(me), ...testShown(me), emote: currentEmote(me), speech: testSpeech(me), speechBox: testSpeechBox(me), name: s.name, x: me.x, y: me.y, dead: me.dead, covered: !!me.covered, hp: s.hp, maxHp: s.maxHp, mp: s.mp, maxMp: s.maxMp, nextExperience: s.nextExperience, level: s.level, coins: s.coins,
       experience: s.experience, statPoints: s.statPoints, sitting: me.sitting, moving: me.isMoving(),
       statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0,
       weight: s.weight, maxWeight: s.maxWeight,
@@ -5325,6 +5343,24 @@ window.webClient = {
   /** The theme as the drawing uses it now (js/theme.js): colors by name ("#rrggbb", "rgb(r g b / a)" or, for a
    *  damage kind, "rainbow") and fontUi. */
   theme: () => ({ ...theme }),
+  /** The bars of the player card, `hp`, `mp` and `experience`, as drawn: how much of the bar its fill takes
+   *  (percent), the fill's color, any text in sight (text; title: what resting a pointer would show), and what
+   *  a screen reader is told: role, label, now (aria-valuenow) and valueText. */
+  bars: () => Object.fromEntries(['hp', 'mp', 'experience'].map((name) => {
+    const bar = $(`${name}-bar`), fill = $(`${name}-fill`);
+    const width = bar.getBoundingClientRect().width;
+    return [name, { percent: width ? (100 * fill.getBoundingClientRect().width) / width : 0,
+      color: getComputedStyle(fill).backgroundColor, text: bar.innerText.trim(), title: bar.title || fill.title || '',
+      role: bar.getAttribute('role'), label: bar.getAttribute('aria-label'),
+      now: Number(bar.getAttribute('aria-valuenow')), valueText: bar.getAttribute('aria-valuetext') }];
+  })),
+  /** The status window: whether it is open and the rows of its first list (HP, MP, experience, weight), each
+   *  with its name and its value as written. */
+  statusWindow: () => {
+    const cells = [...$('status-bars').children];
+    return { open: !$('status').hidden,
+      rows: cells.filter((cell) => cell.tagName === 'DT').map((dt) => ({ name: dt.textContent, value: dt.nextElementSibling?.textContent ?? '' })) };
+  },
   /** The colors of the text codes ##0 to ##9 as the page resolves their theme variables (--text-code-0 to 9)
    *  now, in the form a computed color has. */
   textCodeColors: () => {

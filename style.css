@@ -55,6 +55,7 @@
   --action: var(--accent);
   --action-pick-up: var(--success);
   --hp: #c93c3c;
+  --mp: #5b9bf5;
   --experience: var(--highlight);
   --pvp-sign: var(--danger);
   --text-on-pvp-sign: var(--text-on-accent);
@@ -439,9 +440,12 @@ button.danger:active { background: var(--danger-strong); }
 
 #player-card { position: relative; display: block; padding: 6px 10px 8px; min-width: 150px; min-height: 0; text-align: left; font-weight: 400; pointer-events: auto; }
 #player-card:active { background: color-mix(in srgb, var(--overlay) 85%, transparent); }
-#hp-bar, #experience-bar { display: block; }
-#experience-bar { height: 4px; margin-top: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text-on-overlay) 20%, transparent); overflow: hidden; }
-#experience-fill { display: block; height: 100%; width: 0; background: var(--experience); transition: width 0.2s; }
+#hp-bar, #mp-bar, #experience-bar { display: block; }
+/* MP and experience: two thin bars under the HP bar, without numbers (those are the status window's). */
+#mp-bar, #experience-bar { height: 4px; margin-top: 3px; border-radius: 2px; background: color-mix(in srgb, var(--text-on-overlay) 20%, transparent); overflow: hidden; }
+#mp-fill, #experience-fill { display: block; height: 100%; width: 0; transition: width 0.2s; }
+#mp-fill { background: var(--mp); }
+#experience-fill { background: var(--experience); }
 #stat-points-badge {
   position: absolute; top: -6px; right: -6px; min-width: 22px; padding: 0 6px; border-radius: 11px;
   background: var(--highlight); color: var(--text-on-highlight); font: 700 13px/22px var(--font-ui); text-align: center; text-shadow: none;
@@ -1289,5 +1293,5 @@ button.link:active { background: var(--surface-pressed); }
   .notice, #chat-log li { animation-duration: 0.01s; animation-delay: 2.5s; }
   .announcement { animation: none; }
   .notice.action { animation-duration: 0.01s; animation-delay: 6.8s; }
-  #hp-fill { transition: none; }
+  #hp-fill, #mp-fill, #experience-fill { transition: none; }
 }

@@ -105,6 +105,7 @@ export default {
   'hud.status': 'Character status',
   'hud.nameLevel': '{name} · level {level}',
   'hud.hp': 'Health',
+  'hud.mp': 'Mana',
   'hud.experience': 'Experience',
   'hud.coins': 'Coins',
   'hud.minimap': 'Map: tap to enlarge',

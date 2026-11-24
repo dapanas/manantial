@@ -106,6 +106,7 @@ export default {
   'hud.status': 'Estado del personaje',
   'hud.nameLevel': '{name} · nivel {level}',
   'hud.hp': 'Vida',
+  'hud.mp': 'Maná',
   'hud.experience': 'Experiencia',
   'hud.coins': 'Monedas',
   'hud.minimap': 'Mapa: toca para agrandarlo',

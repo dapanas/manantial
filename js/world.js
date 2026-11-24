@@ -48,7 +48,7 @@ const DODGE = 11;              // DamageType::FLEE2: the struck player's lucky d
 // from resources/userpalette.cpp): the colors are the theme's (--damage-*, read by js/theme.js), where a
 // critical and a dodge are "rainbow", which cycles through the hues while it shows, as Mana's critical does.
 // Stat types: the character values the server reports (tmwa/src/mmo/clif.t.hpp, enum SP).
-const SP = { SPEED: 0, EXPERIENCE: 1, HP: 5, MAX_HP: 6, MANA: 7, MAX_MANA: 8, STAT_POINTS: 9, LEVEL: 11,
+const SP = { SPEED: 0, EXPERIENCE: 1, HP: 5, MAX_HP: 6, MP: 7, MAX_MP: 8, STAT_POINTS: 9, LEVEL: 11,
   COINS: 20, NEXT_EXPERIENCE: 22, WEIGHT: 24, MAX_WEIGHT: 25, ATTACK: 41, DEFENSE: 45, ACCURACY: 49,
   EVASION: 50, CRITICAL: 52 };
 // The six stats, in the server's order: their number (13 to 18) and the number of their cost (32 to 37).
@@ -420,7 +420,9 @@ export class World {
     this.status = {
       name: session.character.name, hp: session.character.hp, maxHp: session.character.maxHp,
       coins: session.character.coins, level: session.character.level, experience: session.character.experience,
-      nextExperience: 0, mana: 0, maxMana: 0, weight: 0, maxWeight: 0,
+      // What the next level needs and the maximum MP are null until the server tells them: a 0 told means
+      // something (the last level; no MP at all).
+      nextExperience: null, mp: 0, maxMp: null, weight: 0, maxWeight: 0,
       statPoints: 0,                               // stat points not yet spent
       stats: Object.fromEntries(STATS.map((s) => [s, { base: 0, bonus: 0, cost: 0 }])),
       attack: 0, defense: 0, accuracy: 0, evasion: 0, critical: 0,
@@ -991,8 +993,8 @@ export class World {
           case SP.SPEED: this.localPlayer.speed = value || DEFAULT_WALK_SPEED; break;
           case SP.HP: this.status.hp = value; break;
           case SP.MAX_HP: this.status.maxHp = value; break;
-          case SP.MANA: this.status.mana = value; break;
-          case SP.MAX_MANA: this.status.maxMana = value; break;
+          case SP.MP: this.status.mp = value; break;
+          case SP.MAX_MP: this.status.maxMp = value; break;
           case SP.STAT_POINTS: this.status.statPoints = value; break;
           case SP.NEXT_EXPERIENCE: this.status.nextExperience = value; break;
           case SP.WEIGHT: this.status.weight = value; this._checkWeight(); break;
@@ -1649,7 +1651,7 @@ export class World {
   inventoryChanged() { this._inventoryChanged(); }
 
   /**
-   * Carrying half of the maximum weight or more stops the natural regeneration of HP and mana: the server heals
+   * Carrying half of the maximum weight or more stops the natural regeneration of HP and MP: the server heals
    * only while weight * 100 / max weight < natural_heal_weight_rate, 50 (tmwa/src/map/pc.cpp, pc_natural_heal).
    * Told once when the weight crosses that line, as the Mana client does (net/tmwa/playerhandler.cpp; its test,
    * weight >= max / 2, rounds an odd maximum the other way from the server's).
