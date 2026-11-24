@@ -9321,10 +9321,10 @@ def storage_tap(session, side, item):
     return entries[index]
 
 
-def storage_move(session, side, item, amount=1, everything=False):
-    """Moves `amount` of an item to the other list (everything: all of it, with the button that sets that): of
-    an item there is one of, by a tap; of several, by picking it, setting how many and pressing the button,
-    whose words must say what it does. Waits for both lists to show it."""
+def storage_move(session, side, item, amount=1, everything=False, typed=False):
+    """Moves `amount` of an item to the other list (everything: all of it, with the button that sets that; typed:
+    the amount is written in its field): of an item there is one of, by a tap; of several, by picking it, setting
+    how many and pressing the button, whose words must say what it does. Waits for both lists to show it."""
     here, there = (stored_amount, lambda s, i: carried(s).get(i, 0)) if side == "stored" else (
         lambda s, i: carried(s).get(i, 0), stored_amount)
     before = here(session, item), there(session, item)
@@ -9338,6 +9338,10 @@ def storage_move(session, side, item, amount=1, everything=False):
             raise Failure("picking %d × item %d shows %r" % (entry["amount"], item, picked))
         if everything and amount > 1:
             session.tap_control("storageAll")
+        elif typed:
+            session.tap_control("storageCount")
+            session.js("window.webClient.setStorageAmount('')")
+            session.type(str(amount))
         else:
             for _ in range(amount - 1):
                 session.tap_control("storageMore")
@@ -9349,9 +9353,9 @@ def storage_move(session, side, item, amount=1, everything=False):
         session.tap_control("storageMove")
     elif amount != 1:
         raise Failure("the test asked to move %d of an item there is one of" % amount)
-    session.last_storage_move = time.time()
     session.until("%d × item %d to go %s" % (amount, item, "to the bag" if side == "stored" else "into storage"),
                   lambda: (here(session, item), there(session, item)) == (before[0] - amount, before[1] + amount), 6)
+    session.last_storage_move = time.time()      # the lists flowed anew just now: they take no tap for a moment
     if storage_of(session)["picked"]:
         raise Failure("something stays picked after the move: %r" % storage_of(session)["picked"])
 
@@ -9412,6 +9416,10 @@ def step_storage(session, args):
     clear_windows(session)
     close_chat(session)
     results = []
+    # What a run that failed half way left stored is retrieved before anything else: the bag is whole again.
+    open_storage(session, args.storage_chest)
+    left = empty_storage(session)
+    close_storage(session)
     mine = session.read("inventory()")
     piece = next((e for e in mine if e["equipment"]), None)
     heap = max((e for e in mine if not e["equipment"] and not e["equipped"]), key=lambda e: e["amount"], default=None)
@@ -9419,11 +9427,14 @@ def step_storage(session, args):
         raise Failure("the character needs a piece of equipment and 3 or more of another item: %r" % mine)
     shirt, slime, many = piece["item"], heap["item"], heap["amount"]
     worn_at_start = piece["equipped"]
+    # What a run that failed half way left in the bag goes back to the banker, as what it left stored is retrieved.
+    if args.banker and args.unstorable_item and args.unstorable_item in carried(session):
+        banker_menu(session, args.banker, 3, lambda: args.unstorable_item not in carried(session), "the banker to take back what an earlier run left")
+        close_dialog(session)
     wear(session, shirt, True)
 
-    # 1. Opened by the chest, with no dialog. What an earlier run left is retrieved first.
+    # 1. Opened by the chest, with no dialog.
     open_storage(session, args.storage_chest)
-    left = empty_storage(session)
     start = carried(session)
     opened = storage_of(session)
     if opened["used"] != 0 or opened["max"] < 1 or opened["stored"] or opened["dialogBehind"]:
@@ -9501,7 +9512,7 @@ def step_storage(session, args):
     again = storage_of(session)
     if again["used"] != 2 or stored_amount(session, slime) != many or stored_amount(session, shirt) != 1 or again["search"]:
         raise Failure("opened again, the storage shows %r" % again)
-    storage_move(session, "stored", slime, 2)
+    storage_move(session, "stored", slime, 2, typed=True)
     storage_move(session, "stored", shirt)
     storage_move(session, "stored", slime, everything=True)
     if storage_of(session)["used"] != 0 or carried(session) != start:
@@ -9522,8 +9533,6 @@ def step_storage(session, args):
             raise Failure("the banker's dialog should wait out of sight behind the storage: %r, dialog box %r" % (
                 behind["dialogBehind"], session.read("controlBox('dialogWindow')")))
         storage_move(session, "bag", slime, 1)
-        press(session, " ")            # a key of the dialog behind does nothing to it
-        press(session, "1")
         storage_move(session, "stored", slime, 1)
         session.tap_control("closeStorage")
         said = session.until("the banker's dialog to go on after the storage closed", lambda: (lambda d: d["buttons"]
@@ -9632,6 +9641,9 @@ def step_storage_fed(session, args):
     close_chat(session)
     no_party(session)
     results = []
+    if args.storage_chest:
+        open_storage(session, args.storage_chest)
+        empty_storage(session)
     mine = session.read("inventory()")
     piece = next((e for e in mine if e["equipment"]), None)
     heap = max((e for e in mine if not e["equipment"] and not e["equipped"]), key=lambda e: e["amount"], default=None)
@@ -9642,8 +9654,6 @@ def step_storage_fed(session, args):
     # For real: the connection is lost with the storage open. Back in the game the window is gone, and the
     # server lets the storage be opened again (it closed and saved it with the old session).
     if args.storage_chest:
-        open_storage(session, args.storage_chest)
-        empty_storage(session)
         start = carried(session)
         storage_move(session, "bag", slime, 1)
         session.js("window.webClient.dropConnection()")
@@ -9666,8 +9676,9 @@ def step_storage_fed(session, args):
     me = session.read("player()")
     here = session.read("state()")["map"]
     sideways = dict(PHONE, width=PHONE["height"], height=PHONE["width"])
-    lost = list(STORAGE_PACKETS) + PARTY_PACKETS + ["CMSG_MAP_LOADED", "CMSG_PLAYER_REBOOT", "CMSG_TRADE_RESPONSE",
-                                                    "CMSG_NAME_REQUEST", "CMSG_TRADE_CANCEL_REQUEST"]
+    dialog_packets = ("CMSG_NPC_LIST_CHOICE", "CMSG_NPC_NEXT_REQUEST", "CMSG_NPC_CLOSE")
+    lost = list(STORAGE_PACKETS) + PARTY_PACKETS + list(dialog_packets) + [
+        "CMSG_MAP_LOADED", "CMSG_PLAYER_REBOOT", "CMSG_TRADE_RESPONSE", "CMSG_NAME_REQUEST", "CMSG_TRADE_CANCEL_REQUEST"]
     close = lambda: (feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {}),
                      session.until("the fed storage to close", lambda: not storage_of(session)["open"], 3))
     unknown = 64999                    # an item id no client data has
@@ -9686,6 +9697,13 @@ def step_storage_fed(session, args):
         first = session.until("the status to open the storage window", lambda: (lambda s: s["open"] and s)(storage_of(session)), 3)
         if [(e["slot"], e["item"], e["amount"]) for e in first["stored"]] != [(0, slime, 7), (1, shirt, 1)] or first["used"] != 2:
             raise Failure("the lists held until the status show as %r" % first["stored"])
+        # A list that comes while the storage is open is all there is of its kind: it replaces what was told.
+        feed(session, "SMSG_PLAYER_STORAGE_ITEMS", {}, storage_records([(2, slime, 4)]))
+        feed(session, "SMSG_PLAYER_STORAGE_STATUS", {"current slots": 2, "max slots": 500})
+        session.frames(2)
+        told = [(e["slot"], e["item"], e["amount"]) for e in storage_of(session)["stored"]]
+        if told != [(1, shirt, 1), (2, slime, 4)]:
+            raise Failure("a list told again with the storage open shows as %r" % told)
         close()
         feed_storage(session, 0, 500)
         empty = session.until("an empty storage to open on the status alone", lambda: (lambda s: s["open"] and s)(storage_of(session)), 3)
@@ -9714,7 +9732,8 @@ def step_storage_fed(session, args):
             raise Failure("hostile lists show as %r" % shown)
         if [e for e in hostile["elements"] if e not in ("button", "canvas", "span")]:
             raise Failure("the storage's lists hold other elements than buttons, icons and amounts: %r" % hostile["elements"])
-        # Amounts added (the amount added, not the total; a slot never told gets the item) and removed (more
+        # Amounts added (the amount added, not the total; a slot never told gets the item, one that held another
+        # item holds the new one alone) and removed (more
         # than there is empties the slot; a slot that holds nothing changes nothing), in and out of range.
         feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 8, "amount": 0xffffffff, "name id": slime})
         feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 11, "amount": 2, "name id": slime})
@@ -9729,7 +9748,7 @@ def step_storage_fed(session, args):
         feed(session, "SMSG_PLAYER_STORAGE_REMOVE", {"soff1": 0, "amount": 1})
         session.frames(3)
         after = sorted((e["slot"], e["item"], e["amount"]) for e in storage_of(session)["stored"])
-        if after != [(6, slime, 65535), (7, slime, 0xffffffff + 2), (10, slime, 5)]:
+        if after != [(6, slime, 65535), (7, slime, 0xffffffff), (10, slime, 5)]:     # another item in a slot replaces it
             raise Failure("after hostile amounts added and removed the storage shows %r" % after)
         storage_fits(session, "hostile amounts")
         # A maximum that shrinks takes what no longer fits out of sight; a maximum of 0 shows nothing.
@@ -9791,9 +9810,114 @@ def step_storage_fed(session, args):
             raise Failure("a refused retrieve took the item out of the storage's list")
         results.append("a second quick tap moves nothing; a retrieve refused says why and names the item")
 
+        # 4a. Answers still on their way when the player closes: the status of a move just asked must not open
+        # the window again. The server's close ends the wait; a storage opened after it shows. Without that
+        # close (the server held no storage open), a status that came meanwhile opens the window in the end.
+        feed_storage(session, 1, 500, [(0, slime, 3)])
+        session.until("the fed storage", lambda: storage_of(session)["open"], 3)
+        session.tap_control("closeStorage")
+        session.until("the storage window closed by its button", lambda: not storage_of(session)["open"], 3)
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 2, "amount": 1, "name id": slime})
+        feed(session, "SMSG_PLAYER_STORAGE_STATUS", {"current slots": 2, "max slots": 500})
+        session.wait(0.6)
+        if storage_of(session)["open"] or session.read("windows()")["storage"] or not session.read("state()")["canAct"]:
+            raise Failure("a status that was on its way opened the storage window again after the player closed it")
+        feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
+        feed_storage(session, 1, 500, [(0, slime, 3)])
+        session.until("a storage opened after the server's close", lambda: storage_of(session)["open"], 3)
+        session.tap_control("closeStorage")
+        session.until("the storage window closed again", lambda: not storage_of(session)["open"], 3)
+        feed_storage(session, 1, 500, [(4, slime, 2)])
+        session.wait(1.0)
+        if storage_of(session)["open"]:
+            raise Failure("a status right after the player's close opened the window before the server's close could come")
+        late = session.until("the storage whose status came with no close from the server", lambda: (
+            lambda s: s["open"] and s)(storage_of(session)), 5)
+        if [(e["slot"], e["amount"]) for e in late["stored"]] != [(4, 2)]:
+            raise Failure("the storage opened late shows %r" % late["stored"])
+        close()
+
+        # 4b. Answers that take long: a second tap on the same item asks nothing more while the first waits, and
+        # once the answer makes the list flow anew, a tap that follows at once moves nothing.
+        feed_storage(session, 3, 500, [(2, slime, 3)], [(0, shirt, 1), (1, shirt, 1)])
+        session.until("the fed storage", lambda: storage_of(session)["open"], 3)
+        asked = sent(session, "CMSG_MOVE_FROM_STORAGE")
+        session.tap_control("storageItem:0")
+        session.wait(0.7)
+        session.tap_control("storageItem:0")
+        session.wait(0.3)
+        if sent(session, "CMSG_MOVE_FROM_STORAGE") != asked + 1:
+            raise Failure("a second tap while the first retrieve waits sent %d retrieves" % (sent(session, "CMSG_MOVE_FROM_STORAGE") - asked))
+        feed(session, "SMSG_PLAYER_STORAGE_REMOVE", {"soff1": 1, "amount": 1})
+        session.until("the list without the item retrieved", lambda: len(storage_of(session)["stored"]) == 2, 3)
+        session.tap_control("storageItem:0")
+        session.wait(0.2)
+        if sent(session, "CMSG_MOVE_FROM_STORAGE") != asked + 1:
+            raise Failure("a tap right after the list flowed anew moved what came under the finger")
+        session.wait(STORAGE_DEAF_S)
+        session.tap_control("storageItem:0")
+        session.until("a tap after the moment moves the next item", lambda: sent(session, "CMSG_MOVE_FROM_STORAGE") == asked + 2, 3)
+        asked = sent(session, "CMSG_MOVE_TO_STORAGE")
+        session.wait(STORAGE_DEAF_S)
+        storage_tap(session, "bag", shirt)
+        session.wait(0.7)
+        storage_tap(session, "bag", shirt)
+        session.wait(0.3)
+        if sent(session, "CMSG_MOVE_TO_STORAGE") != asked + 1:
+            raise Failure("a second tap while the first store waits sent %d stores" % (sent(session, "CMSG_MOVE_TO_STORAGE") - asked))
+        # A line of the server that answers a store, in words the client does not know (a server that words its
+        # refusal otherwise): shown over the window as it is, and in the chat; the item is not marked.
+        lines = len(chat_lines(session))
+        feed(session, "SMSG_PLAYER_CHAT", {}, "Ese objeto no se guarda.\0")
+        session.until("the server's line as a notice over the storage window", lambda: "Ese objeto no se guarda." in session.read("notices()"), 3)
+        if len(chat_lines(session)) != lines + 1 or next(e for e in storage_of(session)["bag"] if e["item"] == shirt)["refused"]:
+            raise Failure("a server line in other words: %d chat lines more, refused %r" % (
+                len(chat_lines(session)) - lines, [e for e in storage_of(session)["bag"] if e["refused"]]))
+        close()
+        results.append("a status on its way does not open the closed window again; a second tap while an answer waits asks nothing, nor one right after the list flowed; a server's line in other words shown as it is")
+
+        # 4c. The amount is also written: within what can be moved, whatever is typed.
+        feed_storage(session, 1, 500, [(0, slime, 50)])
+        session.until("the fed storage", lambda: storage_of(session)["open"], 3)
+        storage_tap(session, "stored", slime)
+        session.until("the stored item picked", lambda: storage_of(session)["picked"], 3)
+        for typed, amount in (("20", 20), ("999999", 50), ("0", 1), ("-5", 1), ("", 1), ("7", 7)):
+            session.js("window.webClient.setStorageAmount(%s)" % json.dumps(typed))
+            session.frames(2)
+            now, words = storage_of(session)["picked"]["amount"], session.read("controlText('storageMove')")
+            if now != amount or words != page_text(session, "storage.retrieve", {"n": amount}):
+                raise Failure("%r written as the amount gives %r and the button %r" % (typed, now, words))
+        if session.read("controlBox('storageCount')")["height"] < 40:
+            raise Failure("the amount's field is %r" % session.read("controlBox('storageCount')"))
+
+        # 4d. A dialog that waits behind takes no key: a choice fed there is not answered by a number, Space,
+        # Enter or an arrow. It shows again when the storage closes.
+        feed(session, "SMSG_NPC_MESSAGE", {"block id": 0x7fffff00 + 10}, "A line behind the storage.\0")
+        feed(session, "SMSG_NPC_CHOICE", {"block id": 0x7fffff00 + 10}, "One:Two:\0")
+        behind = session.until("the fed choice behind the storage window", lambda: (lambda d: len(d["buttons"]) >= 3 and d)(session.read("dialog()")), 3)
+        if not storage_of(session)["dialogBehind"] or session.read("controlBox('dialogWindow')"):
+            raise Failure("a dialog that came with the storage open shows over it")
+        answered = sent_of(session, dialog_packets)
+        for key in ("1", "2", " ", "Enter", "ArrowDown"):
+            press(session, key)
+        session.wait(0.4)
+        if sent_of(session, dialog_packets) != answered or session.read("dialog()")["highlighted"] != behind["highlighted"] \
+                or not storage_of(session)["open"]:
+            raise Failure("keys pressed with the storage open reached the dialog behind it: %r, highlighted %r" % (
+                sent_of(session, dialog_packets), session.read("dialog()")["highlighted"]))
+        if storage_of(session)["picked"]:
+            raise Failure("Enter, with an amount chosen, did not press the button that moves it")
+        close()
+        session.until("the dialog in sight once the storage closed", lambda: session.read("controlBox('dialogWindow')"), 3)
+        session.tap_control("dialogButton:%d" % (len(behind["buttons"]) - 1))
+        session.until("the fed dialog left", lambda: not session.read("dialog()")["open"], 3)
+        results.append("the amount written and kept within what can be moved; a dialog behind the window takes no key")
+
         # 5. A trade request and a party invitation come while the window is open (a storage opened by an
         # administrator's command lets them through): the cards wait behind it, and nothing is stored or
         # retrieved while the request waits (the server would drop it).
+        feed_storage(session, 2, 500, [(0, slime, 3)], [(1, shirt, 1)])
+        session.until("the fed storage", lambda: storage_of(session)["open"], 3)
         inviter = 0x7fffff00 + 9
         feed(session, "SMSG_PLAYER_UPDATE_1", {"block id": inviter, "species": 0, "speed": 150, "sex": 1, "hair style": 1,
                                                "hair color": 1, "gm bits": 0, "pos": pos1(me["x"] + 1, me["y"])})
@@ -9817,26 +9941,41 @@ def step_storage_fed(session, args):
         feed(session, "SMSG_PLAYER_STORAGE_STATUS", {"current slots": 500, "max slots": 500})
         session.until("500 slots listed", lambda: len(storage_of(session)["stored"]) == 500, 5)
 
-        # The list stays scrolled where the player left it when the HUD is drawn again and when a slot changes.
+        # What 500 slots cost: drawn once on opening; then a change of the HUD draws nothing again, and a slot
+        # that changes makes that slot alone anew, with the list scrolled where the player left it.
+        opened = storage_of(session)
+        if opened["drawMs"] > 150:
+            raise Failure("drawing 500 slots took %.0f ms" % opened["drawMs"])
         session.js("window.webClient.scrollStorageTo(400)")
         session.frames(2)
         scrolled = storage_of(session)["scrolled"]
+        feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 5, "value": me["hp"] - 1})
         feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 5, "value": me["hp"]})
-        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 451, "amount": 1, "name id": slime})
-        session.until("the amount added far down the list", lambda: storage_of(session)["stored"][450]["amount"] == 453, 3)
         session.frames(2)
-        if scrolled < 200 or storage_of(session)["scrolled"] != scrolled or not session.read("controlOnTop('storageItem:400')"):
-            raise Failure("the storage's list was scrolled to %r and is at %r after an item changed" % (scrolled, storage_of(session)["scrolled"]))
+        idle = storage_of(session)
+        if idle["draws"] != opened["draws"] or idle["made"] != opened["made"]:
+            raise Failure("a change of HP drew the storage window again: %d draws, %d slots made" % (
+                idle["draws"] - opened["draws"], idle["made"] - opened["made"]))
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 452, "amount": 1, "name id": slime})
+        session.until("the amount added far down the list", lambda: storage_of(session)["stored"][451]["amount"] == 454, 3)
+        session.frames(2)
+        changed = storage_of(session)
+        if scrolled < 200 or changed["scrolled"] != scrolled or not session.read("controlOnTop('storageItem:400')"):
+            raise Failure("the storage's list was scrolled to %r and is at %r after an item changed" % (scrolled, changed["scrolled"]))
+        if changed["made"] != idle["made"] + 1 or changed["drawMs"] > 30:
+            raise Failure("one slot of 500 changed: %d slots made anew, in %.0f ms" % (changed["made"] - idle["made"], changed["drawMs"]))
+        costs = "500 slots drawn in %.0f ms, one changed in %.1f ms" % (opened["drawMs"], changed["drawMs"])
         session.js("window.webClient.scrollStorageTo(0)")
 
         def screen(what):
             session.frames(3)
             storage_fits(session, what)
+            session.wait(STORAGE_DEAF_S)
             session.tap_control("storageItem:0")
             session.until("an item picked (%s)" % what, lambda: storage_of(session)["picked"], 3)
             session.frames(2)
             storage_fits(session, what + ", an item picked")
-            for control in ("storageLess", "storageMore", "storageAll", "storageMove"):
+            for control in ("storageLess", "storageCount", "storageMore", "storageAll", "storageMove"):
                 if not session.read("controlOnTop(%s)" % json.dumps(control)):
                     raise Failure("%s: the storage window's %s is not on top" % (what, control))
             session.js("window.webClient.stretchWindows(Math.round(innerHeight * 0.78))")
@@ -9870,7 +10009,7 @@ def step_storage_fed(session, args):
         finally:
             session.desktop(False)
         results.append("a trade request and a party invitation wait behind the window, and nothing is moved meanwhile; "
-                       "500 slots on a phone, sideways and on a computer, also made tall")
+                       "500 slots on a phone, sideways and on a computer, also made tall (%s)" % costs)
 
         # 7. The server closes the storage itself: the window goes, and the client sends no close of its own.
         closes = sent(session, "CMSG_CLOSE_STORAGE")
@@ -9905,7 +10044,7 @@ def step_storage_fed(session, args):
         storage_tap(session, "stored", slime)
         session.until("the stored item picked while dead", lambda: storage_of(session)["picked"], 3)
         session.tap_control("storageMove")
-        session.until("a retrieve asked while dead (the server takes it)", lambda: sent(session, "CMSG_MOVE_FROM_STORAGE") == asked + 1, 3)
+        session.until("a retrieve sent while dead (a death fed: the server never hears it)", lambda: sent(session, "CMSG_MOVE_FROM_STORAGE") == asked + 1, 3)
         feed(session, "SMSG_PLAYER_WARP", {"map name": here, "x": me["x"], "y": me["y"]})
         session.until("the respawn's map change to close the storage window", lambda: not storage_of(session)["open"]
                       and not session.read("windows()")["deathCard"], 4)
