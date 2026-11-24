@@ -2582,9 +2582,11 @@ function storageKeys(e, key) {
 function onKeyDown(e) {
   if (!e.ctrlKey) attackHeld = false;       // a release that was missed (the page had lost the focus)
   if ($('license').open || $('news').open) return;   // the license notice and the news notice take the keys (Tab, Escape) while they show
-  // F11 is the party window's key and, in a browser, full screen: while playing it is never the browser's,
-  // also where the key does nothing (in a text field, over a dialog or a shop).
-  if (e.key === 'F11' && world && !$('game-screen').hidden && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
+  // F11 is the party window's key and, in a browser, full screen; F5 the skills window's and a reload: while
+  // playing neither is the browser's, also where the key does nothing (in a text field, over a dialog or a shop).
+  if ((e.key === 'F11' || e.key === 'F5') && world && !$('game-screen').hidden && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+  }
   if (e.target instanceof Element && e.target.closest('input, textarea, select')) {
     if (e.key === 'Escape' && e.target === $('chat-input')) { e.preventDefault(); closeChat(); }
     // In the storage window's fields: Escape closes the window, after emptying the search field if it holds
