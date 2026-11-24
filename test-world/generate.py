@@ -10,6 +10,7 @@ monsters and items rows of The Mana World's server data.
 
 Written, next to this file:
   client/maps/NAME.tmx                    the maps the client draws (they name the base's tilesets)
+  client/catalogs*/…xml                   two tiny sets of client data, to test how catalog files include others
   server/world/map/data/NAME.wlk          where the server lets beings walk
   server/world/map/data/test-resnametable.txt
   server/world/map/npc/test-scripts.conf  the list of maps and scripts
@@ -299,9 +300,57 @@ def supplies_script(world):
     return text + "    end;\n}\n"
 
 
+def catalog_files():
+    """Two sets of client data that only say which monsters, NPCs and effects there are, laid out every way the
+    client must follow (tools/smoke_test.py, the step "catalog includes"): a file included by "file" (beside the
+    one that has it) and by "name" (a path of the data), lists of lists, a file per class named after it, a file
+    of several classes, a file that includes itself, a game's own file read at the start, and a monster offset.
+    The sprites are the base's; nothing here is drawn."""
+    def xml(root, *lines, attributes=""):
+        return '<?xml version="1.0"?>\n<!-- %s -->\n<%s%s>\n%s</%s>\n' % (
+            NOTE, root, attributes, "".join("  %s\n" % line for line in lines), root)
+
+    def monster(number, name):
+        return '<monster id="%d" name="%s"><sprite>monsters/maggot.xml</sprite></monster>' % (number, name)
+
+    def npc(number):
+        return '<npc id="%d"><sprite>npcs/npc.xml</sprite></npc>' % number
+
+    zero = ' offset="0"'
+    return {
+        "catalogs/settings.xml": xml("settings", '<include file="monsters.xml"/>', '<include file="npcs.xml"/>',
+                                     '<include file="monsters.d/own.xml"/>', '<include file="effects.d/more.xml"/>'),
+        "catalogs/monsters.xml": xml("monsters", '<include name="monsters/_include.xml"/>',
+                                     '<include file="monsters.xml"/>', attributes=zero),
+        "catalogs/monsters/_include.xml": xml(
+            "monsters", '<include name="monsters/monster2001_First.xml"/>',
+            '<include name="monsters/monster2002_Second.xml"/>', '<include name="monsters/several.xml"/>',
+            '<include name="monsters/shifted.xml"/>', '<include file="deeper/_include.xml"/>', attributes=zero),
+        "catalogs/monsters/monster2001_First.xml": xml("monsters", monster(2001, "First"), attributes=zero),
+        "catalogs/monsters/monster2002_Second.xml": xml("monsters", monster(2002, "Second"), attributes=zero),
+        "catalogs/monsters/several.xml": xml("monsters", monster(2003, "Third"), monster(2004, "Fourth"),
+                                             attributes=zero),
+        "catalogs/monsters/shifted.xml": xml("monsters", monster(2020, "Shifted"), attributes=' offset="10"'),
+        "catalogs/monsters/deeper/_include.xml": xml("monsters", '<include file="monster2005_Deep.xml"/>',
+                                                     '<include file="../_include.xml"/>'),
+        "catalogs/monsters/deeper/monster2005_Deep.xml": xml("monsters", monster(2005, "Deep")),
+        "catalogs/monsters.d/own.xml": xml("monsters", monster(2001, "Own first"), monster(2010, "Own second")),
+        "catalogs/npcs.xml": xml("npcs", '<include name="npcs/_include.xml"/>'),
+        "catalogs/npcs/_include.xml": xml("npcs", '<include name="npcs/npc900.xml"/>',
+                                          '<include name="npcs/npc901.xml"/>'),
+        "catalogs/npcs/npc900.xml": xml("npcs", npc(900)),
+        "catalogs/npcs/npc901.xml": xml("npcs", npc(901)),
+        "catalogs/effects.d/more.xml": xml("effects", '<include file="deeper/last.xml"/>'),
+        "catalogs/effects.d/deeper/last.xml": xml("effects", '<effect id="9001" particle="test.particle.xml"/>'),
+        # No <monsters offset> anywhere: the Mana client's own offset for tmwAthena applies.
+        "catalogs-plain/settings.xml": xml("settings", '<include file="monsters.d/own.xml"/>'),
+        "catalogs-plain/monsters.d/own.xml": xml("monsters", monster(5, "Plain")),
+    }
+
+
 def files(world):
     """Every generated file: {path relative to this folder: bytes}."""
-    out = {}
+    out = {"client/%s" % path: text for path, text in catalog_files().items()}
     maps = sorted(world["maps"])
     mob, start = world["monsters"], world["start"]
     out["server/world/map/data/test-resnametable.txt"] = "".join("%s#%s.wlk#\n" % (m, m) for m in maps)

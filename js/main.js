@@ -5477,6 +5477,24 @@ window.webClient = {
     nameColor: b.nameBox ? b.nameColor : null,
     ...(b.type === 'player' ? { ...testLook(b), ...testShown(b), gm: !!b.gm, pvpChannel: world.pvpChannels.get(b.id) || 0 } : {}), emote: currentEmote(b), speech: testSpeech(b), speechBox: testSpeechBox(b),
     statusEffects: testStatusEffects(b) })),
+  /** Reads the catalogs of a set of client data kept in `folder` of the data, as entering a game with it would,
+   *  then looks for those monster and NPC classes, all at once: {start: what was known before looking, found:
+   *  {monsters: {class: name or null}, npcs: {class: how many sprites}}, effects, files: every file read, in
+   *  order}; null when the data has no such folder. For the test of how catalog files include others. */
+  catalogs: async (folder, monsters = [], npcs = []) => {
+    const base = `${resources.base}${folder}/`;
+    const read = new GameData(new Resources(base), `${base}index/items.json`);
+    if (!await read.load().then(() => true, () => false)) return null;
+    const start = { monsters: Object.fromEntries([...read.monsters].map(([id, m]) => [id, m.name])),
+      npcs: [...read.npcs.keys()], files: [...read.filesRead] };
+    const [foundMonsters, foundNpcs] = await Promise.all([
+      Promise.all(monsters.map(async (id) => [id, (await read.monsterInfo(id))?.name ?? null])),
+      Promise.all(npcs.map(async (id) => [id, (await read.npcSprites(id)).length]))]);
+    return { start, found: { monsters: Object.fromEntries(foundMonsters), npcs: Object.fromEntries(foundNpcs) },
+      effects: [...read.effects.keys()], files: [...read.filesRead] };
+  },
+  /** The catalog files of the client data read so far in this game, in order. */
+  catalogFiles: () => (data ? [...data.filesRead] : []),
   /** The missiles: those in `flying` ({from, to: the beings' ids, file, x, y, z where it is, frame: the picture a
    *  rotation particle shows, as its index in the sheet, or null}), how many `arrived` at their victim and how
    *  many were `lost` (their time ran out). */

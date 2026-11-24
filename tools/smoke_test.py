@@ -5776,10 +5776,83 @@ def step_silent_refusals(session, args):
     return "; ".join(result)
 
 
+def step_catalog_includes(session, args):
+    """The catalog files of the client data include others, and the client follows them as the Mana client does
+    ("file" beside the file that has it, "name" as a path of the data, lists of lists) without reading at the
+    start the hundreds of files a monster or an NPC file may include: one per class is read when the class
+    shows up. First with the test world's own tiny sets of data (test-world/generate.py, catalog_files), which
+    lay it out every way; then with the game's data, whichever way it keeps its monsters: a monster of a class
+    not seen yet shows up, is drawn and named once its file is there, and its name is never anything else."""
+    got = session.js("window.webClient.catalogs('catalogs', [2002, 2005, 2001, 2003, 2030, 2999, 2002], [900])")
+    said = []
+    if not got:
+        said.append("no test catalogs in this data: only the game's own were tried")
+    else:
+        start, found, files = got["start"], got["found"], got["files"]
+        if start["monsters"] != {"2001": "Own first", "2010": "Own second"}:
+            raise Failure("monsters known at the start: %r, not the two of the game's own file" % start["monsters"])
+        early = [f for f in start["files"] if f.startswith(("monsters/", "npcs/"))]
+        if early:
+            raise Failure("files a monster or NPC file includes were read at the start: %r" % early)
+        if 9001 not in got["effects"]:
+            raise Failure("the effect of a file included by a file included by settings.xml is unknown (files read: %r)" % files)
+        wanted = {"2002": "Second", "2005": "Deep", "2001": "Own first", "2003": "Third", "2030": "Shifted", "2999": None}
+        if found["monsters"] != wanted:
+            raise Failure("monsters found in the included files: %r, not %r (files read: %r)" % (found["monsters"], wanted, files))
+        if found["npcs"] != {"900": 1}:
+            raise Failure("NPC 900 of an included file has %r sprites, not 1" % found["npcs"])
+        unasked = [f for f in ("monsters/monster2001_First.xml", "npcs/npc901.xml") if f in files]
+        if unasked:
+            raise Failure("files of classes nobody asked for were read: %r" % unasked)
+        twice = sorted(f for f in set(files) if files.count(f) > 1)
+        if twice:
+            raise Failure("files read twice: %r" % twice)
+        for needed in ("monsters/_include.xml", "monsters/several.xml", "monsters/deeper/_include.xml",
+                       "monsters/deeper/monster2005_Deep.xml", "monsters/monster2002_Second.xml", "npcs/npc900.xml"):
+            if needed not in files:
+                raise Failure("%s was not read (files read: %r)" % (needed, files))
+        plain = session.js("window.webClient.catalogs('catalogs-plain')")["start"]["monsters"]
+        if plain != {"1007": "Plain"}:
+            raise Failure("with no <monsters offset> a monster of id 5 is %r, not class 1007 as in the Mana client" % plain)
+        said.append("test catalogs: %d files read for 5 classes of 8, none at the start, none twice; no offset is 1002"
+                    % len([f for f in files if f.startswith(("monsters/", "npcs/"))]))
+    clear_windows(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    me = session.read("player()")
+    seen_as = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_MONSTER), None)
+    before = session.read("catalogFiles()")
+    names = set()
+    feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": UNSEEN_MONSTER_SPECIES, "speed": 150,
+                                         "pos": pos1(me["x"] + 1, me["y"]), "hp": 50, "max hp": 50})
+    try:
+        def drawn():
+            seen = seen_as() or {}
+            names.add(seen.get("name"))
+            return seen.get("sprites", 0) >= 1 and seen.get("name") and seen
+        seen = session.until("a monster of class %d to be drawn and named" % UNSEEN_MONSTER_SPECIES, drawn, 8, step=0.02)
+    finally:
+        remove_fakes(session)
+    if names - {"", None, seen["name"]}:
+        raise Failure("the monster's name changed on the way: %r" % sorted(n for n in names if n))
+    after = session.read("catalogFiles()")
+    per_class = [f for f in after if re.search(r"(^|/)monster\d+(_[^/]*)?\.xml$", f)]
+    if len(per_class) > 20:
+        raise Failure("%d files of one monster class each were read: %r..." % (len(per_class), per_class[:5]))
+    if per_class and not any(re.search(r"/monster%d(_|\.)" % UNSEEN_MONSTER_SPECIES, f) for f in per_class):
+        raise Failure("class %d was not read from its own file: %r" % (UNSEEN_MONSTER_SPECIES, per_class))
+    said.append("a monster of class %d was drawn and named %r, %s" % (
+        UNSEEN_MONSTER_SPECIES, seen["name"],
+        "from its own file (%d of one class read so far, %d new)" % (len(per_class), len(set(after) - set(before)))
+        if per_class else "from a file read at the start"))
+    return "; ".join(said)
+
+
 FAKE_MONSTER, FAKE_PLAYER, FAKE_NEIGHBOUR = 0x7ffffff0, 0x7ffffff1, 0x7ffffff2    # block ids no being of the server has
 # The species of the fake monster: the base data's Maggot (monsters.xml), which every game built on that data
 # keeps. Any species of the client data would do: the fake only needs a body to be drawn and hit.
 FAKE_MONSTER_SPECIES = 1002
+# A monster of the base data that no other step and no test world puts in view: the Scorpion.
+UNSEEN_MONSTER_SPECIES = 1003
 
 
 def pos1(x, y, direction=0):
@@ -10936,6 +11009,7 @@ STEPS = [
     Step("ambient layers", step_ambient_layers, "map"),
     Step("fighting between players", step_player_fight, "attacking"),
     Step("map change", step_map_change, "map", wants=("portal", "portal_back")),
+    Step("catalog includes", step_catalog_includes, "beings map"),
     Step("administrator name", step_administrator_name, "beings"),
     Step("name overlap", step_name_overlap, "beings"),
     Step("hover card", step_hover_card, "beings windows items"),
