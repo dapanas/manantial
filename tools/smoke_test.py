@@ -559,11 +559,13 @@ def in_view(session, timeout=10):
     session.frames(5, 1.0)
 
 
-def submit_login(session, call, user, password):
-    """webClient.login or webClient.createAccount, with the password handed to the page as a secret."""
+def submit_login(session, call, user, password, news=False):
+    """webClient.login or webClient.createAccount, with the password handed to the page as a secret. news: the
+    login stops at the news notice when the news is new, as a player's does; without it the login goes on from
+    whatever news there is (the test API's default), so that no step meets a notice it does not play."""
     login_made()
     session.hand_secret("login", password)
-    session.js("window.webClient.%s(%s, %s)" % (call, json.dumps(user), secret("login")))
+    session.js("window.webClient.%s(%s, %s, {news: %s})" % (call, json.dumps(user), secret("login"), json.dumps(news)))
 
 
 def log_in(session, user, password, character=None):
@@ -10360,6 +10362,389 @@ def step_health(session, args):
 
 # --- the steps, their groups and what each one needs ----------------------------------------------------------
 
+# What a page asks for as news.txt answered by the test instead of the file server (window.smokeNews.mode):
+# another text, a file that is not there, one that never ends, one that never comes, another kind of file.
+# Without a mode the request goes to the server as always. It also notes what window.open is asked for.
+FAKE_NEWS = """(() => {
+  if (window.smokeNews) return;
+  const real = window.fetch.bind(window);
+  const state = window.smokeNews = { mode: null, calls: 0, given: 0 };
+  window.smokeOpened = [];
+  window.open = (...asked) => { window.smokeOpened.push(asked.map(String)); return null; };
+  window.fetch = (input, init = {}) => {
+    const mode = state.mode;
+    if (!mode || !/news\\.txt$/.test(String(input))) return real(input, init);
+    state.calls++;
+    const answer = (body, status, type) => Promise.resolve(new Response(body, { status, headers: { 'Content-Type': type || 'text/plain; charset=utf-8' } }));
+    if (mode.kind === 'text') return answer(mode.text, 200, mode.type);
+    if (mode.kind === 'absent') return answer('', 404);
+    if (mode.kind === 'endless') {
+      const chunk = new TextEncoder().encode('x'.repeat(16383) + '\\n');
+      return answer(new ReadableStream({ pull(controller) { controller.enqueue(chunk); } }), 200);
+    }
+    return new Promise((resolve, reject) => {       // 'slow': it never comes
+      init.signal.addEventListener('abort', () => { state.given++; reject(new DOMException('given up', 'AbortError')); });
+    });
+  };
+})()"""
+
+NEWS_DEAF_S = 0.6                  # a little more than the moment the news notice's buttons take no tap
+NEWS_ELEMENTS = {"p", "span", "hr", "button"}
+
+
+def news_of(session):
+    return session.read("news()")
+
+
+def fake_news(session, mode):
+    session.js("window.smokeNews.mode = %s" % json.dumps(mode))
+
+
+def news_fits(session, what, question=False):
+    """The news notice is inside the screen, its text scrolls inside it, and its button (or the two of the link
+    question) is whole on screen, under the text."""
+    width, height = session.js("innerWidth"), session.js("innerHeight")
+    notice, body = session.read("controlBox('newsNotice')"), session.read("controlBox('newsBody')")
+    if not notice or not body:
+        raise Failure("%s: the news notice or its text does not show: %r, %r" % (what, notice, body))
+    if notice["x"] < 0 or notice["y"] < 0 or notice["x"] + notice["width"] > width + 0.5 or notice["y"] + notice["height"] > height + 0.5:
+        raise Failure("%s: the news notice (%r) leaves the screen of %d x %d" % (what, notice, width, height))
+    if body["height"] < 40:
+        raise Failure("%s: the text of the news is %d px tall" % (what, body["height"]))
+    for name in (("newsOpen", "newsCancel") if question else ("newsContinue",)):
+        box = session.read("controlBox(%s)" % json.dumps(name))
+        if not box or not session.read("controlPoint(%s)" % json.dumps(name)):
+            raise Failure("%s: the button %s of the news notice does not show or is covered" % (what, name))
+        if box["y"] < body["y"] + body["height"] - 0.5 or box["y"] + box["height"] > notice["y"] + notice["height"] + 0.5 \
+                or box["height"] < 40:
+            raise Failure("%s: the button %s (%r) is not under the text (%r) inside the notice (%r), a finger tall" % (
+                what, name, box, body, notice))
+    return notice
+
+
+def news_screens(session, what, question=False):
+    """news_fits on a phone, on a phone held sideways and on a computer; returns the notice's size on each."""
+    sizes = []
+    box = news_fits(session, what + " on a phone", question)
+    sizes.append("%d x %d" % (box["width"], box["height"]))
+    landscape = dict(PHONE, width=PHONE["height"], height=PHONE["width"])
+    session.cdp.call("Emulation.setDeviceMetricsOverride", **landscape)
+    try:
+        session.until("the screen turned", lambda: session.js("innerWidth") == landscape["width"], 3)
+        session.frames(3)
+        box = news_fits(session, what + " on a phone held sideways", question)
+        sizes.append("%d x %d" % (box["width"], box["height"]))
+    finally:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.until("the screen turned back", lambda: session.js("innerWidth") == PHONE["width"], 3)
+        session.frames(3)
+    session.desktop(True)
+    try:
+        box = news_fits(session, what + " on a computer", question)
+        sizes.append("%d x %d" % (box["width"], box["height"]))
+    finally:
+        session.desktop(False)
+    return ", ".join(sizes)
+
+
+def step_news(session, args):
+    """The news. The second account plays it in a tab of its own, from the login screen each time. The game's
+    news file, new to the browser: the news notice shows before the game is entered, with "Continue" focused,
+    its text painted by its text codes (bold, colors, an empty row, a separator, a long paragraph that scrolls),
+    an item's link as the item's name, links that cannot be opened as their labels, and nothing of the file as
+    an element; on a phone, sideways and on a computer. The link question shows the address the link leads to,
+    not its label, takes no tap at once, is taken back by Escape, and "Open" asks the browser for a new tab that
+    knows nothing of the page. Enter goes on. The next login shows no notice; the "News" link of the settings
+    shows it again, and whatever the file is by then (not there, without end, another kind of file, text with
+    markup in it) breaks nothing; a reconnection reads no news; a changed text shows again at the next login,
+    and Escape goes on; a file that never comes shows the notice loading, gives up by itself, and also at the
+    press of "Continue". With no news file named by the game: news.txt at the server's update host, read from
+    another origin (the second file server), and an update host that is no http address, which is never asked."""
+    if not args.second_user:
+        raise Skip("no second player given (--second-user)")
+    password = os.environ["SMOKE_SECOND_PASSWORD"]
+    results = []
+    other = Session(args.cdp_port, args.url)
+    try:
+        step_page(other, args)
+        other.until("the server known", lambda: server_choice(other)["servers"], 5)
+        other.js(FAKE_NEWS)
+        other.js("window.webClient.forgetNews()")
+        text = lambda key: page_text(other, key)
+
+        def log_in_to_news(what, timeout=30):
+            """Logs in as a player does; returns once the news notice shows or the game is entered."""
+            login_slot(session)
+            submit_login(other, "login", args.second_user, password, news=True)
+            other.until("the news notice or the game (%s)" % what,
+                        lambda: news_of(other)["open"] or in_game(other) or login_refused(other), timeout, step=0.05)
+            if login_refused(other):
+                raise Failure("%s: the login was refused: %r" % (what, other.read("loginStatus()")["text"]))
+
+        def entered(what, timeout=40):
+            other.until("the game (%s)" % what, lambda: in_game(other), timeout)
+            in_view(other)
+            login_made()
+
+        def log_out():
+            other.js("document.getElementById('log-out').click()")
+            other.until("the login screen", lambda: other.read("windows()")["login"], 10)
+
+        def read_again(what):
+            """Opens the news notice from the settings; returns once the file asked for then has answered."""
+            reads = news_of(other)["reads"]
+            if not other.read("windows()")["settings"]:
+                other.until("the settings button", lambda: other.read("controlPoint('settings')"), 5)
+                other.tap_control("settings")
+                other.until("the settings window", lambda: other.read("windows()")["settings"], 3)
+            if not other.read("controlPoint('settingsNews')"):
+                raise Failure("%s: the settings show no \"News\" link" % what)
+            other.tap_control("settingsNews")
+            other.until("the news notice (%s)" % what, lambda: news_of(other)["open"], 3)
+            other.until("the news file asked for again (%s)" % what, lambda: news_of(other)["reads"] == reads + 1, 3)
+            other.wait(0.5)
+            return news_of(other)
+
+        def close_settings():
+            if other.read("windows()")["settings"]:
+                other.tap_control("closeSettings")
+                other.until("the settings window to close", lambda: not other.read("windows()")["settings"], 3)
+
+        def close_notice():
+            other.wait(NEWS_DEAF_S)
+            other.tap_control("newsContinue")
+            other.until("the news notice to close", lambda: not news_of(other)["open"], 3)
+
+        # 1. The game's news file, new to this browser: the notice, before the game.
+        log_in_to_news("the first login")
+        shown = other.until("the text of the news", lambda: (lambda n: n["text"].strip() and n)(news_of(other)), 15)
+        if in_game(other) or shown["mode"] != "new" or other.read("windows()")["game"]:
+            raise Failure("new news: the game was entered, or the notice is not a login's: %r" % shown["mode"])
+        if shown["button"] != text("news.continue") or shown["focused"] != "news-continue":
+            raise Failure("the notice's button says %r and the focus is on %r" % (shown["button"], shown["focused"]))
+        if shown["source"]["kind"] != "game" or not shown["source"]["url"].endswith("/game/news.txt"):
+            raise Failure("the news was read from %r" % shown["source"])
+        lines = shown["lines"]
+        colored = {run["text"]: run["code"] for line in lines for run in line["runs"] if run["code"] is not None}
+        if not (lines[0]["text"] == "News of the test world" and lines[0]["runs"][0]["bold"] and lines[1]["text"] == ""
+                and colored.get("red") == 1 and colored.get("green") == 2 and colored.get("blue") == 3
+                and any(line["separator"] for line in lines)):
+            raise Failure("the news is not painted by its text codes: %r" % lines[:5])
+        named = re.search(r"an item, (.+?)\.", shown["text"])
+        if "@@" in shown["text"] or "##" in shown["text"] or not named or named.group(1) in ("505", ""):
+            raise Failure("the news shows its codes, or the item's link without the item's name: %r" % shown["text"][:300])
+        if shown["links"] != ["https://example.org/the-label"]:
+            raise Failure("the links that can be tapped are %r" % shown["links"])
+        if not all(label in shown["text"] for label in ("a script", "a file", "some data")) or "javascript:" in shown["text"]:
+            raise Failure("the links that cannot be opened do not show as their labels: %r" % shown["text"][:400])
+        if set(shown["elements"]) - NEWS_ELEMENTS:
+            raise Failure("the text of the news holds the elements %r" % shown["elements"])
+        scroll = other.js("(() => { const b = document.getElementById('news-body'); return [b.scrollHeight, b.clientHeight]; })()")
+        if scroll[0] <= scroll[1]:
+            raise Failure("the long news does not scroll on a phone: %r" % scroll)
+        sizes = news_screens(other, "the news notice")
+        if args.screenshots:
+            other.screenshot(args.screenshots / "phone-news.png")
+        results.append("new news shown before the game, painted by its text codes, an item's link as %r, 1 link "
+                       "to tap, no element of the file's; notice of %s" % (named.group(1), sizes))
+
+        # 2. The link question: the address the link leads to, not what its label says.
+        target = "http://example.com:8080/a/path?x=1#part"
+        other.wait(NEWS_DEAF_S)
+        other.tap_control("newsLink:0")
+        asking = other.until("the link question", lambda: news_of(other)["asking"], 3)
+        if asking["href"] != target or asking["address"] != target or asking["site"] != "example.com" \
+                or "example.com" not in asking["siteLine"] or "example.org" in asking["address"] + asking["siteLine"]:
+            raise Failure("the link question shows %r" % asking)
+        if other.read("controlBox('newsContinue')"):
+            raise Failure("\"Continue\" shows beside the link question")
+        other.tap_control("newsOpen")              # at once: it takes no tap yet
+        other.wait(0.15)
+        if other.js("window.smokeOpened.length") or not news_of(other)["asking"]:
+            raise Failure("a tap right after the link question showed opened the address")
+        question_sizes = news_screens(other, "the link question", question=True)
+        press(other, "Escape")
+        other.until("Escape to take the link question back", lambda: not news_of(other)["asking"], 2)
+        if not news_of(other)["open"] or in_game(other):
+            raise Failure("Escape on the link question closed the news notice")
+        other.wait(NEWS_DEAF_S)
+        other.tap_control("newsLink:0")
+        other.until("the link question again", lambda: news_of(other)["asking"], 3)
+        other.tap_control("newsCancel")
+        other.until("\"Cancel\" to take the question back", lambda: not news_of(other)["asking"], 2)
+        other.wait(NEWS_DEAF_S)
+        other.tap_control("newsLink:0")
+        other.until("the link question a third time", lambda: news_of(other)["asking"], 3)
+        other.wait(NEWS_DEAF_S)
+        other.tap_control("newsOpen")
+        other.until("the address asked of the browser", lambda: other.js("window.smokeOpened.length"), 3)
+        opened = other.js("window.smokeOpened")
+        if opened != [[target, "_blank", "noopener,noreferrer"]] or news_of(other)["asking"]:
+            raise Failure("\"Open\" asked the browser for %r" % opened)
+        results.append("the link question shows %s (site example.com) for a label that says another, takes no "
+                       "tap at once, goes with Escape and Cancel, and opens a new tab with noopener (%s)" % (target, question_sizes))
+
+        # 3. Enter goes on: the game, and the news remembered.
+        told_host = news_of(other)["updateHost"]
+        press(other, "Enter")
+        other.until("Enter to close the news notice", lambda: not news_of(other)["open"], 3)
+        entered("after the news")
+        first = news_of(other)
+        if not first["mark"] or not first["known"]:
+            raise Failure("after \"Continue\" the browser remembers %r, the session knows news: %r" % (first["mark"], first["known"]))
+
+        # 4. The same news at the next login: no notice. The settings' link shows it again.
+        log_out()
+        log_in_to_news("the second login")
+        if news_of(other)["open"]:
+            raise Failure("news already read showed again at the next login")
+        entered("the second login")
+        if news_of(other)["reads"] != first["reads"] + 1:
+            raise Failure("the second login asked for the news file %d times" % (news_of(other)["reads"] - first["reads"]))
+        again = read_again("the same news")
+        if again["mode"] != "again" or again["button"] != text("news.close") or "News of the test world" not in again["text"] \
+                or again["focused"] != "news-continue":
+            raise Failure("the news read again shows %r" % {k: again[k] for k in ("mode", "button", "focused")})
+        close_notice()
+        # What the file is by then breaks nothing: the notice keeps the session's news.
+        kept = []
+        for kind, mode in (("not there", {"kind": "absent"}), ("without end", {"kind": "endless"}),
+                           ("a page in its place", {"kind": "text", "text": "<html><body>Not found</body></html>", "type": "text/html"})):
+            fake_news(other, mode)
+            now = read_again("a news file " + kind)
+            if now["lastRead"] != "none" or "News of the test world" not in now["text"]:
+                raise Failure("a news file %s gave %r and the notice shows %r" % (kind, now["lastRead"], now["text"][:80]))
+            close_notice()
+            kept.append(kind)
+        markup = '<b>bold</b> <script>window.smokeNewsRan = 1</script> <img src=x onerror="window.smokeNewsRan = 2"> ' \
+                 '@@https://example.net/|<i>label</i>@@ @@javascript:window.smokeNewsRan=3|run@@'
+        fake_news(other, {"kind": "text", "text": markup + "\n"})
+        now = read_again("a news file with markup")
+        if now["lastRead"] != "text" or "<b>bold</b>" not in now["text"] or "<script>" not in now["text"] \
+                or set(now["elements"]) - NEWS_ELEMENTS or now["links"] != ["<i>label</i>"] or other.js("window.smokeNewsRan"):
+            raise Failure("markup in the news: shown %r, elements %r, links %r, ran %r" % (
+                now["text"][:120], now["elements"], now["links"], other.js("window.smokeNewsRan")))
+        close_notice()
+        # The character selection has the link too.
+        name = other.read("player()")["name"]
+        close_settings()
+        change_character(other)
+        if not other.read("controlPoint('selectionNews')"):
+            raise Failure("the character selection shows no \"News\" link")
+        other.tap_control("selectionNews")
+        other.until("the news notice over the character selection", lambda: news_of(other)["open"]
+                    and news_of(other)["mode"] == "again" and news_of(other)["text"].strip(), 3)
+        news_fits(other, "the news notice over the character selection")
+        close_notice()
+        login_slot(session)
+        enter_with(other, name)
+        in_view(other)
+        results.append("the same news not shown again; read again from the settings and from the character selection; "
+                       "a file %s keeps the session's news; markup shown as text" % ", ".join(kept))
+
+        # 5. A reconnection reads no news and shows none.
+        fake_news(other, {"kind": "text", "text": "News a reconnection must not show.\n"})
+        close_settings()
+        reads = news_of(other)["reads"]
+        other.js("window.webClient.dropConnection()")
+        other.until("the lost connection", lambda: connection(other)["status"] != "connected", 6, step=0.05)
+        seen = 0
+        deadline = time.time() + 75
+        while time.time() < deadline and connection(other)["status"] != "connected":
+            seen += bool(news_of(other)["open"])
+            other.wait(0.1)
+        back_in_game(other, "the reconnection of the news step")
+        if seen or news_of(other)["open"] or news_of(other)["reads"] != reads:
+            raise Failure("a reconnection showed the news notice (%d times) or asked for the news file (%d times)" % (
+                seen, news_of(other)["reads"] - reads))
+        results.append("a reconnection asked for no news")
+
+        # 6. A changed text shows at the next login; Escape goes on.
+        log_out()
+        fake_news(other, {"kind": "text", "text": "##BChanged news##b\n \nA second text.\n"})
+        log_in_to_news("the login after the news changed")
+        changed = other.until("the changed news", lambda: (lambda n: n["text"].strip() and n)(news_of(other)), 10)
+        if "Changed news" not in changed["text"] or changed["mode"] != "new":
+            raise Failure("the changed news shows %r" % changed["text"][:120])
+        press(other, "Escape")
+        other.until("Escape to go on", lambda: not news_of(other)["open"], 3)
+        entered("after the changed news")
+
+        # 7. A file that never comes: the notice says so and gives up by itself; the game is entered.
+        log_out()
+        fake_news(other, {"kind": "slow"})
+        other.js("window.webClient.forgetNews()")
+        given = other.js("window.smokeNews.given")
+        log_in_to_news("the login with a news file that never comes")
+        waiting = news_of(other)
+        started = time.time()
+        if not waiting["open"] or not waiting["loading"] or waiting["status"] != text("news.loading") or waiting["focused"] != "news-continue":
+            raise Failure("a news file that never comes: the notice shows %r" % {k: waiting[k] for k in ("open", "loading", "status", "focused")})
+        other.until("the read given up by itself", lambda: not news_of(other)["open"], 6, step=0.05)
+        took = time.time() - started
+        entered("after a news file that never came")
+        if other.js("window.smokeNews.given") != given + 1 or news_of(other)["known"] or other.read("controlBox('settingsNews')"):
+            raise Failure("a news file that never came: given up %d times, news known %r" % (
+                other.js("window.smokeNews.given") - given, news_of(other)["known"]))
+        # And "Continue" gives it up at once.
+        log_out()
+        log_in_to_news("the login with a news file that never comes, given up by the player")
+        if not news_of(other)["loading"]:
+            raise Failure("the notice does not show the news loading")
+        other.wait(NEWS_DEAF_S)
+        other.tap_control("newsContinue")
+        other.until("\"Continue\" to give the read up", lambda: not news_of(other)["open"]
+                    and other.js("window.smokeNews.given") == given + 2, 1.5, step=0.05)
+        entered("after giving the news up")
+        results.append("a news file that never comes: the notice loading, given up by itself after %.1f s and at once by \"Continue\"" % took)
+
+        # 8. No news file named by the game: news.txt at the server's update host, from another origin.
+        log_out()
+        fake_news(other, None)
+        other.js("window.webClient.setNewsFile(null)")
+        other.js("window.webClient.forgetNews()")
+        if told_host:
+            how = "announced by the login server"
+        elif args.servers_url:
+            other.js("window.webClient.feedUpdateHost(%s)" % json.dumps(urllib.parse.urljoin(args.servers_url, "game/updates/")))
+            how = "fed: the login server announces none"
+        else:
+            how = None
+        if how:
+            log_in_to_news("the login with the update host's news")
+            hosted = other.until("the update host's news", lambda: (lambda n: n["text"].strip() and n)(news_of(other)), 10)
+            if "News from the update host" not in hosted["text"] or hosted["source"]["kind"] != "updateHost" \
+                    or urllib.parse.urlparse(hosted["source"]["url"]).netloc == urllib.parse.urlparse(args.url).netloc:
+                raise Failure("the update host's news: %r from %r" % (hosted["text"][:80], hosted["source"]))
+            close_notice()
+            entered("after the update host's news")
+            results.append("the update host's news.txt read from another origin (%s, %s)" % (hosted["source"]["url"], how))
+            log_out()
+        # An update host that is no http address is never asked, and one where nothing answers is no news.
+        reads = news_of(other)["reads"]
+        other.js("window.webClient.feedUpdateHost('javascript:window.smokeNewsRan=4//')")
+        log_in_to_news("the login with an update host that is no address")
+        if news_of(other)["open"] or news_of(other)["reads"] != reads or news_of(other)["source"]:
+            raise Failure("an update host that is no http address was read: %r" % news_of(other)["source"])
+        entered("with an update host that is no address")
+        log_out()
+        other.js("window.webClient.feedUpdateHost('http://127.0.0.1:9/updates')")
+        log_in_to_news("the login with an update host where nothing answers")
+        if news_of(other)["open"] and not news_of(other)["loading"]:
+            raise Failure("an update host where nothing answers showed news: %r" % news_of(other)["text"][:80])
+        entered("with an update host where nothing answers")
+        silent = news_of(other)
+        if silent["lastRead"] != "none" or silent["known"] or silent["source"]["kind"] != "updateHost" or other.js("window.smokeNewsRan"):
+            raise Failure("an update host where nothing answers: %r" % {k: silent[k] for k in ("lastRead", "known", "source")})
+        results.append("an update host that is no http address never asked; one where nothing answers is no news and the game is entered")
+        if other.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(other.read("errors()")[:3]))
+        log_out()
+    finally:
+        other.close()
+    return "; ".join(results)
+
+
 class Step:
     """One step of the test.
     name    what the PASS, FAIL and SKIP lines call it, and --only and --skip
@@ -10397,6 +10782,7 @@ GROUPS = {
     "sound": "sound effects, music, the unlock, the sound fallback and the settings' switches",
     "connection": "lost connections and reconnections",
     "theme": "the neutral look, the theme reaching the canvas, changes of the screen",
+    "news": "the news: the news notice at a login, the link question, reading it again, files that fail, the update host, a reconnection, the three screens",
     "servers": "the server list: one server, several, server checks, the pass-through, the game world choice",
 }
 
@@ -10491,6 +10877,7 @@ STEPS = [
     Step("license notice", step_license, "windows"),
     Step("connection lost", step_connection_lost, "connection", wants=("shopkeeper",)),
     Step("cancelled login", step_cancelled_login, "connection account", wants=("second_user",), apart=True),
+    Step("news", step_news, "news account connection", wants=("second_user", "servers_url"), apart=True),
     Step("one server", step_one_server, "servers account"),
     Step("server list", step_server_list, "servers account connection", wants=("servers_url", "second_user"),
          apart=True),
