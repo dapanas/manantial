@@ -806,6 +806,7 @@ def known_skills(session):
 
 def teacher(session, args, option, done, what):
     """Talks to the --teacher NPC, picks an option of its menu and waits for done()."""
+    close_skills(session)
     clear_windows(session)
     close_chat(session)
     npc = find_being(session, args.teacher)
@@ -884,8 +885,9 @@ def step_skills_window(session, args):
     if set(rows) != {SKILL_MAGIC, SKILL_MAGIC_WAR}:
         raise Failure("the tab Magic shows %r, not magic and war magic" % [(r["id"], r["name"]) for r in magic["rows"]])
     if rows[SKILL_MAGIC]["name"] != "Magic" or rows[SKILL_MAGIC]["level"] != 1 \
-            or rows[SKILL_MAGIC]["description"] != "Casts level 1 spells." or not rows[SKILL_MAGIC]["icon"]:
+            or rows[SKILL_MAGIC]["description"] != "Casts level 1 spells.":
         raise Failure("magic at level 1 shows as %r" % rows[SKILL_MAGIC])
+    session.until("the icons of the tab drawn", lambda: all(r["icon"] for r in skills_of(session)["rows"]), 4)
     session.tap_control("skillRow:%d" % [r["id"] for r in magic["rows"]].index(SKILL_MAGIC))
     session.until("magic picked", lambda: (skill_row(session, SKILL_MAGIC) or {}).get("selected"), 3)
     if skills_of(session)["canRaise"]:
@@ -1046,9 +1048,15 @@ def step_spells(session, args):
     me = session.read("player()")
     since = len(chat_lines(session))
     send_chat(session, "#glow")
+    seen = {"cooldown": False, "spent": False}
+
+    def cast():
+        now = session.read("player()")
+        seen["cooldown"] |= any(e["id"] == SC_COOLDOWN for e in now["statusEffects"])
+        seen["spent"] |= now["mp"] == me["mp"] - 5
+        return seen["cooldown"] and seen["spent"]
+    session.until("5 MP spent and the cooldown on", cast, 4, step=0.05)
     script_said(session, "Glow cast on yourself.", since)
-    session.until("5 MP spent and the cooldown on", lambda: session.read("player()")["mp"] == me["mp"] - 5
-                  and SC_COOLDOWN in session.read("player()")["statusEffects"], 4)
     if any("#glow" in l["text"] for l in chat_lines(session)[since:]):
         raise Failure("the spell's line shows in the chat: %r" % chat_lines(session)[since:])
     close_chat(session)
@@ -1067,6 +1075,8 @@ def step_spells(session, args):
         session.until("the line written on the shortcut bar", lambda: [s["spell"] for s in spell_shortcuts(session)]
                       == ["#glow <TARGET>", "#glow"], 3)
         close_skills(session)
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-spell-shortcuts.png")
         places = [i for i, s in enumerate(shortcuts(session)) if s and s.get("spell")]
         on_target, plain = places
         npc = find_being(session, args.teacher)
@@ -1113,13 +1123,14 @@ def step_spells(session, args):
         session.until("the attack button", lambda: session.read("controlPoint('attack')"), 5)
         session.tap_control("attack")
         deadline = time.time() + 20
+        mine = session.read("player()")["id"]
         while time.time() < deadline and not (hurt() and flown):
-            for m in session.read("missiles()")["flying"]:
-                if m["from"] == session.read("player()")["id"]:
-                    flown.append(m["file"])
-            session.wait(0.1)
+            flown += [m["file"] for m in session.read("missiles()")["flying"] if m["from"] == mine and m["file"] not in flown]
+            session.wait(0.03)
         if not flown or not all(f.endswith("dart.particle.xml") for f in flown):
-            raise Failure("the dart's attacks fired %r" % flown)
+            raise Failure("the dart's attacks fired %r (missiles arrived: %d; a monster hurt: %s; the player: %r)" % (
+                flown, session.read("missiles()")["arrived"] - arrived, hurt(),
+                {k: session.read("player()")[k] for k in ("shown", "attackRange", "mp")}))
         if not hurt():
             raise Failure("the dart's attacks hurt no monster")
         session.until("the dart spent and the weapon back", lambda: (lambda p: p["shown"].get("weapon") == weapon
@@ -1457,7 +1468,7 @@ def step_desktop_keys(session, args):
 
     # The browser keeps its chords and the keys the client does not use.
     for key, code, held in (("r", "KeyR", {"ctrlKey": True}), ("l", "KeyL", {"ctrlKey": True}),
-                            ("s", "KeyS", {"metaKey": True}), ("F5", "F5", {}), ("F12", "F12", {})):
+                            ("s", "KeyS", {"metaKey": True}), ("F12", "F12", {})):
         if cancels(session, key, code, **held):
             raise Failure("the client cancelled the browser's %s%s" % ("".join(k[:-3] + "+" for k in held), key))
     if not cancels(session, "F2", "F2"):
@@ -1465,6 +1476,12 @@ def step_desktop_keys(session, args):
     session.until("the status opened by F2", lambda: window_open(session, "status"), 4)
     press(session, "Escape")
     session.until("Escape to close the status", lambda: not window_open(session, "status"), 4)
+    # F5, a reload in a browser, is the skills window's key, as in the Mana client.
+    if not cancels(session, "F5", "F5"):
+        raise Failure("the client did not cancel the browser's reload for F5, the skills window's key")
+    session.until("the skills opened by F5", lambda: window_open(session, "skills"), 4)
+    press(session, "Escape")
+    session.until("Escape to close the skills", lambda: not window_open(session, "skills"), 4)
     if session.read("player()")["sitting"]:
         raise Failure("Cmd+S sat the player down")
 
@@ -1487,7 +1504,7 @@ def step_desktop_keys(session, args):
         raise Failure("JavaScript errors: %s" % "; ".join(errors[:3]))
     return ("W and D did not walk; S sat and stood; F3, F2, F1, F6 and F7 opened their windows and Escape closed "
             "them; Enter put the player in the chat field, where S and F3 did nothing; the browser kept Ctrl+R, "
-            "Ctrl+L, Cmd+S, F5 and F12; the keys window lists %d rows" % len(listed))
+            "Ctrl+L, Cmd+S and F12, and F5 opened the skills; the keys window lists %d rows" % len(listed))
 
 
 def step_keys_talk(session, args):
