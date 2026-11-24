@@ -208,22 +208,29 @@ were lost on the way while the page loaded).
   the beings too when the fringe layer itself is masked out; here they are still drawn. A client
   that draws every layer shows what it should not: a layer the map keeps hidden for a script (`visible="0"` with mask 2 on the base
   map `003-1`) showed from the start. What it adds to memory: a name and a mask per layer.
-- Covered beings: a being behind what a layer over the fringe layer draws (a roof, a treetop of an "Over"
-  layer) is drawn again over those layers at 30 % opacity, as the Mana client does after its last layer
-  (`map.cpp`, `Map::draw`), so the player does not lose it; under the particles and the ambient layers, as
-  there. The Mana client does it for every being of a single sprite, covered or not, and for no player (its
-  sprites would show through one another, `being.cpp` `drawnWhenBehind`). Here it is every being with a
-  sprite, the local player and the other players too: one of several sprites is put together whole first, on a
-  canvas kept for that, and that picture is drawn faint, so it looks as it does in the open. And only the
-  beings in view that a shown layer over them reaches are drawn again (`GameMap.covers`, asked tile by tile
-  over the box of the being's sprites: a tile's picture counts whole, its transparent parts too, so a being
-  beside a roof's edge may be drawn again where nothing covers it, which changes nothing of its opaque
-  pixels). Names, HP bars, quest markers and speech bubbles are drawn over the map anyway; floor items are
-  not drawn again, as there. There is no setting, as there. Cost, in a headless Chromium on a Raspberry Pi 5
-  on the base map `009-1` under a roof (phone viewport): 0.2 ms a frame for the local player alone, 0.7 to
-  0.9 ms with thirteen players under the roof, of a frame of 10 ms. Put together one by one, each on a canvas
-  then copied, the thirteen cost 2.8 ms: the browser copies a canvas whole when it is drawn from right after
-  being drawn on, so all of a frame's are put together side by side first and copied afterwards.
+- Covered beings: a being behind something drawn after it is drawn again over the map at 30 % opacity, as the
+  Mana client does after its last layer (`map.cpp`, `Map::draw`), so the player does not lose it; under the
+  particles and the ambient layers, as there. What counts as covering it: a tile of a layer over the fringe
+  layer that shows (a roof, a treetop of an "Over" layer; not one a mask hides), and a fringe tile of a row
+  below the being's own whose picture reaches up over it (a trunk, a wall), since those rows are drawn after
+  it. Not counted: another being or a floor item standing in front, and a fringe tile of the being's own row
+  or above, which are drawn before it. The Mana client draws again every being of a single sprite, whole,
+  covered or not, and no player (its sprites would show through one another, `being.cpp` `drawnWhenBehind`).
+  Here it is every being with a sprite, the local player and the other players too: one of several sprites is
+  put together whole first, on a canvas kept for that, and that picture is drawn faint, so it looks as it does
+  in the open. And it is drawn again only where a tile covers it (`GameMap.covering`, asked tile by tile over
+  the box of the being's sprites, the second drawing cut to those tiles' pictures): beside a roof's edge the
+  part in the open is not drawn twice, so a shadow does not get darker there, and the faint copy goes over
+  what stands in front only where a tile covers. A tile's picture counts whole, its transparent parts too:
+  under a roof tile with holes a translucent pixel of the being is still drawn twice. Names, HP bars, quest
+  markers and speech bubbles are drawn over the map anyway; floor items are not drawn again, as there. There
+  is no setting, as there. A map that can cover nothing (no layer over the beings shown and no fringe tile
+  taller than a tile) costs nothing per being. Cost, in a headless Chromium on a Raspberry Pi 5 on the base
+  map `009-1` under a roof (phone viewport, medians of 3): 0.23 ms a frame for the local player alone,
+  0.77 ms with thirteen players under the roof and 2.7 ms with forty-one (two rows of them put together), of
+  a frame of 10 to 13 ms. Put together one by one, each on a canvas then copied, thirteen cost 2.8 ms: the
+  browser copies a canvas whole when it is drawn from right after being drawn on, so a frame's are put
+  together side by side first (rows of at most 2048 px) and copied afterwards.
 - Ambient layers, as the Mana client (`resources/ambientlayer.cpp`, `map.cpp` `initializeAmbientLayers`): the
   images a map names in its properties `overlayN…` or `foregroundN…` (over everything of the map, the particles
   included) and `backgroundN…` (under it), repeated across the screen, each sliding on its own (`scrollX`,
@@ -600,11 +607,18 @@ were lost on the way while the page loaded).
   the action's name without the marks, where the Mana client would leave `keyName;`. The marks themselves
   never show. What a script or a player wrote reaches the page only as text nodes and as spans the client
   makes, never as markup: a code or a tag inside a prompt's answer that a script says back is painted or shown
-  as text. A quest's text in the quests window is painted the same way. Where codes are not painted they are
-  taken out, links as their label or name: chat lines and announcements (the Mana client paints them there
-  too, on its own window's background; here the chat is light text over the map), speech bubbles (the Mana
-  client takes them out as well, `Being::setSpeech`) and the options of a choice (the Mana client's list shows
-  them as written). Not done: the Mana client's chat colors by letter (`##H`, `##C`, `##G`…), which no script
+  as text. A link's label starts in the color around it and what follows the link has that color again,
+  whatever the label set, as there. A code is one character whole (an emoji after `##` goes with it). Each
+  line a script sends is painted once and added under those drawn. A quest's text in the quests window is
+  painted the same way, but for the names of keys, which the Mana client does not put in there either. Where
+  codes are not painted they are taken out, in two ways. What a script or the server says is read as the Mana
+  client reads it, links as their label or name, also on a line that starts with `---`: an NPC's line and its
+  speech bubble, announcements, the server's lines, the options of a choice (the Mana client paints the chat
+  on its own window's background, where here it is light text over the map; it takes codes out of speech
+  bubbles too, `Being::setSpeech`; its list of options shows them as written). What a player typed (said
+  nearby, whispered, said in the party chat, and its speech bubble) loses only what is surely a code, `##` and
+  a digit or a letter, and a link to an item by its number: "what does ## mean?" stays whole (`cleanTyped` in
+  `js/world.js`). Not done: the Mana client's chat colors by letter (`##H`, `##C`, `##G`…), which no script
   of the base data uses.
 - Dialogs that ask for a value: a number or a text (`input` command), and leaving a choice without picking
   ("Leave it"). By keyboard (see "Keys"): the arrows move a highlight through the options of a choice, Enter
@@ -646,7 +660,8 @@ were lost on the way while the page loaded).
   `_2`: MP 7, maximum MP 8, experience 1, what the next level needs 22), as the status window does. The edges
   are the Mana client's (`gui/statuswindow.cpp`): more than the maximum is a full bar; a maximum MP of 0 is a
   full bar; a next level of 0, the last level, is a full bar; a level-up starts the experience over, since the
-  server counts it within the level. Until the server tells a maximum, its bar is empty. The MP bar is always
+  server counts it within the level. Until the server tells a maximum, its bar is empty (tmwAthena tells
+  both on entering the game, and again after a reconnection). The status window shows the MP row always too. The MP bar is always
   there, whatever the game: the Mana client shows it for every tmwAthena server (`canUseMagicBar`), and the
   server tells nothing that would say a game has no magic (its maximum MP comes from the level and
   intelligence and is never 0 by itself; the Mana client's gray bar for a magic attack of 0 never shows

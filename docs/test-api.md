@@ -35,7 +35,7 @@ that taps the map after the player moved waits for that first. `emotes()` descri
 its button is `chatEmotes`. `setChatInput(text)` writes in the chat field and `chatIgnore` is the button that ignores the recipient.
 `missiles()` gives the missiles in flight (`flying`: `from` and `to`, the beings' ids, the `file`, where it is,
 and the `frame` a rotation particle shows) and how many `arrived` at their victim or were `lost`; `state()`
-carries `frameMs`, `particleMs` and `coveredMs`, the page's own work in a frame, its particles' part and its covered beings' part (finding them and drawing them again) (mean of the last 60
+carries `frameMs`, `particleMs` and `coveredMs`, the page's own work in a frame, its particles' part and its covered beings' part (finding them and drawing them again), with `coveredRows`, the rows of beings of several sprites the last frame put together (mean of the last 60
 frames, in ms), `particleRoots`, the root particles alive, and `blowRoots`, those that blows started (missiles,
 their targets and hit effects). The keys window is the control `keysWindow`.
 `floatingTexts()` gives the floating texts rising (`text`, `kind`: `hitByLocalPlayer`, `hitByOther`,
@@ -85,7 +85,7 @@ For the dialog: `dialog()` gives whether it is `open`, the `speaker`, the `text`
 in the order of `dialogButton:N`), the `input` of a prompt (`number`, `text` or `null`) and whether it has the
 focus (`inputFocused`), its `lines` as drawn (each a `separator` or its `text`, its own `color` and its `runs`:
 `text`, the text `code` that colors it, 0 to 9 or `null`, the `color` it is drawn with and whether it is drawn
-`bold`), every element its text holds (`elements`, their tag names), the option `highlighted` in a choice (an index of `buttons`, or `null`) and the
+`bold`), every element its text holds (`elements`, their tag names), whether each line was made once and kept as others came (`linesKept`), the option `highlighted` in a choice (an index of `buttons`, or `null`) and the
 number keys the options show (`optionKeys`, empty where they show none); `setDialogInput(value)` types into the
 field. `shop()` gives its `mode`, the `items` of the current tab, the one `selected` (index or `null`) and the
 `facts` its detail shows; in `bag()` the `selected` entry carries its `facts` too, each as `{name, value,
@@ -219,6 +219,9 @@ differently from its tiles painted one by one (`lower` and `upper`, the layers u
 `particles` it spawned are alive. `theme()` gives the theme as the drawing uses it (colors by name of `js/theme.js`, as
 `#rrggbb` or `rgb(r g b / a)`, `rainbow` for a damage kind that cycles, and `fontUi`); `setThemeVariable(name,
 value)` sets a theme variable on the page (`null` removes it) and has the drawing read the theme again;
+`questsWindow()` gives whether the quests window is `open` and its `quests` (`name`, the `lines` of its text as
+`dialog().lines`, and their `elements`); `setQuestData(id, {name, text: [rows]})` gives the quest log a quest
+the client data does not have, shown while the quest variable `id` is 1 (`null` takes it away).
 `textCodeColors()` gives the ten colors of the text codes `##0` to `##9` as the page resolves their theme
 variables now.
 `license()` describes the license notice (`ready` once filled, its `text`, the `copyright`, the address of the full `license`, the game's `sourceUrl`, the titles of the `credits` boxes and the game's `gameCredits` as `{text, url}`); `windows()` says whether `license` shows, and its controls are `loginLicense`, `settingsLicense`, `closeLicense` and `licenseBody` (its scrolling text). `text(key, values)` gives a text as the page shows it now, in its language and with the game's changes. `walkable(x, y)` says whether a being can stand on a tile of the current map. `controlBox(name)` gives the rectangle a control takes on screen, to check that nothing covers anything, and
