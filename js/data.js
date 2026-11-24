@@ -146,8 +146,8 @@ export class GameData {
     this.hairStyleFiles = null;  // list of files in items/hairsprite, loaded the first time
     // Skills (skills.xml, the Mana client's gui/skilldialog.cpp, loadSkills): the sets in the order read, each
     // {name (null: none written), skills: [id…] in the order written}, and per id {id, set, levels: Map(level ->
-    // {name, icon, description}), invoke}. A skill written in several sets belongs to the first; each <skill
-    // level> is the entry shown from that level on. invoke: the line a spell shortcut of it sends (ManaPlus's
+    // {name, icon, description}), spellLine}. A skill written in several sets belongs to the first; each <skill
+    // level> is the entry shown from that level on. spellLine: the line a spell shortcut of it sends (ManaPlus's
     // invokeCmd); a skill with one is a spell of the game's data, shown whatever the server says.
     this.skillSets = [];
     this.skills = new Map();
@@ -271,15 +271,16 @@ export class GameData {
       if (!Number.isInteger(id)) continue;
       let skill = this.skills.get(id);
       if (!skill) {
-        skill = { id, set, levels: new Map(), invoke: null };
+        skill = { id, set, levels: new Map(), spellLine: null };
         this.skills.set(id, skill);
         set.skills.push(id);
       }
       const level = parseInt(child.getAttribute('level') || '0', 10) || 0;
       skill.levels.set(level, { name: child.getAttribute('name') || null, icon: child.getAttribute('icon') || null,
         description: child.getAttribute('description') || '' });
-      const invoke = (child.getAttribute('invokeCmd') || '').trim();
-      if (invoke) skill.invoke = invoke;
+      // A line that starts with / is a chat command, not a spell's line.
+      const line = (child.getAttribute('invokeCmd') || '').trim();
+      if (line && !line.startsWith('/')) skill.spellLine = line;
     }
   }
 

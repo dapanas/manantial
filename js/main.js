@@ -17,7 +17,7 @@ import { NewsRead, fetchNews, gameNewsFile, ownNewsFile, hostNewsFile, linkAddre
 import { build } from './net.js';
 import { Particles } from './particles.js';
 import { loadSprite, Sprite } from './sprites.js';
-import { ShortcutBar, SHORTCUTS } from './shortcuts.js';
+import { ShortcutBar, SHORTCUTS, isChatCommand } from './shortcuts.js';
 import { IgnoreList } from './ignored.js';
 import { Sound } from './audio.js';
 import { Settings } from './settings.js';
@@ -3554,12 +3554,12 @@ function skillRows(tab) {
     const known = world.skills.known.get(id);
     const skill = data.skills.get(id);
     const fallback = !skill && id === FALLBACK_SKILL && !data.skillsRead;
-    if (!known && !skill?.invoke && !fallback) continue;     // level 0 and not raisable: hidden, as there
+    if (!known && !skill?.spellLine && !fallback) continue;     // level 0 and not raisable: hidden, as there
     const level = known ? known.level : 0;
     const entry = { name: fallback ? 'basic' : null, icon: null, description: '', ...(skill ? data.skillLevel(id, level) : {}),
       ...(testSkillTexts.get(id) || {}) };
     rows.push({ id, level, name: entry.name || t('skills.unnamed', { id }), icon: entry.icon, description: entry.description,
-      focus: world.skills.isFocus(known), active: world.skills.isActive(known), invoke: skill?.invoke || null });
+      focus: world.skills.isFocus(known), active: world.skills.isActive(known), spellLine: skill?.spellLine || null });
   }
   return rows;
 }
@@ -3635,8 +3635,8 @@ function drawSkills() {
       pick.setAttribute('aria-label', [row.name, row.level ? t('skills.level', { n: row.level }) : '',
         row.active ? t('skills.active') : '', row.description].filter(Boolean).join('. '));
       div.append(pick);
-      if (row.invoke) {
-        const spell = { spell: row.invoke, skill: row.id };
+      if (row.spellLine) {
+        const spell = { spell: row.spellLine, skill: row.id };
         const on = !!shortcutBar && shortcutBar.has(spell);
         const toggle = createButton(t(on ? 'spells.onBar' : 'spells.put'), () => toggleSpellShortcut(spell), 'skill-shortcut');
         toggle.setAttribute('aria-pressed', String(on));
@@ -3677,6 +3677,8 @@ function toggleSpellShortcut(spell) {
 function addWrittenSpell() {
   const line = $('spell-line').value.replace(/\s+/g, ' ').trim();
   if (!line || !shortcutBar) return;
+  // A chat command would go out as a line for everyone around: the chat field is where it runs.
+  if (isChatCommand(line)) { showNotice(t('spells.command')); return; }
   if (shortcutBar.has({ spell: line })) { showNotice(t('spells.already')); return; }
   if (!shortcutBar.add({ spell: line, skill: null })) { showNotice(t('shortcuts.full', { n: SHORTCUTS })); return; }
   $('spell-line').value = '';
@@ -5830,7 +5832,7 @@ window.webClient = {
       rows: rows.map((row) => {
         const shown = document.querySelector(`#skills-list .skill-row[data-skill="${row.id}"] canvas`);
         return { id: row.id, name: row.name, level: row.level, description: row.description, focus: row.focus,
-          active: row.active, selected: row.id === picked, spell: row.invoke, icon: !!shown && shown.dataset.drawn === '1' };
+          active: row.active, selected: row.id === picked, spell: row.spellLine, icon: !!shown && shown.dataset.drawn === '1' };
       }),
       points: world.skills.points, pointsText: $('skills-points').textContent, canRaise: !$('skills-raise').disabled,
       known: [...world.skills.known.values()].map((k) => ({ id: k.id, level: k.level, canRaise: k.canRaise,

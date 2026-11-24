@@ -10,11 +10,15 @@
 export const SHORTCUTS = 5;      // how many fit in a row on a phone held upright without covering the buttons
 export const SPELL_LINE_MAX = 200;   // letters of a spell's line, as of any chat line (the chat field's)
 
+/** Whether a line is a chat command (it starts with /): the chat field runs it, a spell shortcut never sends it,
+ *  since it would go out as a line for everyone around. */
+export function isChatCommand(line) { return line.trimStart().startsWith('/'); }
+
 /** A spell shortcut as stored, or null when it is not one. */
 function spellOf(value) {
   if (!value || typeof value !== 'object' || typeof value.spell !== 'string') return null;
   const spell = value.spell.replace(/\s+/g, ' ').trim().slice(0, SPELL_LINE_MAX);
-  return spell ? { spell, skill: Number.isInteger(value.skill) ? value.skill : null } : null;
+  return spell && !isChatCommand(spell) ? { spell, skill: Number.isInteger(value.skill) ? value.skill : null } : null;
 }
 
 /** Whether two shortcuts are the same: one item, or one spell's line. */
