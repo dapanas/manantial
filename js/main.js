@@ -5820,23 +5820,26 @@ window.webClient = {
     return { item: s.item, name: s.name, amount: s.amount, equipped: s.equipped, usable: s.usable };
   }),
   quests: () => [...world.quests].map(([id, value]) => ({ id, value })),
-  /** The skills window and what it is drawn from: whether it is open, its tabs and the one shown, the rows of
-   *  that tab as drawn (id, name, level, description, whether its icon is drawn, whether it is a focus skill,
-   *  marked active, picked, and the line of its spell), the skill points and their words, whether the raise is
-   *  on; and the skills the server listed (id, level, canRaise, focus, active). */
+  /** The skills window as drawn: whether it is open, its tabs and the one shown, the rows of that tab (id, name,
+   *  level: the number in its words, description, whether its icon is drawn, marked active, picked, and the words
+   *  of its spell's button or null), the skill points (the server's) and their words, whether the raise is on;
+   *  and the skills the server listed (id, level, canRaise, focus, active). */
   skills: () => {
-    const tabs = world ? skillTabs() : [];
-    const rows = world && tabs.length ? skillRows(tabs[Math.min(skillsShown.tab, tabs.length - 1)]) : [];
-    const picked = skillsShown.picked.get(skillsShown.tab) ?? null;
-    return { open: !$('skills').hidden, tabs: tabs.map((x) => x.name), tab: skillsShown.tab,
-      rows: rows.map((row) => {
-        const shown = document.querySelector(`#skills-list .skill-row[data-skill="${row.id}"] canvas`);
-        return { id: row.id, name: row.name, level: row.level, description: row.description, focus: row.focus,
-          active: row.active, selected: row.id === picked, spell: row.spellLine, icon: !!shown && shown.dataset.drawn === '1' };
-      }),
-      points: world.skills.points, pointsText: $('skills-points').textContent, canRaise: !$('skills-raise').disabled,
-      known: [...world.skills.known.values()].map((k) => ({ id: k.id, level: k.level, canRaise: k.canRaise,
-        focus: world.skills.isFocus(k), active: world.skills.isActive(k) })) };
+    const tabs = [...document.querySelectorAll('#skills-tabs button')];
+    const rows = [...document.querySelectorAll('#skills-list .skill-row')].map((row) => {
+      const level = row.querySelector('.skill-level')?.textContent ?? '';
+      const icon = row.querySelector('canvas');
+      const toggle = row.querySelector('button.skill-shortcut');
+      return { id: Number(row.dataset.skill), name: row.querySelector('strong')?.textContent ?? '',
+        level: Number((level.match(/\d+/) || ['0'])[0]), description: row.querySelector('small')?.textContent ?? '',
+        active: !!row.querySelector('.skill-active'), selected: row.classList.contains('selected'),
+        spell: toggle ? toggle.textContent : null, icon: !!icon && icon.dataset.drawn === '1' };
+    });
+    return { open: !$('skills').hidden, tabs: tabs.map((b) => b.textContent),
+      tab: Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true')), rows,
+      points: world ? world.skills.points : 0, pointsText: $('skills-points').textContent, canRaise: !$('skills-raise').disabled,
+      known: world ? [...world.skills.known.values()].map((k) => ({ id: k.id, level: k.level, canRaise: k.canRaise,
+        focus: world.skills.isFocus(k), active: world.skills.isActive(k) })) : [] };
   },
   /** Gives a skill another name and description, {name, description}, to test how the window holds long texts;
    *  null gives back the data's. */
