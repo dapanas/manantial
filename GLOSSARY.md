@@ -509,6 +509,12 @@ _Avoid_: cell, square, block
 The map layer where beings are drawn; the layers under it are drawn before the beings and those over it after.
 _Avoid_: being layer, object layer, middle layer
 
+**Covered being**:
+A being that stands behind something a layer over the fringe layer draws (a roof, a treetop). It is drawn
+again on top of those layers, faint, so the player does not lose it; its name and its speech bubble are over
+the map anyway.
+_Avoid_: hidden being (an NPC may be invisible, which is another thing), occluded, ghost, silhouette, x-ray
+
 **Ambient layer**:
 An image a map repeats across the screen over or under itself (clouds, fog, rain, the darkness of a cave), which
 slides on its own and with the camera. Of two kinds: an overlay, over the map, and a background, under it.
