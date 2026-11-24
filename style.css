@@ -676,7 +676,7 @@ button.danger:active { background: var(--danger-strong); }
 .shortcut .spell-word { max-width: 42px; overflow: hidden; font-size: 11px; font-weight: 700; text-overflow: ellipsis;
   white-space: nowrap; pointer-events: none; }
 /* While the local player is dead, what it cannot do is dimmed: the shortcuts, and sitting. */
-#game-screen.local-dead :is(.shortcut, #action-sit) { opacity: 0.45; }
+#game-screen.local-dead :is(.shortcut:not(.spell), #action-sit) { opacity: 0.45; }   /* a dead player may still cast */
 .shortcut.equipped { box-shadow: inset 0 0 0 2px var(--highlight); }
 
 .shortcut .amount {
