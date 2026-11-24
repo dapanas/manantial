@@ -91,6 +91,7 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/settings.js` | The settings of the device, kept in the browser's storage |
 | `js/texts.js`, `languages/` | Texts by language and the ones each game changes |
 | `js/particles.js` | Particle engine |
+| `js/text-codes.js` | The text codes of a script's text (colors, bold, links, key names), read into runs |
 | `js/theme.js` | The theme variables the drawing on the canvas reads, read again when a game's theme loads |
 | `style.css` | The page's look: the theme variables (the neutral look) and every rule, which takes its colors from them |
 | `js/diagnostics.js` | Sends the development server the errors and key moments, for debugging on devices |

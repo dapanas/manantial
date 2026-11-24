@@ -47,7 +47,8 @@ Without these a game built on the base data cannot be played whole.
 - **Death, the rest.** A dead player cannot be tapped (no player menu on it: whispering to it goes through the
   chat); the Mana client's 27 phrases are one here; nothing counts down or respawns by itself.
 - **Chat.** Tabs (general, one per whisper, party; `[` and `]`), item links to send and to tap
-  (`gui/widgets/itemlinkhandler.cpp`), color codes in NPC text (`gui/widgets/browserbox.cpp`), degrees of
+  (`gui/widgets/itemlinkhandler.cpp`; a dialog shows a link's label as plain text), text codes painted in chat
+  lines as they are in a dialog (`gui/widgets/browserbox.cpp`), degrees of
   ignoring and friends (`playerrelations.cpp`), Page Up and Page Down to scroll, and the commands not there yet:
   `/where`, `/query`, `/away`, `/present`, `/toggle`, `/record`.
 - **Emote shortcuts that can be changed** (the Mana client's `F12` window, `emoteshortcut.cpp`), and keys that

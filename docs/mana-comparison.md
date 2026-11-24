@@ -141,7 +141,7 @@ How to read it:
 | Item prompt | The player drags up to 16 items onto the window. | `gui/npcdialog.cpp` `itemRequest` | Missing |  | `SMSG_NPC_COMMAND`, `CMSG_NPC_STR_RESPONSE` |
 | Script commands to the window | Closing the dialog or clearing the text on the server's order. | `net/tmwa/npchandler.cpp` (`SMSG_NPC_COMMAND`) | Done | Close and clear. | `SMSG_NPC_COMMAND` |
 | Shops | First it asks buy or sell; then a list with a slider and "Max" according to the coins; selling asks for confirmation. | `gui/buyselldialog.cpp`, `buydialog.cpp`, `selldialog.cpp`; `net/tmwa/buysellhandler.cpp` | Done | One window with tabs and the total on the button. | `SMSG_NPC_BUY_SELL_CHOICE`, `SMSG_NPC_BUY`, `SMSG_NPC_SELL`, `CMSG_NPC_BUY_REQUEST`, `CMSG_NPC_SELL_REQUEST` |
-| Colors and links in the text | It paints the `##n` codes and the links to items. | `gui/widgets/browserbox.cpp` | Missing | It strips the color codes and reduces a link to the name. | — |
+| Colors and links in the text | It paints the `##0` to `##9` colors and `##B` bold of a line, draws a line of `---` as a separator, writes the key of `###keyName;`, and shows a link `@@id\|label@@` by its label or by the item's name, which can be clicked. The same in the quest details and the chat; not in speech bubbles (codes removed) nor in the list of a choice (shown as written). | `gui/widgets/browserbox.cpp` `addRow`, `layoutTextRow`, `replaceKeys`; `resources/theme.cpp` `getColorIdForChar`; `gui/npcdialog.cpp`; `being.cpp` `setSpeech` | Partial | Painted in a dialog's lines and a quest's text, each color a theme variable; a link is its label or name as text, not something to tap; taken out of chat lines, announcements and options. Not the chat colors by letter (`##H`, `##C`…). | — |
 
 ## Map
 

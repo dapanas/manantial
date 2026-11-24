@@ -82,7 +82,9 @@ through the size the drawing really has on screen; `null` when no name shows), a
 drawn with at the moment (an NPC of body, hair and three pieces of clothing has 5 once they are loaded).
 For the dialog: `dialog()` gives whether it is `open`, the `speaker`, the `text`, the `buttons` (their texts,
 in the order of `dialogButton:N`), the `input` of a prompt (`number`, `text` or `null`) and whether it has the
-focus (`inputFocused`), the option `highlighted` in a choice (an index of `buttons`, or `null`) and the
+focus (`inputFocused`), its `lines` as drawn (each a `separator` or its `text`, its own `color` and its `runs`:
+`text`, the text `code` that colors it, 0 to 9 or `null`, the `color` it is drawn with and whether it is drawn
+`bold`), every element its text holds (`elements`, their tag names), the option `highlighted` in a choice (an index of `buttons`, or `null`) and the
 number keys the options show (`optionKeys`, empty where they show none); `setDialogInput(value)` types into the
 field. `shop()` gives its `mode`, the `items` of the current tab, the one `selected` (index or `null`) and the
 `facts` its detail shows; in `bag()` the `selected` entry carries its `facts` too, each as `{name, value,
@@ -208,7 +210,9 @@ differently from its tiles painted one by one (`lower` and `upper`, the layers u
 `width` and `height` in pixels, whether its emitters spawn now (`running`; not when far off screen) and how many
 `particles` it spawned are alive. `theme()` gives the theme as the drawing uses it (colors by name of `js/theme.js`, as
 `#rrggbb` or `rgb(r g b / a)`, `rainbow` for a damage kind that cycles, and `fontUi`); `setThemeVariable(name,
-value)` sets a theme variable on the page (`null` removes it) and has the drawing read the theme again.
+value)` sets a theme variable on the page (`null` removes it) and has the drawing read the theme again;
+`textCodeColors()` gives the ten colors of the text codes `##0` to `##9` as the page resolves their theme
+variables now.
 `license()` describes the license notice (`ready` once filled, its `text`, the `copyright`, the address of the full `license`, the game's `sourceUrl`, the titles of the `credits` boxes and the game's `gameCredits` as `{text, url}`); `windows()` says whether `license` shows, and its controls are `loginLicense`, `settingsLicense`, `closeLicense` and `licenseBody` (its scrolling text). `text(key, values)` gives a text as the page shows it now, in its language and with the game's changes. `walkable(x, y)` says whether a being can stand on a tile of the current map. `controlBox(name)` gives the rectangle a control takes on screen, to check that nothing covers anything, and
 `focused()` the named control that has the focus (`null` when none of them has it).
 **Its shape does not change when the client is renamed or reorganized:** that is what lets `smoke_test.py` keep

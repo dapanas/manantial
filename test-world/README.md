@@ -27,6 +27,7 @@ the test room (24 x 24), joined by a portal each way. On the field:
 | Shopkeeper | `--shopkeeper` | A plain shop: something usable and cheap, something plain, a piece of equipment |
 | Summoner | `--summoner` | Puts a Maggot on the tile of whoever talks to it |
 | Crier | `--announcer` | Makes the server send an announcement, signed or unsigned, to whoever asks |
+| Painter | `--painter`, `--painter-item` | Lines with text codes (colors, bold, links to an item the character carries, a key's name, a separator), codes that are none and text that would be markup in a page; then a prompt whose answer it says back, and a choice whose options carry codes |
 
 Five Maggots live in a corner of the field. A hidden NPC gives every character that logs in what the test
 needs to carry: coins, a shirt and five of an item that is neither used nor worn (`supplies` in `world.json`).

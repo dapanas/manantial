@@ -572,6 +572,24 @@ were lost on the way while the page loaded).
   icon and price. The player picks an item and how many, and the button says the total before accepting. Tested
   against the server with a test shopkeeper (buy, sell, not enough coins), and also a shop opened from a dialog
   with the `shop` command.
+- Text codes in an NPC's lines, painted as the Mana client's `BrowserBox` paints them (`js/text-codes.js`,
+  from `gui/widgets/browserbox.cpp`): `##0` to `##9` color what follows until the next code, each from a theme
+  variable of its own (`--text-code-0` to `--text-code-9`: the Mana client's black, red, green, blue, orange,
+  yellow, pink, purple, gray and brown, darkened in the neutral look to keep 4.5:1 on the dialog's surface);
+  `##B` and `##b` turn bold on and off; any other character after `##` ends the color, as an unknown code does
+  there; every line starts plain again; a line that begins with `---` is a separator. A link, `@@id|label@@`,
+  shows its label, or without one the name of the item (or, with `m` before the id, of the monster) it stands
+  for; it is text, not something to tap (item links are in the roadmap). `###keyTalk;` shows the key this
+  client has for that action of the Mana client (the arrows, `T`, `N`, `F3`…); for an action it has no key for,
+  the action's name without the marks, where the Mana client would leave `keyName;`. The marks themselves
+  never show. What a script or a player wrote reaches the page only as text nodes and as spans the client
+  makes, never as markup: a code or a tag inside a prompt's answer that a script says back is painted or shown
+  as text. A quest's text in the quests window is painted the same way. Where codes are not painted they are
+  taken out, links as their label or name: chat lines and announcements (the Mana client paints them there
+  too, on its own window's background; here the chat is light text over the map), speech bubbles (the Mana
+  client takes them out as well, `Being::setSpeech`) and the options of a choice (the Mana client's list shows
+  them as written). Not done: the Mana client's chat colors by letter (`##H`, `##C`, `##G`…), which no script
+  of the base data uses.
 - Dialogs that ask for a value: a number or a text (`input` command), and leaving a choice without picking
   ("Leave it"). By keyboard (see "Keys"): the arrows move a highlight through the options of a choice, Enter
   or Space picks it and the number keys pick an option directly; on a screen at least 700 points wide used

@@ -24,7 +24,7 @@ smoke test's `neutral look` step); the [test API](test-api.md)'s `theme()` gives
 `setThemeVariable(name, value)` changes one while playing (the `theme on canvas` step).
 
 The colors the Mana client gives a meaning (names, floating texts of blows, minimap dots) keep the Mana client's
-values as defaults.
+values as defaults; those of the text codes are its hues, darkened to read on a light panel.
 
 **Page and surfaces**
 
@@ -108,6 +108,25 @@ values as defaults.
 | `--chat-announcement` | Announcements in the chat | `var(--highlight)` |
 | `--chat-party` | A line of the party chat | `#d9f7cf` |
 | `--chat-party-speaker` | Who said it | `#a4e58c` |
+
+**Text codes**
+
+What a script paints with a text code in a dialog's line or a quest's text, on a panel. The Mana client's ten
+colors, darkened in the neutral look so that each keeps 4.5:1 on `--surface` (the smoke test's `neutral look`
+step measures them); a theme that changes the surface should look at these too.
+
+| Variable | Role | Default |
+|---|---|---|
+| `--text-code-0` | Text after `##0` (the Mana client's black) | `var(--text)` |
+| `--text-code-1` | After `##1` (its red) | `#c41c1c` |
+| `--text-code-2` | After `##2` (its green) | `#1a7a1a` |
+| `--text-code-3` | After `##3` (its blue) | `#1a3fd6` |
+| `--text-code-4` | After `##4` (its orange) | `#a35400` |
+| `--text-code-5` | After `##5` (its yellow) | `#7a6400` |
+| `--text-code-6` | After `##6` (its pink) | `#c2109a` |
+| `--text-code-7` | After `##7` (its purple) | `#7a1ad6` |
+| `--text-code-8` | After `##8` (its gray) | `#5f6672` |
+| `--text-code-9` | After `##9` (its brown, as it is) | `#8e4c17` |
 
 **Drawn on the canvas (`js/theme.js` reads these)**
 
