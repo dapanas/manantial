@@ -2,14 +2,37 @@
 // Copyright © 2026 Daniel Pérez and contributors
 import { t } from './texts.js';
 // Game catalogs read from the client data XML: which sprite and which name each NPC, monster and item has.
-// The includes of settings.xml are followed, as the Mana client does. Items are the exception: they are
-// spread over more than a thousand files, so they are read from an index that the file server builds
-// (tools/serve.py, /index/items.json).
+// The includes are followed from settings.xml down, as the Mana client does (resources/settingsmanager.cpp):
+// an <include file> is relative to the file that has it, an <include name> is a path of the data, in any file
+// and to any depth. Two exceptions, for the sake of a phone. The files a <monsters> or an <npcs> file includes
+// (the base data keeps each class in a file of its own, hundreds of them) are read only when a class nobody
+// described shows up, and then only the one file whose name carries the class ("monster1002_Maggot.xml",
+// "npc100.xml") when it has such a name. Items are spread over more than a thousand files, so they are read
+// from an index that the file server builds (tools/serve.py, /index/items.json).
 
 // A player's body: item -100 of the base data (items/racesprite), with the skin, underwear and eye palettes.
 const RACES_FILE = 'items/racesprite/item00100_Deprecated.xml';
 const BASE_RACE = '-100';
 const ITEM_INDEX = 'index/items.json';
+// The offset between a monster's id in the data and its class on the server when no <monsters offset> was
+// read yet (the Mana client's resources/monsterdb.cpp, OLD_TMWATHENA_OFFSET).
+const DEFAULT_MONSTER_OFFSET = 1002;
+// Which kind of being the files included by a root describe, and how a file of one class is named.
+const DEFERRED_ROOTS = { monsters: 'monster', npcs: 'npc' };
+const CLASS_FILE = { monster: /(?:^|\/)monster(\d+)(?:_[^/]*)?\.xml$/, npc: /(?:^|\/)npc(\d+)(?:_[^/]*)?\.xml$/ };
+
+/** The path of the data an <include> of `from` names: "file" beside the file that has it, "name" as written. */
+function includedPath(node, from) {
+  const file = node.getAttribute('file');
+  if (!file) return node.getAttribute('name') || '';
+  const parts = [];
+  for (const part of [...from.split('/').slice(0, -1), ...file.split('/')]) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  return parts.join('/');
+}
+
 const NO_DATA = { description: '', type: '', icon: null, sprites: null, attackAction: null, facts: [], effect: '', weight: 0,
   sounds: {}, replacements: [], missile: null, hitEffect: null, criticalHitEffect: null };
 
@@ -58,8 +81,13 @@ export class GameData {
     this.resources = resources;
     this.itemIndex = itemIndex;
     this.npcs = new Map();       // class -> {sprites}, each sprite {reference, variant}, in drawing order
-    this.npcIncludes = [];       // files that npcs.xml includes, read only when an unknown class shows up
-    this.npcIncludesRead = null; // promise of that reading, once it was asked for
+    // The files the monster and NPC files include, read only when an unknown class shows up. lists: [{file,
+    // offset}] not yet looked at; byClass: class -> file, for the files named after their class; reading: class
+    // -> promise of a search under way. offset: the monster offset in force where the include was written.
+    this.deferred = { monster: { lists: [], byClass: new Map(), reading: new Map() },
+      npc: { lists: [], byClass: new Map(), reading: new Map() } };
+    this.filesRead = new Set();  // every catalog file read or set aside: none is read twice, whatever includes it
+    this.monsterOffset = DEFAULT_MONSTER_OFFSET;   // of the last <monsters offset> read at the start
     // class -> {name, sprites, sounds: {hit, miss, hurt, die: [file…]}, attack: {missile, hitEffect,
     // criticalHitEffect}} (its <attack id="1">, the one the Mana client plays for tmwAthena's blows)
     this.monsters = new Map();
@@ -85,11 +113,12 @@ export class GameData {
 
   async load() {
     const settings = await this.resources.xml('settings.xml');
-    const files = [...settings.querySelectorAll('include')].map((n) => n.getAttribute('file'))
+    const files = [...settings.children].filter((n) => n.tagName === 'include')
+      .map((n) => includedPath(n, 'settings.xml'))
       .filter((f) => /^(npcs|monsters|items|effects|status-effects)\b|^quests\.d\//.test(f));   // quests.xml is the base's log
     files.unshift('effects.xml');     // the Mana client loads it without settings.xml naming it
-    const roots = await Promise.all(files.map((f) => this.resources.xml(f).catch(() => null)));
-    for (const root of roots) if (root) this._readCatalog(root);
+    for (const file of files) this.resources.xml(file).catch(() => null);   // asked for together, read in order
+    for (const file of files) await this._readFile(file);
     await this._loadItemIndex();
     await this._loadEmotes();
     const races = await this.resources.xml(RACES_FILE).catch(() => null);
@@ -116,12 +145,26 @@ export class GameData {
     }
   }
 
+  /** Reads a catalog file and, one after another, the files it includes that are not set aside. */
+  async _readFile(file) {
+    if (!file || this.filesRead.has(file)) return;     // also what stops a file that includes itself
+    this.filesRead.add(file);
+    const root = await this.resources.xml(file).catch(() => null);
+    if (!root) return;
+    if (root.tagName === 'monsters' && root.hasAttribute('offset')) {
+      this.monsterOffset = parseInt(root.getAttribute('offset'), 10) || 0;
+    }
+    for (const included of this._readCatalog(root, file, this.monsterOffset)) await this._readFile(included);
+  }
+
   /**
-   * Reads one catalog file: the NPCs, monsters, effects, quest variables and items written in it.
-   * included: the file came through an <include> of npcs.xml, so it does not replace a class already read.
+   * Reads one catalog file: the NPCs, monsters, effects, quest variables and items written in it. Returns the
+   * files it includes that are to be read now; those of a monster or NPC file are set aside (this.deferred).
+   * offset: what a monster's id is added to. late: the file was set aside and is read after the start, so it
+   * does not replace a class already read (in the Mana client the game's own files, read after it, would win).
    */
-  _readCatalog(root, included = false) {
-    const offset = parseInt(root.getAttribute('offset') || '0', 10);
+  _readCatalog(root, file, offset, late = false) {
+    const includes = [];
     for (const node of root.children) {
       const id = parseInt(node.getAttribute('id'), 10);
       // A being may be made of several sprites (body, hair, clothes; a monster and its shadow).
@@ -137,8 +180,9 @@ export class GameData {
       } else if (node.tagName === 'var') {
         this._readQuest(id, node);
       } else if (node.tagName === 'npc') {
-        if (!included || !this.npcs.has(id)) this.npcs.set(id, { sprites });
+        if (!late || !this.npcs.has(id)) this.npcs.set(id, { sprites });
       } else if (node.tagName === 'monster') {
+        if (late && this.monsters.has(id + offset)) continue;
         const attack = [...node.children].find((n) => n.tagName === 'attack' && n.getAttribute('id') === '1');
         this.monsters.set(id + offset, { name: node.getAttribute('name'), sprites, sounds: readSounds(node), attack: {
           missile: attack?.getAttribute('missile-particle') || null,
@@ -154,11 +198,59 @@ export class GameData {
           type: node.getAttribute('type') || '',
           icon: image ? 'graphics/items/' + image : null,
         });
-      } else if (node.tagName === 'include' && root.tagName === 'npcs' && node.getAttribute('name')) {
-        // The base data keeps each of its NPC classes in a file of its own: hundreds of files that a game
-        // with its own NPCs may never need.
-        this.npcIncludes.push(node.getAttribute('name'));
+      } else if (node.tagName === 'include') {
+        const included = includedPath(node, file);
+        const kind = DEFERRED_ROOTS[root.tagName];
+        // The base data keeps each of its monster and NPC classes in a file of its own: hundreds of files
+        // that a game with its own may never need. The items' come through the index.
+        if (kind && included) this.deferred[kind].lists.push({ file: included, offset });
+        else if (included && root.tagName !== 'items') includes.push(included);
       }
+    }
+    return includes;
+  }
+
+  /**
+   * Looks in the files set aside for a class of monster or NPC nobody described. A file named after a class
+   * is read only for that class; any other one (a list of them, a file of several) is read at the first search.
+   * One search per class at a time; a class the data does not have is asked for once.
+   */
+  _findClass(kind, id) {
+    const deferred = this.deferred[kind];
+    if (!deferred.reading.has(id)) deferred.reading.set(id, this._searchClass(kind, id));
+    return deferred.reading.get(id);
+  }
+
+  async _searchClass(kind, id) {
+    const deferred = this.deferred[kind];
+    const known = kind === 'monster' ? this.monsters : this.npcs;
+    const classOf = (number, offset) => Number(number) + (kind === 'monster' ? offset : 0);
+    const read = async (file, offset) => {
+      this.filesRead.add(file);
+      const root = await this.resources.xml(file).catch(() => null);
+      if (!root) return;
+      const own = kind === 'monster' && root.hasAttribute('offset') ? parseInt(root.getAttribute('offset'), 10) || 0 : offset;
+      // What such a file includes in turn is of the same kind and is set aside too, whatever its root says.
+      for (const included of this._readCatalog(root, file, own, true)) deferred.lists.push({ file: included, offset: own });
+    };
+    // The lists are gone through by one search at a time: another one waits for it instead of finding them taken.
+    const sortLists = async () => {
+      while (deferred.lists.length) {
+        const lists = [];
+        for (const { file, offset } of deferred.lists.splice(0)) {
+          if (this.filesRead.has(file)) continue;
+          const named = CLASS_FILE[kind].exec(file);
+          if (!named) lists.push(read(file, offset));
+          else if (!deferred.byClass.has(classOf(named[1], offset))) deferred.byClass.set(classOf(named[1], offset), { file, offset });
+        }
+        await Promise.all(lists);
+      }
+    };
+    for (let depth = 0; depth < 8 && !known.has(id); depth++) {
+      await (deferred.sorting = (deferred.sorting || Promise.resolve()).then(sortLists));
+      const named = deferred.byClass.get(id);
+      if (known.has(id) || !named || this.filesRead.has(named.file)) break;
+      await read(named.file, named.offset);     // it may include others in turn: once more round the lists
     }
   }
 
@@ -349,19 +441,18 @@ export class GameData {
    * A class that the files read at the start do not have is looked for in the files npcs.xml includes.
    */
   async npcSprites(npcClass) {
-    if (!this.npcs.has(npcClass)) await (this.npcIncludesRead ||= this._readNpcIncludes());
+    if (!this.npcs.has(npcClass)) await this._findClass('npc', npcClass);
     return this.npcs.get(npcClass)?.sprites || [];
   }
 
-  async _readNpcIncludes() {
-    // An included file may include others (npcs/_include.xml lists one file per class).
-    while (this.npcIncludes.length) {
-      await Promise.all(this.npcIncludes.splice(0).map((file) => this.resources.xml(file)
-        .then((root) => this._readCatalog(root, true)).catch(() => null)));
-    }
-  }
-
+  /** What the data says of a monster class, or null: only what was read so far (see monsterInfo). */
   monster(monsterClass) { return this.monsters.get(monsterClass) || null; }
+
+  /** The same, after looking for the class in the files the monster files include. */
+  async monsterInfo(monsterClass) {
+    if (!this.monsters.has(monsterClass)) await this._findClass('monster', monsterClass);
+    return this.monsters.get(monsterClass) || null;
+  }
 
   item(id) { return this.items.get(id) || { ...NO_DATA, name: t('item.unnamed', { id }) }; }
 
@@ -369,7 +460,11 @@ export class GameData {
    *  its id, a monster's by "m" and its id; '' when it is neither or the data does not have it. */
   linkName(target) {
     const monster = /^m(\d+)/.exec(target);
-    if (monster) return this.monsters.get(Number(monster[1]))?.name || '';
+    if (monster) {
+      const known = this.monsters.get(Number(monster[1]));
+      if (!known) this._findClass('monster', Number(monster[1]));   // for the next time the text is shown
+      return known?.name || '';
+    }
     return this.items.get(parseInt(target, 10))?.name || '';
   }
 

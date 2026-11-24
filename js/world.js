@@ -372,7 +372,7 @@ export async function dressBeing(being, data, resources) {
   let listed;      // [{reference, variant}…]: the body first
   if (being.type === 'player') listed = [{ reference: data.playerSprite(being.gender) }];
   else if (being.type === 'npc') listed = await data.npcSprites(being.species);
-  else listed = data.monster(being.species)?.sprites || [];
+  else listed = (await data.monsterInfo(being.species))?.sprites || [];
   const reference = listed[0]?.reference;
   if (!reference) return;
   const signature = lookSignature(being, data);
@@ -612,6 +612,18 @@ export class World {
     if (being.dressedAs !== undefined && being.dressedAs !== lookSignature(being, this.data)) this._dress(being);
   }
 
+  /** A monster's name is its class's in the data, which may still be on its way: it stays empty until then. */
+  _nameMonster(being) {
+    being.name = this.data.monster(being.species)?.name || '';
+    if (being.name) return;
+    const species = being.species;
+    this.data.monsterInfo(species).then((info) => {
+      if (!info?.name || this.beings.get(being.id) !== being || being.species !== species) return;
+      being.name = info.name;
+      this.events.change();
+    }).catch(() => {});
+  }
+
   /** From the packet that describes another player, what it wears and shows. */
   _lookOf(p) {
     return { weapon: p.n('weapon'), shield: p.n('shield'), legs: p.n('head bottom'), hat: p.n('head top'),
@@ -628,7 +640,7 @@ export class World {
       Object.assign(being.look, look);
       this.beings.set(id, being);
       this._dress(being);
-      if (type === 'monster') being.name = this.data.monster(species)?.name || '';
+      if (type === 'monster') this._nameMonster(being);
       else this.connection.send('CMSG_NAME_REQUEST', { 'block id': id });
     } else {
       Object.assign(being, rest);
