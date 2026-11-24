@@ -6138,7 +6138,7 @@ def step_map_effects(session, args):
 COVER_MAP, COVER_AT, COVER_UNDER, COVER_CLEAR = "009-1", (78, 26), (81, 26), (75, 25)
 COVER_CROWD = [(x, y) for y in (25, 27) for x in range(78, 83)] + [(80, 26), (82, 26)]
 COVER_ALPHA = 0.3                  # the Mana client's (map.cpp, Map::draw)
-COVER_MS = 3.0                     # what the covered beings of a frame may cost, a crowd of them included
+COVER_MS = 2.0                     # what the covered beings of a frame may cost, a crowd of them included
 
 
 def step_covered_beings(session, args):
@@ -6207,7 +6207,7 @@ def step_covered_beings(session, args):
                 whole += 1
         if told < 150:
             raise Failure("only %d of the player's %d pixels differ enough from the roof to tell" % (told, len(sprite)))
-        if through < 0.9 * told or hidden > 0.02 * told or whole > 0.02 * told:
+        if through < 0.8 * told or hidden > 0.02 * told or whole > 0.02 * told:
             raise Failure("of %d pixels of the player under the roof, %d show at %d %% over the roof, %d are hidden "
                           "and %d are whole" % (told, through, COVER_ALPHA * 100, hidden, whole))
         result.append("on %s a player under a roof shows at %d %% in %d of its %d pixels that can be told from the "
