@@ -23,6 +23,9 @@
      local port answers a table of request targets (what is served, what is not however it is written, what is
      refused), crafted Range and Content-Length headers, always and without raising; its connections time out.
 
+  8. the jobs test-world/ci.sh splits the smoke test into (what the repository's workflow runs side by side)
+     name only groups that exist and leave no step out.
+
 Whatever the machine lacks is warned about and skipped: Node for step 1, the server's protocol.py for step 2.
 Usage: tools/validate.py [--forbid WORD ...] [--forbid-file FILE ...] [--theme FILE ...]. Uses only the standard library.
 """
@@ -41,6 +44,19 @@ from pathlib import Path
 
 CLIENT = Path(__file__).resolve().parent.parent
 PROTOCOL = Path(os.environ.get("TMWA_PROTOCOL_PY", "tmwa/tools/protocol.py"))
+
+
+def validate_ci_jobs():
+    """Every step of the smoke test is in a job of test-world/ci.sh, whose groups all exist."""
+    script = CLIENT / "test-world" / "ci.sh"
+    if not script.exists() or not shutil.which("bash"):
+        print("validate: WARNING: test-world/ci.sh or bash is missing; its jobs were not checked")
+        return 0
+    done = subprocess.run(["bash", str(script), "steps"], capture_output=True, text=True)
+    if done.returncode:
+        print((done.stderr or done.stdout).strip() or "FAIL: test-world/ci.sh steps failed")
+        return 1
+    return 0
 
 
 def validate_texts():
@@ -697,6 +713,7 @@ def main():
     failures += validate_theme([sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--theme"])
     failures += validate_file_server()
     failures += validate_server_list()
+    failures += validate_ci_jobs()
     if failures:
         return 1
     print("validate (web client): PASS (%d modules)" % len(modules))

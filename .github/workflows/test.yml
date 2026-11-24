@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright © 2026 Daniel Pérez and contributors
+#
+# Validates the client and plays the smoke test against the test world. Everything it does is in
+# test-world/ci.sh, which runs the same on any Linux machine (docs/testing.md, "On a machine with nothing").
+# The server and the bridge are built once per fixed commit and kept in the cache; the smoke test is split
+# into the jobs of test-world/ci.sh, each on a world of its own.
+name: Test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      group:
+        description: "Only this group of the smoke test (tools/smoke_test.py --list); empty: all of it"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI_ROOT: /home/runner/.cache/manantial-ci
+
+jobs:
+  prepare:
+    name: Validate and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      programs: ${{ steps.plan.outputs.programs }}
+      data: ${{ steps.plan.outputs.data }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Plan the jobs
+        id: plan
+        env:
+          GROUP: ${{ inputs.group }}
+        run: |
+          test-world/ci.sh pins >>"$GITHUB_OUTPUT"
+          if [ -z "$GROUP" ]; then
+            echo "jobs=$(test-world/ci.sh jobs)" >>"$GITHUB_OUTPUT"
+          elif [[ "$GROUP" =~ ^[a-z]+$ ]]; then
+            echo "jobs=[\"group:$GROUP\"]" >>"$GITHUB_OUTPUT"
+          else
+            echo "::error::not a group of the smoke test: see tools/smoke_test.py --list"
+            exit 1
+          fi
+      - name: The server and the bridge, from the cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.CI_ROOT }}/tmwa
+            ${{ env.CI_ROOT }}/bridge
+          key: programs-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ steps.plan.outputs.programs }}
+      - name: Build what the cache did not have
+        run: test-world/ci.sh build
+      - name: The server data and the client data, from the cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CI_ROOT }}/data
+          key: data-${{ steps.plan.outputs.data }}
+      - name: Fetch what the cache did not have
+        run: test-world/ci.sh data
+      - name: Validate
+        env:
+          TMWA_PROTOCOL_PY: ${{ env.CI_ROOT }}/tmwa/protocol.py
+        run: python3 tools/validate.py
+
+  smoke:
+    name: Smoke test (${{ matrix.job }})
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.prepare.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The server and the bridge, from the cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.CI_ROOT }}/tmwa
+            ${{ env.CI_ROOT }}/bridge
+          key: programs-${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-${{ needs.prepare.outputs.programs }}
+          fail-on-cache-miss: true
+      - name: The server data and the client data, from the cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CI_ROOT }}/data
+          key: data-${{ needs.prepare.outputs.data }}
+          fail-on-cache-miss: true
+      - name: Start the test world
+        run: test-world/ci.sh up
+      - name: Smoke test
+        env:
+          JOB: ${{ matrix.job }}
+        run: |
+          if [[ "$JOB" == group:* ]]; then
+            test-world/ci.sh smoke --group "${JOB#group:}"
+          else
+            test-world/ci.sh job "$JOB"
+          fi
+      - name: Stop the test world
+        if: always()
+        run: test-world/ci.sh down
+      - name: Keep the logs and the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ env.CI_ROOT }}/log
+          if-no-files-found: warn
+          retention-days: 7
