@@ -140,7 +140,7 @@ export class Connection {
     this.onClose = null;
     this.closed = false;
     this.sent = {};            // how many packets of each name were sent
-    this.sentTimes = {};       // for tests: when the last few packets of each name were sent
+    this.sentTimes = {};       // when the last few packets of each name were sent (the spells' pace, and tests)
     this.lastReceived = 0;     // performance.now() of the last bytes that arrived
     this.silent = false;       // see goSilent()
     this.lost = { sent: [], received: [] };   // for tests: names of packets lost on the way, each way
