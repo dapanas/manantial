@@ -1071,6 +1071,8 @@ function leaveGame() {
   partyListDrawn = '';
   deathCard.asking = false;
   deathCard.drawn = '';
+  talk.open = false;
+  talk.answered = -Infinity;
   $('game-screen').classList.remove('local-dead');
   releaseMaps(null);
   if (world) world.close();
@@ -3741,6 +3743,7 @@ function drawDeathCard() {
   if (dead !== was) {
     if (!dead) deathCard.askedAt = -Infinity;
     else deathCard.deafSince = performance.now();
+    placeDialog();                 // a dialog waits out of sight while dead
     // The bag's buttons and the shortcuts follow: unavailable while dead.
     if (world) drawHud();
   }
@@ -4028,6 +4031,8 @@ function drawStorage() {
   $('game-screen').classList.toggle('storage-open', open);
   if (!open) {
     if (box.hidden) return;
+    // A dialog that waited behind the window comes under the finger: it takes no tap for a moment.
+    talk.deafSince = performance.now();
     // A field of the window that has the focus lets go of it: hidden with it, it would keep a phone's keyboard up.
     if (box.contains(document.activeElement)) document.activeElement.blur();
     box.hidden = true;
@@ -4043,6 +4048,7 @@ function drawStorage() {
     hideWindows();
     closeChat();
     box.hidden = false;
+    talk.answered = -Infinity;     // what a dialog says after the storage no longer follows the player's answer
     storagePick.from = null;
     storageMovedAt = -Infinity;
     storageOrder = '';
@@ -4651,7 +4657,37 @@ function showOverlay(text, buttonText, action, { detail = '', error = false, sec
 // mainButton: Next or Close, for Space and Enter. choice: the buttons of a choice, its options and then "Leave"
 // (leaveButton); highlight: the one Enter or Space picks. field: a prompt's input.
 const talk = { made: 0, changes: [], clearOnNext: false, mainButton: null, choice: null, leaveButton: null,
-  highlight: 0, field: null };
+  highlight: 0, field: null, open: false, answered: -Infinity, deafSince: -Infinity };
+// The buttons of a dialog take no tap for this long after they come under the finger without the player's
+// doing: a dialog a script opens by itself, one that goes on when the server closes the storage window that
+// covered it, one that shows again after a resurrection. A tap on its way to what was there would answer it.
+// Not after the player's own answer to the dialog (Next, an option, a prompt's Accept): what follows it takes
+// a tap at once. Keys are not held back. The death card, the player menu and the storage window do the same.
+const DIALOG_TAPS_AFTER_MS = 350;
+const DIALOG_ANSWER_MS = 2000;       // what comes this long after the player's answer no longer follows it
+
+function dialogDeaf() { return performance.now() - talk.deafSince < DIALOG_TAPS_AFTER_MS; }
+
+/** Shows the dialog or not: one that is open waits out of sight while the local player is dead (the server
+ *  holds the NPC through a death and a resurrection in place; a respawn ends the dialog). */
+function placeDialog() {
+  const hidden = !talk.open || localDead();
+  if ($('dialog').hidden === hidden) return;
+  $('dialog').hidden = hidden;
+  if (!hidden) {
+    talk.deafSince = performance.now();     // back in sight without the player's doing
+    $('bag').hidden = true;
+  }
+  updateButtons();
+}
+
+/** The dialog is open, or over, from now on. */
+function openDialog(open) {
+  talk.open = open;
+  placeDialog();
+  if (open && !$('dialog').hidden) $('bag').hidden = true;
+  updateButtons();
+}
 
 /** Whether the screen is used with a mouse and a keyboard rather than a finger: its main pointer is a mouse or
  *  a touchpad, or it has no touch pointer at all. body has the class "keyboard-first" while it is. */
@@ -4736,8 +4772,8 @@ function onDialog(event) {
     drawChanges();
     $('dialog-speaker').textContent = '';
     $('dialog-buttons').replaceChildren();
-    box.hidden = true;
-    updateButtons();
+    talk.answered = -Infinity;
+    openDialog(false);
     return;
   }
   if (event.type === 'clear') {
@@ -4757,18 +4793,23 @@ function onDialog(event) {
       talk.made++;
     }
     $('dialog-buttons').replaceChildren();
-    if (box.hidden) {
+    if (!talk.open) {
       // The script pays before speaking: what was received just before the dialog opened is shown in it too.
       const now = performance.now();
       talk.changes = mergeNotices(recentNotices.filter((n) => now - n.time < 1500).map((n) => n.text));
       drawChanges();
     }
-    box.hidden = false;
-    $('bag').hidden = true;
-    updateButtons();
+    openDialog(true);
     return;
   }
-  const button = createButton;
+  // The buttons take no tap for a moment unless they follow the player's own answer; a key is not a tap (the
+  // click a key makes has no detail).
+  if (performance.now() - talk.answered > DIALOG_ANSWER_MS) talk.deafSince = performance.now();
+  talk.answered = -Infinity;
+  const button = (text, action, className) => createButton(text, (e) => {
+    if (e && e.detail > 0 && dialogDeaf()) return;
+    action();
+  }, className);
   talk.mainButton = null;
   talk.choice = null;
   talk.leaveButton = null;
@@ -4776,6 +4817,7 @@ function onDialog(event) {
   if (event.type === 'next') {
     talk.mainButton = button(t('dialog.next'), () => {
       talk.clearOnNext = true;
+      talk.answered = performance.now();
       $('dialog-buttons').replaceChildren();
       world.dialogNext();
     });
@@ -4786,6 +4828,7 @@ function onDialog(event) {
     const options = event.options.map((option, i) => {
       const b = button(cleanText(option, data), () => {
         talk.clearOnNext = true;
+        talk.answered = performance.now();
         $('dialog-buttons').replaceChildren();
         world.dialogChoose(i);
       }, i === 0 ? '' : 'secondary');
@@ -4809,6 +4852,7 @@ function onDialog(event) {
     if (isNumber) field.value = '0';
     const accept = () => {
       talk.clearOnNext = true;
+      talk.answered = performance.now();
       $('dialog-buttons').replaceChildren();
       if (isNumber) world.dialogNumber(field.value); else world.dialogText(field.value);
     };
@@ -4825,14 +4869,11 @@ function onDialog(event) {
       talk.changes = [];
       drawChanges();
       $('dialog-speaker').textContent = '';
-      box.hidden = true;
-      updateButtons();
+      openDialog(false);
     });
     $('dialog-buttons').replaceChildren(talk.mainButton);
   }
-  box.hidden = false;
-  $('bag').hidden = true;
-  updateButtons();
+  openDialog(true);
 }
 
 function setUpChat() {
@@ -5177,7 +5218,7 @@ window.webClient = {
   }),
   quests: () => [...world.quests].map(([id, value]) => ({ id, value })),
   dialog: () => ({
-    open: !$('dialog').hidden, speaker: $('dialog-speaker').textContent, text: $('dialog-text').innerText,
+    open: !$('dialog').hidden, covered: talk.open && $('dialog').hidden, deaf: !$('dialog').hidden && dialogDeaf(), speaker: $('dialog-speaker').textContent, text: $('dialog-text').innerText,
     // The lines as drawn: a separator, or the runs of a line, each with its text, the text code that colors it
     // (0 to 9, or null), and the color and weight it is drawn with; and every element the text holds.
     lines: testPaintedLines([...$('dialog-text').children]),
@@ -5230,6 +5271,7 @@ window.webClient = {
   /** How many packets of each name the client has sent to the map server, as {name: count}: lets a test see
    *  that something sent nothing. */
   packetsSent: () => ({ ...world.connection.sent }),
+  packetTimes: (name) => [...(world.connection.sentTimes[name] || [])],
   /** The texts of the notices on screen right now, oldest first. The button a notice may carry is the
    *  control noticeButton. */
   notices: () => [...$('notices').children].map((e) => (e.querySelector('span') || e).textContent),

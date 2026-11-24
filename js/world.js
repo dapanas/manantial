@@ -789,7 +789,9 @@ export class World {
             this.attacking = false;
             this.pendingAction = null;
             this.storage.died();
-            this._dropDialog();
+            // The dialog stays: the server holds the NPC through the death (pc_damage leaves npc_id alone)
+            // and lets go of it only at the respawn's map change. The interface covers it meanwhile.
+            if (this.shop) this.shopClose();
             if (news) this.trade.died();
             this.events.died();
           }
@@ -1340,8 +1342,9 @@ export class World {
 
   // --- what the player asks for --------------------------------------------------------------------------
 
-  /** Called on entering a new map (or on respawning): the server already moved the character. */
-  /** The server lets go of the NPC without saying so when the player dies or changes map. */
+  /** The dialog and the shop are over without an answer: the server lets go of the NPC without saying so when
+   *  the map changes, which a respawn does too (clif_parse_LoadEndAck), and the connection is lost with it. Not
+   *  at a death: the server holds the NPC then, and a script goes on if the player is resurrected in place. */
   _dropDialog() {
     if (this.shop) this.shopClose();
     if (this.activeNpc === null) return;

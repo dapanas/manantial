@@ -140,6 +140,7 @@ export class Connection {
     this.onClose = null;
     this.closed = false;
     this.sent = {};            // how many packets of each name were sent
+    this.sentTimes = {};       // for tests: when the last few packets of each name were sent
     this.lastReceived = 0;     // performance.now() of the last bytes that arrived
     this.silent = false;       // see goSilent()
     this.lost = { sent: [], received: [] };   // for tests: names of packets lost on the way, each way
@@ -179,6 +180,8 @@ export class Connection {
     const bytes = build(name, values, tail);
     if (!this.lost.sent.includes(name)) this.ws.send(bytes);
     this.sent[name] = (this.sent[name] || 0) + 1;
+    (this.sentTimes[name] = this.sentTimes[name] || []).push(performance.now());
+    if (this.sentTimes[name].length > 16) this.sentTimes[name].shift();
   }
 
   close() {

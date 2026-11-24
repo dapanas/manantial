@@ -36,14 +36,16 @@
 //   comes, what the server sent before it heard the close (the status of a move just asked) must not open the
 //   window again: lists and a status are held, and forgotten when the answer comes. With no answer within
 //   CLOSE_WAIT_MS (the server held no storage open), a status held opens the storage after all: it was a new
-//   one. The server takes one close every 100 ms and drops the rest: a second one waits its turn.
+//   one. The server takes one close every 100 ms and drops the rest: each close waits its turn after the one
+//   before it, sent or still waiting. A close the server never answers, with no status since, is told once
+//   more: the server answers every close of a storage it holds open, so the first one was lost or dropped.
 // - A death closes nothing on the server, which goes on moving a dead player's items. This client keeps no
 //   storage open while the local player is dead, as it trades with nobody then: the open one is closed at the
 //   death, telling the server and the player, and one the server opens for a dead player (a script that opens
 //   it by itself; a dead player talks to no NPC) is closed at once, unseen.
 // - The server also closes the storage itself with that packet (when the player answers a trade request,
 //   accepting or declining), and on a map change, a respawn or the end of the session without any: the client
-//   then closes without a word (drop). A death alone closes nothing on the server, and nothing here.
+//   then closes without a word (drop).
 
 import { t } from './texts.js';
 
@@ -69,7 +71,7 @@ export class Storage {
     // isEquipment, at}.
     this._asked = [];
     this._closing = null;          // {timer, status}: the client closed and the server has not answered yet
-    this._lastClose = -Infinity;   // when the last CMSG_CLOSE_STORAGE went out
+    this._lastClose = -Infinity;   // when the last CMSG_CLOSE_STORAGE went out, or is due to go out
   }
 
   _changed() {
@@ -284,27 +286,40 @@ export class Storage {
     return true;
   }
 
-  /** Tells the server to close the storage, no more often than it takes a close. Until it answers, a status is
-   *  held: one sent before it heard this close is forgotten with the answer; one that comes with no answer at
-   *  all was a storage opened anew. */
+  /** Sends a close no sooner than CLOSE_EVERY_MS after the one before it, whether that one went out already or
+   *  still waits its turn: two that go out together lose the second to the server's flood limit. */
+  _sendClose() {
+    const connection = this.world.connection;
+    const now = performance.now();
+    const due = Math.max(now, this._lastClose + CLOSE_EVERY_MS);
+    this._lastClose = due;
+    const send = () => {
+      if (this.world.connection === connection && !this.world.offline) connection.send('CMSG_CLOSE_STORAGE');
+    };
+    if (due > now) setTimeout(send, due - now); else send();
+  }
+
+  /** Tells the server to close the storage. Until it answers, a status is held: one sent before it heard this
+   *  close is forgotten with the answer; one that comes with no answer at all was a storage opened anew. With
+   *  neither an answer nor a status in CLOSE_WAIT_MS the close is told once more, and waited for as long. */
   _tellClose() {
     if (this.world.offline) return;
-    const connection = this.world.connection;
-    const send = () => {
-      if (this.world.connection !== connection || this.world.offline) return;
-      this._lastClose = performance.now();
-      connection.send('CMSG_CLOSE_STORAGE');
-    };
-    const wait = this._lastClose + CLOSE_EVERY_MS - performance.now();
-    if (wait > 0) setTimeout(send, wait); else send();
+    this._sendClose();
     this._endClosing();
-    const closing = { status: null };
-    closing.timer = setTimeout(() => {
+    const closing = { status: null, again: false };
+    const expired = () => {
       if (this._closing !== closing) return;
+      if (!closing.status && !closing.again && !this.world.offline) {
+        closing.again = true;
+        this._sendClose();
+        closing.timer = setTimeout(expired, CLOSE_WAIT_MS);
+        return;
+      }
       this._closing = null;
       if (closing.status) this._status(closing.status.used, closing.status.max);
       else this._held = { items: null, equipment: null };
-    }, CLOSE_WAIT_MS);
+    };
+    closing.timer = setTimeout(expired, CLOSE_WAIT_MS);
     this._closing = closing;
   }
 
