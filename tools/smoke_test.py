@@ -381,7 +381,10 @@ def walk_ends(session, start, begins=0.8, ends=4.0):
 
 
 def walk_next_to(session, target, reach=3, taps=30):
-    """Walks by tapping the ground until the player is within `reach` tiles of a being or of a tile."""
+    """Walks by tapping the ground until the player is within `reach` tiles of a being or of a tile. A tile whose
+    tap walked nowhere (it landed on something that is not ground: an NPC taller than its tile, a chest that
+    opens the storage) is not tapped again from the same place."""
+    useless = set()
     for _ in range(taps):
         clear_windows(session)       # a tap may have landed on an NPC: a shop or a dialog left open hides the HUD
         x, y = position(session)
@@ -400,9 +403,11 @@ def walk_next_to(session, target, reach=3, taps=30):
         # player's own tile and the walk never advances.
         nearer = lambda tx, ty: max(abs(target["x"] - tx), abs(target["y"] - ty)) < longest
         goal = next(((goal[0] + ox, goal[1] + oy) for ox, oy in ring
-                     if not covered(goal[0] + ox, goal[1] + oy) and nearer(goal[0] + ox, goal[1] + oy)), goal)
+                     if not covered(goal[0] + ox, goal[1] + oy) and nearer(goal[0] + ox, goal[1] + oy)
+                     and (x, y, goal[0] + ox, goal[1] + oy) not in useless), goal)
         session.tap(session.read("tilePoint(%d, %d)" % goal))
-        walk_ends(session, (x, y))
+        if not walk_ends(session, (x, y)):
+            useless.add((x, y) + goal)
     raise Failure("could not walk next to %s" % target.get("name", "(%d, %d)" % (target["x"], target["y"])))
 
 
@@ -9310,6 +9315,22 @@ def close_storage(session):
         session.until("the storage window to close", lambda: not storage_of(session)["open"], 4)
 
 
+def storage_left(player, home, what):
+    """How a storage step leaves a player: no storage window, no trade or request, no dialog, taking actions,
+    and back where the step found it, by walking there: the server takes its steps again, and the steps that
+    follow find the players where they were (a player left by the chest is in the way of whoever walks to it)."""
+    clear_windows(player)
+    close_chat(player)
+    leave_trade(player)
+    walk_next_to(player, {"x": home[0], "y": home[1], "name": "where the step began (%d, %d)" % home}, reach=1, taps=60)
+    player.until("the player to stop", lambda: not player.read("player()")["moving"], 6)
+    windows = player.read("windows()")
+    if storage_of(player)["open"] or windows["storage"] or windows["dialog"] or trade_of(player) \
+            or not player.read("state()")["canAct"]:
+        raise Failure("%s: the step leaves the storage open %r, the windows %r, the trade %r, can act %r" % (
+            what, storage_of(player)["open"], windows, trade_of(player), player.read("state()")["canAct"]))
+
+
 def storage_tap(session, side, item):
     """Taps an item of the storage window: side 'stored' or 'bag'. Returns the entry tapped."""
     since = time.time() - getattr(session, "last_storage_move", 0)
@@ -9420,6 +9441,7 @@ def step_storage(session, args):
     clear_windows(session)
     close_chat(session)
     results = []
+    home = position(session)
     # What a run that failed half way left stored is retrieved before anything else: the bag is whole again.
     open_storage(session, args.storage_chest)
     left = empty_storage(session)
@@ -9601,6 +9623,7 @@ def step_storage(session, args):
     wear(session, shirt, worn_at_start)
     if carried(session) != start:
         raise Failure("the bag ends with %r; it began with %r" % (carried(session), start))
+    storage_left(session, home, "the storage step")
     return "; ".join(results)
 
 
@@ -9655,6 +9678,7 @@ def step_storage_fed(session, args):
     close_chat(session)
     no_party(session)
     results = []
+    home = position(session)
     if args.storage_chest:
         open_storage(session, args.storage_chest)
         empty_storage(session)
@@ -9687,7 +9711,9 @@ def step_storage_fed(session, args):
         if carried(session) != start and args.banker:
             banker_menu(session, args.banker, 3, lambda: carried(session) == start, "the banker to take back what the login gave")
             close_dialog(session)
-        if carried(session) != start:
+        # With no banker to take it back, what the login gave stays; nothing may be missing.
+        gifts = {item: amount - start.get(item, 0) for item, amount in carried(session).items() if amount != start.get(item, 0)}
+        if any(amount < 0 for amount in gifts.values()) or set(start) - set(carried(session)) or (gifts and args.banker):
             raise Failure("the bag ends with %r; it began with %r" % (carried(session), start))
         results.append("connection lost with the storage open (for real): window gone, back in the game, the storage opens again with what was stored")
 
@@ -10087,13 +10113,15 @@ def step_storage_fed(session, args):
     load_page_again(session)
     login_slot(session)
     log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+    in_view(session)
+    storage_left(session, home, "the fed storage step")
     return "; ".join(results)
 
 
 def step_storage_trade(session, args):
     """While a script holds the first player's storage open, the second player's trade request is answered
     "busy" by the server: the second is told so, the first sees no request and keeps its window. With the
-    storage closed the request arrives."""
+    storage closed the request arrives. Both players end free and where the step found them."""
     if not args.storage_chest:
         raise Skip("no chest given (--storage-chest)")
     other = second_player(args)
@@ -10101,6 +10129,7 @@ def step_storage_trade(session, args):
     for player in (session, other):
         close_chat(player)
         clear_windows(player)
+    homes = position(session), position(other)
     open_storage(session, args.storage_chest)
     try:
         here = session.read("player()")
@@ -10122,7 +10151,11 @@ def step_storage_trade(session, args):
     session.until("the request to show once the storage closed", lambda: trade_state(session) == "asked", 8, step=0.1)
     session.tap_control("tradeDecline")
     wait_both(session, other, "the request to end", lambda s: trade_of(s) is None)
-    return "storage open: %r for who asks, no request shown; storage closed: the request arrives" % wanted
+    storage_left(session, homes[0], "the first player after the storage and the trade request")
+    storage_left(other, homes[1], "the second player after the storage and the trade request")
+    other.until("the first player in sight again", lambda: being(other, me), 8)
+    return ("storage open: %r for who asks, no request shown; storage closed: the request arrives; both walked "
+            "back to where they were" % wanted)
 
 
 def step_health(session, args):
