@@ -317,7 +317,7 @@ _Avoid_: object, thing
 
 **Inventory**:
 The items a character carries, each in a numbered slot with an amount.
-_Avoid_: bag (that is the window), backpack, storage
+_Avoid_: bag (that is the window), backpack, storage (that is the account's)
 
 **Slot**:
 One place in the inventory.
@@ -335,6 +335,15 @@ _Avoid_: equip position, body part, layer
 What a worn piece does to another part of the look while it is worn, as its item's `<replace>` says: hides it,
 or shows another piece or hair style in its place, maybe only facing one way.
 _Avoid_: override, swap, hide rule
+
+**Storage**:
+The items an account keeps on the server outside any character's inventory, each in a numbered slot with an
+amount, shared by the account's characters. A script opens it (a banker's dialog, a chest) and the server
+closes it when the character leaves the map. While it is open, to store is to move an item from the inventory
+into it, and to retrieve, to move one back. What a browser keeps for the page is always "the browser's
+storage".
+_Avoid_: bank (coins kept by a banker are a script's matter), warehouse, vault, stash, deposit and withdraw
+(for store and retrieve)
 
 **Item facts**:
 What an item does, as the client data says it: the attack, defence and stats a piece of equipment adds, what it
@@ -407,6 +416,12 @@ _Avoid_: accept (that is for the trade request), commit, finish, finalize
 The window of a trade: the other player's offer, the local player's offer, the bag to pick items from, and the
 buttons to confirm, agree or cancel.
 _Avoid_: trade dialog, trade panel
+
+**Storage window**:
+The window of an open storage: what is stored, with how many slots are used of how many there are, over what
+the character carries, and a search field that narrows both lists. An item touched goes to the other list;
+of an item with an amount above one, how many is chosen first.
+_Avoid_: storage dialog, bank window, second bag
 
 **Player menu**:
 The small window that opens on tapping (or clicking) another player on the map: its name, its level, party and
@@ -715,7 +730,7 @@ _Avoid_: portrait, avatar, thumbnail
 
 **Window**:
 A panel that opens over the map and closes again: bag, status, quests, settings, party, shop, chat, keys, trade,
-player menu.
+storage, player menu.
 _Avoid_: panel, modal, popup
 
 **Bag**:
