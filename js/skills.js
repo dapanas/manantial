@@ -29,6 +29,7 @@ const DELAY = 4;                 // RFAIL_SKILLDELAY
 const PARTY = 4;                 // BSKILL_JOINPARTY
 const OWN_FAILURES = [27, 50, 52];   // SKILL_WARP, SKILL_STEAL, SKILL_ENVENOM: skills with words of their own
 const SPELL_EVERY_MS = 350;      // the server's 300 ms between two chat lines, and a margin for the way there
+const RAISE_WAIT_MS = 1500;      // how long a raise waits for the server's answer before another may be asked
 export const TARGET_MARK = '<TARGET>';   // in a spell's line: the target's name (ManaPlus's word for it)
 
 export class Skills {
@@ -37,16 +38,19 @@ export class Skills {
     // id -> {id, level, flags, mp, range, canRaise}: what the server last listed (SMSG_PLAYER_SKILLS).
     this.known = new Map();
     this.points = 0;               // skill points (SP_SKILLPOINT)
+    // A raise asked and not yet answered ({id, timer}): no other is asked meanwhile, or a double tap would spend
+    // twice. The server answers one it takes (SMSG_PLAYER_SKILL_UP) and says nothing of one it refuses.
+    this.raising = null;
   }
 
   /** A focus skill (pool skill) by the server's flags, and whether a script activated it. */
   isFocus(skill) { return !!(skill && skill.flags & POOL_FLAG); }
   isActive(skill) { return !!(skill && skill.flags & POOL_ACTIVATED); }
 
-  /** Whether the server would raise that skill now. */
+  /** Whether the server would raise that skill now, and no raise is waiting for its answer. */
   canRaise(id) {
     const skill = this.known.get(id);
-    return !!skill && skill.canRaise && skill.level > 0 && this.points >= skill.level;
+    return !this.raising && !!skill && skill.canRaise && skill.level > 0 && this.points >= skill.level;
   }
 
   /** Asks the server to raise a skill (CMSG_SKILL_LEVELUP_REQUEST). Returns whether it was asked. */
@@ -54,7 +58,16 @@ export class Skills {
     const world = this.world;
     if (world.offline || world.viewing || !this.canRaise(id)) return false;
     world.connection.send('CMSG_SKILL_LEVELUP_REQUEST', { 'skill id': id });
+    this.raising = { id, timer: setTimeout(() => { this.raising = null; world.events.change(); }, RAISE_WAIT_MS) };
+    world.events.change();
     return true;
+  }
+
+  /** The server answered the raise waiting, or listed the skills anew: another may be asked. */
+  _raiseAnswered() {
+    if (!this.raising) return;
+    clearTimeout(this.raising.timer);
+    this.raising = null;
   }
 
   /** The words of a skill failure, or '' when the Mana client has none for it. */
@@ -95,6 +108,7 @@ export class Skills {
           return [id, { id, level: r.n('info.level'), flags: r.n('info.flags'), mp: r.n('info.sp'),
             range: r.n('info.range'), canRaise: r.n('info.can raise') !== 0 }];
         }));
+        this._raiseAnswered();
         world.events.change();
         return true;
       case 'SMSG_PLAYER_SKILL_UP': {
@@ -102,6 +116,7 @@ export class Skills {
         const skill = this.known.get(id) || { id, flags: 0 };
         this.known.set(id, { ...skill, level: p.n('level'), mp: p.n('sp'), range: p.n('range'),
           canRaise: p.n('can raise') !== 0 });
+        this._raiseAnswered();
         world.events.change();
         return true;
       }
