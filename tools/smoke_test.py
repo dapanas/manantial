@@ -1401,6 +1401,13 @@ def step_death(session, args):
             session.key(key, True)
             session.wait(0.25)
             session.key(key, False)
+        # A tap on an NPC in view (a banker, a chest): no talk is sent.
+        npc = next((b for b in session.read("beings()") if b["type"] == "npc" and session.read("beingPoint(%d)" % b["id"])), None)
+        if npc:
+            session.tap(session.read("beingPoint(%d)" % npc["id"]))
+            session.wait(0.3)
+            if session.read("windows()")["dialog"] or session.read("windows()").get("storage"):
+                raise Failure("dead, a tap on the NPC %s opened something: %r" % (npc["name"], session.read("windows()")))
         session.key("ArrowLeft", True, MODIFIERS["Alt"])
         session.key("ArrowLeft", False, MODIFIERS["Alt"])
         session.wait(0.4)
@@ -10074,34 +10081,57 @@ def step_storage_fed(session, args):
         session.tap_control("partyDecline")
         session.until("the party invitation declined", lambda: not session.read("windows()")["partyInvitation"], 4)
 
-        # 8. A map change closes it on the server without a word: so does the client, without one. A death does
-        # not close it on the server: the window stays, with the death card, until the respawn's map change.
+        # 8. A map change closes it on the server without a word: so does the client, without one.
         feed_storage(session, 1, 500, [(0, slime, 3)])
         session.until("the fed storage", lambda: storage_of(session)["open"], 3)
         feed(session, "SMSG_PLAYER_WARP", {"map name": here, "x": me["x"], "y": me["y"]})
         session.until("the map change to close the storage window", lambda: not storage_of(session)["open"]
                       and not session.read("windows()")["storage"], 4)
         session.until("the game after the map change", lambda: session.read("state()")["canAct"], 6)
-        feed_storage(session, 1, 500, [(0, slime, 3)])
-        session.until("the fed storage", lambda: storage_of(session)["open"], 3)
-        fed_death(session)
-        session.wait(0.5)
-        dead = session.read("windows()")
-        if not dead["storage"] or not dead["deathCard"] or not storage_of(session)["open"]:
-            raise Failure("dead with the storage open: %r" % dead)
-        if not session.read("stacksOver('storageWindow', 'cards')"):
-            raise Failure("the death card is stacked over the storage window")
-        asked = sent(session, "CMSG_MOVE_FROM_STORAGE")
-        storage_tap(session, "stored", slime)
-        session.until("the stored item picked while dead", lambda: storage_of(session)["picked"], 3)
-        session.tap_control("storageMove")
-        session.until("a retrieve sent while dead (a death fed: the server never hears it)", lambda: sent(session, "CMSG_MOVE_FROM_STORAGE") == asked + 1, 3)
-        feed(session, "SMSG_PLAYER_WARP", {"map name": here, "x": me["x"], "y": me["y"]})
-        session.until("the respawn's map change to close the storage window", lambda: not storage_of(session)["open"]
-                      and not session.read("windows()")["deathCard"], 4)
         if sent(session, "CMSG_CLOSE_STORAGE") != closes:
             raise Failure("a map change made the client send %d storage closes" % (sent(session, "CMSG_CLOSE_STORAGE") - closes))
-        results.append("the server's close, a map change and a respawn close the window without a word to the server; a death keeps it open")
+        results.append("the server's close and a map change close the window without a word to the server")
+
+        # 9. A death closes it, and the server is told (a death closes nothing there: a banker's script goes on
+        # from the close), with a notice that says why. Dead, a storage the server opens is closed at once and
+        # never shows, without another notice. The respawn's map change then sends nothing.
+        feed_storage(session, 1, 500, [(0, slime, 3)])
+        session.until("the fed storage", lambda: storage_of(session)["open"], 3)
+        moves = sent_of(session, ("CMSG_MOVE_FROM_STORAGE", "CMSG_MOVE_TO_STORAGE"))
+        fed_death(session)
+        session.until("the death to close the storage window", lambda: not storage_of(session)["open"]
+                      and not session.read("windows()")["storage"], 3, step=0.05)
+        session.until("the server told of the storage closed by the death",
+                      lambda: sent(session, "CMSG_CLOSE_STORAGE") == closes + 1, 3, step=0.05)
+        noticed(session, text("storage.closedDead"), "a death with the storage open")
+        if not session.read("windows()")["deathCard"]:
+            raise Failure("dead after the storage closed, and no death card: %r" % session.read("windows()"))
+        feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})          # the server's answer to that close
+        session.until("the notice of the storage closed to go", lambda: text("storage.closedDead") not in session.read("notices()"), 8)
+        feed_storage(session, 1, 500, [(0, slime, 3)])
+        shown = 0
+        for _ in range(12):
+            shown += bool(storage_of(session)["open"] or session.read("windows()")["storage"])
+            session.wait(0.05)
+        if shown:
+            raise Failure("dead, a storage the server opened showed (seen open %d times of 12)" % shown)
+        session.until("the server told to close the storage it opened for a dead player",
+                      lambda: sent(session, "CMSG_CLOSE_STORAGE") == closes + 2, 3, step=0.05)
+        if text("storage.closedDead") in session.read("notices()"):
+            raise Failure("a storage closed before it showed was said closed: %r" % session.read("notices()"))
+        feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
+        feed(session, "SMSG_PLAYER_WARP", {"map name": here, "x": me["x"], "y": me["y"]})
+        session.until("the respawn's map change", lambda: not session.read("windows()")["deathCard"]
+                      and session.read("state()")["canAct"], 6)
+        if sent(session, "CMSG_CLOSE_STORAGE") != closes + 2 or sent_of(session, ("CMSG_MOVE_FROM_STORAGE", "CMSG_MOVE_TO_STORAGE")) != moves:
+            raise Failure("dead and respawned: %d storage closes sent instead of 2, moves %r then %r" % (
+                sent(session, "CMSG_CLOSE_STORAGE") - closes, moves, sent_of(session, ("CMSG_MOVE_FROM_STORAGE", "CMSG_MOVE_TO_STORAGE"))))
+        # Alive again, the storage opens as always.
+        feed_storage(session, 1, 500, [(0, slime, 3)])
+        session.until("the fed storage after the respawn", lambda: storage_of(session)["open"] and session.read("windows()")["storage"], 3)
+        feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
+        session.until("the fed storage to close", lambda: not storage_of(session)["open"], 3)
+        results.append("a death closes the window, tells the server and says so; dead, a storage the server opens is closed unseen; open again after the respawn")
         if session.read("errors()"):
             raise Failure("the fed storage raised: %r" % session.read("errors()")[:3])
     finally:
