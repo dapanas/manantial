@@ -18,6 +18,7 @@ Usage:
   smoke_test.py --url URL --account-prefix PREFIX --user USER [--character NAME] [--cdp-port 9333] [--npc NAME] [--prompt-npc NAME] [--shopkeeper NAME]
                 [--layered-npc NAME --layered-npc-sprites N --layered-npc-color RRGGBB]
                 [--summoner NAME] [--announcer NAME] [--painter NAME --painter-item ID]
+                [--storage-chest NAME] [--banker NAME --unstorable-item ID]
                 [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
                 [--second-user USER [--second-character NAME]]
                 [--creation-user USER [--creation-character NAME]] [--screenshots DIR]
@@ -73,6 +74,14 @@ Usage:
                       label) and a lone @@; ##1, a link whose label sets ##2, and text after it; text that would be markup in a page; a separator; ###keyTalk; and a
                       key nobody has. Then a text prompt whose answer it says back, and a choice whose options
                       carry codes
+  --storage-chest NAME
+                      an NPC that opens the storage with no dialog (openstorage and nothing else). The storage
+                      steps store and retrieve what the character carries (a piece of equipment and 3 or more
+                      of another item) and end with the storage empty: what a run that failed left there is
+                      retrieved by the next. Without it they say SKIP, or check only what is fed
+  --banker NAME       an NPC with a menu of four options: the storage opened with its dialog waiting (it then
+                      says a line that holds "closed again"), the storage opened after closing the dialog,
+                      an item no storage takes given (--unstorable-item ID, its id), and that item taken back
   --second-user USER  a second account, played in a second tab at the same time: the two players must see
                       each other, see each other sit, hear each other's chat, whisper to each other,
                       trade (both bags and coins end as they began) and make a party (both end in none). Its
@@ -425,8 +434,15 @@ def tap_being(session, being_id, opened, what):
 
 
 def clear_windows(session):
-    """Closes a shop or a dialog that a stray tap may have opened, so the ground can be tapped again."""
+    """Closes a storage window, a shop or a dialog that a stray tap may have opened, so the ground can be tapped
+    again."""
     windows = session.read("windows()")
+    if windows.get("storage"):
+        session.tap_control("closeStorage")
+        try:
+            session.until("the storage window to close", lambda: not session.read("windows()")["storage"], 2, step=0.05)
+        except Failure:
+            pass
     if windows["shop"]:
         session.tap_control("closeShop")
         try:
@@ -457,6 +473,10 @@ def close_dialog(session, limit=10.0):
         dialog = session.read("dialog()")
         if not dialog["open"]:
             return
+        if session.read("windows()").get("storage"):   # the option pressed opened the storage: the dialog waits behind
+            session.tap_control("closeStorage")
+            session.wait(0.3)
+            continue
         if dialog["buttons"]:
             session.tap_control("dialogButton:0")
         try:
@@ -9244,6 +9264,697 @@ def step_game_worlds(session, args):
                ", ".join("%s (%d)" % (w["name"], w["players"]) for w in fed), game_worlds(session)["entered"])
 
 
+# --- storage ---------------------------------------------------------------------------------------------
+# The storage is the account's and outlives the run: every step that opens the real one first retrieves
+# whatever an earlier run left there, and ends with the storage empty and the bag as it found it.
+
+STORAGE_DEAF_S = 0.45              # a little more than the moment the storage window's lists ignore taps after a move
+STORAGE_PACKETS = ("CMSG_MOVE_TO_STORAGE", "CMSG_MOVE_FROM_STORAGE", "CMSG_CLOSE_STORAGE")
+
+
+def storage_of(session):
+    return session.read("storage()")
+
+
+def page_text(session, key, values=None):
+    """A text of the client as the page words it now."""
+    return session.read("text(%s, %s)" % (json.dumps(key), json.dumps(values or {})))
+
+
+def carried(session):
+    """What the character carries, as {item: amount}."""
+    totals = {}
+    for entry in session.read("inventory()"):
+        totals[entry["item"]] = totals.get(entry["item"], 0) + entry["amount"]
+    return totals
+
+
+def stored_amount(session, item):
+    return sum(e["amount"] for e in storage_of(session)["stored"] if e["item"] == item)
+
+
+def open_storage(session, spec):
+    """Walks to the being named (a chest that opens the storage with no dialog), taps it and waits for the
+    storage window."""
+    chest = find_being(session, spec)
+    tap_being(session, chest["id"], lambda: storage_of(session)["open"], "the storage window")
+    return chest
+
+
+def close_storage(session):
+    if storage_of(session)["open"]:
+        session.tap_control("closeStorage")
+        session.until("the storage window to close", lambda: not storage_of(session)["open"], 4)
+
+
+def storage_tap(session, side, item):
+    """Taps an item of the storage window: side 'stored' or 'bag'. Returns the entry tapped."""
+    since = time.time() - getattr(session, "last_storage_move", 0)
+    if since < STORAGE_DEAF_S:
+        session.wait(STORAGE_DEAF_S - since)
+    entries = storage_of(session)[side]
+    index = next((i for i, e in enumerate(entries) if e["item"] == item), None)
+    if index is None:
+        raise Failure("the storage window does not list item %d among what is %s: %r" % (
+            item, "stored" if side == "stored" else "carried", entries))
+    session.tap_control("%s:%d" % ("storageItem" if side == "stored" else "storageBagItem", index))
+    return entries[index]
+
+
+def storage_move(session, side, item, amount=1, everything=False):
+    """Moves `amount` of an item to the other list (everything: all of it, with the button that sets that): of
+    an item there is one of, by a tap; of several, by picking it, setting how many and pressing the button,
+    whose words must say what it does. Waits for both lists to show it."""
+    here, there = (stored_amount, lambda s, i: carried(s).get(i, 0)) if side == "stored" else (
+        lambda s, i: carried(s).get(i, 0), stored_amount)
+    before = here(session, item), there(session, item)
+    entry = storage_tap(session, side, item)
+    if everything:
+        amount = entry["amount"]
+    if entry["amount"] > 1:
+        picked = session.until("the item picked", lambda: (lambda p: p and p["slot"] == entry["slot"] and p)(
+            storage_of(session)["picked"]), 3)
+        if picked["from"] != side or picked["amount"] != 1 or picked["most"] != entry["amount"]:
+            raise Failure("picking %d × item %d shows %r" % (entry["amount"], item, picked))
+        if everything and amount > 1:
+            session.tap_control("storageAll")
+        else:
+            for _ in range(amount - 1):
+                session.tap_control("storageMore")
+                session.wait(0.1)
+        session.until("the amount to move", lambda: storage_of(session)["picked"]["amount"] == amount, 3)
+        wanted = page_text(session, "storage.retrieve" if side == "stored" else "storage.store", {"n": amount})
+        if session.read("controlText('storageMove')") != wanted:
+            raise Failure("the button that moves %d says %r, not %r" % (amount, session.read("controlText('storageMove')"), wanted))
+        session.tap_control("storageMove")
+    elif amount != 1:
+        raise Failure("the test asked to move %d of an item there is one of" % amount)
+    session.last_storage_move = time.time()
+    session.until("%d × item %d to go %s" % (amount, item, "to the bag" if side == "stored" else "into storage"),
+                  lambda: (here(session, item), there(session, item)) == (before[0] - amount, before[1] + amount), 6)
+    if storage_of(session)["picked"]:
+        raise Failure("something stays picked after the move: %r" % storage_of(session)["picked"])
+
+
+def empty_storage(session):
+    """Retrieves everything the open storage holds (what an earlier run left). Returns how many items."""
+    moved = 0
+    for _ in range(40):
+        stored = storage_of(session)["stored"]
+        if not stored:
+            return moved
+        storage_move(session, "stored", stored[0]["item"], everything=True)
+        moved += 1
+    raise Failure("the storage still holds %r after retrieving 40 times" % storage_of(session)["stored"])
+
+
+def wear(session, item, on):
+    """Equips or unequips an item through the bag, and closes the bag."""
+    entry = next((e for e in session.read("inventory()") if e["item"] == item), None)
+    if entry is None:
+        raise Failure("the character does not carry item %d" % item)
+    if entry["equipped"] != on:
+        select_in_bag(session, item)
+        session.tap_control("bagButton:0")
+        session.until("item %d %s" % (item, "equipped" if on else "unequipped"), lambda: any(
+            e["item"] == item and e["equipped"] == on for e in session.read("inventory()")), 5)
+    close_bag(session)
+
+
+def banker_menu(session, spec, option, opened, what):
+    """Talks to the banker and picks an option of its menu (0: storage with the dialog waiting, 1: storage
+    after closing the dialog, 2: lend what cannot be stored, 3: take it back); waits for `opened()`."""
+    banker = find_being(session, spec)
+    tap_being(session, banker["id"], lambda: len(session.read("dialog()")["buttons"]) >= 4, "the banker's menu")
+    session.tap_control("dialogButton:%d" % option)
+    return session.until(what, opened, 8)
+
+
+def moves_nothing(session, what):
+    """A tap on the ground and an arrow key send no walk, and the player stays."""
+    start, before = position(session), sent(session, "CMSG_PLAYER_CHANGE_DEST")
+    session.tap(session.read("tilePoint(%d, %d)" % (start[0], start[1] - 6)))
+    press(session, "ArrowLeft")
+    session.wait(0.8)
+    if sent(session, "CMSG_PLAYER_CHANGE_DEST") != before or position(session) != start:
+        raise Failure("%s: a tap on the ground or an arrow key walked (%d walks sent)" % (
+            what, sent(session, "CMSG_PLAYER_CHANGE_DEST") - before))
+
+
+def step_storage(session, args):
+    """The storage against the server: opened by a chest (no dialog) and by a banker (with its dialog waiting
+    behind, and after closing it), empty and with things; one item, a part of several and all of them stored
+    and retrieved; an equipped item stored; the search; what the server refuses to store, in the client's words
+    and not asked twice; closed by its button and by Escape; no walking meanwhile. Bag and storage end as they
+    began."""
+    if not args.storage_chest:
+        raise Skip("no chest given (--storage-chest)")
+    clear_windows(session)
+    close_chat(session)
+    results = []
+    mine = session.read("inventory()")
+    piece = next((e for e in mine if e["equipment"]), None)
+    heap = max((e for e in mine if not e["equipment"] and not e["equipped"]), key=lambda e: e["amount"], default=None)
+    if not piece or not heap or heap["amount"] < 3:
+        raise Failure("the character needs a piece of equipment and 3 or more of another item: %r" % mine)
+    shirt, slime, many = piece["item"], heap["item"], heap["amount"]
+    worn_at_start = piece["equipped"]
+    wear(session, shirt, True)
+
+    # 1. Opened by the chest, with no dialog. What an earlier run left is retrieved first.
+    open_storage(session, args.storage_chest)
+    left = empty_storage(session)
+    start = carried(session)
+    opened = storage_of(session)
+    if opened["used"] != 0 or opened["max"] < 1 or opened["stored"] or opened["dialogBehind"]:
+        raise Failure("an empty storage opened by a chest shows %r" % opened)
+    if str(opened["max"]) not in opened["usedText"] or "0" not in opened["usedText"]:
+        raise Failure("the storage window says %r of its slots, not 0 of %d" % (opened["usedText"], opened["max"]))
+    windows = session.read("windows()")
+    if not windows["storage"] or windows["dialog"] or windows["bag"]:
+        raise Failure("with the storage open the windows are %r" % windows)
+    if session.read("state()")["canAct"]:
+        raise Failure("the client takes game actions with the storage open")
+    moves_nothing(session, "with the storage open")
+    if any(session.read("controlPoint(%s)" % json.dumps(c)) for c in ("bag", "chat", "sit", "minimap")):
+        raise Failure("the HUD's buttons show under the storage window")
+    if args.screenshots:
+        session.screenshot(args.screenshots / "phone-storage-empty.png")
+    results.append("opened by the chest, empty (0 / %d)%s, no walk sent" % (
+        opened["max"], ", %d item(s) of an earlier run retrieved" % left if left else ""))
+
+    # 2. An equipped item shows as such in the bag's list and is stored by one tap: the server unequips it.
+    worn = next(e for e in storage_of(session)["bag"] if e["item"] == shirt)
+    if not worn["equipped"]:
+        raise Failure("the equipped item does not show as equipped in the storage window: %r" % worn)
+    storage_move(session, "bag", shirt)
+    if storage_of(session)["used"] != 1:
+        raise Failure("one item stored and the storage says %d slots used" % storage_of(session)["used"])
+    if shirt in session.read("player()")["shown"].values():
+        raise Failure("the item stored is still drawn on the local player")
+    storage_move(session, "stored", shirt)
+    back = next(e for e in session.read("inventory()") if e["item"] == shirt)
+    if back["equipped"]:
+        raise Failure("the item retrieved came back equipped")
+    results.append("an equipped item stored by one tap and retrieved unequipped")
+
+    # 3. One (again, now unequipped), a part and all; the amounts of the same item add up in one slot.
+    storage_move(session, "bag", shirt)
+    storage_move(session, "bag", slime, 2)
+    storage_move(session, "bag", slime, everything=True)
+    now = storage_of(session)
+    if now["used"] != 2 or len(now["stored"]) != 2 or stored_amount(session, slime) != many or slime in carried(session):
+        raise Failure("after storing %d + %d of item %d the storage shows %r" % (2, many - 2, slime, now))
+    if args.screenshots:
+        session.screenshot(args.screenshots / "phone-storage.png")
+        session.desktop(True)
+        try:
+            session.screenshot(args.screenshots / "desktop-storage.png")
+        finally:
+            session.desktop(False)
+
+    # 4. The search narrows both lists by name, whatever the case; nothing found says so.
+    name = heap["name"]
+    session.js("window.webClient.setStorageSearch(%s)" % json.dumps(name[1:5].upper()))
+    found = session.until("the search to narrow the list", lambda: (lambda s: len(s["stored"]) == 1 and s)(storage_of(session)), 3)
+    if found["stored"][0]["item"] != slime or found["kept"] != 2 or any(name[1:5].lower() not in e["name"].lower() for e in found["bag"]):
+        raise Failure("searching %r lists %r and %r" % (name[1:5].upper(), found["stored"], found["bag"]))
+    session.js("window.webClient.setStorageSearch('<b>zz</b>')")
+    none = session.until("a search that finds nothing", lambda: (lambda s: not s["stored"] and not s["bag"] and s)(storage_of(session)), 3)
+    if none["emptyTexts"] != [page_text(session, "storage.noMatch")] * 2 or [e for e in none["elements"] if e not in ("button", "canvas", "span")]:
+        raise Failure("a search that finds nothing shows %r, with the elements %r" % (none["emptyTexts"], none["elements"]))
+    session.js("window.webClient.setStorageSearch('')")
+    session.until("the lists whole again", lambda: len(storage_of(session)["stored"]) == 2, 3)
+    results.append("one, 2 and then the other %d of %d stored (2 slots used); the search narrows both lists" % (many - 2, many))
+
+    # 5. Closed by its button: the server is told and lets the player walk again. Opened again, it has the things.
+    closes = sent(session, "CMSG_CLOSE_STORAGE")
+    session.tap_control("closeStorage")
+    session.until("the storage window to close at its button", lambda: not storage_of(session)["open"], 4)
+    if sent(session, "CMSG_CLOSE_STORAGE") != closes + 1 or not session.read("state()")["canAct"]:
+        raise Failure("closing the storage sent %d closes and left canAct %r" % (
+            sent(session, "CMSG_CLOSE_STORAGE") - closes, session.read("state()")["canAct"]))
+    if not session.read("controlPoint('bag')"):
+        raise Failure("the HUD's buttons did not come back when the storage closed")
+    plays_again(session, "after closing the storage")
+    open_storage(session, args.storage_chest)
+    again = storage_of(session)
+    if again["used"] != 2 or stored_amount(session, slime) != many or stored_amount(session, shirt) != 1 or again["search"]:
+        raise Failure("opened again, the storage shows %r" % again)
+    storage_move(session, "stored", slime, 2)
+    storage_move(session, "stored", shirt)
+    storage_move(session, "stored", slime, everything=True)
+    if storage_of(session)["used"] != 0 or carried(session) != start:
+        raise Failure("everything retrieved, the storage says %d used and the bag holds %r, not %r" % (
+            storage_of(session)["used"], carried(session), start))
+    results.append("closed by its button (the server told, walking again), opened with its things, 2, one and all retrieved")
+
+    # 6. Closed by Escape. Then the banker: the dialog waits behind the storage and goes on when it closes.
+    closes = sent(session, "CMSG_CLOSE_STORAGE")
+    press(session, "Escape")
+    session.until("the storage window to close at Escape", lambda: not storage_of(session)["open"], 4)
+    if sent(session, "CMSG_CLOSE_STORAGE") != closes + 1:
+        raise Failure("Escape closed the storage window and sent %d closes" % (sent(session, "CMSG_CLOSE_STORAGE") - closes))
+    if args.banker:
+        banker_menu(session, args.banker, 0, lambda: storage_of(session)["open"], "the storage opened from the banker's dialog")
+        behind = storage_of(session)
+        if not behind["dialogBehind"] or not session.read("dialog()")["open"] or session.read("controlBox('dialogWindow')"):
+            raise Failure("the banker's dialog should wait out of sight behind the storage: %r, dialog box %r" % (
+                behind["dialogBehind"], session.read("controlBox('dialogWindow')")))
+        storage_move(session, "bag", slime, 1)
+        press(session, " ")            # a key of the dialog behind does nothing to it
+        press(session, "1")
+        storage_move(session, "stored", slime, 1)
+        session.tap_control("closeStorage")
+        said = session.until("the banker's dialog to go on after the storage closed", lambda: (lambda d: d["buttons"]
+                             and session.read("controlBox('dialogWindow')") and d)(session.read("dialog()")), 6)
+        if "closed again" not in said["text"] or storage_of(session)["open"]:
+            raise Failure("after the storage closed the banker's dialog says %r" % said["text"])
+        close_dialog(session)
+        if not session.read("state()")["canAct"]:
+            raise Failure("the player is still locked after the banker's dialog closed")
+        banker_menu(session, args.banker, 1, lambda: storage_of(session)["open"], "the storage opened after the banker's goodbye")
+        if session.read("dialog()")["open"] or storage_of(session)["dialogBehind"]:
+            raise Failure("the banker said goodbye and its dialog is still there behind the storage")
+        session.tap_control("closeStorage")
+        session.until("the storage window to close", lambda: not storage_of(session)["open"], 4)
+        session.wait(0.5)
+        if session.read("dialog()")["open"] or not session.read("state()")["canAct"]:
+            raise Failure("after the storage closed: dialog %r, canAct %r" % (
+                session.read("dialog()")["open"], session.read("state()")["canAct"]))
+        plays_again(session, "after the banker's storage closed")
+        results.append("Escape closes it; the banker's dialog waits behind and goes on (%r); opened after its goodbye, nothing stays locked" % said["text"].strip()[-30:])
+    else:
+        results.append("Escape closes it")
+
+    # 7. What the server refuses to store: said in the client's words, and not asked of the server again.
+    if args.banker and args.unstorable_item:
+        banker_menu(session, args.banker, 2, lambda: args.unstorable_item in carried(session), "the item no storage takes")
+        close_dialog(session)
+        open_storage(session, args.storage_chest)
+        entry = next(e for e in storage_of(session)["bag"] if e["item"] == args.unstorable_item)
+        asked, lines = sent(session, "CMSG_MOVE_TO_STORAGE"), len(chat_lines(session))
+        storage_tap(session, "bag", args.unstorable_item)
+        wanted = page_text(session, "storage.cannotStore", {"name": entry["name"]})
+        session.until("the refusal in the client's words (%r)" % wanted, lambda: wanted in session.read("notices()"), 4)
+        if sent(session, "CMSG_MOVE_TO_STORAGE") != asked + 1 or stored_amount(session, args.unstorable_item):
+            raise Failure("the item no storage takes: %d asked, %d stored" % (
+                sent(session, "CMSG_MOVE_TO_STORAGE") - asked, stored_amount(session, args.unstorable_item)))
+        if len(chat_lines(session)) != lines:
+            raise Failure("the server's own line of the refusal went to the chat: %r" % chat_lines(session)[-1])
+        if not next(e for e in storage_of(session)["bag"] if e["item"] == args.unstorable_item)["refused"]:
+            raise Failure("the item refused is not marked as such in the storage window")
+        session.wait(STORAGE_DEAF_S)
+        storage_tap(session, "bag", args.unstorable_item)
+        session.wait(0.6)
+        if sent(session, "CMSG_MOVE_TO_STORAGE") != asked + 1:
+            raise Failure("the item the server refused was asked of it again")
+        close_storage(session)
+        banker_menu(session, args.banker, 3, lambda: args.unstorable_item not in carried(session), "the banker to take its item back")
+        close_dialog(session)
+        results.append("%r refused in the client's words and not asked again" % wanted)
+
+    # The bag as it began, and the shirt as it was worn.
+    wear(session, shirt, worn_at_start)
+    if carried(session) != start:
+        raise Failure("the bag ends with %r; it began with %r" % (carried(session), start))
+    return "; ".join(results)
+
+
+def storage_records(entries, equipment=False):
+    """The bytes of SMSG_PLAYER_STORAGE_ITEMS records (18 each) or, with equipment, of SMSG_PLAYER_STORAGE_EQUIP
+    (20 each), from (slot, item, amount) entries, as a list for the test API."""
+    data = b""
+    for slot, item, amount in entries:
+        if equipment:
+            data += struct.pack("<HHBBHHBB8x", (slot + 1) & 0xffff, item, 5, 1, 0, 0, 0, 0)
+        else:
+            data += struct.pack("<HHBBHH8x", (slot + 1) & 0xffff, item, 0, 1, amount, 0)
+    return list(data)
+
+
+def feed_storage(session, used, most, items=None, equipment=None):
+    """Feeds the client a storage as the server announces one: its lists, when it has any, then its status."""
+    if items:
+        feed(session, "SMSG_PLAYER_STORAGE_ITEMS", {}, storage_records(items))
+    if equipment:
+        feed(session, "SMSG_PLAYER_STORAGE_EQUIP", {}, storage_records(equipment, True))
+    feed(session, "SMSG_PLAYER_STORAGE_STATUS", {"current slots": used, "max slots": most})
+
+
+def storage_fits(session, what):
+    """The storage window is inside the screen with its controls on top of everything, a full item of each
+    list in sight, and no button of the HUD showing beside it."""
+    box = session.read("controlBox('storageWindow')")
+    width, height = session.js("innerWidth"), session.js("innerHeight")
+    if not box or box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > width + 0.5 or box["y"] + box["height"] > height + 0.5:
+        raise Failure("%s: the storage window is not inside the screen: %r in %d x %d" % (what, box, width, height))
+    for control in ("closeStorage", "storageSearch", "storageItem:0", "storageBagItem:0", "storagePick", "storageUsed"):
+        there = session.read("controlBox(%s)" % json.dumps(control))
+        if not there or not session.read("controlOnTop(%s)" % json.dumps(control)):
+            raise Failure("%s: the storage window's %s does not show on top: %r" % (what, control, there))
+        if there["y"] < box["y"] - 0.5 or there["y"] + there["height"] > box["y"] + box["height"] + 0.5:
+            raise Failure("%s: the storage window's %s is cut off: %r in %r" % (what, control, there, box))
+    for control in ("bag", "chat", "sit", "minimap", "quests", "settings", "party", "partyList"):
+        if session.read("controlPoint(%s)" % json.dumps(control)):
+            raise Failure("%s: the HUD's %s shows with the storage window open" % (what, control))
+
+
+def step_storage_fed(session, args):
+    """What the server cannot be made to do at will, on a storage fed to the client as its packets: lists held
+    until the status opens the window, and an empty one opened by the status alone; hostile lists (slots
+    repeated and out of range, no item, no amount, amounts beyond any stack); amounts added and removed; a full
+    storage and a full stack, not asked of the server; a retrieve refused for the bag or the weight; a trade
+    request and a party invitation with the window open; the window on a phone, sideways and on a computer with
+    500 slots used and made tall; the server's own close, a map change and a death. Before them, for real: the
+    connection lost with the storage open."""
+    clear_windows(session)
+    close_chat(session)
+    no_party(session)
+    results = []
+    mine = session.read("inventory()")
+    piece = next((e for e in mine if e["equipment"]), None)
+    heap = max((e for e in mine if not e["equipment"] and not e["equipped"]), key=lambda e: e["amount"], default=None)
+    if not piece or not heap or heap["amount"] < 2:
+        raise Failure("the character needs a piece of equipment and 2 or more of another item: %r" % mine)
+    shirt, slime = piece["item"], heap["item"]
+
+    # For real: the connection is lost with the storage open. Back in the game the window is gone, and the
+    # server lets the storage be opened again (it closed and saved it with the old session).
+    if args.storage_chest:
+        open_storage(session, args.storage_chest)
+        empty_storage(session)
+        start = carried(session)
+        storage_move(session, "bag", slime, 1)
+        session.js("window.webClient.dropConnection()")
+        session.until("the lost connection to close the storage window", lambda: not storage_of(session)["open"]
+                      and session.read("windows()")["overlay"], 4)
+        back_in_game(session, "after the connection was lost with the storage open")
+        if storage_of(session)["open"] or session.read("windows()")["storage"]:
+            raise Failure("the storage window shows after coming back")
+        plays_again(session, "after the connection was lost with the storage open")
+        open_storage(session, args.storage_chest)
+        if stored_amount(session, slime) != 1:
+            raise Failure("the item stored before the connection was lost is not in the storage: %r" % storage_of(session)["stored"])
+        storage_move(session, "stored", slime, 1)
+        close_storage(session)
+        if carried(session) != start:
+            raise Failure("the bag ends with %r; it began with %r" % (carried(session), start))
+        results.append("connection lost with the storage open (for real): window gone, back in the game, the storage opens again with what was stored")
+
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+    me = session.read("player()")
+    here = session.read("state()")["map"]
+    sideways = dict(PHONE, width=PHONE["height"], height=PHONE["width"])
+    lost = list(STORAGE_PACKETS) + PARTY_PACKETS + ["CMSG_MAP_LOADED", "CMSG_PLAYER_REBOOT", "CMSG_TRADE_RESPONSE",
+                                                    "CMSG_NAME_REQUEST", "CMSG_TRADE_CANCEL_REQUEST"]
+    close = lambda: (feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {}),
+                     session.until("the fed storage to close", lambda: not storage_of(session)["open"], 3))
+    unknown = 64999                    # an item id no client data has
+    try:
+        session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(lost))
+        party_waits(session, {"invitation": 120000})
+
+        # 1. The lists come first and open nothing; the status opens the window with them. An empty storage
+        # opens on the status alone.
+        feed(session, "SMSG_PLAYER_STORAGE_ITEMS", {}, storage_records([(0, slime, 7)]))
+        feed(session, "SMSG_PLAYER_STORAGE_EQUIP", {}, storage_records([(1, shirt, 1)], True))
+        session.wait(0.4)
+        if storage_of(session)["open"] or session.read("windows()")["storage"]:
+            raise Failure("the storage's lists opened its window before the status came")
+        feed(session, "SMSG_PLAYER_STORAGE_STATUS", {"current slots": 2, "max slots": 500})
+        first = session.until("the status to open the storage window", lambda: (lambda s: s["open"] and s)(storage_of(session)), 3)
+        if [(e["slot"], e["item"], e["amount"]) for e in first["stored"]] != [(0, slime, 7), (1, shirt, 1)] or first["used"] != 2:
+            raise Failure("the lists held until the status show as %r" % first["stored"])
+        close()
+        feed_storage(session, 0, 500)
+        empty = session.until("an empty storage to open on the status alone", lambda: (lambda s: s["open"] and s)(storage_of(session)), 3)
+        if empty["stored"] or empty["emptyTexts"][:1] != [page_text(session, "storage.storedEmpty")]:
+            raise Failure("an empty storage shows %r and says %r (the lists of the one before must not come back)" % (empty["stored"], empty["emptyTexts"]))
+        # Packets for a storage that is not open do nothing.
+        close()
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 3, "amount": 2, "name id": slime})
+        feed(session, "SMSG_PLAYER_STORAGE_REMOVE", {"soff1": 3, "amount": 2})
+        feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
+        session.wait(0.3)
+        if storage_of(session)["open"]:
+            raise Failure("an amount added to a closed storage opened its window")
+        results.append("lists held until the status; an empty storage opens on the status alone")
+
+        # 2. Hostile lists: a slot twice (the last told wins), slots out of range (0 and beyond the maximum), no
+        # item, no amount, an amount beyond any stack, an item no data has, the equipment list on a slot taken.
+        feed(session, "SMSG_PLAYER_STORAGE_ITEMS", {}, storage_records([
+            (3, slime, 4), (3, slime, 9), (-1, slime, 5), (500, slime, 5), (65534, slime, 5), (4, 0, 5), (5, slime, 0),
+            (6, slime, 65535), (7, unknown, 2)]))
+        feed(session, "SMSG_PLAYER_STORAGE_EQUIP", {}, storage_records([(3, shirt, 1), (8, shirt, 1), (9, 0, 1)], True))
+        feed(session, "SMSG_PLAYER_STORAGE_STATUS", {"current slots": 4, "max slots": 500})
+        hostile = session.until("the hostile lists", lambda: (lambda s: s["open"] and s)(storage_of(session)), 3)
+        shown = sorted((e["slot"], e["item"], e["amount"]) for e in hostile["stored"])
+        if shown != [(3, shirt, 1), (6, slime, 65535), (7, unknown, 2), (8, shirt, 1)]:
+            raise Failure("hostile lists show as %r" % shown)
+        if [e for e in hostile["elements"] if e not in ("button", "canvas", "span")]:
+            raise Failure("the storage's lists hold other elements than buttons, icons and amounts: %r" % hostile["elements"])
+        # Amounts added (the amount added, not the total; a slot never told gets the item) and removed (more
+        # than there is empties the slot; a slot that holds nothing changes nothing), in and out of range.
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 8, "amount": 0xffffffff, "name id": slime})
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 11, "amount": 2, "name id": slime})
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 11, "amount": 3, "name id": slime})
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 0, "amount": 3, "name id": slime})
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 9999, "amount": 3, "name id": slime})
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 13, "amount": 3, "name id": 0})
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 14, "amount": 0, "name id": slime})
+        feed(session, "SMSG_PLAYER_STORAGE_REMOVE", {"soff1": 9, "amount": 70000})
+        feed(session, "SMSG_PLAYER_STORAGE_REMOVE", {"soff1": 4, "amount": 1})
+        feed(session, "SMSG_PLAYER_STORAGE_REMOVE", {"soff1": 20, "amount": 1})
+        feed(session, "SMSG_PLAYER_STORAGE_REMOVE", {"soff1": 0, "amount": 1})
+        session.frames(3)
+        after = sorted((e["slot"], e["item"], e["amount"]) for e in storage_of(session)["stored"])
+        if after != [(6, slime, 65535), (7, slime, 0xffffffff + 2), (10, slime, 5)]:
+            raise Failure("after hostile amounts added and removed the storage shows %r" % after)
+        storage_fits(session, "hostile amounts")
+        # A maximum that shrinks takes what no longer fits out of sight; a maximum of 0 shows nothing.
+        feed(session, "SMSG_PLAYER_STORAGE_STATUS", {"current slots": 3, "max slots": 8})
+        session.until("a smaller maximum to drop the slots beyond it", lambda: sorted(
+            e["slot"] for e in storage_of(session)["stored"]) == [6, 7], 3)
+        feed(session, "SMSG_PLAYER_STORAGE_STATUS", {"current slots": 65535, "max slots": 0})
+        session.until("a maximum of 0 to show nothing", lambda: not storage_of(session)["stored"], 3)
+        if session.read("errors()"):
+            raise Failure("hostile storage packets raised: %r" % session.read("errors()")[:3])
+        close()
+        results.append("hostile lists and amounts drawn as what holds of them, nothing raised")
+
+        # 3. What the client does not ask of the server, and says instead: a full storage (but an item that
+        # adds to a stored one still goes), a stored amount at the server's limit, a trade request waiting.
+        feed_storage(session, 500, 500, [(0, slime, 29999)])
+        session.until("the full storage", lambda: storage_of(session)["open"], 3)
+        asked = sent(session, "CMSG_MOVE_TO_STORAGE")
+        storage_tap(session, "bag", shirt)
+        session.until("the notice that the storage is full", lambda: page_text(session, "storage.full") in session.read("notices()"), 3)
+        storage_tap(session, "bag", slime)
+        limited = session.until("the item that still fits picked", lambda: storage_of(session)["picked"], 3)
+        if limited["most"] != 1 or sent(session, "CMSG_MOVE_TO_STORAGE") != asked:
+            raise Failure("with 29999 stored the bag's %d can be stored up to %r; %d asked of the server" % (
+                heap["amount"], limited["most"], sent(session, "CMSG_MOVE_TO_STORAGE") - asked))
+        session.tap_control("storageMove")
+        session.until("the one that fits asked of the server", lambda: sent(session, "CMSG_MOVE_TO_STORAGE") == asked + 1, 3)
+        feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 1, "amount": 1, "name id": slime})
+        session.wait(STORAGE_DEAF_S)
+        storage_tap(session, "bag", slime)
+        wanted = page_text(session, "storage.stackFull", {"name": heap["name"]})
+        session.until("the notice %r" % wanted, lambda: wanted in session.read("notices()"), 3)
+        if sent(session, "CMSG_MOVE_TO_STORAGE") != asked + 1 or storage_of(session)["picked"]:
+            raise Failure("a stored amount at its limit: %d more asked, picked %r" % (
+                sent(session, "CMSG_MOVE_TO_STORAGE") - asked - 1, storage_of(session)["picked"]))
+        close()
+        results.append("a full storage and a full stack said and not asked; with 29999 stored only 1 more offered")
+
+        # 4. One tap moves one item, and a second tap that follows at once moves nothing more (the lists move
+        # under the finger). A retrieve the server refuses for the bag or the weight says why and for what.
+        feed_storage(session, 2, 500, [(0, slime, 3)], [(1, shirt, 1)])
+        session.until("the fed storage", lambda: storage_of(session)["open"], 3)
+        asked = sent(session, "CMSG_MOVE_FROM_STORAGE")
+        point = session.read("controlPoint('storageItem:1')")
+        session.tap(point, hold_ms=30)
+        session.tap(point, hold_ms=30)
+        session.wait(0.5)
+        if sent(session, "CMSG_MOVE_FROM_STORAGE") != asked + 1:
+            raise Failure("two quick taps on an item sent %d retrieves" % (sent(session, "CMSG_MOVE_FROM_STORAGE") - asked))
+        for code in (4, 2):
+            wanted = page_text(session, "notice.pickUpWhat", {"reason": page_text(session, "notice.pickUp.%d" % code),
+                                                              "item": piece["name"]})
+            if code == 2:
+                session.wait(STORAGE_DEAF_S)
+                storage_tap(session, "stored", shirt)
+            feed(session, "SMSG_PLAYER_INVENTORY_ADD", {"pickup fail": code})
+            session.until("the notice %r" % wanted, lambda: wanted in session.read("notices()"), 3)
+        if stored_amount(session, shirt) != 1:
+            raise Failure("a refused retrieve took the item out of the storage's list")
+        results.append("a second quick tap moves nothing; a retrieve refused says why and names the item")
+
+        # 5. A trade request and a party invitation come while the window is open (a storage opened by an
+        # administrator's command lets them through): the cards wait behind it, and nothing is stored or
+        # retrieved while the request waits (the server would drop it).
+        inviter = 0x7fffff00 + 9
+        feed(session, "SMSG_PLAYER_UPDATE_1", {"block id": inviter, "species": 0, "speed": 150, "sex": 1, "hair style": 1,
+                                               "hair color": 1, "gm bits": 0, "pos": pos1(me["x"] + 1, me["y"])})
+        feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": inviter, "char name": "Card test"})
+        feed(session, "SMSG_TRADE_REQUEST", {"char name": "Card test"})
+        feed(session, "SMSG_PARTY_INVITED", {"account id": inviter, "party name": "Fed party"})
+        session.until("the two cards with the storage open", lambda: (lambda w: w["tradeRequest"] and w["partyInvitation"]
+                                                                     and w["storage"])(session.read("windows()")), 4)
+        if not session.read("stacksOver('storageWindow', 'cards')"):
+            raise Failure("the cards are stacked over the storage window")
+        asked = sent_of(session, STORAGE_PACKETS)
+        session.wait(STORAGE_DEAF_S)
+        storage_tap(session, "stored", shirt)
+        session.until("the notice that the trade request comes first", lambda: page_text(
+            session, "storage.tradeFirst") in session.read("notices()"), 3)
+        if sent_of(session, STORAGE_PACKETS) != asked:
+            raise Failure("with a trade request waiting the storage window sent %r" % sent_of(session, STORAGE_PACKETS))
+
+        # 6. On every screen, with 500 slots used and the window made as tall as a game's can be.
+        feed(session, "SMSG_PLAYER_STORAGE_ITEMS", {}, storage_records([(n, slime if n % 2 else unknown, n + 2) for n in range(500)]))
+        feed(session, "SMSG_PLAYER_STORAGE_STATUS", {"current slots": 500, "max slots": 500})
+        session.until("500 slots listed", lambda: len(storage_of(session)["stored"]) == 500, 5)
+
+        def screen(what):
+            session.frames(3)
+            storage_fits(session, what)
+            session.tap_control("storageItem:0")
+            session.until("an item picked (%s)" % what, lambda: storage_of(session)["picked"], 3)
+            session.frames(2)
+            storage_fits(session, what + ", an item picked")
+            for control in ("storageLess", "storageMore", "storageAll", "storageMove"):
+                if not session.read("controlOnTop(%s)" % json.dumps(control)):
+                    raise Failure("%s: the storage window's %s is not on top" % (what, control))
+            session.js("window.webClient.stretchWindows(Math.round(innerHeight * 0.78))")
+            try:
+                session.frames(3)
+                storage_fits(session, what + ", made tall")
+            finally:
+                session.js("window.webClient.stretchWindows(null)")
+            session.js("window.webClient.setStorageSearch('zzzz')")
+            session.until("nothing picked once the search hides it (%s)" % what, lambda: not storage_of(session)["picked"], 3)
+            session.js("window.webClient.setStorageSearch('')")
+
+        screen("a phone")
+        if args.screenshots:
+            session.screenshot(args.screenshots / "phone-storage-full.png")
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **sideways)
+        try:
+            session.until("the screen turned", lambda: session.js("innerWidth") == sideways["width"], 3)
+            screen("a phone held sideways")
+            if args.screenshots:
+                session.screenshot(args.screenshots / "sideways-storage-full.png")
+        finally:
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+            session.until("the screen turned back", lambda: session.js("innerWidth") == PHONE["width"], 3)
+            session.frames(3)
+        session.desktop(True)
+        try:
+            screen("a computer")
+            if args.screenshots:
+                session.screenshot(args.screenshots / "desktop-storage-full.png")
+        finally:
+            session.desktop(False)
+        results.append("a trade request and a party invitation wait behind the window, and nothing is moved meanwhile; "
+                       "500 slots on a phone, sideways and on a computer, also made tall")
+
+        # 7. The server closes the storage itself: the window goes, and the client sends no close of its own.
+        closes = sent(session, "CMSG_CLOSE_STORAGE")
+        close()
+        if session.read("windows()")["storage"] or sent(session, "CMSG_CLOSE_STORAGE") != closes:
+            raise Failure("the server's close left the window or was answered with %d closes" % (sent(session, "CMSG_CLOSE_STORAGE") - closes))
+        session.until("the cards in view again", lambda: session.read("controlPoint('tradeDecline')")
+                      and session.read("controlPoint('partyDecline')"), 3)
+        session.tap_control("tradeDecline")
+        session.until("the fed trade request declined", lambda: trade_of(session) is None, 4)
+        session.tap_control("partyDecline")
+        session.until("the party invitation declined", lambda: not session.read("windows()")["partyInvitation"], 4)
+
+        # 8. A map change closes it on the server without a word: so does the client, without one. A death does
+        # not close it on the server: the window stays, with the death card, until the respawn's map change.
+        feed_storage(session, 1, 500, [(0, slime, 3)])
+        session.until("the fed storage", lambda: storage_of(session)["open"], 3)
+        feed(session, "SMSG_PLAYER_WARP", {"map name": here, "x": me["x"], "y": me["y"]})
+        session.until("the map change to close the storage window", lambda: not storage_of(session)["open"]
+                      and not session.read("windows()")["storage"], 4)
+        session.until("the game after the map change", lambda: session.read("state()")["canAct"], 6)
+        feed_storage(session, 1, 500, [(0, slime, 3)])
+        session.until("the fed storage", lambda: storage_of(session)["open"], 3)
+        fed_death(session)
+        session.wait(0.5)
+        dead = session.read("windows()")
+        if not dead["storage"] or not dead["deathCard"] or not storage_of(session)["open"]:
+            raise Failure("dead with the storage open: %r" % dead)
+        if not session.read("stacksOver('storageWindow', 'cards')"):
+            raise Failure("the death card is stacked over the storage window")
+        asked = sent(session, "CMSG_MOVE_FROM_STORAGE")
+        storage_tap(session, "stored", slime)
+        session.until("the stored item picked while dead", lambda: storage_of(session)["picked"], 3)
+        session.tap_control("storageMove")
+        session.until("a retrieve asked while dead (the server takes it)", lambda: sent(session, "CMSG_MOVE_FROM_STORAGE") == asked + 1, 3)
+        feed(session, "SMSG_PLAYER_WARP", {"map name": here, "x": me["x"], "y": me["y"]})
+        session.until("the respawn's map change to close the storage window", lambda: not storage_of(session)["open"]
+                      and not session.read("windows()")["deathCard"], 4)
+        if sent(session, "CMSG_CLOSE_STORAGE") != closes:
+            raise Failure("a map change made the client send %d storage closes" % (sent(session, "CMSG_CLOSE_STORAGE") - closes))
+        results.append("the server's close, a map change and a respawn close the window without a word to the server; a death keeps it open")
+        if session.read("errors()"):
+            raise Failure("the fed storage raised: %r" % session.read("errors()")[:3])
+    finally:
+        session.js("window.webClient.stretchWindows(null)")
+        party_waits(session)
+        try:
+            feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
+            leave_trade(session)
+            if session.read("windows()")["partyInvitation"]:
+                session.tap_control("partyDecline")
+        except (Failure, SystemExit, KeyError, TypeError):
+            pass
+        session.js("window.webClient.loseMapPackets([], [])")
+    # The map changes fed took away the beings around: entering the game anew brings them back.
+    load_page_again(session)
+    login_slot(session)
+    log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+    return "; ".join(results)
+
+
+def step_storage_trade(session, args):
+    """While a script holds the first player's storage open, the second player's trade request is answered
+    "busy" by the server: the second is told so, the first sees no request and keeps its window. With the
+    storage closed the request arrives."""
+    if not args.storage_chest:
+        raise Skip("no chest given (--storage-chest)")
+    other = second_player(args)
+    me, them = session.read("player()")["name"], other.read("player()")["name"]
+    for player in (session, other):
+        close_chat(player)
+        clear_windows(player)
+    open_storage(session, args.storage_chest)
+    try:
+        here = session.read("player()")
+        walk_next_to(other, {"x": here["x"], "y": here["y"], "name": me}, reach=2, taps=40)
+        other.until("the second player to stop", lambda: not other.read("player()")["moving"], 6)
+        other.until("the first player in sight", lambda: being(other, me), 6)
+        request_by_command(other, session)
+        wanted = other.read("text('trade.refused.2', %s)" % json.dumps({"name": me}))
+        other.until("the second player told that the first is busy (%r)" % wanted, lambda: wanted in other.read("notices()"), 8)
+        session.wait(0.5)
+        if trade_of(session) or session.read("windows()")["tradeRequest"] or not storage_of(session)["open"]:
+            raise Failure("the first player, its storage open, has the trade %r and the storage open %r" % (
+                trade_of(session), storage_of(session)["open"]))
+        other.until("the second player's request over", lambda: trade_of(other) is None, 4)
+    finally:
+        close_storage(session)
+    # The storage closed, the server lets a request through again.
+    request_by_command(other, session)
+    session.until("the request to show once the storage closed", lambda: trade_state(session) == "asked", 8, step=0.1)
+    session.tap_control("tradeDecline")
+    wait_both(session, other, "the request to end", lambda s: trade_of(s) is None)
+    return "storage open: %r for who asks, no request shown; storage closed: the request arrives" % wanted
+
+
 def step_health(session, args):
     state = session.read("state()")
     if not state["connected"]:
@@ -9288,7 +9999,8 @@ GROUPS = {
     "characters": "character creation and several characters on an account",
     "account": "logging in and out, a new account's password, the password change",
     "dialog": "dialogs with NPCs: lines, text codes, prompts, choices, by touch and by key",
-    "items": "shops, item facts, the shortcut bar, refused pick-ups",
+    "items": "shops, item facts, the shortcut bar, refused pick-ups, the storage",
+    "storage": "the storage: opened by a chest and by a banker, storing and retrieving, the search, refusals, what closes it, hostile lists, the three screens",
     "sound": "sound effects, music, the unlock, the sound fallback and the settings' switches",
     "connection": "lost connections and reconnections",
     "theme": "the neutral look, the theme reaching the canvas, changes of the screen",
@@ -9355,6 +10067,7 @@ STEPS = [
     Step("trade pacing", step_trade_pacing, "trade", needs=SECOND),
     Step("trade confirming", step_trade_confirming, "trade keys", needs=SECOND),
     Step("trade at death", step_trade_at_death, "trade", needs=SECOND),
+    Step("storage and a trade request", step_storage_trade, "storage trade", needs=SECOND, wants=("storage_chest",)),
     Step("party", step_party, "party chat", needs=SECOND),
     Step("dead player", step_dead_player, "players beings party", needs=SECOND),
     Step("party answers", step_party_answers, "party"),
@@ -9374,6 +10087,8 @@ STEPS = [
     Step("shop", step_shop, "items", option="shopkeeper"),
     Step("item facts", step_item_facts, "items", option="shopkeeper"),
     Step("shortcut bar", step_shortcuts, "items keys", wants=("shopkeeper",)),
+    Step("storage", step_storage, "storage items dialog", wants=("storage_chest", "banker", "unstorable_item")),
+    Step("storage fed", step_storage_fed, "storage windows connection", wants=("storage_chest",)),
     Step("keys fight", step_keys_fight, "attacking keys", option="summoner"),
     Step("fight", step_fight, "attacking", option="fight", wants=("summoner",)),
     Step("sound unlock", step_sound_unlock, "sound"),
@@ -9591,6 +10306,9 @@ def main():
     parser.add_argument("--announcer")
     parser.add_argument("--painter")
     parser.add_argument("--painter-item", type=int)
+    parser.add_argument("--banker")
+    parser.add_argument("--storage-chest")
+    parser.add_argument("--unstorable-item", type=int)
     parser.add_argument("--fight", nargs="?", const=True, default=False, metavar="X,Y")
     parser.add_argument("--portal", metavar="X,Y", help="a portal of the map played, for the map change step")
     parser.add_argument("--portal-back", metavar="X,Y", help="the portal back, on the map --portal leads to")
