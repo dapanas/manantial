@@ -99,7 +99,7 @@ Usage:
 
 One run at a time: a run locks the browser (its DevTools port) and the world (its login server) through two
 files in the system's temporary folder, and a second run against either says so and ends at once (status 2).
-The locks go with the process, however it ends. A full run against the test world takes about 12
+The locks go with the process, however it ends. A full run against the test world takes about 13
 minutes on a Raspberry Pi 5; each line says how many seconds its step took.
 
 The waits: a step waits for what it can observe (a window open, the player standing still, the server's answer)
