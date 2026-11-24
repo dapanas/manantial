@@ -788,6 +788,7 @@ export class World {
             this.target = null;
             this.attacking = false;
             this.pendingAction = null;
+            this.storage.died();
             this._dropDialog();
             if (news) this.trade.died();
             this.events.died();

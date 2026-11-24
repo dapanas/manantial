@@ -37,6 +37,10 @@
 //   window again: lists and a status are held, and forgotten when the answer comes. With no answer within
 //   CLOSE_WAIT_MS (the server held no storage open), a status held opens the storage after all: it was a new
 //   one. The server takes one close every 100 ms and drops the rest: a second one waits its turn.
+// - A death closes nothing on the server, which goes on moving a dead player's items. This client keeps no
+//   storage open while the local player is dead, as it trades with nobody then: the open one is closed at the
+//   death, telling the server and the player, and one the server opens for a dead player (a script that opens
+//   it by itself; a dead player talks to no NPC) is closed at once, unseen.
 // - The server also closes the storage itself with that packet (when the player answers a trade request,
 //   accepting or declining), and on a map change, a respawn or the end of the session without any: the client
 //   then closes without a word (drop). A death alone closes nothing on the server, and nothing here.
@@ -105,6 +109,12 @@ export class Storage {
   /** The storage is open from now on, with the lists held: each list is all there is of its kind (the server
    *  sends none for a kind it has nothing of when it opens the storage). */
   _status(used, max) {
+    // Dead, no storage shows: the server is told to close the one it opened, so its script goes on.
+    if (!this.open && this.world.localPlayer.dead) {
+      this._held = { items: null, equipment: null };
+      this._tellClose();
+      return;
+    }
     this.used = used;
     this.max = max;
     const fresh = !this.open;
@@ -274,31 +284,44 @@ export class Storage {
     return true;
   }
 
+  /** Tells the server to close the storage, no more often than it takes a close. Until it answers, a status is
+   *  held: one sent before it heard this close is forgotten with the answer; one that comes with no answer at
+   *  all was a storage opened anew. */
+  _tellClose() {
+    if (this.world.offline) return;
+    const connection = this.world.connection;
+    const send = () => {
+      if (this.world.connection !== connection || this.world.offline) return;
+      this._lastClose = performance.now();
+      connection.send('CMSG_CLOSE_STORAGE');
+    };
+    const wait = this._lastClose + CLOSE_EVERY_MS - performance.now();
+    if (wait > 0) setTimeout(send, wait); else send();
+    this._endClosing();
+    const closing = { status: null };
+    closing.timer = setTimeout(() => {
+      if (this._closing !== closing) return;
+      this._closing = null;
+      if (closing.status) this._status(closing.status.used, closing.status.max);
+      else this._held = { items: null, equipment: null };
+    }, CLOSE_WAIT_MS);
+    this._closing = closing;
+  }
+
   /** Closes the storage: the server is told, and a script that opened it goes on. */
   close() {
     if (!this.open) return;
-    if (!this.world.offline) {
-      const connection = this.world.connection;
-      const send = () => {
-        if (this.world.connection !== connection || this.world.offline) return;
-        this._lastClose = performance.now();
-        connection.send('CMSG_CLOSE_STORAGE');
-      };
-      const wait = this._lastClose + CLOSE_EVERY_MS - performance.now();
-      if (wait > 0) setTimeout(send, wait); else send();
-      // Until the server answers, a status is held: one sent before it heard this close is forgotten with
-      // the answer; one that comes with no answer at all was a storage opened anew.
-      this._endClosing();
-      const closing = { status: null };
-      closing.timer = setTimeout(() => {
-        if (this._closing !== closing) return;
-        this._closing = null;
-        if (closing.status) this._status(closing.status.used, closing.status.max);
-        else this._held = { items: null, equipment: null };
-      }, CLOSE_WAIT_MS);
-      this._closing = closing;
-    }
+    this._tellClose();
     this._shut();
+  }
+
+  /** The local player died. The server would go on storing and retrieving (storage.cpp asks nothing of a dead
+   *  player); this client keeps no storage open while dead: the open one is closed as the player would close
+   *  it, and said. One the server opens meanwhile is closed in _status. */
+  died() {
+    if (!this.open) return;
+    this.world.events.notice(t('storage.closedDead'));
+    this.close();
   }
 
   /** The server closed the storage without a word (a map change, a respawn, the end of the session): so does

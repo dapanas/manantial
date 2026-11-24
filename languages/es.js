@@ -462,6 +462,7 @@ export default {
   'storage.cannotStore': '{name} no se puede guardar.',
   'storage.full': 'El almacén está lleno.',
   'storage.stackFull': 'En el almacén no caben más de {name}.',
+  'storage.closedDead': 'El almacén se cerró: tu personaje está muerto.',
   'storage.tradeFirst': 'No mientras haya un pedido de intercambio sin responder.',
   'storage.amount': 'Cuántos',
 
