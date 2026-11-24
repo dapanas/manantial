@@ -6595,6 +6595,10 @@ def step_map_change(session, args):
     session.until("the PvP sign to go", lambda: not session.read("state()")["pvpSign"], 3)
     if session.read("errors()"):
         raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    # The way back leaves the player beside the portal, where the steps that follow tap the ground around it (and
+    # bring the second player): a tap that walks over the portal changes the map under them. Back to where the
+    # step began.
+    walk_next_to(session, {"x": me["x"], "y": me["y"], "name": "where the step began"}, reach=2)
     return "; ".join(result)
 
 
