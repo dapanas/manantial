@@ -64,7 +64,6 @@ Without these a game built on the base data cannot be played whole.
 - **Gender.** The protocol gives the client no way to set it at character creation (`CMSG_CHAR_CREATE` has no
   field for it; only a script changes it), so every player is drawn with one body until the server says another.
 - **Game controller** (`joystick.cpp`).
-- **News at login** (`SMSG_UPDATE_HOST`, `news.txt`).
 - **Deleting the account**, which the Mana client offers beside the password change.
 
 ## 3. What a browser client needs and the Mana client never had

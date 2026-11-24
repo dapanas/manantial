@@ -90,6 +90,46 @@ were lost on the way while the page loaded).
   a question; if the login server no longer lists it, the attempt fails with words and a reconnection tries
   again (a char server that restarts is back on the list shortly). With one game world there is no question,
   whatever its name.
+- News. The Mana client shows `news.txt` of the server's update host in its updater window, after the login and
+  the choice of a game world and before the character selection (`gui/updaterwindow.cpp`), at every login.
+  Here the news is read at every login from the login screen and shown in the news notice at that same point,
+  before the char server is asked for the characters (so also for an account with one character, which goes
+  past the character selection), only when its text is not the one the browser's player last went on from:
+  the browser's storage keeps a mark of that text per server (where storage is blocked, the page does). The
+  notice has one button, "Continue", with the focus; Enter and Escape press it; the text scrolls inside the
+  notice and the button stays in sight on a phone, sideways and on a computer. Once a session has news, a
+  "News" link in the character selection and in the settings shows it again, asking for the file anew (what it
+  says by then is shown; if nothing comes, the session's news stays). A reconnection, a login the character
+  selection makes by itself and a change of character never read or show news.
+  Where it is read from, the first that is named: the news file of the server chosen (`news` of its entry in
+  `/config.json`, a path of the page's server), the game's news file (`news` in the
+  [game file](game-file.md)), and else `news.txt` at the update host the login server announced
+  (`SMSG_UPDATE_HOST`, sent before its answer when its configuration has `update_host`; the host without its
+  last slashes, then `/news.txt`, as the Mana client builds it). A news file that is named is the only one
+  asked for: if it is not there, there is no news. The game's file is asked for when the login is sent, so it
+  is there by the time the login server has answered; the update host's is only known then. The update host is
+  another site: its file arrives only if that site lets other pages read it (`Access-Control-Allow-Origin`)
+  and, for a page served over `https`, is itself served over `https`; a host that is no `http` or `https`
+  address is never asked. The request carries no credential and no referrer.
+  The file is not trusted. No news, without a word and without holding the login: a status that is no success, a
+  `Content-Type` that is not `text/plain` (a server that answers every path with its front page), more than
+  64 KiB (the read stops there), and a file not whole within 4 s. A file that takes more than 400 ms shows the
+  notice meanwhile ("Loading the news…"), whose button gives the read up at once. Of the text, 400 rows are
+  shown and 2,000 characters of each. A row is painted by its text codes as a dialog's line (colors, bold, a
+  separator; a line of only spaces is an empty row), through text nodes and the client's own elements only:
+  markup in the file shows as the text it is.
+  Links (`@@address|label@@`): one whose address starts with `http://` or `https://` and that the browser
+  reads as such is a button; any other (an item's or a monster's id, which shows its name as in a dialog, the
+  client data being loaded first when a link needs a name; `javascript:`, `data:`, `ftp:`, a path) shows as
+  its label and cannot be tapped. A tap asks first (the link question): the whole address as the browser will
+  ask for it, never the label, which may say anything, and the name of its site on a line of its own, with
+  "Open" and "Cancel" (the focus on "Cancel"; Escape takes the question back). "Open" opens a new tab with
+  `noopener` and `noreferrer`. The Mana client asks the same way ("Open URL?",
+  `gui/widgets/itemlinkhandler.cpp`), also for `ftp://`, and shows an item's card for an item's link. "Continue"
+  and "Open" take no tap for 500 ms after they come under the finger.
+  Of the updater window nothing else is kept: its label, progress bar and "Cancel" are about the files it
+  downloads, and this client downloads none before playing; its "News could not be downloaded" line is left
+  out, since a browser cannot tell a missing file from one it is not allowed to read.
 - Several characters per account, as in the Mana client (`gui/charselectdialog.cpp`): the server keeps up to 9
   (`char_slots`). An account with exactly one character goes straight into the game with it; one with several
   gets the character selection: a card per character with its name, level and look (a preview drawn by the same

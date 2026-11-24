@@ -69,6 +69,23 @@ is the control `gameWorldBack`, and `windows()` says whether `gameWorldChoice` s
 has every later answer of the login server read as if it listed those game worlds (`[{name, players, ip,
 port}]`; without `ip` or `port`, those of the first one it really lists), through the same reading as a real
 answer; `feedGameWorlds(null)` ends it.
+
+For the news: `login(user, password)` and `createAccount(user, password)` go on from whatever news there is
+without showing the news notice, so that a test meets none it does not play; with `{news: true}` as a third
+argument the login stops at the notice as a player's does. `news()` gives the notice (`open`, its `mode`: `new`
+while a login waits for it, `again` when it was asked for; `loading`, the `status` it shows in place of a text,
+its `text`, its `lines` as `dialog().lines`, the kinds of `elements` its text holds, the labels of the `links`
+that can be tapped, in the order of `newsLink:N`, the link question as `asking`: the `href` and `site` it will
+open and the `address` and `siteLine` it shows; whether its buttons take no tap yet, `deaf`; the id of the
+element `focused`; the text of its `button`) and what the session knows (`known`: it has news, so the "News"
+links show; `source`: `{kind, url}`, `kind` being `game` or `updateHost`; `updateHost` as the login server
+announced it; `reads`, how many news files were asked for, and `lastRead`, `text` or `none`; `mark`, what the
+browser remembers for the server). `setNewsFile(path)` stands for the game file's `news` (`null`: a game that
+names none; `undefined`: the game's own again), `forgetNews()` forgets what the browser remembers for the
+server, and `feedUpdateHost(address)` gives every login server that update host from then on (`null`: none;
+`undefined`: what each announces). Controls: `newsNotice`, `newsBody`, `newsContinue`, `newsLink:N`,
+`newsOpen`, `newsCancel`, `newsAddress`, `selectionNews`, `settingsNews`; `windows().news` says whether the
+notice shows.
 `characterCreation()` describes the character creation screen: `open`, the `name` typed, the look chosen
 (`hairStyle`, `hairColor`), what there is to choose from (`hairStyles`, `hairColors`, as the numbers of the
 client data), its `status` line (`text`, `error`, `busy`) and the `preview` (`ready` once it shows the look

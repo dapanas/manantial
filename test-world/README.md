@@ -89,6 +89,12 @@ tools/serve.py --port 8094 --data test-world/client --data CLIENTDATA --game tes
   --servers WORLD/servers.json
 ```
 
+With `--update-host http://127.0.0.1:8094/game/updates` the login server announces that second file server as
+its update host: `test-world/game/updates/news.txt` is then what a page reads as the server's news when its game
+names no news file (`serve.py` lets pages of other origins read a `news.txt` of the game's folder). The smoke
+test's `news` step reads it from there; while the login server announces no update host, the step feeds the
+client that address instead and says so. The game's own news file is `test-world/game/news.txt`.
+
 `--bridge IP:PORT` (default `127.0.0.1:8092`) is the bridge both servers are reached through and
 `--silent-port` (default 6909) the port nothing listens on; allow it on the bridge too
 (`--allow 127.0.0.1:6909`), so that the bridge tries it and finds nobody, as with a server that is down.

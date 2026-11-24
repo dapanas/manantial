@@ -92,6 +92,9 @@ an entry leaves out is taken from the keys outside the list.
 ]}
 ```
 
+An entry may also name a news file of its own, `news`, a path of the page's server (`"news": "news-testing.txt"`),
+read in place of the game's (see [News](#news)).
+
 `bridge` is a `ws://` or `wss://` address, or a path of the page's own server (`serve.py` writes `bridge/0/`,
 `bridge/1/`…), to which the client adds `/IP/port`. `data` is a path served by the same server as the page, and
 `itemIndex` where the item index built from that data is (`serve.py --index --data …` writes one): client data
@@ -143,6 +146,26 @@ anyone who reaches the port, up to 2 MiB in all, after which it writes no more: 
 a record to rely on. In front of players it belongs behind a web
 server or a proxy that gives it `https://`, and that web server may as well serve the files itself (see
 [License](#license) for what it must then serve too).
+
+## News
+
+The news is a text file in the Mana client's `news.txt` format ([the game file](game-file.md), `news`). The
+simple way is a file beside the game's own: name it in `game.json` (`"news": "news.txt"`) and replace the file
+whenever there is something to tell; every player sees it once, at the next login. Serve it as `text/plain`
+and let it be revalidated (no long cache lifetime: the client asks for it without using a stored copy, but a
+proxy in front may keep one). A deployment with several servers can give each its own (`news` in its entry of
+`/config.json`).
+
+When neither is named, the client asks for `news.txt` at the update host the login server announces
+(`update_host:` in `login_local.conf`), which is how a server run for the Mana client already publishes its
+news. That host is another site, so the browser hands the page its file only if the host answers with
+`Access-Control-Allow-Origin: *` (or the page's origin) for it, and, when the page is served over `https`, only
+if the host is too. Otherwise there is no news, and nothing else changes. `serve.py` sends that header for a
+file called `news.txt` of the game's folder, so one deployment's file server can be another page's update host.
+
+The text is shown as text only, and a link asks before it opens, but it is still what every player reads right
+after typing a password: whoever can write the file can tell them anything. Keep it where only the game's
+people can write.
 
 ## License
 

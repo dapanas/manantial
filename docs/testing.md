@@ -100,6 +100,7 @@ test-world/smoke.sh --group map --log /tmp/map.log
 | `sound` | Sound effects, music, the unlock, the sound fallback, the settings' switches | `audio.js`, sounds of effects and fights, the sound settings |
 | `connection` | Lost connections and reconnections | `reconnection.js`, `net.js`, the bridge, coming back to the page |
 | `theme` | The neutral look, the theme reaching the canvas, changes of the screen | `style.css`, `theme.js`, a theme variable |
+| `news` | The news notice at a login (new, read already, changed), the link question, reading it again from the settings and the character selection, news files that fail (not there, without end, another kind of file, never coming, markup), the update host's `news.txt` from another origin, a reconnection, the three screens | `js/news.js`, the news notice, the login's steps in `js/session.js`, links in `js/text-codes.js`, `serve.py`'s headers |
 | `servers` | One server, the server list and its server checks, the pass-through, the game world choice | `/config.json`'s reading, the server choice, `serve.py`'s server list, the login's choice of a game world |
 
   A change to the file server, to the packet table or to something every screen uses asks for the whole test.
