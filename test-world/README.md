@@ -44,9 +44,8 @@ There is no quest: the quest log window is only opened by the test.
 - A built **tmwAthena** (`tmwa-login`, `tmwa-char`, `tmwa-map`): https://git.themanaworld.org/tmw/tmwa
 - Clones of The Mana World's **server data** and **client data**:
   https://git.themanaworld.org/tmw/serverdata and https://git.themanaworld.org/tmw/clientdata.
-  The world was tested with server data `4ef04c2f` and client data `fcab1dac`.
-  With server data `44de26ab` and client data `fe76a0ca` (the monsters in a file each) the groups `beings`,
-  `map`, `attacking` and `effects` of the smoke test pass too; the whole test was not run with them.
+  The world was tested with server data `44de26ab` and client data `fe76a0ca` (the monsters in a file each),
+  and with the ones before, `4ef04c2f` and `fcab1dac` (every monster in `monsters.xml`).
 - The **WebSocket bridge** `ws-tcp-proxy` (Rust), from the branch `ws-tcp-proxy` of the Mana client's
   repository, https://git.themanaworld.org/mana/mana (tested at `ac69c1fb`): a browser can only open
   WebSockets, and the game servers speak plain TCP.
