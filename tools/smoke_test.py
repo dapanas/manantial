@@ -2349,7 +2349,11 @@ def invite_by_menu(inviter, name):
 
 
 def noticed(session, text, what, timeout=5):
-    session.until("the notice %r (%s)" % (text, what), lambda: text in session.read("notices()"), timeout, step=0.05)
+    try:
+        session.until("the notice %r (%s)" % (text, what), lambda: text in session.read("notices()"), timeout, step=0.05)
+    except Failure as failure:
+        said = [line["text"] for line in chat_lines(session) if line["kind"] == "info"][-4:]
+        raise Failure("%s; the notices now: %r; the client's last lines in the chat: %r" % (failure, session.read("notices()"), said))
 
 
 def told(session, text, what, timeout=5):
@@ -2855,9 +2859,11 @@ def step_party(session, args):
         # With that invitation waiting, the other invites: the invitation is declined first, and the other
         # starts a party of its own. Accepting it afterwards would leave the server and the client apart.
         invite_by_menu(other, me["name"])
+        # The notice first: it comes with the decline and goes in under 3 s, while the party of its own may take
+        # longer to be created (the server takes one creation every 2 s).
+        noticed(session, text(session, "party.response.1", name=them["name"]), "the waiting invitation declined", 6)
         other.until("the invitation that waited to be declined and a party of its own started",
                     lambda: party_of(other)["invitation"] is None and party_of(other)["name"] == them["name"], 8)
-        noticed(session, text(session, "party.response.1", name=them["name"]), "the waiting invitation declined", 6)
         noticed(other, text(other, "party.response.0", name=me["name"]), "inviting a player who is in a party", 6)
         other.wait(1.0)
         if member_names(session) != [me["name"]] or member_names(other) != [them["name"]]:
