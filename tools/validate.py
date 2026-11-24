@@ -23,7 +23,7 @@
      local port answers a table of request targets (what is served, what is not however it is written, what is
      refused), crafted Range and Content-Length headers, always and without raising; its connections time out.
 
-  8. the jobs test-world/ci.sh splits the smoke test into (what the repository's workflow runs side by side)
+  8. the jobs test-world/ci.sh splits the smoke test into (to run side by side)
      name only groups that exist and leave no step out.
 
 Whatever the machine lacks is warned about and skipped: Node for step 1, the server's protocol.py for step 2.

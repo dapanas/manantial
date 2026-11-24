@@ -3,8 +3,7 @@
 # Copyright © 2026 Daniel Pérez and contributors
 #
 # The smoke test from nothing, on any Linux machine: fetches and builds what the test world needs, at fixed
-# commits, starts the world and runs tools/smoke_test.py against it. It is what the repository's GitHub
-# workflow runs (.github/workflows/test.yml), kept here so that the same thing can be run by hand.
+# commits, starts the world and runs tools/smoke_test.py against it.
 #
 # Usage: test-world/ci.sh COMMAND [arguments]
 #   pins           prints what the built programs and the data are fixed to, as key=value lines (cache keys)
@@ -14,7 +13,7 @@
 #   up             assembles the test world and starts its servers, the bridge, two file servers and the browser
 #   smoke [ARGS]   test-world/smoke.sh against what `up` started; ARGS go on to tools/smoke_test.py
 #   job NAME [ARGS]  the steps of one job of the table below: those of its groups that no job before it runs
-#   jobs           the names of the jobs, as a JSON list (the workflow's matrix)
+#   jobs           the names of the jobs, as a JSON list
 #   steps [NAME]   which steps each job runs (or that one), one job a line; fails if a step is in no job
 #   down           stops everything `up` started
 #   run [ARGS]     build, data, up, smoke ARGS, down
