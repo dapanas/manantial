@@ -87,7 +87,7 @@ test-world/smoke.sh --group map --log /tmp/map.log
 | `notices` | Notices of refusals, announcements, the message of the day | Notices, announcements, a text of a refusal |
 | `effects` | Effects, status effects, floating text, missiles | Particles, the effects' data, status icons |
 | `map` | Tiles, chunks, masks, covered beings, map effects, ambient layers, a map change, the smooth camera and the camera shake | The map's reading or drawing, chunks, a map change, the camera |
-| `beings` | Names, sprites, replacements, covered beings, the hover card | How a being is drawn: sprites, dyes, names, equipment shown |
+| `beings` | Names, sprites, replacements, covered beings, the hover card, catalog files that include others | How a being is drawn: sprites, dyes, names, equipment shown |
 | `attacking` | The fight, PvP, missiles, floating text | Targets, attacking, PvP, what a blow shows |
 | `players` | The second player: seeing each other, sitting, turning, PvP between the two | What one player sees of another |
 | `chat` | Chat, whispers, the online list, commands, typed lines, completion, ignored players, emotes | The chat window, its commands, emotes |

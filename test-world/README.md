@@ -9,6 +9,7 @@ data, and its monsters and items are rows of The Mana World's server data.
 | `world.json` | The only place where the world is described: maps, starting tile, NPCs, monsters, portals, what every character is given, the test accounts |
 | `generate.py` | Writes `client/` and `server/` from `world.json`; `--check` fails if they are stale |
 | `client/maps/` | The two maps as the client draws them (`.tmx`) |
+| `client/catalogs/`, `client/catalogs-plain/` | Two tiny sets of client data (monsters, NPCs and an effect, no art) whose files include one another every way the client must follow; only the step `catalog includes` reads them |
 | `server/world/map/` | The same maps as the server reads them (`.wlk`), the list of scripts and the NPC scripts |
 | `game/` | An example of a game folder for `serve.py --game`: `game.json` and a small theme sheet |
 | `install.sh` | Assembles a server folder: The Mana World's configuration and tables, this world's maps and scripts; and `servers.json`, a list of two servers for a second file server |
@@ -43,6 +44,8 @@ There is no quest: the quest log window is only opened by the test.
 - Clones of The Mana World's **server data** and **client data**:
   https://git.themanaworld.org/tmw/serverdata and https://git.themanaworld.org/tmw/clientdata.
   The world was tested with server data `4ef04c2f` and client data `fcab1dac`.
+  With server data `44de26ab` and client data `fe76a0ca` (the monsters in a file each) the groups `beings`,
+  `map`, `attacking` and `effects` of the smoke test pass too; the whole test was not run with them.
 - The **WebSocket bridge** `ws-tcp-proxy` (Rust), from the branch `ws-tcp-proxy` of the Mana client's
   repository, https://git.themanaworld.org/mana/mana (tested at `ac69c1fb`): a browser can only open
   WebSockets, and the game servers speak plain TCP.

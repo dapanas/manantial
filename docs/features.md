@@ -339,6 +339,19 @@ were lost on the way while the page loaded).
   `GmLevel::get_public_word` in `tmwa/src/mmo/ids.hpp`) leaves the name white. An NPC or a monster whose class lists
   several sprites in the client data (body, hair and clothes; a monster and its shadow) is drawn with all of
   them, in that order, each with its dye and its `variant`.
+- The catalogs of the client data, whichever way it splits them into files: every `<include>` is followed from
+  `settings.xml` down as the Mana client does (`file` beside the file that has it, `name` a path of the data, to
+  any depth, no file twice). What a `<monsters>` or an `<npcs>` file includes is left for later: The Mana
+  World's data keeps a file per class (234 of monsters, 258 of NPCs), and a phone entering a game should not ask
+  for five hundred files to draw the five classes of its map. A class nobody described is looked for when a
+  being of it shows up: the lists are read once (two small files), then the one file named after the class
+  (`monsters/monster1002_Maggot.xml`, about 1 kB, kept by the browser). The being is drawn and named when
+  its file arrives, a moment after it came into view, with no name and no error before. Data with all its
+  monsters in `monsters.xml`, and a game's own file named in `settings.xml` (`monsters.d/…`), are read at the
+  start as before, and their classes are not replaced by those found later. An index made by the file server,
+  as for the items, was the other way: one request instead of one per class seen, but a file of some 60 kB
+  read by every phone at every login for the sake of a handful of classes, and one more thing a deployment
+  without `serve.py` would lack.
 - Clothing and equipment in view, on the local player and on the others: shoes, legs, torso, hat, gloves, cape,
   weapon and shield, each piece with its dye.
 - Replacements between pieces, as in the Mana client (`being.cpp` `updatePlayerSprites`): a worn piece whose
