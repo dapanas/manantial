@@ -305,6 +305,14 @@ _Avoid_: zeny, gold, GP, money
 What a player shows to others: gender, hair style, hair color and the equipment worn.
 _Avoid_: appearance, outfit, skin
 
+**Gender**:
+One of the three values the server keeps for a character and its look shows: female (0), male (1) or neutral
+(any other number; every new character is neutral). It decides which body, which drawing of a hair style and
+which drawing of a worn piece the client picks from the client data: `female`, `male`, or `other` for neutral,
+each falling back to `unisex`. Nothing in the client sets it: only a script of the game does, and the client follows.
+_Avoid_: sex (the protocol's name of the field, kept only where a packet is read or written), unspecified,
+non-binary, other (that is the client data's name for the neutral drawing, not the value)
+
 **Hair style**, **Hair color**:
 The two parts of a look a person picks when creating a character, each known by its number in the client data.
 _Avoid_: haircut, hairdo, hair dye
