@@ -70,7 +70,7 @@ Usage:
   --painter NAME      an NPC whose lines carry text codes, as the test world's: a plain line; colors ##1 ##2 ##3
                       ##0 and ##B ##b; ##4 to ##9; ##1##B; a plain line; an unknown code and a lone ## at the
                       end; links to the item --painter-item ID (one of the character's, by its name and by a
-                      label) and a lone @@; text that would be markup in a page; a separator; ###keyTalk; and a
+                      label) and a lone @@; ##1, a link whose label sets ##2, and text after it; text that would be markup in a page; a separator; ###keyTalk; and a
                       key nobody has. Then a text prompt whose answer it says back, and a choice whose options
                       carry codes
   --second-user USER  a second account, played in a second tab at the same time: the two players must see
@@ -576,6 +576,10 @@ def step_login(session, args):
     if session.read("state()")["frames"] - frames < 10:
         raise Failure("the game is not drawing frames")
     player = session.read("player()")
+    # What the server tells of the character on entering has arrived: a maximum MP and what the next level needs.
+    if "maxMp" in player and not ((player["maxMp"] or 0) > 0 and (player["nextExperience"] or 0) > 0):
+        raise Failure("three seconds into the game the server's maximum MP (%r) or next level (%r) has not arrived" % (
+            player["maxMp"], player["nextExperience"]))
     return "in %s as %s, level %d, at (%d, %d)" % (state["map"], player["name"], player["level"], player["x"], player["y"])
 
 
@@ -2402,6 +2406,10 @@ def step_hud_bars(session, args):
     me = session.read("player()")
     if me.get("maxMp") is None or me.get("nextExperience") is None:
         raise Failure("player() does not tell the MP or what the next level needs: %r, %r" % (me.get("maxMp"), me.get("nextExperience")))
+    # The real server's own numbers, for a rested character: a wrong number for MP or its maximum would leave 0.
+    if not (me["maxMp"] > 0 and me["mp"] > 0 and me["nextExperience"] > 0):
+        raise Failure("the server's MP and next level did not arrive: MP %r of %r, next level %r" % (
+            me["mp"], me["maxMp"], me["nextExperience"]))
     stat = lambda sp, value: feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": sp, "value": value})
     share = lambda value, most: 100.0 if most <= 0 else max(0.0, min(100.0, 100.0 * value / most))
     near = lambda bar, percent: abs(bars()[bar]["percent"] - percent) <= 1.0
@@ -2532,6 +2540,16 @@ def step_hud_bars(session, args):
             raise Failure("on a computer the MP and experience bars show %r and %r" % (shown["mp"], shown["experience"]))
     finally:
         session.desktop(False)
+    # After a reconnection the server tells them again, to a world that knows nothing yet.
+    comebacks = connection(session)["comebacks"]
+    session.js("window.webClient.dropConnection()")
+    session.until("the client to come back after a lost connection",
+                  lambda: connection(session)["comebacks"] > comebacks and connection(session)["status"] == "connected", 60)
+    back = session.until("MP and its maximum told again after the reconnection",
+                         lambda: (lambda now: (now.get("maxMp") or 0) > 0 and now["mp"] > 0 and (now.get("nextExperience") or 0) > 0
+                                  and now)(session.read("player()")), 6)
+    session.until("the MP bar after the reconnection", lambda: near("mp", share(back["mp"], back["maxMp"])), 3)
+    result.append("MP %d of %d told by the server at the login and again after a reconnection" % (back["mp"], back["maxMp"]))
     result.append("the card of %d x %d px on a phone (%d x %d sideways, %d x %d on a computer) clear of the HUD, also with "
                   "the party list; nothing shown under the pointer" % (
                       card["width"], card["height"], sideways["width"], sideways["height"], desktop["width"], desktop["height"]))
@@ -4784,6 +4802,7 @@ def step_text_codes(session, args):
         plain("Plain again after a colored line."),
         plain("An unknown  code, and a broken one at the end ##"),
         plain("Items: [%s] and [a label], and @@ alone." % item),
+        [("red [", 1, False), ("green", 2, False), ("] red again", 1, False)],   # a link ends the color set in its label
         plain("<b>not bold</b> <img src=x onerror=alert(1)> &amp;"),
         None,                                                   # the separator
         plain("Press T to talk, not Nothing."),
@@ -4820,6 +4839,9 @@ def step_text_codes(session, args):
         raise Failure("a plain line is drawn in a text code's color, %s" % shown["lines"][0]["color"])
     if "##" in shown["text"].replace("at the end ##", "") or "@@" in shown["text"].replace("@@ alone", ""):
         raise Failure("the dialog shows a code: %r" % shown["text"])
+    # Each line a script sends is added to those drawn: the ones before it are not made again.
+    if not shown.get("linesKept"):
+        raise Failure("every line of the dialog was drawn again when the last one came")
     # The color is the theme variable's: changed while the dialog shows, the run follows.
     try:
         session.js("window.webClient.setThemeVariable('--text-code-1', '#123456')")
@@ -4850,6 +4872,101 @@ def step_text_codes(session, args):
     return ("%d lines drawn run by run in the colors of --text-code-0 to 9 (%s … %s), bold, a separator, the item's name "
             "%r and a key's for their codes; a variable changed repainted its run; a prompt's answer with a code and a "
             "tag said back as text; no element but the client's own" % (len(wanted), colors[0], colors[9], item))
+
+
+QUEST_VARIABLE = 30000             # a quest variable no game's data uses
+
+
+def step_text_codes_elsewhere(session, args):
+    """Text codes where they are not painted, and in the quests window, where they are. What a script or the
+    server says (an NPC's line and its speech bubble, an announcement) is read as the Mana client reads it and
+    shown without its codes: any character after ## goes with it, an emoji whole; a link is its label or the
+    item's name; a line that starts with --- loses its codes too. What a player types (a line said nearby and
+    its bubble, a whisper) keeps everything but a color or bold code and an item link: "##" on its own stays.
+    A quest's text is painted as a dialog's line, but the name of a key is not put in, as in the Mana client."""
+    clear_windows(session)
+    close_chat(session)
+    carried = next((i for i in session.read("inventory()") if i["name"]), None)
+    if not carried:
+        raise Failure("the character carries nothing whose name a link could show")
+    item, name = carried["item"], carried["name"]
+    npc = find_being(session, args.npc)
+    me = session.read("player()")
+    lone = lambda text: any(0xD800 <= ord(c) <= 0xDFFF for c in text)
+    said_by = lambda kind, start: next((l for l in reversed(chat_lines(session)) if l["kind"] == kind and l["text"].startswith(start)), None)
+    result = []
+    try:
+        # 1. A script's text: an NPC's line and bubble.
+        cases = [("Sc1 ##3blue ##Bbold##b [@@%d|@@] [@@%d|a label@@] ##?x ##\U0001F600y" % (item, item),
+                  "Sc1 blue bold [%s] [a label] x y" % name),
+                 ("---Sc2 ##1red @@%d|@@" % item, "---Sc2 red %s" % name)]
+        for sent, wanted in cases:
+            feed(session, "SMSG_BEING_CHAT", {"block id": npc["id"]}, "%s : %s" % (npc["name"], sent))
+            line = session.until("the NPC's line %r" % wanted[:6], lambda: said_by("npc", wanted[:3]), 3)
+            if line["text"] != wanted or lone(line["text"]):
+                raise Failure("an NPC's %r is kept as %r, not %r" % (sent, line["text"], wanted))
+            bubble = session.until("the NPC's bubble", lambda: (being(session, npc["name"]) or {}).get("speech"), 3)
+            if bubble != wanted:
+                raise Failure("an NPC's %r is in its bubble as %r, not %r" % (sent, bubble, wanted))
+            session.wait(0.4)
+        # An announcement of a script.
+        feed(session, "SMSG_GM_CHAT", {}, "##1Sc3 ##Btoday @@%d|@@ ##\U0001F600!" % item)
+        wanted = "Sc3 today %s !" % name
+        line = session.until("the announcement", lambda: said_by("announcement", "Sc3"), 3)
+        if line["text"] != wanted or lone(line["text"]):
+            raise Failure("an announcement with codes is kept as %r, not %r" % (line["text"], wanted))
+        result.append("an NPC's line, its bubble and an announcement without their codes, a link as %r, an emoji after ## "
+                      "taken whole, also on a line that starts with ---" % name)
+        # 2. What a player types: only color and bold codes and item links go.
+        add_fake_player(session, me["x"] + 1, me["y"], "Typist")
+        session.until("the fake player", lambda: being(session, "Typist"), 3)
+        typed = "Ty1 what does ## mean? ##? ##\U0001F600 ##1red##B! @@%d|a label@@ @@x|y@@ ---##2z" % item
+        wanted = "Ty1 what does ## mean? ##? ##\U0001F600 red! a label @@x|y@@ ---z"
+        feed(session, "SMSG_BEING_CHAT", {"block id": FAKE_PLAYER}, "Typist : %s" % typed)
+        line = session.until("the player's line", lambda: said_by("player", "Ty1"), 3)
+        if line["text"] != wanted:
+            raise Failure("a player's %r is kept as %r, not %r" % (typed, line["text"], wanted))
+        bubble = session.until("the player's bubble", lambda: (being(session, "Typist") or {}).get("speech"), 3)
+        if not wanted.startswith(bubble.rstrip("…").rstrip()[:30]) or "##1" in bubble:
+            raise Failure("a player's %r is in its bubble as %r" % (typed, bubble))
+        feed(session, "SMSG_WHISPER", {"char name": "Typist"}, "Ty2 2 ## 3 and ##9x")
+        line = session.until("the whisper", lambda: said_by("whisper", "Ty2"), 3)
+        if line["text"] != "Ty2 2 ## 3 and x":
+            raise Failure("a whisper is kept as %r" % line["text"])
+        result.append("a player's line, bubble and whisper keep \"##\" on its own and lose only color codes and item links")
+    finally:
+        remove_fakes(session)
+    # 3. A quest's text, painted; a key's name is not put in.
+    if not session.js("typeof window.webClient.setQuestData === 'function'"):
+        raise Failure("the test API cannot give the quest log a quest (setQuestData)")
+    colors = session.read("textCodeColors()")
+    try:
+        session.js("window.webClient.setQuestData(%d, %s)" % (QUEST_VARIABLE, json.dumps({
+            "name": "Codes quest", "text": ["##1Bring ##B5##b [@@%d|@@]" % item, "---", "Press ###keyTalk; ##2now"]})))
+        feed(session, "SMSG_QUEST_SET_VAR", {"variable": QUEST_VARIABLE, "value": 1})
+        session.tap_control("quests")
+        session.until("the quests window", lambda: window_open(session, "quests"), 4)
+        quest = session.until("the fed quest in the quests window", lambda: next(
+            (q for q in session.read("questsWindow()")["quests"] if q["name"] == "Codes quest"), None), 3)
+        got = [None if l["separator"] else [(r["text"], r["code"], r["bold"]) for r in l["runs"]] for l in quest["lines"]]
+        wanted = [[("Bring ", 1, False), ("5", 1, True), (" [%s]" % name, 1, False)], None,
+                  [("Press keyTalk; ", None, False), ("now", 2, False)]]
+        if got != wanted:
+            raise Failure("the quest's text is drawn as %r, not %r" % (got, wanted))
+        for line in quest["lines"]:
+            for run in line["runs"]:
+                if run["color"] != (line["color"] if run["code"] is None else colors[run["code"]]):
+                    raise Failure("in the quest's text %r (code %r) is drawn in %s" % (run["text"], run["code"], run["color"]))
+        foreign = sorted(set(quest["elements"]) - {"p", "span", "hr"})
+        if foreign:
+            raise Failure("the quest's text holds elements the client does not make: %s" % ", ".join(foreign))
+        result.append("a quest's text painted run by run, with a separator, and ###keyTalk; left as the Mana client leaves it")
+    finally:
+        session.js("window.webClient.setQuestData && window.webClient.setQuestData(%d, null)" % QUEST_VARIABLE)
+        feed(session, "SMSG_QUEST_SET_VAR", {"variable": QUEST_VARIABLE, "value": 0})
+        if window_open(session, "quests"):
+            session.tap_control("closeQuests")
+    return "; ".join(result)
 
 
 def dialog_sent(session):
@@ -6331,100 +6448,151 @@ def step_map_effects(session, args):
 
 
 # A base map with a roof over walkable tiles: where the local player is put (under the roof), a tile under
-# the same roof three tiles away, a tile under the open sky, and the tiles of the roof for a crowd.
+# the same roof three tiles away, a tile under the open sky, and the tiles of the roof for a crowd. And a tile
+# behind a wall of the fringe layer (tall tiles of the row below it), with where the local player is put then.
 COVER_MAP, COVER_AT, COVER_UNDER, COVER_CLEAR = "009-1", (78, 26), (81, 26), (75, 25)
-COVER_CROWD = [(x, y) for y in (25, 27) for x in range(78, 83)] + [(80, 26), (82, 26)]
+COVER_ROOF = [(x, y) for y in (25, 27) for x in range(78, 83)] + [(80, 26), (82, 26)]
+COVER_BEHIND, COVER_BEHIND_AT = (69, 54), (66, 52)
+COVER_CROWD = 40                   # players under the roof: more than one row of them put together (2048 px)
 COVER_ALPHA = 0.3                  # the Mana client's (map.cpp, Map::draw)
 COVER_MS = 2.0                     # what the covered beings of a frame may cost, a crowd of them included
 
 
 def step_covered_beings(session, args):
-    """A being behind something a layer over the fringe layer draws is drawn again on top at 30 % opacity, as the
-    Mana client's Map::draw does, so it is not lost behind a roof. On a base map, a player that only this client
-    sees stands under the open sky (its pixels on screen are its sprite's) and then under a roof: there each of
-    its pixels shows as 30 % of itself over 70 % of the roof, none is hidden and none is whole; the test API
-    says which beings are covered, the local player under the same roof too, and none under the sky. Then what
-    the covered beings of a frame cost, with a crowd under the roof."""
+    """A being behind something drawn after it (a roof of a layer over the fringe layer, a tall tile of the
+    fringe layer from a row below) is drawn again on top at 30 % opacity, as the Mana client's Map::draw does,
+    so it is not lost. On a base map, a player that only this client sees stands under the open sky (its pixels
+    on screen are its sprite's) and then under a roof: there each of its pixels shows as 30 % of itself over
+    70 % of the roof, none is hidden and none is whole; so does a monster of a single sprite, and a player
+    behind a wall of the fringe layer; the test API says which beings are covered, the local player under the
+    same roof too, and none under the sky, nor under a roof a mask hides. Then what the covered beings of a
+    frame cost, with a crowd under the roof that takes more than one row to put together."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
     played = session.read("state()")["map"]
-    fake = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_PLAYER), None)
+    seen_as = lambda being: next((b for b in session.read("beings()") if b["id"] == being), None)
 
     def region(tile):
-        """The colors on screen where a player standing on a tile is drawn: a tile wide, a tile and a half tall."""
+        """The colors on screen where a being standing on a tile is drawn: a tile wide, a tile and a half tall."""
         point = session.read("tilePoint(%d, %d)" % tile)
         return session.pixels(point["x"] - 16, point["y"] - 32, 32, 48)
 
-    def with_fake(tile):
-        """The same place without and with the fake player on it: (without, with, the being as the API tells it)."""
-        empty = region(tile)
+    def put_player(tile):
         add_fake_player(session, tile[0], tile[1], "Covered")
-        session.until("the fake player's sprites", lambda: (fake() or {}).get("sprites", 0) >= 2, 5)
+        session.until("the fake player's sprites", lambda: (seen_as(FAKE_PLAYER) or {}).get("sprites", 0) >= 2, 5)
+        return FAKE_PLAYER
+
+    def put_monster(tile):
+        feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": FAKE_MONSTER_SPECIES, "speed": 150,
+                                             "pos": pos1(tile[0], tile[1]), "hp": 50, "max hp": 50})
+        session.until("the fake monster's sprite", lambda: (seen_as(FAKE_MONSTER) or {}).get("sprites", 0) == 1, 5)
+        return FAKE_MONSTER
+
+    def with_fake(tile, put):
+        """The same place without and with a fake being on it: (without, with, the being as the API tells it)."""
+        empty = region(tile)
+        being = put(tile)
         session.wait(0.4)
         try:
-            return empty, region(tile), fake()
+            return empty, region(tile), seen_as(being)
         finally:
             remove_fakes(session)
-            session.until("the fake player to go", lambda: fake() is None, 3)
+            session.until("the fake being to go", lambda: seen_as(being) is None, 3)
             session.wait(0.2)
 
+    close = lambda a, b, by: all(abs(x - y) <= by for x, y in zip(a, b))
+
+    def in_the_open(put, what, least):
+        """A being under the open sky: (the indexes of its pixels in the region, the region with it)."""
+        sky, standing, seen = with_fake(COVER_CLEAR, put)
+        if seen.get("covered") is not False:
+            raise Failure("%s under the open sky is told as covered: %r" % (what, seen.get("covered")))
+        own = [i for i, (a, b) in enumerate(zip(sky, standing)) if max(abs(x - y) for x, y in zip(a, b)) > 8]
+        if len(own) < least:
+            raise Failure("only %d pixels of %s show under the open sky at %r" % (len(own), what, COVER_CLEAR))
+        return own, standing
+
+    def shows_through(tile, put, own, standing, what, least, faint=0.02):
+        """A being behind something: of its pixels that can be told from what covers it, how many show at 30 %.
+        faint: the share that may look hidden (a sprite's translucent pixels, as a monster's shadow, at 30 %)."""
+        cover, under, seen = with_fake(tile, put)
+        if seen.get("covered") is not True:
+            raise Failure("%s is told as covered: %r" % (what, seen.get("covered")))
+        through = hidden = whole = told = 0
+        for i in own:
+            mine, behind, drawn = standing[i], cover[i], under[i]
+            if max(abs(x - y) for x, y in zip(mine, behind)) < 40:
+                continue                                    # too like what covers it to tell
+            told += 1
+            mixed = tuple(COVER_ALPHA * o + (1 - COVER_ALPHA) * b for o, b in zip(mine, behind))
+            if close(drawn, mixed, 6):
+                through += 1
+            elif close(drawn, behind, 3):
+                hidden += 1
+            elif close(drawn, mine, 3):
+                whole += 1
+        if told < least:
+            raise Failure("%s: only %d of its %d pixels differ enough from what covers it to tell" % (what, told, len(own)))
+        if through < 0.8 * told or hidden > faint * told or whole > 0.02 * told:
+            raise Failure("%s: of %d pixels, %d show at %d %% over what covers it, %d are hidden and %d are whole" % (
+                what, told, through, COVER_ALPHA * 100, hidden, whole))
+        return "%d of %d pixels at %d %%" % (through, told, COVER_ALPHA * 100)
+
     result = []
-    crowd = [0x7fffff00 + i for i in range(len(COVER_CROWD))]
+    crowd = [0x7fffff00 + i for i in range(COVER_CROWD)]
     try:
         if view_map(session, COVER_MAP, COVER_AT) != COVER_MAP:
             raise Failure("the client did not draw %s" % COVER_MAP)
         session.wait(1.0)
         if "coveredMs" not in session.read("state()"):
             raise Failure("the test API does not tell what the covered beings cost (state().coveredMs)")
-        sky, standing, seen = with_fake(COVER_CLEAR)
-        if seen.get("covered") is not False:
-            raise Failure("under the open sky the test API says covered: %r" % seen.get("covered"))
-        sprite = [i for i, (a, b) in enumerate(zip(sky, standing)) if max(abs(x - y) for x, y in zip(a, b)) > 8]
-        if len(sprite) < 200:
-            raise Failure("only %d pixels of the player show under the open sky at %r" % (len(sprite), COVER_CLEAR))
-        roof, under, seen = with_fake(COVER_UNDER)
-        if seen.get("covered") is not True:
-            raise Failure("under the roof the test API says covered: %r" % seen.get("covered"))
+        player_pixels, player_standing = in_the_open(put_player, "a player", 200)
+        told = [shows_through(COVER_UNDER, put_player, player_pixels, player_standing, "a player under a roof", 150)]
         if not session.read("player()").get("covered"):
             raise Failure("the local player stands under the roof and is not told as covered")
-        close = lambda a, b, by: all(abs(x - y) <= by for x, y in zip(a, b))
-        through = hidden = whole = told = 0
-        for i in sprite:
-            own, behind, drawn = standing[i], roof[i], under[i]
-            if max(abs(x - y) for x, y in zip(own, behind)) < 40:
-                continue                                    # too like the roof to tell
-            told += 1
-            mixed = tuple(COVER_ALPHA * o + (1 - COVER_ALPHA) * b for o, b in zip(own, behind))
-            if close(drawn, mixed, 6):
-                through += 1
-            elif close(drawn, behind, 3):
-                hidden += 1
-            elif close(drawn, own, 3):
-                whole += 1
-        if told < 150:
-            raise Failure("only %d of the player's %d pixels differ enough from the roof to tell" % (told, len(sprite)))
-        if through < 0.8 * told or hidden > 0.02 * told or whole > 0.02 * told:
-            raise Failure("of %d pixels of the player under the roof, %d show at %d %% over the roof, %d are hidden "
-                          "and %d are whole" % (told, through, COVER_ALPHA * 100, hidden, whole))
-        result.append("on %s a player under a roof shows at %d %% in %d of its %d pixels that can be told from the "
-                      "roof (%d hidden, %d whole); under the sky it is not drawn again" % (
-                          COVER_MAP, COVER_ALPHA * 100, through, told, hidden, whole))
+        monster_pixels, monster_standing = in_the_open(put_monster, "a monster of one sprite", 40)
+        told.append(shows_through(COVER_UNDER, put_monster, monster_pixels, monster_standing,
+                                  "a monster of one sprite under a roof", 30, faint=0.15))
+        result.append("on %s under a roof a player shows in %s and a monster of one sprite in %s; under the sky "
+                      "neither is drawn again" % (COVER_MAP, told[0], told[1]))
+        # A roof a mask hides covers nothing: every layer of this map has mask 1, so mask 2 hides them all.
+        feed(session, "SMSG_MAP_MASK", {"mask": 2, "unused": 0})
+        session.until("the mask to apply", lambda: session.read("mapDrawing()")["mask"] == 2, 3)
+        try:
+            put_player(COVER_UNDER)
+            session.wait(0.4)
+            if seen_as(FAKE_PLAYER).get("covered") is not False or session.read("player()").get("covered") is not False:
+                raise Failure("under a roof that a mask hides a being is still told as covered")
+        finally:
+            remove_fakes(session)
+            feed(session, "SMSG_MAP_MASK", {"mask": 1, "unused": 0})
+        session.until("mask 1 again", lambda: session.read("mapDrawing()")["mask"] == 1, 3)
+        result.append("a roof hidden by a mask covers nothing")
         alone = sorted(session.read("state()")["coveredMs"] for _ in range(3) if session.wait(1.2) is None)[1]
-        for i, (x, y) in enumerate(COVER_CROWD):
-            feed(session, "SMSG_PLAYER_UPDATE_1", {"block id": crowd[i], "species": 0, "speed": 150, "pos": pos1(x, y, 0),
+        for i, being in enumerate(crowd):
+            x, y = COVER_ROOF[i % len(COVER_ROOF)]
+            feed(session, "SMSG_PLAYER_UPDATE_1", {"block id": being, "species": 0, "speed": 150, "pos": pos1(x, y, 0),
                                                    "sex": 1, "hair style": 1 + i % 3, "hair color": 1 + i % 5, "gm bits": 0})
-        covered = lambda: [b for b in session.read("beings()") if b["id"] in crowd and b.get("covered")]
-        session.until("the crowd under the roof to be covered", lambda: len(covered()) == len(crowd), 5)
-        costs = sorted((c["coveredMs"], c["frameMs"]) for c in (
+        covered = lambda: [b for b in session.read("beings()") if b["id"] in crowd and b.get("covered") and b["sprites"] >= 2]
+        session.until("the crowd under the roof to be covered", lambda: len(covered()) == len(crowd), 8)
+        costs = sorted((c["coveredMs"], c["frameMs"], c.get("coveredRows")) for c in (
             session.read("state()") for _ in range(3) if session.wait(1.2) is None))
+        if not costs[1][2] or costs[1][2] < 2:
+            raise Failure("%d players under the roof were put together in %r rows, not in two or more" % (len(crowd) + 1, costs[1][2]))
         if costs[1][0] > COVER_MS:
             raise Failure("the covered beings of a frame cost %.2f ms with %d of them (limit %.1f)" % (
                 costs[1][0], len(crowd) + 1, COVER_MS))
         result.append("the covered beings cost %.3f ms a frame with the local player alone and %.3f ms with %d players "
-                      "under the roof, of a frame of %.2f ms (medians of 3)" % (alone, costs[1][0], len(crowd) + 1, costs[1][1]))
+                      "under the roof, put together in %d rows, of a frame of %.2f ms (medians of 3)" % (
+                          alone, costs[1][0], len(crowd) + 1, costs[1][2], costs[1][1]))
         for being in crowd:
             feed(session, "SMSG_BEING_REMOVE", {"block id": being, "type": 0})
+        # Behind a wall of the fringe layer: tall tiles of the row below, drawn after the being.
+        view_map(session, COVER_MAP, COVER_BEHIND_AT)
+        session.wait(0.8)
+        result.append("behind a wall of the fringe layer a player shows in %s" % shows_through(
+            COVER_BEHIND, put_player, player_pixels, player_standing, "a player behind a wall of the fringe layer", 150))
         # The local player under the open sky.
         view_map(session, COVER_MAP, COVER_CLEAR)
         session.wait(0.5)
@@ -9154,7 +9322,7 @@ STEPS = [
     Step("smooth camera", step_smooth_camera, "walking map windows"),
     Step("camera shake", step_camera_shake, "map effects"),
     Step("death", step_death, "windows chat party items connection"),
-    Step("hud bars", step_hud_bars, "windows party"),
+    Step("hud bars", step_hud_bars, "windows party connection"),
     Step("windows over cards", step_windows_over_cards, "windows party trade"),
     Step("screen changes", step_screen_changes, "windows theme"),
     Step("second player", step_second_player, "players", wants=("second_user",)),
@@ -9188,6 +9356,7 @@ STEPS = [
     Step("npc dialog", step_npc, "dialog", option="npc"),
     Step("keys talk", step_keys_talk, "dialog keys", option="npc"),
     Step("text codes", step_text_codes, "dialog theme", option="painter"),
+    Step("text codes elsewhere", step_text_codes_elsewhere, "dialog chat notices windows", option="npc"),
     Step("layered npc", step_layered_npc, "beings", option="layered_npc"),
     Step("prompts and dialog shop", step_prompt, "dialog items", option="prompt_npc"),
     Step("dialog keys", step_dialog_keys, "dialog keys", option="prompt_npc"),
