@@ -166,8 +166,9 @@ const EARLIER_SESSION_WAIT = 7000;   // ms
 class EarlierSession extends Error {}
 
 // tmwAthena creates an account when its name arrives with the suffix _M or _F. That gender of the account is a
-// leftover: the server stores it and uses it for nothing (the login answer does not even carry it, and a new
-// character is created with no gender), so every account is created with the same one.
+// leftover: the server stores it and uses it only for characters saved long ago with none of their own (the
+// login answer's own field always says "unspecified", and a new character is created neutral whatever the
+// account's), so every account is created with the same one.
 const NEW_ACCOUNT_SUFFIX = '_M';
 
 // A server check waits this long, in all, for the login server's answer (see checkServer).
@@ -420,7 +421,7 @@ async function enter(config, account, char, chosen, onProgress, signal = null) {
   }
   const pos = inside.pos1('pos');
   return {
-    connection, accountId: account.accountId, gender: account.gender, character: chosen, account,
+    connection, accountId: account.accountId, character: chosen, account,
     mapName: destination.text('map name'), x: pos.x, y: pos.y,
   };
 }
@@ -444,9 +445,6 @@ export class Characters {
     this.char = char;            // open connection to the char server, while it lasts
     this.list = list;            // the characters, as the char server lists them
   }
-
-  /** The gender the game will draw a new character with: the one a session of this account reports. */
-  get gender() { return this.account.gender; }
 
   /** The lowest character number no character holds, or -1 when the account is full. */
   freeNumber() {
@@ -499,7 +497,7 @@ export class Characters {
    * enters the game with it; returns what login() returns. A refusal leaves everything ready for another try.
    *
    * No gender travels: tmwAthena's CMSG_CHAR_CREATE has no field for it (the Mana client asks for one and
-   * drops it) and the server creates every character with no gender, until a script of the game sets it.
+   * drops it) and the server creates every character neutral, until a script of the game gives it another.
    */
   async create(look, onProgress = () => {}) {
     requireName(look.name);
@@ -649,7 +647,7 @@ function requireName(name) {
  * {chooseGameWorld(worlds)}: asked, the first time a session meets a login server that lists several game worlds,
  * which one to enter (it resolves to one of `worlds`); the choice stays in form.world (see settleGameWorld).
  *
- * Returns {connection: Connection, accountId, gender, character, account, mapName, x, y} when it enters the game:
+ * Returns {connection: Connection, accountId, character, account, mapName, x, y} when it enters the game:
  * with the character asked for, or with the only one of an account that has exactly one. Otherwise (no
  * character, several, or choose) returns {characters: Characters}, for the character selection or creation.
  */

@@ -21,6 +21,23 @@ const DEFAULT_MONSTER_OFFSET = 1002;
 const DEFERRED_ROOTS = { monsters: 'monster', npcs: 'npc' };
 const CLASS_FILE = { monster: /(?:^|\/)monster(\d+)(?:_[^/]*)?\.xml$/, npc: /(?:^|\/)npc(\d+)(?:_[^/]*)?\.xml$/ };
 
+// The server's numbers for a gender (tmwa's SEX): every other one is neutral, which is what a new character is.
+export const FEMALE = 0;
+export const MALE = 1;
+export const NEUTRAL = 3;
+
+/**
+ * Among the drawings the client data has for something (a body, a hair style, a worn piece), by the gender each
+ * <sprite gender> names, the one for a player of that gender (0 female, 1 male, anything else neutral), as the
+ * Mana client's ItemDB::loadSpriteRef hands them out: "female" or "male", "other" (or "hidden") for neutral,
+ * and "unisex" for whoever has none of its own. undefined when there is none.
+ */
+function drawingFor(drawings, gender) {
+  if (gender === FEMALE) return drawings.female || drawings.unisex;
+  if (gender === MALE) return drawings.male || drawings.unisex;
+  return drawings.other || drawings.hidden || drawings.unisex;
+}
+
 /** The path of the data an <include> of `from` names: "file" beside the file that has it, "name" as written. */
 function includedPath(node, from) {
   const file = node.getAttribute('file');
@@ -106,7 +123,7 @@ export class GameData {
     this.statusOptions = { option: new Map(), opt1: new Map(), opt2: new Map(), opt3: new Map() };
     // id -> {name, description, type, icon, sprites, attackAction, facts: [[attribute, value]…], effect, weight}
     this.items = new Map();
-    this.bodies = {};            // 'male' | 'female' -> sprite reference
+    this.bodies = {};            // 'female' | 'male' | 'other' | 'unisex' -> sprite reference (the <sprite gender>)
     this.hairColors = new Map(); // color -> skin, underwear and hair palettes
     this.hairStyleFiles = null;  // list of files in items/hairsprite, loaded the first time
   }
@@ -125,7 +142,7 @@ export class GameData {
     const base = races && [...races.children].find((n) => n.getAttribute('id') === BASE_RACE);
     if (base) {
       for (const node of base.querySelectorAll('sprite')) {
-        this.bodies[node.getAttribute('gender')] = node.textContent.trim();
+        this.bodies[node.getAttribute('gender') || 'unisex'] ??= node.textContent.trim();
       }
       this.raceSounds = readSounds(base, { miss: 'strike' });
     }
@@ -425,12 +442,18 @@ export class GameData {
       const file = this.hairStyleFiles.find((f) => f.startsWith(prefix));
       if (!file) return null;
       const root = await this.resources.xml(file);
-      const genderName = gender === 0 ? 'female' : 'male';
-      const node = root.querySelector(`sprite[race="0"][gender="${genderName}"]`)
-        || root.querySelector('sprite[race="0"]');
-      if (!node) return null;
+      // The drawings of the base race (a <sprite> without a race is of every one), by the gender each is for.
+      const drawings = {};
+      let first = null;
+      for (const node of root.querySelectorAll('sprite')) {
+        if ((node.getAttribute('race') || '0') !== '0') continue;
+        first ??= node.textContent.trim();
+        drawings[node.getAttribute('gender') || 'unisex'] ??= node.textContent.trim();
+      }
+      const reference = drawingFor(drawings, gender) || first;
+      if (!reference) return null;
       const palettes = this.hairColors.get(color) || this.hairColors.get(0) || '';
-      return node.textContent.trim().split('|')[0] + (palettes ? '|' + palettes : '');
+      return reference.split('|')[0] + (palettes ? '|' + palettes : '');
     } catch {
       return null;
     }
@@ -485,9 +508,10 @@ export class GameData {
   equipmentSprite(id, gender) {
     const s = this.item(id).sprites;
     if (!s) return null;
-    return (gender === 0 ? s.female : s.male) || s.unisex || s.male || s.female || null;
+    return drawingFor(s, gender) || s.male || s.female || s.other || s.hidden || null;   // a worn piece always shows
   }
 
-  /** gender as in the protocol: 0 female, 1 male. */
-  playerSprite(gender) { return this.bodies[gender === 0 ? 'female' : 'male'] || this.bodies.male || null; }
+  /** The body of a player of that gender. Data without a neutral body nor one for all draws the male one, as
+   *  the Mana client does for every player in view that is not female. */
+  playerSprite(gender) { return drawingFor(this.bodies, gender) || this.bodies.male || this.bodies.female || null; }
 }

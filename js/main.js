@@ -9,7 +9,7 @@ import {
 } from './session.js';
 import { Reconnection } from './reconnection.js';
 import { Resources } from './resources.js';
-import { GameData } from './data.js';
+import { GameData, NEUTRAL } from './data.js';
 import { GameMap, TILE } from './map.js';
 import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS } from './world.js';
 import { parseTextCodes } from './text-codes.js';
@@ -709,7 +709,7 @@ function setUpGameWorldChoice() {
 // --- character creation ----------------------------------------------------------------------------------
 // The screen an account without a character gets after the login: a name, a hair style and a hair color, with
 // a preview that is a being like those of the map, dressed and drawn by the same code. No gender is asked:
-// the server gives none to a new character, and the preview has the body the game will draw for it.
+// the server creates every character neutral, and the preview has the neutral body the game will draw for it.
 
 const PREVIEW_FEET = { x: 32, y: 58 };   // where the previewed being stands inside its 64 x 64 canvas
 const PREVIEW_CONTEXT = { willReadFrequently: true };   // a small canvas kept in memory: reading it back is cheap
@@ -788,7 +788,7 @@ async function openCreation(pending, user, fromSelection = false) {
     return button;
   }));
   creation.being = new Being(0, 'player', 0, 0, 0);
-  creation.being.gender = pending.gender;      // the body the game will draw for the new character
+  creation.being.gender = NEUTRAL;             // as the server creates every character
   setCreationStatus('');
   changeLook({});
   creation.lastFrame = performance.now();
@@ -955,8 +955,7 @@ function buildSelectionCards() {
   const list = choosing.pending.list.slice().sort((a, b) => a.number - b.number);
   choosing.cards = list.map((character, index) => {
     const being = new Being(0, 'player', 0, 0, 0);
-    // The body the map draws it with: its own gender once a script set one, else the account's.
-    being.gender = character.gender === 0 || character.gender === 1 ? character.gender : choosing.pending.gender;
+    being.gender = character.gender;      // the character's own, as the map draws it
     being.hairStyle = character.hairStyle;
     being.hairColor = character.hairColor;
     being.look = Object.fromEntries(Object.entries(character.look).filter(([, item]) => item > 0));
@@ -5379,9 +5378,12 @@ function testSpeech(being) {
 /** Where a being's speech bubble was last drawn, in screen points, with its lines; null if it shows none. */
 function testSpeechBox(being) { return being.currentSpeech() && being.speechBox ? being.speechBox : null; }
 
-/** The look of a player as the tests read it: gender 'F', 'M' or null when the server gives neither. */
+/** The look of a player as the tests read it: gender 'F', 'M' or null for neutral; the sprite of the client
+ *  data drawn as its body and those drawn for its equipment slots ({slot: sprite}, the head's being its hair),
+ *  as the data writes them, each with its dye. */
 function testLook(being) {
-  return { gender: testGender(being.gender), hairStyle: being.hairStyle ?? null, hairColor: being.hairColor ?? null };
+  return { gender: testGender(being.gender), hairStyle: being.hairStyle ?? null, hairColor: being.hairColor ?? null,
+    body: being.drawn?.body ?? null, pieces: { ...(being.drawn?.pieces || {}) } };
 }
 
 /** What a player's equipment slots show once the pieces that hide or change others are applied, by slot, only
@@ -5493,6 +5495,8 @@ window.webClient = {
     return { start, found: { monsters: Object.fromEntries(foundMonsters), npcs: Object.fromEntries(foundNpcs) },
       effects: [...read.effects.keys()], files: [...read.filesRead] };
   },
+  /** The text of a file of the client data, or null when it has none. */
+  dataFile: (path) => resources.text(String(path)).catch(() => null),
   /** The catalog files of the client data read so far in this game, in order. */
   catalogFiles: () => (data ? [...data.filesRead] : []),
   /** The missiles: those in `flying` ({from, to: the beings' ids, file, x, y, z where it is, frame: the picture a
@@ -5820,7 +5824,7 @@ window.webClient = {
     status: { text: $('creation-status').textContent, error: $('creation-status').classList.contains('error'),
       busy: creation.busy },
     preview: { ready: creation.ready, checksum: testPreviewChecksum(),
-      gender: creation.being ? testGender(creation.being.gender) : null },
+      gender: creation.being ? testGender(creation.being.gender) : null, body: creation.being?.drawn?.body ?? null },
   }),
   /** Writes the character's name in the character creation screen. */
   setCreationName: (name) => { $('creation-name').value = String(name); },
@@ -5832,7 +5836,7 @@ window.webClient = {
   characterSelection: () => ({
     open: !$('selection-screen').hidden,
     characters: choosing.cards.map((card, i) => ({ name: card.character.name, level: card.character.level,
-      number: card.character.number, selected: i === choosing.selected,
+      number: card.character.number, selected: i === choosing.selected, ...testLook(card.being),
       preview: { ready: card.ready && !!card.being.sprite, checksum: testCanvasChecksum(card.canvas) } })),
     selected: choosing.cards.length ? choosing.selected : null,
     deleting: choosing.deleting ? choosing.deleting.name : null,

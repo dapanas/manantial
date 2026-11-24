@@ -390,10 +390,11 @@ export async function dressBeing(being, data, resources) {
   const body = being.sprite && being.bodyReference === reference
     ? being.sprite : await load(reference, listed[0].variant);
   let extras;
+  let pieces = [];
   if (being.type === 'player') {
     const shown = shownLook(being, data);
-    extras = await Promise.all(EQUIPMENT_SLOTS.map(async (slot) => load(
-      await data.pieceSprite(shown[slot], being.hairColor, being.gender))));
+    pieces = await Promise.all(EQUIPMENT_SLOTS.map((slot) => data.pieceSprite(shown[slot], being.hairColor, being.gender)));
+    extras = await Promise.all(pieces.map((piece) => load(piece)));
   } else {
     extras = await Promise.all(listed.slice(1).map((sprite) => load(sprite.reference, sprite.variant)));
   }
@@ -401,6 +402,11 @@ export async function dressBeing(being, data, resources) {
   being.sprite = body;
   being.bodyReference = reference;
   being.extras = extras.filter(Boolean);
+  // What is drawn, for whoever asks (the test API): the body's sprite and each slot's, as the data names them.
+  if (being.type === 'player') {
+    being.drawn = { body: body ? reference : null,
+      pieces: Object.fromEntries(EQUIPMENT_SLOTS.map((slot, i) => [slot, extras[i] && pieces[i]]).filter(([, piece]) => piece)) };
+  }
   // The new sprites join the body's current animation frame.
   if (body) for (const layer of being.extras) layer.syncWith(body);
 }
@@ -455,7 +461,7 @@ export class World {
     this.attackRefused = false;
     this.localPlayer = new Being(session.accountId, 'player', 0, session.x, session.y);
     this.localPlayer.name = session.character.name;
-    this.localPlayer.gender = session.gender;
+    this.localPlayer.gender = session.character.gender;   // the character's, which the server tells again when it changes
     this.localPlayer.hairStyle = session.character.hairStyle;
     this.localPlayer.hairColor = session.character.hairColor;
     this.beings.set(this.localPlayer.id, this.localPlayer);
@@ -624,6 +630,24 @@ export class World {
     }).catch(() => {});
   }
 
+  /**
+   * The server describes the local player to itself as it does to the others in view (clif_fixpcpos: after a
+   * script gave it another gender, after an attack was replaced by a spell's): its look is taken from it,
+   * which is how a change of gender is followed. Where it stands, where it walks and how fast are not: the
+   * client walks ahead of the server and the packets of the walk itself put that right; nor whether it is
+   * dead or sits, which its own packets say.
+   */
+  _ownUpdate(p) {
+    const me = this.localPlayer;
+    me.gender = p.n('sex');
+    me.hairStyle = p.n('hair style');
+    me.hairColor = p.n('hair color');
+    me.gm = isAdministrator(p);
+    Object.assign(me.look, this._lookOf(p));
+    this._redress(me);
+    this.events.change();
+  }
+
   /** From the packet that describes another player, what it wears and shows. */
   _lookOf(p) {
     return { weapon: p.n('weapon'), shield: p.n('shield'), legs: p.n('head bottom'), hat: p.n('head top'),
@@ -745,7 +769,7 @@ export class World {
       case 'SMSG_PLAYER_UPDATE_1':
       case 'SMSG_PLAYER_UPDATE_2': {
         const id = p.n('block id');
-        if (id === this.localPlayer.id) break;
+        if (id === this.localPlayer.id) { this._ownUpdate(p); break; }
         const pos = p.pos1('pos');
         const being = this._being(id, 'player', p.n('species'), pos.x, pos.y,
           { gender: p.n('sex'), speed: p.n('speed') || DEFAULT_WALK_SPEED, dead: p.n('dead sit') === 1,
@@ -757,7 +781,7 @@ export class World {
       }
       case 'SMSG_PLAYER_MOVE': {
         const id = p.n('block id');
-        if (id === this.localPlayer.id) break;
+        if (id === this.localPlayer.id) { this._ownUpdate(p); break; }
         const r = p.pos2('pos2');
         const being = this._being(id, 'player', p.n('species'), r.x0, r.y0,
           { gender: p.n('sex'), speed: p.n('speed') || DEFAULT_WALK_SPEED, gm: isAdministrator(p),
