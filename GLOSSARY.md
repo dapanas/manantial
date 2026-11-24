@@ -232,8 +232,8 @@ _Avoid_: drop, loot, ground item
 **Dead**:
 The state of a being whose HP reached zero. A dead player lies where it fell, with its name and its speech
 bubbles, until it respawns; the server takes from it no walk, attack, sitting, pick-up, talk to an NPC, nor
-any use, equipping or dropping of an item, and this client asks for none, nor for a trade. It can still chat,
-show emotes and do everything of a party.
+any use, equipping or dropping of an item, and this client asks for none, nor for a trade, nor keeps a storage
+open. It can still chat, show emotes and do everything of a party.
 _Avoid_: fainted, knocked out (a game's texts may say it another way)
 
 **Respawn**:
@@ -339,9 +339,9 @@ _Avoid_: override, swap, hide rule
 **Storage**:
 The items an account keeps on the server outside any character's inventory, each in a numbered slot with an
 amount, shared by the account's characters. A script opens it (a banker's dialog, a chest) and the server
-closes it when the character leaves the map. While it is open, to store is to move an item from the inventory
-into it, and to retrieve, to move one back. What a browser keeps for the page is always "the browser's
-storage".
+closes it when the character leaves the map; this client closes it when the local player dies, and keeps it
+closed while it is dead. While it is open, to store is to move an item from the inventory into it, and to
+retrieve, to move one back. What a browser keeps for the page is always "the browser's storage".
 _Avoid_: bank (coins kept by a banker are a script's matter), warehouse, vault, stash, deposit and withdraw
 (for store and retrieve)
 
