@@ -225,6 +225,59 @@ OnDeath:
 }
 """ % (place(n["summoner"]), n["summoner"]["name"], n["summoner"]["class"], n["summoner"]["map"],
        n["summoner"]["name"], n["summoner"]["map"], mob["name"], mob["id"], n["summoner"]["name"])
+    lends = n["banker"]["lends"]
+    text += ("\n// --banker: opens the storage from its dialog, which waits behind and goes on when the storage closes\n"
+             "// (first option), or after closing the dialog (second); lends an item of the base that no storage takes\n"
+             "// (third) and takes it back (fourth). That item's script calls a function of the base's scripts, which\n"
+             "// this world leaves out: an empty one stands in, so that using the item does nothing.\n")
+    text += """function|script|%s
+{
+    return;
+}
+
+%s|script|%s|%d
+{
+    mesn;
+    mes "The storage is the account's: every character of it finds the same.";
+    menu
+        "Open it; I will wait.", L_Wait,
+        "Open it, and goodbye.", L_Goodbye,
+        "Lend me what cannot be stored.", L_Lend,
+        "Take it back.", L_TakeBack;
+
+L_Wait:
+    openstorage;
+    mesn;
+    mes "The storage is closed again.";
+    close;
+
+L_Goodbye:
+    close2;
+    openstorage;
+    end;
+
+L_Lend:
+    if (countitem("%s") < 1) getitem "%s", 1;
+    mesn;
+    mes "No storage takes this one.";
+    close;
+
+L_TakeBack:
+    if (countitem("%s") > 0) delitem "%s", countitem("%s");
+    mesn;
+    mes "Taken back.";
+    close;
+}
+
+""" % (lends["function"], place(n["banker"]), n["banker"]["name"], n["banker"]["class"],
+       lends["item"], lends["item"], lends["item"], lends["item"], lends["item"])
+    text += "// --storage-chest: opens the storage with no dialog at all.\n"
+    text += """%s|script|%s|%d
+{
+    openstorage;
+    end;
+}
+""" % (place(n["chest"]), n["chest"]["name"], n["chest"]["class"])
     return text
 
 

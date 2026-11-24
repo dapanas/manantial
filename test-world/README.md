@@ -28,6 +28,8 @@ the test room (24 x 24), joined by a portal each way. On the field:
 | Summoner | `--summoner` | Puts a Maggot on the tile of whoever talks to it |
 | Crier | `--announcer` | Makes the server send an announcement, signed or unsigned, to whoever asks |
 | Painter | `--painter`, `--painter-item` | Lines with text codes (colors, bold, links to an item the character carries, a key's name, a separator), codes that are none and text that would be markup in a page; then a prompt whose answer it says back, and a choice whose options carry codes |
+| Banker | `--banker`, `--unstorable-item` | Opens the storage from its dialog: with the dialog waiting behind, which goes on when the storage closes, or after closing it; lends the one item of the base that no storage takes, and takes it back |
+| Chest | `--storage-chest` | Opens the storage with no dialog |
 
 Five Maggots live in a corner of the field. A hidden NPC gives every character that logs in what the test
 needs to carry: coins, a shirt and five of an item that is neither used nor worn (`supplies` in `world.json`).
@@ -127,7 +129,8 @@ a browser or a world: a second one is refused at once ([Testing](../docs/testing
 Edit `world.json`, run `test-world/generate.py`, install again and restart the map server. An item the world
 gives or sells must be one whose script calls no function the world does not load: The Mana World's item
 scripts call functions defined in its NPC scripts, which this world leaves out, and using such an item stops
-the map server.
+the map server. The banker lends one (the only item of the base that cannot be stored), so the world defines
+that function itself, empty (`lends` in `world.json`).
 
 ## Licenses
 

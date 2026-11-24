@@ -114,3 +114,53 @@ test-1,36,22,0|script|Summoner|200
 OnDeath:
     end;
 }
+
+// --banker: opens the storage from its dialog, which waits behind and goes on when the storage closes
+// (first option), or after closing the dialog (second); lends an item of the base that no storage takes
+// (third) and takes it back (fourth). That item's script calls a function of the base's scripts, which
+// this world leaves out: an empty one stands in, so that using the item does nothing.
+function|script|useAnchorStone
+{
+    return;
+}
+
+test-1,20,26,0|script|Banker|200
+{
+    mesn;
+    mes "The storage is the account's: every character of it finds the same.";
+    menu
+        "Open it; I will wait.", L_Wait,
+        "Open it, and goodbye.", L_Goodbye,
+        "Lend me what cannot be stored.", L_Lend,
+        "Take it back.", L_TakeBack;
+
+L_Wait:
+    openstorage;
+    mesn;
+    mes "The storage is closed again.";
+    close;
+
+L_Goodbye:
+    close2;
+    openstorage;
+    end;
+
+L_Lend:
+    if (countitem("AnchoredAnchorStone") < 1) getitem "AnchoredAnchorStone", 1;
+    mesn;
+    mes "No storage takes this one.";
+    close;
+
+L_TakeBack:
+    if (countitem("AnchoredAnchorStone") > 0) delitem "AnchoredAnchorStone", countitem("AnchoredAnchorStone");
+    mesn;
+    mes "Taken back.";
+    close;
+}
+
+// --storage-chest: opens the storage with no dialog at all.
+test-1,24,26,0|script|Chest|111
+{
+    openstorage;
+    end;
+}

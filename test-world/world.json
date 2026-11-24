@@ -13,7 +13,10 @@
                    "shop": ["CactusDrink", "InsectSlime", "CottonShirt", "Cake"]},
     "summoner": {"name": "Summoner", "map": "test-1", "x": 36, "y": 22, "class": 200},
     "crier": {"name": "Crier", "map": "test-1", "x": 26, "y": 20, "class": 200},
-    "painter": {"name": "Painter", "map": "test-1", "x": 24, "y": 18, "class": 200, "linkItem": 505}
+    "painter": {"name": "Painter", "map": "test-1", "x": 24, "y": 18, "class": 200, "linkItem": 505},
+    "banker": {"name": "Banker", "map": "test-1", "x": 20, "y": 26, "class": 200,
+               "lends": {"item": "AnchoredAnchorStone", "id": 5383, "function": "useAnchorStone"}},
+    "chest": {"name": "Chest", "map": "test-1", "x": 24, "y": 26, "class": 111}
   },
   "monsters": {"map": "test-1", "name": "Maggot", "id": 1002, "x": 40, "y": 33, "width": 18, "height": 18,
                "count": 5, "respawnMs": 30000},
