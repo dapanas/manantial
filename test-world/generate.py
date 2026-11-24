@@ -190,6 +190,7 @@ L_Unsigned:
     mes "Plain again after a colored line.";
     mes "An unknown ##z code, and a broken one at the end ##";
     mes "Items: [@@%d|@@] and [@@%d|a label@@], and @@ alone.";
+    mes "##1red [@@%d|##2green@@] red again";
     mes "<b>not bold</b> <img src=x onerror=alert(1)> &amp;";
     mes "---";
     mes "Press ###keyTalk; to talk, not ###keyNothing;.";
@@ -208,7 +209,7 @@ L_Close:
 }
 
 """ % (place(n["painter"]), n["painter"]["name"], n["painter"]["class"], n["painter"]["linkItem"],
-       n["painter"]["linkItem"])
+       n["painter"]["linkItem"], n["painter"]["linkItem"])
     text += ("// --summoner: puts a monster on the tile of whoever talks to it, after removing the one of the last\n"
              "// time (killmonster with the event touches only its own). Monsters wander, so a tile alone finds none.\n")
     text += """%s|script|%s|%d

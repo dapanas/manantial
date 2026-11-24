@@ -83,6 +83,7 @@ test-1,24,18,0|script|Painter|200
     mes "Plain again after a colored line.";
     mes "An unknown ##z code, and a broken one at the end ##";
     mes "Items: [@@505|@@] and [@@505|a label@@], and @@ alone.";
+    mes "##1red [@@505|##2green@@] red again";
     mes "<b>not bold</b> <img src=x onerror=alert(1)> &amp;";
     mes "---";
     mes "Press ###keyTalk; to talk, not ###keyNothing;.";
