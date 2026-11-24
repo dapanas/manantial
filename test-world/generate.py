@@ -228,7 +228,8 @@ OnDeath:
     lends = n["banker"]["lends"]
     text += ("\n// --banker: opens the storage from its dialog, which waits behind and goes on when the storage closes\n"
              "// (first option), or after closing the dialog (second); lends an item of the base that no storage takes\n"
-             "// (third) and takes it back (fourth). That item's script calls a function of the base's scripts, which\n"
+             "// (third) and takes it back (fourth), with whatever the character carries beyond its supplies: a test that\n"
+             "// failed with a supply stored made the next login hand out another. That item's script calls a function of the base's scripts, which\n"
              "// this world leaves out: an empty one stands in, so that using the item does nothing.\n")
     text += """function|script|%s
 {
@@ -264,13 +265,15 @@ L_Lend:
 
 L_TakeBack:
     if (countitem("%s") > 0) delitem "%s", countitem("%s");
-    mesn;
+%s    mesn;
     mes "Taken back.";
     close;
 }
 
 """ % (lends["function"], place(n["banker"]), n["banker"]["name"], n["banker"]["class"],
-       lends["item"], lends["item"], lends["item"], lends["item"], lends["item"])
+       lends["item"], lends["item"], lends["item"], lends["item"], lends["item"],
+       "".join('    if (countitem("%s") > %d) delitem "%s", countitem("%s") - %d;\n' % (item, amount, item, item, amount)
+               for item, amount in world["supplies"]["items"].items()))
     text += "// --storage-chest: opens the storage with no dialog at all.\n"
     text += """%s|script|%s|%d
 {

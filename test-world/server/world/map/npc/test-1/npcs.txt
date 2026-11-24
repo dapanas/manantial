@@ -117,7 +117,8 @@ OnDeath:
 
 // --banker: opens the storage from its dialog, which waits behind and goes on when the storage closes
 // (first option), or after closing the dialog (second); lends an item of the base that no storage takes
-// (third) and takes it back (fourth). That item's script calls a function of the base's scripts, which
+// (third) and takes it back (fourth), with whatever the character carries beyond its supplies: a test that
+// failed with a supply stored made the next login hand out another. That item's script calls a function of the base's scripts, which
 // this world leaves out: an empty one stands in, so that using the item does nothing.
 function|script|useAnchorStone
 {
@@ -153,6 +154,8 @@ L_Lend:
 
 L_TakeBack:
     if (countitem("AnchoredAnchorStone") > 0) delitem "AnchoredAnchorStone", countitem("AnchoredAnchorStone");
+    if (countitem("CottonShirt") > 1) delitem "CottonShirt", countitem("CottonShirt") - 1;
+    if (countitem("InsectSlime") > 5) delitem "InsectSlime", countitem("InsectSlime") - 5;
     mesn;
     mes "Taken back.";
     close;
