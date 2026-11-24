@@ -947,8 +947,8 @@ export class World {
         const value = p.n('weapon or name id or value');
         if (type === LOOK_HAIR_STYLE) being.hairStyle = value;
         else if (type === LOOK_HAIR_COLOR) being.hairColor = value;
-        else if (being === this.localPlayer) break;  // my clothes come from my inventory, which knows what I wear
         else if (being === this.localPlayer) {
+          // What the local player shows: the inventory's, unless the server says otherwise (a spell's weapon).
           if (type === LOOK_WEAPON) this._lookTold({ weapon: value, shield: p.n('shield') });
           else if (LOOK_SLOTS[type]) this._lookTold({ [LOOK_SLOTS[type]]: value });
           break;
