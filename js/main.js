@@ -1573,6 +1573,7 @@ function startMapEffects(map) {
 const missiles = [];             // {missile, roots, from, to, file}: the missiles started, until their particle is gone
 let missilesArrived = 0;         // how many reached their victim (the test API reports it)
 let missilesLost = 0;            // how many ended otherwise (their 9 s ran out)
+const missilesFired = [];        // for the test API: the last missiles started, {from, to, file}
 
 async function onMissile(attacker, victim, file) {
   if (!particles) particles = new Particles(resources);
@@ -1585,6 +1586,8 @@ async function onMissile(attacker, victim, file) {
   // The victim carries the target, as the Mana client's controlParticle: the missile turns to follow it.
   attachedEffects.push({ being: victim, lasting: false, roots: [{ root: fired.target, dx: 0, dy: 0 }] });
   missiles.push({ missile: fired.missile, roots: fired.roots, from: attacker.id, to: victim.id, file });
+  missilesFired.push({ from: attacker.id, to: victim.id, file });
+  if (missilesFired.length > 16) missilesFired.shift();
 }
 
 /**
@@ -1714,7 +1717,10 @@ function playSoundAt(files, being) {
   sound.play(pick(files), at, at && placeOf(world.localPlayer));
 }
 
+const testBlows = [];             // for the test API: the last blows told
 function onBlow(attacker, struck, damage) {
+  testBlows.push({ from: attacker ? attacker.id : null, to: struck.id, damage });
+  if (testBlows.length > 16) testBlows.shift();
   if (attacker && attacker.type === 'player') {
     const weapon = attacker.look.weapon ? data.item(attacker.look.weapon).sounds : null;
     const event = damage > 0 ? 'hit' : 'strike';
@@ -5758,7 +5764,9 @@ window.webClient = {
     flying: missiles.filter((m) => m.missile.isAlive()).map((m) => ({ from: m.from, to: m.to, file: m.file,
       x: Math.round(m.missile.x), y: Math.round(m.missile.y), z: Math.round(m.missile.z),
       frame: m.missile.rotationFrame() })),
-    arrived: missilesArrived, lost: missilesLost }),
+    arrived: missilesArrived, lost: missilesLost, fired: missilesFired.slice() }),
+  /** The last blows the client was told of (up to 16): who struck (null when unknown), whom, and the damage. */
+  blows: () => testBlows.slice(),
   /** The local player's status icons by the player card, in order: the effect's id and name, and whether its
    *  sprite is drawn (its pixels are not blank). */
   statusIcons: () => [...statusIcons].map(([id, entry]) => ({ id, name: data.statusEffects.get(id)?.name ?? '',

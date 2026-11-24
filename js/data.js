@@ -160,10 +160,10 @@ export class GameData {
       .map((n) => includedPath(n, 'settings.xml'))
       .filter((f) => /^(npcs|monsters|items|effects|status-effects|skills)\b|^quests\.d\//.test(f));   // quests.xml is the base's log
     files.unshift('effects.xml');     // the Mana client loads it without settings.xml naming it
-    // The Mana client reads skills.xml by its name, whatever settings.xml says; here also whatever it includes.
-    if (!files.includes('skills.xml')) files.push('skills.xml');
     for (const file of files) this.resources.xml(file).catch(() => null);   // asked for together, read in order
     for (const file of files) await this._readFile(file);
+    // The Mana client reads skills.xml by its name, whatever settings.xml says; here also whatever it includes.
+    await this._readFile('skills.xml');
     this.deferred.monster.atStart = new Set(this.monsters.keys());
     this.deferred.npc.atStart = new Set(this.npcs.keys());
     await this._loadItemIndex();
