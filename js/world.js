@@ -100,13 +100,27 @@ const EMOTE_EVERY_MS = 1100;
 const SC_WEIGHT50 = 35;
 const ATTACKED_TOLD_EVERY_MS = 10000;   // how often another player's blows on the local player are told, per attacker
 export const EMOTE_MS = 1500;
+const LAYER_BOX = {};            // where Being.boundsInto reads each sprite's box
 
-/** A text without its text codes (text-codes.js): no "##" code, a link as its label or, with the client
- *  `data`, as the name of the item or monster it stands for. For where codes are not painted: chat lines,
- *  announcements, speech bubbles, the options of a choice. */
+/** A script's or the server's text without its text codes, read as the Mana client reads a row
+ *  (text-codes.js): no "##" code, a link as its label or, with the client `data`, as the name of the item or
+ *  monster it stands for. For where codes are not painted: an NPC's line and its speech bubble, announcements,
+ *  the server's lines, the options of a choice. */
 export function cleanText(text, data = null) {
   return plainText(text, data ? { link: (target) => data.linkName(target) } : {});
 }
+
+/** What a player typed, with only what is surely a code taken out: a color or bold code ("##" and a digit or a
+ *  letter) and a link to an item ("@@" and its number), shown by its label or the item's name. "##" on its
+ *  own, or before anything else, is what the player wrote: "what does ## mean?" stays whole. */
+export function cleanTyped(text, data = null) {
+  return text.replace(/##[0-9a-zA-Z]/g, '')
+    .replace(/@@(\d+)\|([^@]*)@@/g, (whole, id, label) => label || (data && data.linkName(id)) || '');
+}
+
+// The kinds of chat line a player typed: said nearby (by another or by the local player), whispered either
+// way, said in the party chat. The others are a script's or the server's.
+const TYPED_KINDS = new Set(['player', 'local', 'whisper', 'whisperSent', 'party']);
 
 function direction(dx, dy, current) {
   if (dy > 0 && dx === 0) return 'down';
@@ -1091,7 +1105,7 @@ export class World {
         // The party of a player, sent after its name when it is in one (clif_parse_GetCharNameRequest; the
         // guild fields always go empty on this server).
         const being = this.beings.get(p.n('block id'));
-        if (being) being.party = cleanText(p.text('party name')).trim();
+        if (being) being.party = cleanTyped(p.text('party name')).trim();
         break;
       }
       case 'SMSG_SKILL_FAILED':
@@ -1790,7 +1804,7 @@ export class World {
   /** Adds a line to the chat history and tells the interface. Returns the line, or null if it had no text. */
   _chatLine(kind, text, { speaker = '', to = '', status = '' } = {}) {
     const line = { time: Date.now(), kind, speaker: cleanText(speaker).replace(/#.*$/, '').trim(), to,
-      text: cleanText(text, this.data).trim(), status };
+      text: (TYPED_KINDS.has(kind) ? cleanTyped(text, this.data) : cleanText(text, this.data)).trim(), status };
     if (!line.text) return null;
     this.chatHistory.push(line);
     while (this.chatHistory.length > CHAT_HISTORY) this.chatHistory.shift();

@@ -2988,7 +2988,7 @@ function drawQuests() {
         // BrowserBox too); the short facts under a label show without them.
         if (label) paragraph.textContent = t(label, { text: cleanText(f.text, data) });
         else {
-          const painted = paintedText(f.text);
+          const painted = paintedText(f.text, false);
           if (painted.separator) { body.append(document.createElement('hr')); continue; }
           paragraph.append(...painted.nodes);
         }
@@ -4380,9 +4380,10 @@ function showOverlay(text, buttonText, action, { detail = '', error = false, sec
 
 // Dialog with an NPC. The server sends loose lines and then says what it expects: "next", a choice or the
 // close.
+// made: how many lines were made since the dialog's text was last emptied (each is made once: the test API tells).
 // mainButton: Next or Close, for Space and Enter. choice: the buttons of a choice, its options and then "Leave"
 // (leaveButton); highlight: the one Enter or Space picks. field: a prompt's input.
-const talk = { lines: [], changes: [], clearOnNext: false, mainButton: null, choice: null, leaveButton: null,
+const talk = { made: 0, changes: [], clearOnNext: false, mainButton: null, choice: null, leaveButton: null,
   highlight: 0, field: null };
 
 /** Whether the screen is used with a mouse and a keyboard rather than a finger: its main pointer is a mouse or
@@ -4440,8 +4441,8 @@ const codeNames = {
  * color (class text-code-N, whose color is the theme variable --text-code-N) or is bold (text-bold): what a
  * script or a player wrote is only ever text, never markup.
  */
-function paintedText(text) {
-  const { separator, runs } = parseTextCodes(text, codeNames);
+function paintedText(text, keys = true) {
+  const { separator, runs } = parseTextCodes(text, keys ? codeNames : { link: codeNames.link });
   const nodes = runs.map((run) => {
     if (run.color === null && !run.bold) return document.createTextNode(run.text);
     const span = document.createElement('span');
@@ -4452,11 +4453,17 @@ function paintedText(text) {
   return { separator, text: runs.map((run) => run.text).join(''), nodes };
 }
 
+/** Empties the dialog's text. */
+function clearDialogText() {
+  talk.made = 0;
+  $('dialog-text').replaceChildren();
+}
+
 function onDialog(event) {
   const box = $('dialog');
   if (event.type === 'end') {
     // The server dropped the dialog without notice (fainting, map change): it is closed without answering.
-    talk.lines = [];
+    clearDialogText();
     talk.changes = [];
     drawChanges();
     $('dialog-speaker').textContent = '';
@@ -4466,25 +4473,21 @@ function onDialog(event) {
     return;
   }
   if (event.type === 'clear') {
-    talk.lines = [];
-    $('dialog-text').replaceChildren();
+    clearDialogText();
     return;
   }
   if (event.type === 'text') {
-    if (talk.clearOnNext) { talk.lines = []; talk.clearOnNext = false; }
-    // Each line as the script wrote it: its text codes are painted when it is drawn.
-    const line = event.text.trim();
-    const { separator, text } = paintedText(line);
-    const speaker = separator ? null : /^\[(.+)\]$/.exec(text.trim());   // the "[Name]" line that the script's mesn command writes
+    if (talk.clearOnNext) { clearDialogText(); talk.clearOnNext = false; }
+    // The line is painted once and added under those already drawn: a long run of lines is not made again.
+    const painted = paintedText(event.text.trim());
+    const speaker = painted.separator ? null : /^\[(.+)\]$/.exec(painted.text.trim());   // the "[Name]" line that the script's mesn command writes
     if (speaker) $('dialog-speaker').textContent = speaker[1];
-    else if (separator || text.trim()) talk.lines.push(line);
-    $('dialog-text').replaceChildren(...talk.lines.map((written) => {
-      const painted = paintedText(written);
-      if (painted.separator) return document.createElement('hr');
-      const p = document.createElement('p');
-      p.append(...painted.nodes);
-      return p;
-    }));
+    else if (painted.separator || painted.text.trim()) {
+      const line = document.createElement(painted.separator ? 'hr' : 'p');
+      line.append(...painted.nodes);
+      $('dialog-text').append(line);
+      talk.made++;
+    }
     $('dialog-buttons').replaceChildren();
     if (box.hidden) {
       // The script pays before speaking: what was received just before the dialog opened is shown in it too.
@@ -4550,7 +4553,7 @@ function onDialog(event) {
   } else if (event.type === 'close') {
     talk.mainButton = button(t('dialog.close'), () => {
       world.dialogClose();
-      talk.lines = [];
+      clearDialogText();
       talk.changes = [];
       drawChanges();
       $('dialog-speaker').textContent = '';
@@ -4722,6 +4725,22 @@ function testVisible(element) {
   return box.width > 0 && box.height > 0;
 }
 
+/** Lines of painted text as drawn (paragraphs and separators): each a separator, or its text, its own color and
+ *  its runs, each with its text, the text code that colors it (0 to 9, or null), and the color and weight it is
+ *  drawn with. */
+function testPaintedLines(lines) {
+  return lines.map((line) => ({
+    separator: line.tagName === 'HR', text: line.textContent, color: getComputedStyle(line).color,
+    runs: [...line.childNodes].map((node) => {
+      const element = node.nodeType === Node.ELEMENT_NODE ? node : line;
+      const code = /(?:^| )text-code-(\d)(?: |$)/.exec(node.nodeType === Node.ELEMENT_NODE ? node.className : '');
+      const style = getComputedStyle(element);
+      return { text: node.textContent, code: code ? Number(code[1]) : null, color: style.color,
+        bold: Number(style.fontWeight) >= 600 };
+    }),
+  }));
+}
+
 function testSpeech(being) {
   const speech = being.currentSpeech();
   return speech ? speech.text : null;
@@ -4887,17 +4906,10 @@ window.webClient = {
     open: !$('dialog').hidden, speaker: $('dialog-speaker').textContent, text: $('dialog-text').innerText,
     // The lines as drawn: a separator, or the runs of a line, each with its text, the text code that colors it
     // (0 to 9, or null), and the color and weight it is drawn with; and every element the text holds.
-    lines: [...$('dialog-text').children].map((line) => ({
-      separator: line.tagName === 'HR', text: line.textContent, color: getComputedStyle(line).color,
-      runs: [...line.childNodes].map((node) => {
-        const element = node.nodeType === Node.ELEMENT_NODE ? node : line;
-        const code = /(?:^| )text-code-(\d)(?: |$)/.exec(node.nodeType === Node.ELEMENT_NODE ? node.className : '');
-        const style = getComputedStyle(element);
-        return { text: node.textContent, code: code ? Number(code[1]) : null, color: style.color,
-          bold: Number(style.fontWeight) >= 600 };
-      }),
-    })),
+    lines: testPaintedLines([...$('dialog-text').children]),
     elements: [...$('dialog-text').querySelectorAll('*')].map((element) => element.tagName.toLowerCase()),
+    // Whether each line drawn was made once: a new line is added to those there, which are not made again.
+    linesKept: $('dialog-text').children.length > 0 && talk.made === $('dialog-text').children.length,
     buttons: [...document.querySelectorAll(TEST_LISTS.dialogButton)].map((b) => b.textContent),
     input: $('dialog-input') ? $('dialog-input').type : null,
     inputFocused: !!$('dialog-input') && document.activeElement === $('dialog-input'),
@@ -5360,6 +5372,25 @@ window.webClient = {
     const cells = [...$('status-bars').children];
     return { open: !$('status').hidden,
       rows: cells.filter((cell) => cell.tagName === 'DT').map((dt) => ({ name: dt.textContent, value: dt.nextElementSibling?.textContent ?? '' })) };
+  },
+  /** The quests window: whether it is open and its quests in order, each with its name, the lines of its text
+   *  as drawn (as dialog().lines; the facts under a label are lines of one run) and every element they hold. */
+  questsWindow: () => ({
+    open: !$('quests').hidden,
+    quests: [...document.querySelectorAll('#quests-list .quest')].map((box) => ({
+      name: box.querySelector('summary').textContent,
+      lines: testPaintedLines([...box.querySelector('div').children]),
+      elements: [...box.querySelector('div').querySelectorAll('*')].map((element) => element.tagName.toLowerCase()),
+    })),
+  }),
+  /** Gives the quest log a quest the client data does not have, to test how its text is drawn: the quest
+   *  variable `id` shows {name, text: [rows]} while its value is 1; null takes it away. */
+  setQuestData: (id, quest) => {
+    if (quest === null) data.quests.delete(id);
+    else {
+      data.quests.set(id, { id, markers: [], states: [{ name: quest.name, group: '', incomplete: new Set([1]),
+        complete: null, rows: quest.text.map((text) => ({ type: 'text', text })) }] });
+    }
   },
   /** The colors of the text codes ##0 to ##9 as the page resolves their theme variables (--text-code-0 to 9)
    *  now, in the form a computed color has. */
