@@ -167,8 +167,8 @@ class EarlierSession extends Error {}
 
 // tmwAthena creates an account when its name arrives with the suffix _M or _F. That gender of the account is a
 // leftover: the server stores it and uses it only for characters saved long ago with none of their own (the
-// login answer's own field always says "unspecified", and a new character is created neutral whatever the
-// account's), so every account is created with the same one.
+// login answer's own field always carries 2, the server's SEX::UNSPECIFIED, and a new character is created
+// neutral whatever the account's), so every account is created with the same one.
 const NEW_ACCOUNT_SUFFIX = '_M';
 
 // A server check waits this long, in all, for the login server's answer (see checkServer).

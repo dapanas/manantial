@@ -324,6 +324,7 @@ export default {
   'item.weight': 'Peso {value}',
   'item.facts': 'Lo que hace',
   'item.unnamed': 'Objeto {id}',
+  'monster.unnamed': 'sin nombre',
 
   'emote.open': 'Gestos',
   'emote.title': 'Gestos',

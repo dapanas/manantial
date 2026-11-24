@@ -101,6 +101,7 @@ const EMOTE_EVERY_MS = 1100;
 const SC_WEIGHT50 = 35;
 const ATTACKED_TOLD_EVERY_MS = 10000;   // how often another player's blows on the local player are told, per attacker
 export const EMOTE_MS = 1500;
+const NAME_WAIT_MS = 1000;        // the longest a text waits for the name of a monster it links to
 const LAYER_BOX = {};            // where Being.boundsInto reads each sprite's box
 
 /** A script's or the server's text without its text codes, read as the Mana client reads a row
@@ -505,13 +506,51 @@ export class World {
     // (its mask, the death of a player moved while dead), so it waits and is handled once the map is in place, as
     // in the Mana client, which changes map within that packet's handler. null when no map change is pending.
     this._held = null;
+    this._waiting = null;          // packets behind one whose text waits for a monster's name (see _receive)
+    // What the server told of the local player's equipment shown that the inventory does not say (a spell's
+    // weapon in place of the one held): slot -> {item, worn: what the inventory had there then}.
+    this._toldLook = {};
     this.viewing = false;          // the test API's viewMap draws another map: a drawing test, no game action
   }
 
-  /** A packet from the server: handled now, or kept while a map change is pending. */
+  /**
+   * A packet from the server: handled now, or kept while a map change is pending, or while a text that links to
+   * a monster whose class is still on its way from the data waits for its name (a moment, never long): what
+   * comes meanwhile waits behind it, so nothing is handled out of order.
+   */
   _receive(p) {
-    if (this._held) this._held.push(p);
-    else this._handle(p);
+    if (this._waiting) { this._waiting.push(p); return; }
+    if (this._held) { this._held.push(p); return; }
+    const names = p.namesAwaited ? [] : this._namesComing(p);
+    if (!names.length) { this._handle(p); return; }
+    p.namesAwaited = true;
+    const waiting = this._waiting = [p];
+    const connection = this.connection;
+    const go = () => {
+      if (this._waiting !== waiting) return;          // a reconnection dropped what waited
+      this._waiting = null;
+      if (this.connection !== connection || this.offline) return;
+      while (waiting.length) {
+        if (this._waiting) { this._waiting.push(...waiting.splice(0)); break; }
+        this._receive(waiting.shift());
+      }
+    };
+    Promise.race([Promise.all(names), new Promise((resolve) => { setTimeout(resolve, NAME_WAIT_MS); })]).then(go, go);
+  }
+
+  /** The searches for the monsters a packet's text links to ("@@m1002|…@@") whose class the data may still bring. */
+  _namesComing(p) {
+    const b = p.bytes;
+    const coming = [];
+    for (let i = b.indexOf(0x40); i >= 0 && i + 3 < b.length; i = b.indexOf(0x40, i + 1)) {
+      if (b[i + 1] !== 0x40 || b[i + 2] !== 0x6d) continue;      // "@@m"
+      let id = 0, at = i + 3;
+      while (at < b.length && b[at] >= 0x30 && b[at] <= 0x39 && at - i < 12) id = id * 10 + b[at++] - 0x30;
+      if (at === i + 3 || b[at] !== 0x7c) continue;                // digits, then "|"
+      const search = this.data.monsterComing(id);
+      if (search) coming.push(search);
+    }
+    return coming;
   }
 
   /** Starts listening to the server. Called once the interface can take the events. */
@@ -583,6 +622,11 @@ export class World {
     this.account = session.account;
     const c = session.character;
     Object.assign(this.status, { hp: c.hp, maxHp: c.maxHp, coins: c.coins, level: c.level, experience: c.experience });
+    // Its look as the char server has it now: a script may have changed it while the connection was lost, and
+    // the map server does not describe a player to itself when it enters.
+    Object.assign(this.localPlayer, { gender: c.gender, hairStyle: c.hairStyle, hairColor: c.hairColor });
+    this._toldLook = {};
+    this._waiting = null;
     this.localPlayer.dead = false;
     this.localPlayer.sitting = false;
     this.localPlayer.speech = null;
@@ -643,9 +687,36 @@ export class World {
     me.hairStyle = p.n('hair style');
     me.hairColor = p.n('hair color');
     me.gm = isAdministrator(p);
-    Object.assign(me.look, this._lookOf(p));
-    this._redress(me);
-    this.events.change();
+    this._lookTold(this._lookOf(p));
+  }
+
+  /** What the inventory says the local player wears and shows, by equipment slot. */
+  _wornLook() {
+    const look = {};
+    for (const entry of this.inventory.values()) {
+      if (!entry.isEquipment || !entry.equipped) continue;
+      // A two-handed weapon also takes the shield's place: it is drawn only once, as the weapon.
+      const slots = EQUIP_POSITIONS.filter(([bit]) => entry.equipped & bit).map(([, slot]) => slot);
+      look[slots.includes('weapon') ? 'weapon' : slots[0]] = entry.item;
+    }
+    return look;
+  }
+
+  /**
+   * The server said what the local player shows in some equipment slots. Where that is what the inventory
+   * says, the inventory goes on deciding. Where it is not (a spell's weapon in place of the one held, pc.cpp
+   * pc_set_weapon_icon), the server's word is kept, and stays through the inventory's changes until the
+   * server says otherwise or the inventory changes what it has in that very slot.
+   */
+  _lookTold(look) {
+    const worn = this._wornLook();
+    for (const [slot, item] of Object.entries(look)) {
+      // The same weapon told again as the shield is the two-handed one, drawn once.
+      const told = slot === 'shield' && item && item === look.weapon ? 0 : item;
+      if ((worn[slot] || 0) === told) delete this._toldLook[slot];
+      else this._toldLook[slot] = { item: told, worn: worn[slot] || 0 };
+    }
+    this._inventoryChanged();
   }
 
   /** From the packet that describes another player, what it wears and shows. */
@@ -670,6 +741,12 @@ export class World {
       Object.assign(being, rest);
       Object.assign(being.look, look);
       this._redress(being);
+      // A monster or an NPC whose class did not arrive from the data (the network failed) gets another try when
+      // the server tells of it again; the data decides whether anything is asked.
+      if (type !== 'player' && !being.sprite && this.data.classUnsettled(type, species)) {
+        this._dress(being);
+        if (type === 'monster' && !being.name) this._nameMonster(being);
+      }
     }
     return being;
   }
@@ -861,7 +938,11 @@ export class World {
         if (type === LOOK_HAIR_STYLE) being.hairStyle = value;
         else if (type === LOOK_HAIR_COLOR) being.hairColor = value;
         else if (being === this.localPlayer) break;  // my clothes come from my inventory, which knows what I wear
-        else if (type === LOOK_WEAPON) { being.look.weapon = value; being.look.shield = p.n('shield'); }
+        else if (being === this.localPlayer) {
+          if (type === LOOK_WEAPON) this._lookTold({ weapon: value, shield: p.n('shield') });
+          else if (LOOK_SLOTS[type]) this._lookTold({ [LOOK_SLOTS[type]]: value });
+          break;
+        } else if (type === LOOK_WEAPON) { being.look.weapon = value; being.look.shield = p.n('shield'); }
         else if (LOOK_SLOTS[type]) being.look[LOOK_SLOTS[type]] = value;
         this._redress(being);
         break;
@@ -1757,14 +1838,14 @@ export class World {
     return crossed;
   }
 
-  /** The inventory changed: my visible clothes are what the inventory says I am wearing. */
+  /** The inventory changed: my visible clothes are what the inventory says I am wearing, but for what the
+   *  server told otherwise (see _lookTold). */
   _inventoryChanged() {
-    const look = {};
-    for (const entry of this.inventory.values()) {
-      if (!entry.isEquipment || !entry.equipped) continue;
-      // A two-handed weapon also takes the shield's place: it is drawn only once, as the weapon.
-      const slots = EQUIP_POSITIONS.filter(([bit]) => entry.equipped & bit).map(([, slot]) => slot);
-      look[slots.includes('weapon') ? 'weapon' : slots[0]] = entry.item;
+    const look = this._wornLook();
+    for (const [slot, told] of Object.entries(this._toldLook)) {
+      if ((look[slot] || 0) !== told.worn) delete this._toldLook[slot];
+      else if (told.item) look[slot] = told.item;
+      else delete look[slot];
     }
     this.localPlayer.look = look;
     this._redress(this.localPlayer);

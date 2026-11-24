@@ -225,9 +225,30 @@ def whole_number(text):
         return 0
 
 
+def worn_sprites(node):
+    """The sprite an item shows on a character of each gender, as the Mana client hands out its <sprite>
+    elements (resources/itemdb.cpp loadSpriteRef, resources/iteminfo.cpp getSprite): only those of the base
+    race (race 0, or none written) count; "unisex", or no gender written, is for the three genders, "female"
+    and "male" for their own, "other" or "hidden" for the neutral one; of two for the same gender the last
+    written wins. {"unisex": sprite} when the three are the same, else {"female", "male", "other"} for those
+    that have one."""
+    drawn = {}
+    for sprite in node.findall("sprite"):
+        if (sprite.get("race") or "0").strip() != "0":
+            continue
+        gender, file = sprite.get("gender", "unisex"), (sprite.text or "").strip()
+        for name, given in (("female", ("female", "unisex")), ("male", ("male", "unisex")),
+                            ("other", ("other", "hidden", "unisex"))):
+            if gender in given:
+                drawn[name] = file
+    if len(drawn) == 3 and len(set(drawn.values())) == 1:
+        return {"unisex": drawn["female"]}
+    return drawn
+
+
 def item_index(folders):
     """The items of the data XML files, by id: {"n": name, "d": description, "i": icon, "t": type,
-    "s": {gender: sprite}, "a": the weapon's attack animation, "m": the particle effect its attack fires at the
+    "s": the sprite it shows by gender (worn_sprites), "a": the weapon's attack animation, "m": the particle effect its attack fires at the
     victim (missile-particle), "h" and "c": the effects its hit and its critical hit play on the victim
     (hit-effect-id, critical-hit-effect-id), "f": [[attribute, value]…] what it adds or needs
     (ITEM_FACTS, in that order), "e": the free text of its effect, "w": its weight, "o": {"hit": [file…],
@@ -260,9 +281,7 @@ def item_index(folders):
             if node.tag == "include":
                 read(node.get("name") or node.get("file") or "")
             elif node.tag == "item" and node.get("id", "").isdigit() and int(node.get("id")) > 0:
-                sprites = {}
-                for sprite in node.findall("sprite"):
-                    sprites.setdefault(sprite.get("gender", "unisex"), (sprite.text or "").strip())
+                sprites = worn_sprites(node)
                 entry = {"n": node.get("name", ""), "t": node.get("type", "")}
                 if node.get("description"):
                     entry["d"] = node.get("description")

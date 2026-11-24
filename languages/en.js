@@ -323,6 +323,7 @@ export default {
   'item.weight': 'Weight {value}',
   'item.facts': 'What it does',
   'item.unnamed': 'Item {id}',
+  'monster.unnamed': 'unnamed',
 
   'emote.open': 'Emotes',
   'emote.title': 'Emotes',

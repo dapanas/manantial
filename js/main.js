@@ -1327,6 +1327,8 @@ async function comeBack(onProgress) {
     if (stale()) throw new Error('the session ended while coming back');
     releaseMaps(map);
     viewedMap = null;             // a map the test API was drawing is forgotten: the game goes on where the server says
+    if (testReconnectionLook) Object.assign(result.character, testReconnectionLook);
+    testReconnectionLook = null;
     playing.reattach(result, map);
     jumpCamera();
     clearOldMapParticles();       // the beings around are announced anew, maybe on another map
@@ -1979,7 +1981,7 @@ function draw(ms) {
   // The map's ambient layers: those under it first, those over it after the particles (the Mana client's
   // particles are under them too).
   map.updateAmbient(ms, camera.x, camera.y);
-  map.drawAmbient(ctx, 'background', viewWidth, viewHeight, zoom);
+  if (!testAmbientHidden) map.drawAmbient(ctx, 'background', viewWidth, viewHeight, zoom);
   ctx.setTransform(zoom, 0, 0, zoom, -camera.x * zoom, -camera.y * zoom);
 
   const view = {
@@ -2017,7 +2019,7 @@ function draw(ms) {
   const particlesDrawn = performance.now();
   if (particles) particles.draw(ctx);       // for now always above the beings
   particleWork += performance.now() - particlesDrawn;
-  map.drawAmbient(ctx, 'overlay', viewWidth, viewHeight, zoom);
+  if (!testAmbientHidden) map.drawAmbient(ctx, 'overlay', viewWidth, viewHeight, zoom);
 
   // Texts: in real pixels, so the lettering stays sharp at any zoom.
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -5378,7 +5380,8 @@ function testSpeech(being) {
 /** Where a being's speech bubble was last drawn, in screen points, with its lines; null if it shows none. */
 function testSpeechBox(being) { return being.currentSpeech() && being.speechBox ? being.speechBox : null; }
 
-/** The look of a player as the tests read it: gender 'F', 'M' or null for neutral; the sprite of the client
+/** The look of a player as the tests read it: gender 'F', 'M', null for neutral or 'unset' when the being was
+ *  given none; the sprite of the client
  *  data drawn as its body and those drawn for its equipment slots ({slot: sprite}, the head's being its hair),
  *  as the data writes them, each with its dye. */
 function testLook(being) {
@@ -5405,7 +5408,10 @@ const TEST_STATUS_FIELDS = { startMessage: ['start', 'message'], endMessage: ['e
   startAudio: ['start', 'audio'], endAudio: ['end', 'audio'] };
 const testStatusOriginals = new Map();
 
-function testGender(gender) { return gender === 0 ? 'F' : gender === 1 ? 'M' : null; }
+function testGender(gender) { return gender === 0 ? 'F' : gender === 1 ? 'M' : Number.isInteger(gender) ? null : 'unset'; }
+// What the test API said the char server will say of the character at the next reconnection, or null.
+let testReconnectionLook = null;
+let testAmbientHidden = false;   // the test API turned the ambient layers off
 
 /** A number that changes when the pixels of the preview change. */
 function testPreviewChecksum() { return testCanvasChecksum($('creation-preview')); }
@@ -5482,19 +5488,53 @@ window.webClient = {
   /** Reads the catalogs of a set of client data kept in `folder` of the data, as entering a game with it would,
    *  then looks for those monster and NPC classes, all at once: {start: what was known before looking, found:
    *  {monsters: {class: name or null}, npcs: {class: how many sprites}}, effects, files: every file read, in
-   *  order}; null when the data has no such folder. For the test of how catalog files include others. */
-  catalogs: async (folder, monsters = [], npcs = []) => {
+   *  order, reads: {file: how many times it was asked for}}; null when the data has no such folder. options:
+   *  failOnce: files that do not arrive the first time they are asked for, as when the network fails (`found`
+   *  is then the look made once the data's wait after a failure is over, and `first` the one before it);
+   *  items: ids whose worn sprite for each gender is told in `pieces` ({id: {F, M, N}}); links: targets of
+   *  links whose names are told in `links`, as read before looking for anything. For the tests of how catalog
+   *  files include others and of what each gender wears. */
+  catalogs: async (folder, monsters = [], npcs = [], options = {}) => {
     const base = `${resources.base}${folder}/`;
-    const read = new GameData(new Resources(base), `${base}index/items.json`);
+    const files = new Resources(base);
+    const reads = {};
+    const failing = new Set(options.failOnce || []);
+    const fetched = files._once.bind(files);
+    // Every time a file is really asked of the server (what is kept is not asked for again).
+    files._once = (key, factory) => fetched(key, key.startsWith('t:') ? () => {
+      const path = key.slice(2);
+      reads[path] = (reads[path] || 0) + 1;
+      return failing.delete(path) ? Promise.reject(new TypeError('Failed to fetch')) : factory();
+    } : factory);
+    const read = new GameData(files, `${base}index/items.json`);
     if (!await read.load().then(() => true, () => false)) return null;
     const start = { monsters: Object.fromEntries([...read.monsters].map(([id, m]) => [id, m.name])),
       npcs: [...read.npcs.keys()], files: [...read.filesRead] };
-    const [foundMonsters, foundNpcs] = await Promise.all([
-      Promise.all(monsters.map(async (id) => [id, (await read.monsterInfo(id))?.name ?? null])),
-      Promise.all(npcs.map(async (id) => [id, (await read.npcSprites(id)).length]))]);
-    return { start, found: { monsters: Object.fromEntries(foundMonsters), npcs: Object.fromEntries(foundNpcs) },
-      effects: [...read.effects.keys()], files: [...read.filesRead] };
+    const links = Object.fromEntries((options.links || []).map((target) => [target, read.linkName(target)]));
+    const look = async () => {
+      const [foundMonsters, foundNpcs] = await Promise.all([
+        Promise.all(monsters.map(async (id) => [id, (await read.monsterInfo(id))?.name ?? null])),
+        Promise.all(npcs.map(async (id) => [id, (await read.npcSprites(id)).length]))]);
+      return { monsters: Object.fromEntries(foundMonsters), npcs: Object.fromEntries(foundNpcs) };
+    };
+    let found = await look();
+    let first = null;
+    if (options.failOnce) {
+      first = found;
+      const wait = Math.max(read.deferred.monster.retryAt, read.deferred.npc.retryAt) - Date.now();
+      if (wait > 0) await new Promise((resolve) => { setTimeout(resolve, wait + 20); });
+      found = await look();
+    }
+    const pieces = Object.fromEntries((options.items || []).map((id) => [id,
+      { F: read.equipmentSprite(id, 0), M: read.equipmentSprite(id, 1), N: read.equipmentSprite(id, 3) }]));
+    return { start, first, found, links, pieces, effects: [...read.effects.keys()], files: [...read.filesRead], reads };
   },
+  /** What the char server will say of the character at the next reconnection, in place of some of what it
+   *  says ({gender: 0, 1 or 3, hairStyle, hairColor}): a look changed while the connection was lost. */
+  feedReconnectionLook: (look) => { testReconnectionLook = look; },
+  /** Draws the map without its ambient layers (false) or with them again (true): a test that compares pixels
+   *  must not have clouds drifting over them. */
+  showAmbientLayers: (on) => { testAmbientHidden = !on; },
   /** The text of a file of the client data, or null when it has none. */
   dataFile: (path) => resources.text(String(path)).catch(() => null),
   /** The catalog files of the client data read so far in this game, in order. */

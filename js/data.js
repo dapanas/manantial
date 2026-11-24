@@ -38,17 +38,30 @@ function drawingFor(drawings, gender) {
   return drawings.other || drawings.hidden || drawings.unisex;
 }
 
-/** The path of the data an <include> of `from` names: "file" beside the file that has it, "name" as written. */
+/** The path of the data an <include> of `from` names: "file" beside the file that has it, "name" from the top
+ *  of the data. Neither leaves the data folder: a ".." with nothing before it is dropped. */
 function includedPath(node, from) {
   const file = node.getAttribute('file');
-  if (!file) return node.getAttribute('name') || '';
+  const written = file ? [...from.split('/').slice(0, -1), ...file.split('/')] : (node.getAttribute('name') || '').split('/');
   const parts = [];
-  for (const part of [...from.split('/').slice(0, -1), ...file.split('/')]) {
+  for (const part of written) {
     if (part === '..') parts.pop();
     else if (part && part !== '.') parts.push(part);
   }
   return parts.join('/');
 }
+
+/** Whether a file that could not be read may still come: the network failed or the server was in trouble. A file
+ *  the server does not have, or one that is not XML, will not. */
+function mayStillCome(error) {
+  if (error?.invalid) return false;
+  const status = error?.status;
+  return !status || status >= 500 || status === 408 || status === 429;
+}
+
+// After a file set aside did not arrive, how long until the next look for a class asks again: doubling, to a limit.
+const RETRY_FIRST_MS = 1000;
+const RETRY_MOST_MS = 30000;
 
 const NO_DATA = { description: '', type: '', icon: null, sprites: null, attackAction: null, facts: [], effect: '', weight: 0,
   sounds: {}, replacements: [], missile: null, hitEffect: null, criticalHitEffect: null };
@@ -99,10 +112,15 @@ export class GameData {
     this.itemIndex = itemIndex;
     this.npcs = new Map();       // class -> {sprites}, each sprite {reference, variant}, in drawing order
     // The files the monster and NPC files include, read only when an unknown class shows up. lists: [{file,
-    // offset}] not yet looked at; byClass: class -> file, for the files named after their class; reading: class
-    // -> promise of a search under way. offset: the monster offset in force where the include was written.
-    this.deferred = { monster: { lists: [], byClass: new Map(), reading: new Map() },
-      npc: { lists: [], byClass: new Map(), reading: new Map() } };
+    // offset}] not yet looked at, in the order written; byClass: class -> {file, offset}, for the files named
+    // after their class; reading: class -> promise of a search under way or settled; atStart: the classes read
+    // before the game started, which nothing read later replaces; failures and retryAt: how many times in a row
+    // a file did not arrive, and when the next search may ask again. offset: the monster offset in force where
+    // the include was written.
+    // missing: the classes looked for that the data does not have.
+    const aside = () => ({ lists: [], byClass: new Map(), reading: new Map(), atStart: new Set(), missing: new Set(),
+      sorting: null, failures: 0, retryAt: 0 });
+    this.deferred = { monster: aside(), npc: aside() };
     this.filesRead = new Set();  // every catalog file read or set aside: none is read twice, whatever includes it
     this.monsterOffset = DEFAULT_MONSTER_OFFSET;   // of the last <monsters offset> read at the start
     // class -> {name, sprites, sounds: {hit, miss, hurt, die: [file…]}, attack: {missile, hitEffect,
@@ -136,6 +154,8 @@ export class GameData {
     files.unshift('effects.xml');     // the Mana client loads it without settings.xml naming it
     for (const file of files) this.resources.xml(file).catch(() => null);   // asked for together, read in order
     for (const file of files) await this._readFile(file);
+    this.deferred.monster.atStart = new Set(this.monsters.keys());
+    this.deferred.npc.atStart = new Set(this.npcs.keys());
     await this._loadItemIndex();
     await this._loadEmotes();
     const races = await this.resources.xml(RACES_FILE).catch(() => null);
@@ -171,16 +191,22 @@ export class GameData {
     if (root.tagName === 'monsters' && root.hasAttribute('offset')) {
       this.monsterOffset = parseInt(root.getAttribute('offset'), 10) || 0;
     }
-    for (const included of this._readCatalog(root, file, this.monsterOffset)) await this._readFile(included);
+    const kind = DEFERRED_ROOTS[root.tagName];
+    for (const included of this._readCatalog(root, this.monsterOffset).map((node) => includedPath(node, file))) {
+      // The base data keeps each of its monster and NPC classes in a file of its own: hundreds of files that
+      // a game with its own may never need. The items' come through the index.
+      if (kind) this.deferred[kind].lists.push({ file: included, offset: this.monsterOffset });
+      else if (root.tagName !== 'items') await this._readFile(included);
+    }
   }
 
   /**
-   * Reads one catalog file: the NPCs, monsters, effects, quest variables and items written in it. Returns the
-   * files it includes that are to be read now; those of a monster or NPC file are set aside (this.deferred).
-   * offset: what a monster's id is added to. late: the file was set aside and is read after the start, so it
-   * does not replace a class already read (in the Mana client the game's own files, read after it, would win).
+   * Reads one catalog file: the NPCs, monsters, effects, quest variables and items written in it. Returns its
+   * <include> elements. offset: what a monster's id is added to. kept: the classes of monsters and NPCs this
+   * file must not replace (a file read after the start does not replace what was read at the start: in the
+   * Mana client the game's own files, read after the base's, win).
    */
-  _readCatalog(root, file, offset, late = false) {
+  _readCatalog(root, offset, kept = null) {
     const includes = [];
     for (const node of root.children) {
       const id = parseInt(node.getAttribute('id'), 10);
@@ -197,9 +223,9 @@ export class GameData {
       } else if (node.tagName === 'var') {
         this._readQuest(id, node);
       } else if (node.tagName === 'npc') {
-        if (!late || !this.npcs.has(id)) this.npcs.set(id, { sprites });
+        if (!kept?.has(id)) this.npcs.set(id, { sprites });
       } else if (node.tagName === 'monster') {
-        if (late && this.monsters.has(id + offset)) continue;
+        if (kept?.has(id + offset)) continue;
         const attack = [...node.children].find((n) => n.tagName === 'attack' && n.getAttribute('id') === '1');
         this.monsters.set(id + offset, { name: node.getAttribute('name'), sprites, sounds: readSounds(node), attack: {
           missile: attack?.getAttribute('missile-particle') || null,
@@ -216,12 +242,7 @@ export class GameData {
           icon: image ? 'graphics/items/' + image : null,
         });
       } else if (node.tagName === 'include') {
-        const included = includedPath(node, file);
-        const kind = DEFERRED_ROOTS[root.tagName];
-        // The base data keeps each of its monster and NPC classes in a file of its own: hundreds of files
-        // that a game with its own may never need. The items' come through the index.
-        if (kind && included) this.deferred[kind].lists.push({ file: included, offset });
-        else if (included && root.tagName !== 'items') includes.push(included);
+        includes.push(node);
       }
     }
     return includes;
@@ -230,45 +251,108 @@ export class GameData {
   /**
    * Looks in the files set aside for a class of monster or NPC nobody described. A file named after a class
    * is read only for that class; any other one (a list of them, a file of several) is read at the first search.
-   * One search per class at a time; a class the data does not have is asked for once.
+   * One search per class at a time. A class the data does not have is asked for once; one whose file did not
+   * arrive (a phone between two networks) is looked for again by the next call, after a wait that grows.
    */
   _findClass(kind, id) {
     const deferred = this.deferred[kind];
-    if (!deferred.reading.has(id)) deferred.reading.set(id, this._searchClass(kind, id));
+    if (!deferred.reading.has(id)) {
+      const known = kind === 'monster' ? this.monsters : this.npcs;
+      const forget = () => { deferred.reading.delete(id); };
+      deferred.reading.set(id, this._searchClass(kind, id).then((settled) => {
+        if (!settled) forget();
+        else if (!known.has(id)) deferred.missing.add(id);
+      }, forget));
+    }
     return deferred.reading.get(id);
   }
 
+  /** Whether nothing is known yet of a class of 'monster' or 'npc': not what it is, nor that the data lacks it. */
+  classUnsettled(kind, id) {
+    return !(kind === 'monster' ? this.monsters : this.npcs).has(id) && !this.deferred[kind].missing.has(id);
+  }
+
+  /**
+   * The search for a monster class that may still bring its name, for who would rather wait a moment than show
+   * a text without it; null when the class is known, the data does not have it, or nothing would be asked now.
+   */
+  monsterComing(id) {
+    const deferred = this.deferred.monster;
+    if (this.monsters.has(id) || deferred.missing.has(id)) return null;
+    if (!deferred.reading.has(id)) {
+      const named = deferred.byClass.get(id);
+      if (Date.now() < deferred.retryAt || !(deferred.lists.length || (named && !this.filesRead.has(named.file)))) return null;
+    }
+    return this._findClass('monster', id);
+  }
+
+  /** Resolves to whether the search is settled: the class was found or the data does not have it. false: a
+   *  file did not arrive, or it is too soon after one that did not. */
   async _searchClass(kind, id) {
     const deferred = this.deferred[kind];
     const known = kind === 'monster' ? this.monsters : this.npcs;
     const classOf = (number, offset) => Number(number) + (kind === 'monster' ? offset : 0);
-    const read = async (file, offset) => {
+    let failed = false, held = false;
+    // Reads a file set aside. Returns what it includes in turn, which is of the same kind and set aside too,
+    // whatever its root says; null when the file did not arrive and may still come.
+    const read = async (file, offset, asked = this.resources.xml(file)) => {
+      let root;
+      try {
+        root = await asked;
+      } catch (error) {
+        if (!mayStillCome(error)) { this.filesRead.add(file); return []; }
+        failed = true;
+        return null;
+      }
       this.filesRead.add(file);
-      const root = await this.resources.xml(file).catch(() => null);
-      if (!root) return;
+      deferred.failures = 0;
       const own = kind === 'monster' && root.hasAttribute('offset') ? parseInt(root.getAttribute('offset'), 10) || 0 : offset;
-      // What such a file includes in turn is of the same kind and is set aside too, whatever its root says.
-      for (const included of this._readCatalog(root, file, own, true)) deferred.lists.push({ file: included, offset: own });
+      return this._readCatalog(root, own, deferred.atStart).map((node) => ({ file: includedPath(node, file), offset: own }));
     };
-    // The lists are gone through by one search at a time: another one waits for it instead of finding them taken.
-    const sortLists = async () => {
-      while (deferred.lists.length) {
-        const lists = [];
-        for (const { file, offset } of deferred.lists.splice(0)) {
-          if (this.filesRead.has(file)) continue;
-          const named = CLASS_FILE[kind].exec(file);
-          if (!named) lists.push(read(file, offset));
-          else if (!deferred.byClass.has(classOf(named[1], offset))) deferred.byClass.set(classOf(named[1], offset), { file, offset });
-        }
-        await Promise.all(lists);
+    // Goes through files set aside in the order written, each list's own before the next, as the Mana client
+    // reads them, so that of two files with the same class the same one wins: the last read. They are asked
+    // for together and read in order. A list that did not arrive goes back to be asked for again.
+    const sort = async (entries) => {
+      const wanted = entries.filter((entry) => entry.file && !this.filesRead.has(entry.file));
+      const asked = new Map();
+      for (const entry of wanted) {
+        if (CLASS_FILE[kind].test(entry.file) || asked.has(entry.file)) continue;
+        asked.set(entry.file, this.resources.xml(entry.file));
+        asked.get(entry.file).catch(() => {});       // read below, where its failure is looked at
+      }
+      for (const entry of wanted) {
+        if (this.filesRead.has(entry.file)) continue;
+        const named = CLASS_FILE[kind].exec(entry.file);
+        if (named) { deferred.byClass.set(classOf(named[1], entry.offset), entry); continue; }
+        const included = await read(entry.file, entry.offset, asked.get(entry.file));
+        if (included === null) deferred.lists.push(entry);
+        else await sort(included);
       }
     };
+    if (Date.now() < deferred.retryAt) return false;
     for (let depth = 0; depth < 8 && !known.has(id); depth++) {
-      await (deferred.sorting = (deferred.sorting || Promise.resolve()).then(sortLists));
+      // One search at a time goes through the lists: another one waits for it instead of finding them taken.
+      // By its turn a file may just have failed to arrive for the search before: then this one waits as well.
+      await (deferred.sorting = (deferred.sorting || Promise.resolve()).then(() => {
+        if (Date.now() < deferred.retryAt) { held = true; return null; }
+        return sort(deferred.lists.splice(0));
+      }).catch(() => { failed = true; }));
+      if (held) break;
       const named = deferred.byClass.get(id);
       if (known.has(id) || !named || this.filesRead.has(named.file)) break;
-      await read(named.file, named.offset);     // it may include others in turn: once more round the lists
+      const included = await read(named.file, named.offset);
+      if (!included) break;
+      deferred.lists.push(...included);     // it may include others in turn: once more round the lists
     }
+    // A list another search left for later because it did not arrive counts for this one too.
+    if (!known.has(id) && (failed || held || deferred.lists.length)) {
+      if (failed) {
+        deferred.failures += 1;
+        deferred.retryAt = Date.now() + Math.min(RETRY_MOST_MS, RETRY_FIRST_MS * 2 ** (deferred.failures - 1));
+      }
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -484,9 +568,11 @@ export class GameData {
   linkName(target) {
     const monster = /^m(\d+)/.exec(target);
     if (monster) {
+      // A class nobody showed yet is looked for, for the next time the text is shown; meanwhile, and for a class
+      // the data does not have, the Mana client's word for a monster without a name, never the link as written.
       const known = this.monsters.get(Number(monster[1]));
-      if (!known) this._findClass('monster', Number(monster[1]));   // for the next time the text is shown
-      return known?.name || '';
+      if (!known) this._findClass('monster', Number(monster[1]));
+      return known?.name || t('monster.unnamed');
     }
     return this.items.get(parseInt(target, 10))?.name || '';
   }

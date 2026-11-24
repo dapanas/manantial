@@ -103,7 +103,8 @@ export class Resources {
   text(path) {
     return this._once('t:' + path, async () => {
       const r = await fetch(this.base + path);
-      if (!r.ok) throw new Error(`could not download ${path} (${r.status})`);
+      // The status goes with the error: who asked can tell a file the data does not have from one that did not arrive.
+      if (!r.ok) throw Object.assign(new Error(`could not download ${path} (${r.status})`), { status: r.status });
       return r.text();
     });
   }
@@ -111,7 +112,7 @@ export class Resources {
   xml(path) {
     return this._once('x:' + path, async () => {
       const doc = new DOMParser().parseFromString(await this.text(path), 'application/xml');
-      if (doc.querySelector('parsererror')) throw new Error(`${path} is not valid XML`);
+      if (doc.querySelector('parsererror')) throw Object.assign(new Error(`${path} is not valid XML`), { invalid: true });
       return doc.documentElement;
     });
   }
