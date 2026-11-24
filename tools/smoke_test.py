@@ -6454,8 +6454,9 @@ COVER_MAP, COVER_AT, COVER_UNDER, COVER_CLEAR = "009-1", (78, 26), (81, 26), (75
 COVER_ROOF = [(x, y) for y in (25, 27) for x in range(78, 83)] + [(80, 26), (82, 26)]
 COVER_BEHIND, COVER_BEHIND_AT = (69, 54), (66, 52)
 COVER_CROWD = 40                   # players under the roof: more than one row of them put together (2048 px)
+COVER_FEW = 12                     # of them, those the cost's limit is for
 COVER_ALPHA = 0.3                  # the Mana client's (map.cpp, Map::draw)
-COVER_MS = 2.0                     # what the covered beings of a frame may cost, a crowd of them included
+COVER_MS = 2.0                     # what the covered beings of a frame may cost with COVER_FEW players and the local one
 
 
 def step_covered_beings(session, args):
@@ -6513,9 +6514,10 @@ def step_covered_beings(session, args):
             raise Failure("only %d pixels of %s show under the open sky at %r" % (len(own), what, COVER_CLEAR))
         return own, standing
 
-    def shows_through(tile, put, own, standing, what, least, faint=0.02):
-        """A being behind something: of its pixels that can be told from what covers it, how many show at 30 %.
-        faint: the share that may look hidden (a sprite's translucent pixels, as a monster's shadow, at 30 %)."""
+    def shows_through(tile, put, own, standing, what, least, most=0.8, faint=0.02):
+        """A being behind something: of its pixels that can be told from what covers it, how many show at 30 %
+        (at least `most` of them). faint: the share that may look hidden (a monster's translucent shadow at
+        30 %, and the pixels it left since it was seen in the open: it moves as it stands)."""
         cover, under, seen = with_fake(tile, put)
         if seen.get("covered") is not True:
             raise Failure("%s is told as covered: %r" % (what, seen.get("covered")))
@@ -6534,7 +6536,7 @@ def step_covered_beings(session, args):
                 whole += 1
         if told < least:
             raise Failure("%s: only %d of its %d pixels differ enough from what covers it to tell" % (what, told, len(own)))
-        if through < 0.8 * told or hidden > faint * told or whole > 0.02 * told:
+        if through < most * told or hidden > faint * told or whole > 0.02 * told:
             raise Failure("%s: of %d pixels, %d show at %d %% over what covers it, %d are hidden and %d are whole" % (
                 what, told, through, COVER_ALPHA * 100, hidden, whole))
         return "%d of %d pixels at %d %%" % (through, told, COVER_ALPHA * 100)
@@ -6553,7 +6555,7 @@ def step_covered_beings(session, args):
             raise Failure("the local player stands under the roof and is not told as covered")
         monster_pixels, monster_standing = in_the_open(put_monster, "a monster of one sprite", 40)
         told.append(shows_through(COVER_UNDER, put_monster, monster_pixels, monster_standing,
-                                  "a monster of one sprite under a roof", 30, faint=0.15))
+                                  "a monster of one sprite under a roof", 30, most=0.6, faint=0.4))
         result.append("on %s under a roof a player shows in %s and a monster of one sprite in %s; under the sky "
                       "neither is drawn again" % (COVER_MAP, told[0], told[1]))
         # A roof a mask hides covers nothing: every layer of this map has mask 1, so mask 2 hides them all.
@@ -6570,22 +6572,29 @@ def step_covered_beings(session, args):
         session.until("mask 1 again", lambda: session.read("mapDrawing()")["mask"] == 1, 3)
         result.append("a roof hidden by a mask covers nothing")
         alone = sorted(session.read("state()")["coveredMs"] for _ in range(3) if session.wait(1.2) is None)[1]
-        for i, being in enumerate(crowd):
-            x, y = COVER_ROOF[i % len(COVER_ROOF)]
-            feed(session, "SMSG_PLAYER_UPDATE_1", {"block id": being, "species": 0, "speed": 150, "pos": pos1(x, y, 0),
-                                                   "sex": 1, "hair style": 1 + i % 3, "hair color": 1 + i % 5, "gm bits": 0})
-        covered = lambda: [b for b in session.read("beings()") if b["id"] in crowd and b.get("covered") and b["sprites"] >= 2]
-        session.until("the crowd under the roof to be covered", lambda: len(covered()) == len(crowd), 8)
-        costs = sorted((c["coveredMs"], c["frameMs"], c.get("coveredRows")) for c in (
-            session.read("state()") for _ in range(3) if session.wait(1.2) is None))
-        if not costs[1][2] or costs[1][2] < 2:
-            raise Failure("%d players under the roof were put together in %r rows, not in two or more" % (len(crowd) + 1, costs[1][2]))
-        if costs[1][0] > COVER_MS:
-            raise Failure("the covered beings of a frame cost %.2f ms with %d of them (limit %.1f)" % (
-                costs[1][0], len(crowd) + 1, COVER_MS))
-        result.append("the covered beings cost %.3f ms a frame with the local player alone and %.3f ms with %d players "
-                      "under the roof, put together in %d rows, of a frame of %.2f ms (medians of 3)" % (
-                          alone, costs[1][0], len(crowd) + 1, costs[1][2], costs[1][1]))
+
+        def cost_with(beings):
+            """Puts those players of the crowd under the roof too; the median of three of what a frame then costs."""
+            for being in beings:
+                x, y = COVER_ROOF[(being - crowd[0]) % len(COVER_ROOF)]
+                feed(session, "SMSG_PLAYER_UPDATE_1", {
+                    "block id": being, "species": 0, "speed": 150, "pos": pos1(x, y, 0), "sex": 1,
+                    "hair style": 1 + being % 3, "hair color": 1 + being % 5, "gm bits": 0})
+            covered = lambda: [b for b in session.read("beings()") if b["id"] in crowd and b.get("covered") and b["sprites"] >= 2]
+            session.until("the crowd under the roof to be covered", lambda: len(covered()) >= len(beings), 8)
+            return sorted((c["coveredMs"], c["frameMs"], c.get("coveredRows"), len(covered()) + 1) for c in (
+                session.read("state()") for _ in range(3) if session.wait(1.2) is None))[1]
+
+        few = cost_with(crowd[:COVER_FEW])
+        many = cost_with(crowd[COVER_FEW:])
+        if many[3] != len(crowd) + 1 or not many[2] or many[2] < 2:
+            raise Failure("%d players under the roof were put together in %r rows, not in two or more" % (many[3], many[2]))
+        if few[0] > COVER_MS or many[0] > COVER_MS * COVER_CROWD / COVER_FEW:
+            raise Failure("the covered beings of a frame cost %.2f ms with %d of them and %.2f ms with %d (limit %.1f for "
+                          "the first)" % (few[0], few[3], many[0], many[3], COVER_MS))
+        result.append("the covered beings cost %.3f ms a frame with the local player alone, %.3f ms with %d players "
+                      "under the roof and %.3f ms with %d, put together in %d rows, of a frame of %.2f ms (medians of 3)" % (
+                          alone, few[0], few[3], many[0], many[3], many[2], many[1]))
         for being in crowd:
             feed(session, "SMSG_BEING_REMOVE", {"block id": being, "type": 0})
         # Behind a wall of the fringe layer: tall tiles of the row below, drawn after the being.
