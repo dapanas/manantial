@@ -608,13 +608,44 @@ def step_login(session, args):
     return "in %s as %s, level %d, at (%d, %d)" % (state["map"], player["name"], player["level"], player["x"], player["y"])
 
 
+def tap_free_ground(session, start, begins=2.0, taps=6):
+    """Taps the ground near the player, standing on `start`, until it walks. A tap that lands on someone talks
+    to them (an NPC's dialog, a chest's storage) instead of walking, and nothing walks after that: only walkable
+    tiles that no being covers are tapped (a being covers its own tile and the two above it, as in
+    walk_next_to), those three tiles away first, and whatever a tap opened all the same is closed before the
+    next. Returns whether the player walked, and what was tried."""
+    others = [b for b in session.read("beings()") if not b["dead"]]
+    covered = lambda tx, ty: any(abs(b["x"] - tx) <= 1 and 0 <= b["y"] - ty <= 2 for b in others)
+    ring = sorted(((dx, dy) for dx in range(-4, 5) for dy in range(-4, 5) if max(abs(dx), abs(dy)) >= 2),
+                  key=lambda o: (abs(max(abs(o[0]), abs(o[1])) - 3), abs(o[0]) + abs(o[1])))
+    free = [(start[0] + dx, start[1] + dy) for dx, dy in ring
+            if not covered(start[0] + dx, start[1] + dy) and session.read("walkable(%d, %d)" % (start[0] + dx, start[1] + dy))]
+    opened = []
+    for goal in free[:taps]:
+        session.tap(session.read("tilePoint(%d, %d)" % goal))
+        if walk_ends(session, start, begins=begins):
+            return True, "walked at the tap on %s" % (goal,)
+        windows = session.read("windows()")
+        stray = [name for name in ("storage", "shop", "dialog", "playerMenu") if windows.get(name)]
+        if stray:
+            opened.append("%s at %s" % (", ".join(stray), goal))
+            clear_windows(session)
+            if session.read("windows()").get("playerMenu"):
+                press(session, "Escape")
+            try:
+                session.until("what a stray tap opened to close", lambda: session.read("state()")["canAct"], 6)
+            except Failure:
+                break
+    return False, "tiles tapped: %s%s" % (free[:taps] or "none free and walkable",
+                                         "; taps that opened something: %s" % "; ".join(opened) if opened else "")
+
+
 def step_touch_walk(session, args):
     start = position(session)
-    for dx, dy in ((3, 0), (0, 3), (-3, 0), (0, -3)):
-        session.tap(session.read("tilePoint(%d, %d)" % (start[0] + dx, start[1] + dy)))
-        if walk_ends(session, start, begins=2.5):
-            return "walked from %s to %s by tapping the ground" % (start, position(session))
-    raise Failure("tapping the ground did not move the player from %s" % (start,))
+    walked, why = tap_free_ground(session, start, begins=2.5)
+    if walked:
+        return "walked from %s to %s by tapping the ground" % (start, position(session))
+    raise Failure("tapping the ground did not move the player from %s (%s)" % (start, why))
 
 
 def step_keyboard_walk(session, args):
@@ -8145,11 +8176,9 @@ def plays_again(session, what):
     if not session.read("state()")["connected"] or not session.read("state()")["canAct"]:
         raise Failure("%s: back, but the client is not connected or does not accept actions" % what)
     start = position(session)
-    for dx, dy in ((3, 0), (0, 3), (-3, 0), (0, -3)):
-        session.tap(session.read("tilePoint(%d, %d)" % (start[0] + dx, start[1] + dy)))
-        if walk_ends(session, start, begins=2.0):
-            return
-    raise Failure("%s: back, but tapping the ground does not move the player from %s" % (what, start))
+    walked, why = tap_free_ground(session, start, begins=2.0)
+    if not walked:
+        raise Failure("%s: back, but tapping the ground does not move the player from %s (%s)" % (what, start, why))
 
 
 def step_connection_lost(session, args):
@@ -10103,11 +10132,11 @@ def step_storage_fed(session, args):
                       and not session.read("windows()")["storage"], 3, step=0.05)
         session.until("the server told of the storage closed by the death",
                       lambda: sent(session, "CMSG_CLOSE_STORAGE") == closes + 1, 3, step=0.05)
-        noticed(session, text("storage.closedDead"), "a death with the storage open")
+        noticed(session, page_text(session, "storage.closedDead"), "a death with the storage open")
         if not session.read("windows()")["deathCard"]:
             raise Failure("dead after the storage closed, and no death card: %r" % session.read("windows()"))
         feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})          # the server's answer to that close
-        session.until("the notice of the storage closed to go", lambda: text("storage.closedDead") not in session.read("notices()"), 8)
+        session.until("the notice of the storage closed to go", lambda: page_text(session, "storage.closedDead") not in session.read("notices()"), 8)
         feed_storage(session, 1, 500, [(0, slime, 3)])
         shown = 0
         for _ in range(12):
@@ -10117,7 +10146,7 @@ def step_storage_fed(session, args):
             raise Failure("dead, a storage the server opened showed (seen open %d times of 12)" % shown)
         session.until("the server told to close the storage it opened for a dead player",
                       lambda: sent(session, "CMSG_CLOSE_STORAGE") == closes + 2, 3, step=0.05)
-        if text("storage.closedDead") in session.read("notices()"):
+        if page_text(session, "storage.closedDead") in session.read("notices()"):
             raise Failure("a storage closed before it showed was said closed: %r" % session.read("notices()"))
         feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
         feed(session, "SMSG_PLAYER_WARP", {"map name": here, "x": me["x"], "y": me["y"]})
