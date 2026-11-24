@@ -479,6 +479,9 @@ export class World {
     this.pickUpsAsked = [];
     this.finalDestination = null;  // tile to reach when the path goes in legs
     this.target = null;            // id of the target: the monster attacked, or a being picked with a key
+    // The target is a player picked by opening its player menu: a target for spells only, which the attack keys
+    // leave alone (they go for a player only when it was picked with a key, Q).
+    this.targetForSpells = false;
     this.attacking = false;        // the local player is attacking its target
     this.activeNpc = null;         // id of the NPC whose dialog is open
     // Open shop: {npc, mode: 'choose' | 'buy' | 'sell', offer: [{item, price}],
@@ -1570,6 +1573,7 @@ export class World {
       const being = this.beings.get(a.id);
       if (being && !this._attackForbidden(being)) {
         this.target = a.id;
+        this.targetForSpells = false;
         this.attacking = true;
         this.connection.send('CMSG_PLAYER_CHANGE_ACT', { 'target id': a.id, action: CONTINUOUS_ATTACK });
       }
@@ -1701,16 +1705,20 @@ export class World {
   targetNearest(type) {
     if (!this.canAct()) return null;
     const being = this.nearestBeing(type);
-    if (being && being.id !== this.target) {
+    if (being && (being.id !== this.target || this.targetForSpells)) {
       this._stopAttack();
       this.target = being.id;
+      this.targetForSpells = false;
     }
     return being;
   }
 
-  /** A player picked by opening its player menu becomes the target, unless an attack is under way. */
+  /** A player picked by opening its player menu becomes the target, unless an attack is under way: a target for
+   *  spells only (a spell shortcut names it), marked as any other, which the attack keys leave alone. */
   pickTarget(being) {
-    if (!this.attacking && being && being !== this.localPlayer && !being.dead) this.target = being.id;
+    if (this.attacking || !being || being === this.localPlayer || being.dead || being.type !== 'player') return;
+    this.target = being.id;
+    this.targetForSpells = true;
   }
 
   /** The key T: talks to the NPC that is the target or, if the target is no NPC, to the nearest one. */
@@ -1777,11 +1785,14 @@ export class World {
   /**
    * "Attack" button and Ctrl key: goes for the monster that is the target, if it is still alive, or else for the
    * nearest monster. playerTarget (the keys): a player that is the target is attacked too, where the server
-   * allows it; the button never attacks a player.
+   * allows it, unless it was picked by its player menu (a target for spells only); the button never attacks a
+   * player.
    */
   attackNearest(playerTarget = false) {
     const current = this.beings.get(this.target);
-    if (playerTarget && current && current.type === 'player' && this.canAttackPlayer(current)) return this.attackPlayer(current);
+    if (playerTarget && current && current.type === 'player' && !this.targetForSpells && this.canAttackPlayer(current)) {
+      return this.attackPlayer(current);
+    }
     const being = current && current.type === 'monster' && !current.dead ? current : this.nearestMonster();
     if (being) this.tapBeing(being);
     return !!being;
