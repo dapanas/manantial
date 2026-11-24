@@ -4655,10 +4655,10 @@ def step_text_codes(session, args):
     # A prompt's answer with a code, a tag and a code cut short: said back as text, painted.
     session.tap_control("dialogButton:0")
     session.until("the text prompt", lambda: dialog()["input"] == "text", 6)
-    session.js("window.webClient.setDialogInput('##2go<i>x</i>##. ')")
+    session.js("window.webClient.setDialogInput('##2go<i>x</i>##.')")
     session.tap_control("dialogButton:0")
     menu = session.until("the choice", lambda: len(dialog()["buttons"]) >= 3 and "You wrote" in dialog()["text"] and dialog(), 6)
-    check(menu["lines"], [[("You wrote ", None, False), ("go<i>x</i>", 2, False), (" . Which one?", None, False)]], colors)
+    check(menu["lines"], [[("You wrote ", None, False), ("go<i>x</i>", 2, False), (". Which one?", None, False)]], colors)
     no_markup(menu)
     if menu["buttons"][:2] != ["A green option", "A bold one"]:
         raise Failure("the options of the choice are %r" % menu["buttons"][:2])
@@ -6979,6 +6979,17 @@ NEUTRAL_PROBE = r"""(async () => {
     const [hi, lo] = [luminance(text), luminance(behind)].sort((a, b) => b - a);
     contrast.push({ selector, ratio: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100 });
   }
+  // The ten text code colors, each as a run of a dialog's line is drawn: on the dialog's surface.
+  for (let code = 0; code < 10; code++) {
+    const run = document.createElement('span');
+    run.className = `text-code-${code}`;
+    document.querySelector('#dialog-text').append(run);
+    const behind = backdrop(run);
+    const text = over(rgba(getComputedStyle(run).color), behind);
+    run.remove();
+    const [hi, lo] = [luminance(text), luminance(behind)].sort((a, b) => b - a);
+    contrast.push({ selector: `#dialog-text .text-code-${code}`, ratio: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100 });
+  }
   return { defaults: Object.keys(defaults), changed, sheets, gameColors: [...gameColors], found, contrast,
     hasTheme: typeof window.webClient.theme === 'function' };
 })()"""
@@ -6990,7 +7001,8 @@ def step_neutral_look(session, args):
     has the default style.css declares, the roles of the theme contract are all there, no color written in the
     game's theme sheet shows in the main controls of any screen (measured while hidden too), and the text of
     each main control keeps a contrast of at least 4.5:1 with what is behind it (translucent layers over the
-    map are measured over the page background)."""
+    map are measured over the page background), and so does a run of a dialog's line in each of the ten text
+    code colors."""
     url = args.url + ("&" if "?" in args.url else "?") + "theme=none"
     other = Session(args.cdp_port, url)
     try:
@@ -8787,7 +8799,7 @@ GROUPS = {
     "party": "parties: inviting, the invitation, the party list and window, party chat, sharing, kicking, leaving, the minimap",
     "characters": "character creation and several characters on an account",
     "account": "logging in and out, a new account's password, the password change",
-    "dialog": "dialogs with NPCs: lines, prompts, choices, by touch and by key",
+    "dialog": "dialogs with NPCs: lines, text codes, prompts, choices, by touch and by key",
     "items": "shops, item facts, the shortcut bar, refused pick-ups",
     "sound": "sound effects, music, the unlock, the sound fallback and the settings' switches",
     "connection": "lost connections and reconnections",
