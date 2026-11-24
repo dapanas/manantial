@@ -84,7 +84,8 @@ step plays against it:
 
 ```sh
 test-world/install.sh --serverdata SERVERDATA --target WORLD \
-  --servers-data "$PWD/test-world/client" --servers-data CLIENTDATA
+  --servers-data "$PWD/test-world/client" --servers-data CLIENTDATA \
+  --update-host http://127.0.0.1:8094/game/updates
 tools/serve.py --port 8094 --data test-world/client --data CLIENTDATA --game test-world/game \
   --servers WORLD/servers.json
 ```
@@ -92,8 +93,10 @@ tools/serve.py --port 8094 --data test-world/client --data CLIENTDATA --game tes
 With `--update-host http://127.0.0.1:8094/game/updates` the login server announces that second file server as
 its update host: `test-world/game/updates/news.txt` is then what a page reads as the server's news when its game
 names no news file (`serve.py` lets pages of other origins read a `news.txt` of the game's folder). The smoke
-test's `news` step reads it from there; while the login server announces no update host, the step feeds the
-client that address instead and says so. The game's own news file is `test-world/game/news.txt`.
+test's `news` step reads it from there, and `smoke.sh` tells the step to expect that announcement whenever
+`SMOKE_SERVERS_URL` is set (`SMOKE_UPDATE_HOST` names another, or none when empty): the step fails if the
+client did not read it from the login server. With no update host expected, the step feeds the client the
+address instead and says so. The game's own news file is `test-world/game/news.txt`.
 
 `--bridge IP:PORT` (default `127.0.0.1:8092`) is the bridge both servers are reached through and
 `--silent-port` (default 6909) the port nothing listens on; allow it on the bridge too

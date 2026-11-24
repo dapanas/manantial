@@ -160,7 +160,12 @@ When neither is named, the client asks for `news.txt` at the update host the log
 (`update_host:` in `login_local.conf`), which is how a server run for the Mana client already publishes its
 news. That host is another site, so the browser hands the page its file only if the host answers with
 `Access-Control-Allow-Origin: *` (or the page's origin) for it, and, when the page is served over `https`, only
-if the host is too. Otherwise there is no news, and nothing else changes. `serve.py` sends that header for a
+if the host is too. Otherwise there is no news, and nothing else changes, except that the first login of a
+browser waits 1.5 s for it. The address must be a plain one of the public web (no user, query or fragment; no
+private or local host unless the page is served from one; see [features](features.md)). Whoever serves the
+update host sees the address of every player who logs in, as the Mana client's players' too. A deployment
+whose server announces an update host it does not want asked (another project's, one that allows no page to
+read it) says `"updateHostNews": false` in its game file, or in `/config.json` beside a server's keys. `serve.py` sends that header for a
 file called `news.txt` of the game's folder, so one deployment's file server can be another page's update host.
 
 The text is shown as text only, and a link asks before it opens, but it is still what every player reads right

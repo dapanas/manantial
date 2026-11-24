@@ -83,7 +83,11 @@ announced it; `reads`, how many news files were asked for, and `lastRead`, `text
 browser remembers for the server). `setNewsFile(path)` stands for the game file's `news` (`null`: a game that
 names none; `undefined`: the game's own again), `forgetNews()` forgets what the browser remembers for the
 server, and `feedUpdateHost(address)` gives every login server that update host from then on (`null`: none;
-`undefined`: what each announces). Controls: `newsNotice`, `newsBody`, `newsContinue`, `newsLink:N`,
+`undefined`: what each announces). `news().waited` is how many milliseconds the last login waited for the news;
+`newsFileAt(host, {protocol, hostname})` gives the address `news.txt` would be asked for at that update host by
+a page served from there, or `null` when it is never asked; `newsSourceFor(host)` where the news would be read
+from with that update host announced, and `setUpdateHostNews(false)` stands for the game file's switch.
+Controls: `newsNotice`, `newsBody`, `newsContinue`, `newsLink:N`,
 `newsOpen`, `newsCancel`, `newsAddress`, `selectionNews`, `settingsNews`; `windows().news` says whether the
 notice shows.
 `characterCreation()` describes the character creation screen: `open`, the `name` typed, the look chosen

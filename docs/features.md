@@ -109,24 +109,43 @@ were lost on the way while the page loaded).
   asked for: if it is not there, there is no news. The game's file is asked for when the login is sent, so it
   is there by the time the login server has answered; the update host's is only known then. The update host is
   another site: its file arrives only if that site lets other pages read it (`Access-Control-Allow-Origin`)
-  and, for a page served over `https`, is itself served over `https`; a host that is no `http` or `https`
-  address is never asked. The request carries no credential and no referrer.
+  and, for a page served over `https`, is itself served over `https`. The request carries no credential and no
+  referrer.
+  The update host's address is the server's choice, and it is the player's browser that asks for it, from the
+  player's network: whoever serves it sees the player's own address, which the game server behind its bridge
+  does not, and a hostile server could aim the request at a device of the player's network. So the client asks
+  only an address that is a plain place on the public web: `http://` or `https://` (`https` when the page is
+  served so), with no user, password, query or fragment, and no host of the machine itself or of a private
+  network (`localhost`, a name without a dot or under `.local`, `.localhost`, `.internal`, `.lan` or
+  `.home.arpa`, and loopback, private, shared, link-local and other non-public addresses written out, in any
+  spelling), unless the page itself is served from such a host (a development machine, a game inside a home
+  network). A public name that resolves to a private address is not caught: a page cannot know what a name
+  resolves to. Redirections are not followed there. And how long the login takes to go on tells the server
+  nothing of what the address did: a login waits 1.5 s at most for an update host's news and, when no news
+  came of it, exactly 1.5 s whatever the reason (refused at once, silent, another kind of answer), with no
+  notice meanwhile; the browser then remembers that the server's update host gave nothing, and the following
+  logins do not wait at all: the file is asked for behind the login, and if it gives news after all the "News"
+  link shows it and the login after that waits for it again (so news of an update host that takes longer than
+  1.5 s is never shown by itself). A deployment that wants none of this turns it off: `"updateHostNews": false`
+  in the game file, or in `/config.json` for a server or for all.
   The file is not trusted. No news, without a word and without holding the login: a status that is no success, a
-  `Content-Type` that is not `text/plain` (a server that answers every path with its front page), more than
-  64 KiB (the read stops there), and a file not whole within 4 s. A file that takes more than 400 ms shows the
-  notice meanwhile ("Loading the news…"), whose button gives the read up at once. Of the text, 400 rows are
+  `Content-Type` that is not `text/plain`, or none (a server that answers every path with its front page), more than
+  64 KiB (the read stops there), and a file not whole within 4 s. A news file of the game that takes more than
+  400 ms shows the notice meanwhile ("Loading the news…"), whose button gives the read up at once. Of the text, 400 rows are
   shown and 2,000 characters of each. A row is painted by its text codes as a dialog's line (colors, bold, a
   separator; a line of only spaces is an empty row), through text nodes and the client's own elements only:
   markup in the file shows as the text it is.
-  Links (`@@address|label@@`): one whose address starts with `http://` or `https://` and that the browser
-  reads as such is a button; any other (an item's or a monster's id, which shows its name as in a dialog, the
+  Links (`@@address|label@@`): one whose address starts with `http://` or `https://`, that the browser reads
+  as such and that has no user or password before its site (`https://bank.example@other.example/` reads as
+  the first and leads to the second) is a button; any other (an item's or a monster's id, which shows its name as in a dialog, the
   client data being loaded first when a link needs a name; `javascript:`, `data:`, `ftp:`, a path) shows as
   its label and cannot be tapped. A tap asks first (the link question): the whole address as the browser will
   ask for it, never the label, which may say anything, and the name of its site on a line of its own, with
   "Open" and "Cancel" (the focus on "Cancel"; Escape takes the question back). "Open" opens a new tab with
   `noopener` and `noreferrer`. The Mana client asks the same way ("Open URL?",
   `gui/widgets/itemlinkhandler.cpp`), also for `ftp://`, and shows an item's card for an item's link. "Continue"
-  and "Open" take no tap for 500 ms after they come under the finger.
+  and "Open" take no tap for 500 ms after they come under the finger; on the notice that comes by itself, no
+  key either (the Enter that sent the login, pressed again, does not go on from news nobody saw).
   Of the updater window nothing else is kept: its label, progress bar and "Cancel" are about the files it
   downloads, and this client downloads none before playing; its "News could not be downloaded" line is left
   out, since a browser cannot tell a missing file from one it is not allowed to read.
@@ -594,8 +613,9 @@ were lost on the way while the page loaded).
   comes, a status the server sent before it heard the close (that of a move just asked) does not open the window
   again: it is held, and forgotten with the answer. With no answer in 3 s (the server held no storage open), a
   status held opens the storage after all. The server takes one close every 100 ms: each close waits its turn after the one
-  before it, whether that one went out or still waits. A close the server never answers, with no status since,
-  is told once more (the server answers every close of a storage it holds open). The server's `SMSG_PLAYER_STORAGE_CLOSE` also closes the window when it comes by itself: the
+  before it, whether that one went out or still waits. A close the server never answers within those 3 s, with
+  no status since, is told once more (the server answers every close of a storage it holds open), unless the
+  player talked to an NPC meanwhile: a storage that opens then is one asked for. The server's `SMSG_PLAYER_STORAGE_CLOSE` also closes the window when it comes by itself: the
   server sends it when the player answers a trade request, accepting or declining (`trade.cpp`,
   `trade_tradeack`). The server closes the storage without a word on a map change, a respawn and the end of the
   session (`pc_setpos`, `map_quit`): the client then closes its window and sends nothing, at the map change's
