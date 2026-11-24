@@ -44,6 +44,7 @@ function uint16Pair(a, b) {
   return bytes;
 }
 const CONTINUOUS_ATTACK = 7;   // tmwa/src/mmo/clif.t.hpp, DamageType::CONTINUOUS
+const HIT = 0;                 // DamageType::HIT
 const CRITICAL = 10;           // DamageType::CRITICAL
 const DODGE = 11;              // DamageType::FLEE2: the struck player's lucky dodge (battle.cpp), always 0 damage
 // The floating text of a blow tells its kind by its color, as the Mana client does (being.cpp, takeDamage; colors
@@ -994,43 +995,14 @@ export class World {
           if (p.n('src id') === this.localPlayer.id) this._pickUpAnswered(p.n('dst id'));
           break;
         }
-        const attacker = this.beings.get(p.n('src id'));
-        const struck = this.beings.get(p.n('dst id'));
-        if (attacker && struck && attacker.sprite) {
-          attacker.dir = direction(struck.x - attacker.x, struck.y - attacker.y, attacker.dir);
-          attacker.playAttack(this.data.item(attacker.look.weapon).attackAction || 'attack');
-        }
-        // A ranged attack's missile, on a hit or a miss alike (being.cpp, handleAttack): a player's from its weapon,
-        // a monster's from its attack in the data.
-        if (attacker && struck) {
-          const missile = this._attackOf(attacker).missile;
-          if (missile) this.events.missile(attacker, struck, missile);
-        }
-        if (struck) {
-          const damage = p.n('damage');
-          const toMe = struck === this.localPlayer;
-          if (toMe && attacker && attacker.type === 'player' && attacker !== this.localPlayer) this._toldAttack(attacker);
-          if (struck.sitting) {                                 // a hit gets whoever was sitting back up
-            struck.sitting = false;
-            if (toMe) this.events.change();
-          }
-          if (damage > 0 && struck.maxHp) struck.hp = Math.max(0, struck.hp - damage);
-          // The hit effect plays as the blow lands, as the Mana client times it (takeDamage, at the blow), also
-          // when a missile is still on its way: the attacker's weapon's or attack's, or else 26 and 28.
-          if (damage > 0) {
-            const attack = this._attackOf(attacker);
-            this.events.effect(struck, type === CRITICAL ? attack.criticalHitEffect ?? EFFECT_CRITICAL
-              : attack.hitEffect ?? EFFECT_HIT, true);
-          }
-          this.events.blow(attacker || null, struck, damage);
-          const kind = damageKind(type, damage, attacker === this.localPlayer, struck.type === 'monster');
-          this.floatingTexts.push({
-            x: struck.px, y: struck.py - 40, age: 0, kind,
-            text: damage > 0 ? String(damage) : t(type === DODGE ? 'combat.dodge' : 'combat.miss'),
-          });
-        }
+        this._blowTold(this.beings.get(p.n('src id')), this.beings.get(p.n('dst id')), p.n('damage'), type);
         break;
       }
+      case 'SMSG_SKILL_DAMAGE':
+        // A skill's blow (a monster's poison or self-destruction, skill.cpp): told as a hit, as the Mana client
+        // does (beinghandler.cpp).
+        this._blowTold(this.beings.get(p.n('src id')), this.beings.get(p.n('dst id')), p.n('damage'), HIT);
+        break;
       case 'SMSG_ITEM_VISIBLE':
       case 'SMSG_ITEM_DROPPED': {
         const item = p.n('name id');
@@ -1772,6 +1744,43 @@ export class World {
     this.pendingAction = { type: 'attack', id: being.id };
     this._walkTo(being.tile(), this.attackRange);
     return true;
+  }
+
+  /** A blow told (an attack's, or a skill's): the attacker's attack and missile, the hit effect, the damage over
+   *  the one struck. type: the server's DamageType. */
+  _blowTold(attacker, struck, damage, type) {
+    if (attacker && struck && attacker.sprite) {
+      attacker.dir = direction(struck.x - attacker.x, struck.y - attacker.y, attacker.dir);
+      attacker.playAttack(this.data.item(attacker.look.weapon).attackAction || 'attack');
+    }
+    // A ranged attack's missile, on a hit or a miss alike (being.cpp, handleAttack): a player's from its weapon,
+    // a monster's from its attack in the data.
+    if (attacker && struck) {
+      const missile = this._attackOf(attacker).missile;
+      if (missile) this.events.missile(attacker, struck, missile);
+    }
+    if (struck) {
+      const toMe = struck === this.localPlayer;
+      if (toMe && attacker && attacker.type === 'player' && attacker !== this.localPlayer) this._toldAttack(attacker);
+      if (struck.sitting) {                                 // a hit gets whoever was sitting back up
+        struck.sitting = false;
+        if (toMe) this.events.change();
+      }
+      if (damage > 0 && struck.maxHp) struck.hp = Math.max(0, struck.hp - damage);
+      // The hit effect plays as the blow lands, as the Mana client times it (takeDamage, at the blow), also
+      // when a missile is still on its way: the attacker's weapon's or attack's, or else 26 and 28.
+      if (damage > 0) {
+        const attack = this._attackOf(attacker);
+        this.events.effect(struck, type === CRITICAL ? attack.criticalHitEffect ?? EFFECT_CRITICAL
+          : attack.hitEffect ?? EFFECT_HIT, true);
+      }
+      this.events.blow(attacker || null, struck, damage);
+      const kind = damageKind(type, damage, attacker === this.localPlayer, struck.type === 'monster');
+      this.floatingTexts.push({
+        x: struck.px, y: struck.py - 40, age: 0, kind,
+        text: damage > 0 ? String(damage) : t(type === DODGE ? 'combat.dodge' : 'combat.miss'),
+      });
+    }
   }
 
   /** Another player hit or missed the local player: said by name, once in a while per attacker. */
