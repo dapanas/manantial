@@ -256,6 +256,16 @@ _Avoid_: warp, teleport, travel
 How much damage a being can still take before it is dead.
 _Avoid_: health, life (texts may say "Health")
 
+**MP**:
+What a character spends to cast magic (tmwAthena's SP, the Mana client's MP), up to a maximum; it comes back
+over time.
+_Avoid_: mana (texts may say "Mana"), SP (except in the server's names), magic points, energy
+
+**Experience**:
+What a character gains by killing monsters and from scripts. The server counts it within the level: on
+reaching what the next level needs, the level goes up and the count starts over.
+_Avoid_: XP, exp (except in the server's names), points
+
 **Stat**:
 One of the six numbers a player raises: strength, agility, vitality, intelligence, dexterity, luck.
 _Avoid_: attribute, ability, skill
@@ -284,7 +294,7 @@ _Avoid_: PvP badge, PvP icon, PvP flag (a map's flag is another thing)
 
 **Overweight**:
 A character carrying half of its maximum weight or more: the server stops its natural regeneration of HP and
-mana until it carries less.
+MP until it carries less.
 _Avoid_: encumbered, burdened, heavy
 
 **Coins**:
@@ -667,8 +677,8 @@ _Avoid_: enable, activate, start
 ### Interface
 
 **HUD**:
-What stays on screen over the map while playing: the local player's name and bars, the coins, the minimap, the
-party list and the buttons.
+What stays on screen over the map while playing: the local player's name and bars (HP, MP and experience),
+the coins, the minimap, the party list and the buttons.
 _Avoid_: toolbar, top bar, dashboard
 
 **Minimap**:
