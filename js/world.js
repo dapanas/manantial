@@ -10,6 +10,7 @@ import { isCharacterName } from './session.js';
 import { Trade } from './trade.js';
 import { Storage } from './storage.js';
 import { Party } from './party.js';
+import { Skills } from './skills.js';
 import { plainText } from './text-codes.js';
 
 const DEFAULT_WALK_SPEED = 150;  // ms per tile (tmwa/src/mmo/consts.hpp, DEFAULT_WALK_SPEED)
@@ -49,9 +50,9 @@ const DODGE = 11;              // DamageType::FLEE2: the struck player's lucky d
 // from resources/userpalette.cpp): the colors are the theme's (--damage-*, read by js/theme.js), where a
 // critical and a dodge are "rainbow", which cycles through the hues while it shows, as Mana's critical does.
 // Stat types: the character values the server reports (tmwa/src/mmo/clif.t.hpp, enum SP).
-const SP = { SPEED: 0, EXPERIENCE: 1, HP: 5, MAX_HP: 6, MP: 7, MAX_MP: 8, STAT_POINTS: 9, LEVEL: 11,
-  COINS: 20, NEXT_EXPERIENCE: 22, WEIGHT: 24, MAX_WEIGHT: 25, ATTACK: 41, DEFENSE: 45, ACCURACY: 49,
-  EVASION: 50, CRITICAL: 52 };
+const SP = { SPEED: 0, EXPERIENCE: 1, JOB_EXPERIENCE: 2, HP: 5, MAX_HP: 6, MP: 7, MAX_MP: 8, STAT_POINTS: 9,
+  LEVEL: 11, SKILL_POINTS: 12, COINS: 20, NEXT_EXPERIENCE: 22, NEXT_JOB_EXPERIENCE: 23, WEIGHT: 24, MAX_WEIGHT: 25,
+  ATTACK: 41, DEFENSE: 45, ACCURACY: 49, EVASION: 50, CRITICAL: 52, JOB_LEVEL: 55 };
 // The six stats, in the server's order: their number (13 to 18) and the number of their cost (32 to 37).
 export const STATS = ['strength', 'agility', 'vitality', 'intelligence', 'dexterity', 'luck'];
 const SP_STAT = 13;
@@ -437,6 +438,7 @@ export class World {
     this.trade = new Trade(this, trading);   // the trade with another player, or its request (trade.js)
     this.party = new Party(this);  // the local player's party, its invitation and its chat (party.js)
     this.storage = new Storage(this);        // the account's storage, while it is open (storage.js)
+    this.skills = new Skills(this);          // the local player's skills, as the server lists them (skills.js)
     // The names of the players the server named in this session, by id (an account's id): who invites to a
     // party from out of sight is known by it when the server does not answer in time.
     this.playerNames = new Map();
@@ -452,6 +454,10 @@ export class World {
       // something (the last level; no MP at all).
       nextExperience: null, mp: 0, maxMp: null, weight: 0, maxWeight: 0,
       statPoints: 0,                               // stat points not yet spent
+      // The job level and its experience, as the character list said them until the server tells them (it
+      // does not at login); what the next job level needs is null until told.
+      jobLevel: session.character.jobLevel || 0, jobExperience: session.character.jobExperience || 0,
+      nextJobExperience: null,
       stats: Object.fromEntries(STATS.map((s) => [s, { base: 0, bonus: 0, cost: 0 }])),
       attack: 0, defense: 0, accuracy: 0, evasion: 0, critical: 0,
     };
@@ -1142,6 +1148,10 @@ export class World {
           case SP.MP: this.status.mp = value; break;
           case SP.MAX_MP: this.status.maxMp = value; break;
           case SP.STAT_POINTS: this.status.statPoints = value; break;
+          case SP.SKILL_POINTS: this.skills.points = value; break;
+          case SP.JOB_LEVEL: this.status.jobLevel = value; break;
+          case SP.JOB_EXPERIENCE: this.status.jobExperience = value; break;
+          case SP.NEXT_JOB_EXPERIENCE: this.status.nextJobExperience = value; break;
           case SP.NEXT_EXPERIENCE: this.status.nextExperience = value; break;
           case SP.WEIGHT: this.status.weight = value; this._checkWeight(); break;
           case SP.MAX_WEIGHT: this.status.maxWeight = value; this._checkWeight(); break;
@@ -1240,9 +1250,10 @@ export class World {
         if (being) being.party = cleanTyped(p.text('party name')).trim();
         break;
       }
+      case 'SMSG_PLAYER_SKILLS':
+      case 'SMSG_PLAYER_SKILL_UP':
       case 'SMSG_SKILL_FAILED':
-        // The only skills this client asks anything of are the ones a server may want for a party.
-        this.party.skillFailed();
+        this.skills.handle(p);
         break;
       case 'SMSG_NPC_MESSAGE':
         this.activeNpc = p.n('block id');
@@ -1697,6 +1708,11 @@ export class World {
     return being;
   }
 
+  /** A player picked by opening its player menu becomes the target, unless an attack is under way. */
+  pickTarget(being) {
+    if (!this.attacking && being && being !== this.localPlayer && !being.dead) this.target = being.id;
+  }
+
   /** The key T: talks to the NPC that is the target or, if the target is no NPC, to the nearest one. */
   talkToTarget() {
     const current = this.beings.get(this.target);
@@ -1976,6 +1992,9 @@ export class World {
   /** A line the client itself writes in the chat history (help, what a command answers). */
   chatInfo(text) { return this._chatLine('info', text); }
 
+  /** A line of the server's to this player that the client puts into words (a skill failure). */
+  serverLine(text) { return this._chatLine('server', text); }
+
   clearChat() {
     this.chatHistory = [];
     this.events.chat(null);
@@ -1992,6 +2011,20 @@ export class World {
     const clean = this._chatText(text);
     // Only the text: with this protocol version the server puts the character's name in front.
     if (clean) this.connection.send('CMSG_CHAT_MESSAGE', {}, `${clean}\0`);
+  }
+
+  /**
+   * Casts a spell from a spell shortcut: sends its line as a chat line, with the target's name in place of
+   * <TARGET> (dropped when there is no target), as typing it would. Not sooner than the server takes a chat
+   * line, nor without a connection: returns whether it was sent.
+   */
+  castSpell(line) {
+    if (this.offline || this.viewing || !this.skills.chatReady()) return false;
+    const target = this.target !== null ? this.beings.get(this.target) : null;
+    const text = this.skills.spellLine(line, target && target.name);
+    if (!this._chatText(text)) return false;
+    this.say(text);
+    return true;
   }
 
   /** Says a line in the party chat (only the text, as the Mana client sends it). The line reaches the history
@@ -2089,9 +2122,10 @@ export class World {
       const targetBeing = this.beings.get(this.target);
       const c = targetBeing.tile();
       if (this._attackForbidden(targetBeing)) this.stopAttack();
-      else if (Math.max(Math.abs(c.x - this.localPlayer.x), Math.abs(c.y - this.localPlayer.y)) > 1) {
+      else if (Math.max(Math.abs(c.x - this.localPlayer.x), Math.abs(c.y - this.localPlayer.y)) > this.attackRange) {
+        // As far as the weapon reaches (a bow, an attack spell): no nearer than the first walk went.
         this.pendingAction = { type: 'attack', id: this.target };
-        this._walkTo(c, 1);
+        this._walkTo(c, this.attackRange);
       }
     }
     const shown = Math.min(ms, ANIMATION_MAX_MS);     // a rising text rises as it is seen

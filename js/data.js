@@ -144,14 +144,24 @@ export class GameData {
     this.bodies = {};            // 'female' | 'male' | 'other' | 'unisex' -> sprite reference (the <sprite gender>)
     this.hairColors = new Map(); // color -> skin, underwear and hair palettes
     this.hairStyleFiles = null;  // list of files in items/hairsprite, loaded the first time
+    // Skills (skills.xml, the Mana client's gui/skilldialog.cpp, loadSkills): the sets in the order read, each
+    // {name (null: none written), skills: [id…] in the order written}, and per id {id, set, levels: Map(level ->
+    // {name, icon, description}), invoke}. A skill written in several sets belongs to the first; each <skill
+    // level> is the entry shown from that level on. invoke: the line a spell shortcut of it sends (ManaPlus's
+    // invokeCmd); a skill with one is a spell of the game's data, shown whatever the server says.
+    this.skillSets = [];
+    this.skills = new Map();
+    this.skillsRead = false;     // a file whose root is <skills> was read: without one, the Mana client's fallback
   }
 
   async load() {
     const settings = await this.resources.xml('settings.xml');
     const files = [...settings.children].filter((n) => n.tagName === 'include')
       .map((n) => includedPath(n, 'settings.xml'))
-      .filter((f) => /^(npcs|monsters|items|effects|status-effects)\b|^quests\.d\//.test(f));   // quests.xml is the base's log
+      .filter((f) => /^(npcs|monsters|items|effects|status-effects|skills)\b|^quests\.d\//.test(f));   // quests.xml is the base's log
     files.unshift('effects.xml');     // the Mana client loads it without settings.xml naming it
+    // The Mana client reads skills.xml by its name, whatever settings.xml says; here also whatever it includes.
+    if (!files.includes('skills.xml')) files.push('skills.xml');
     for (const file of files) this.resources.xml(file).catch(() => null);   // asked for together, read in order
     for (const file of files) await this._readFile(file);
     this.deferred.monster.atStart = new Set(this.monsters.keys());
@@ -188,6 +198,7 @@ export class GameData {
     this.filesRead.add(file);
     const root = await this.resources.xml(file).catch(() => null);
     if (!root) return;
+    if (root.tagName === 'skills') this.skillsRead = true;
     if (root.tagName === 'monsters' && root.hasAttribute('offset')) {
       this.monsterOffset = parseInt(root.getAttribute('offset'), 10) || 0;
     }
@@ -241,11 +252,48 @@ export class GameData {
           type: node.getAttribute('type') || '',
           icon: image ? 'graphics/items/' + image : null,
         });
+      } else if (node.tagName === 'set' || node.tagName === 'skill-set') {
+        this._readSkillSet(node);
       } else if (node.tagName === 'include') {
         includes.push(node);
       }
     }
     return includes;
+  }
+
+  /** One <set> of skills.xml: a tab of the skills window, and the levels of each skill written in it. */
+  _readSkillSet(node) {
+    const set = { name: node.getAttribute('name') || null, skills: [] };
+    this.skillSets.push(set);
+    for (const child of node.children) {
+      if (child.tagName !== 'skill') continue;
+      const id = parseInt(child.getAttribute('id') ?? '-1', 10);
+      if (!Number.isInteger(id)) continue;
+      let skill = this.skills.get(id);
+      if (!skill) {
+        skill = { id, set, levels: new Map(), invoke: null };
+        this.skills.set(id, skill);
+        set.skills.push(id);
+      }
+      const level = parseInt(child.getAttribute('level') || '0', 10) || 0;
+      skill.levels.set(level, { name: child.getAttribute('name') || null, icon: child.getAttribute('icon') || null,
+        description: child.getAttribute('description') || '' });
+      const invoke = (child.getAttribute('invokeCmd') || '').trim();
+      if (invoke) skill.invoke = invoke;
+    }
+  }
+
+  /** The entry of a skill's levels shown at that level: the one of the highest level reached, or else the first
+   *  written (the Mana client's SkillInfo::update). null for a skill the data does not describe. */
+  skillLevel(id, level) {
+    const skill = this.skills.get(id);
+    if (!skill) return null;
+    let shown = null;
+    for (const [from, entry] of [...skill.levels].sort((a, b) => a[0] - b[0])) {
+      if (from <= level || shown === null) shown = entry;
+      if (from > level) break;
+    }
+    return shown;
   }
 
   /**

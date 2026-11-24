@@ -2378,6 +2378,8 @@ const KEY_ACTIONS = {
   f1: () => toggleWindow('keys', drawKeys),
   f2: () => toggleWindow('status', drawStatus),
   f3: () => toggleWindow('bag', drawBag),
+  // F5 is the skills window's key and, in a browser, a reload: while playing it is never the browser's.
+  f5: () => { toggleWindow('skills', drawSkills); return true; },
   f9: () => toggleWindow('settings', drawSettings),
   f11: () => toggleWindow('party', drawPartyWindow),
   f6: () => { if ($('minimap').hidden) return false; $('minimap').click(); return true; },
@@ -2396,7 +2398,7 @@ const KEYS_HELP = [
   [['S'], 'keys.sit'], [['keys.leftShift'], 'keys.stopAttack'], [[`1 – ${SHORTCUTS}`], 'keys.shortcuts'],
   [['keys.enter'], 'keys.chat'], [['keys.space'], 'keys.dialog'], [['keys.upDown'], 'keys.dialogChoose'],
   [['1 – 9'], 'keys.dialogNumber'], [['keys.escape'], 'keys.closeWindow'],
-  [['H'], 'keys.hide'], [['F1'], 'keys.help'], [['F2'], 'keys.status'], [['F3'], 'keys.bag'],
+  [['H'], 'keys.hide'], [['F1'], 'keys.help'], [['F2'], 'keys.status'], [['F3'], 'keys.bag'], [['F5'], 'keys.skills'],
   [['F9'], 'keys.settings'], [['F11'], 'keys.party'], [['F6'], 'keys.minimap'], [['F7'], 'keys.chatWindow'], [['Alt + 1 – 0', '-', '='], 'keys.emotes'],
   [['keys.altArrows'], 'keys.turn'],
 ];
@@ -3008,6 +3010,7 @@ function drawHud() {
   $('action-sit').textContent = t(world.localPlayer.sitting ? 'hud.stand' : 'hud.sit');
   drawPvpSign();
   if (!$('status').hidden) drawStatus();
+  if (!$('skills').hidden) drawSkills();
   drawBag();
   drawShortcuts();
   if (world.shop) drawShop();          // the coins or the bag changed with the shop open
@@ -3039,6 +3042,7 @@ function updateButtons() {
   $('party-list').hidden = !free || !inParty;
   placeCards();
   $('shortcut-bar').hidden = !free || !shortcutBar || !shortcutBar.length;
+  $('open-skills').hidden = !free || !skillsDescribed();
 }
 
 // --- one-tap actions -------------------------------------------------------------------------------------
@@ -3082,6 +3086,11 @@ function drawStatus() {
     ...row(t('status.hp'), `${s.hp} / ${s.maxHp}`),
     ...row(t('status.mana'), `${s.mp} / ${s.maxMp ?? 0}`),      // always there, as the HUD's bar and the Mana client's
     ...row(t('status.experience'), s.nextExperience ? `${s.experience} / ${s.nextExperience}` : String(s.experience)),
+    // The job level and its experience, as the Mana client's status window has them (statuswindow.cpp), and the
+    // skill points, which there are in the skills window only.
+    ...row(t('status.jobLevel'), String(s.jobLevel)),
+    ...row(t('status.jobExperience'), s.nextJobExperience ? `${s.jobExperience} / ${s.nextJobExperience}` : String(s.jobExperience)),
+    ...row(t('status.skillPoints'), String(world.skills.points)),
     ...(s.maxWeight ? row(t('status.weight'), `${s.weight} / ${s.maxWeight}`) : []),
   );
   $('status-stat-points').textContent = s.statPoints > 0 ? t('status.statPoints', { n: s.statPoints }) : t('status.noStatPoints');
@@ -3114,7 +3123,7 @@ function drawStatus() {
 }
 
 // The windows that take each other's place.
-const WINDOWS = ['bag', 'status', 'quests', 'keys', 'settings', 'party', 'player-menu'];
+const WINDOWS = ['bag', 'status', 'skills', 'quests', 'keys', 'settings', 'party', 'player-menu'];
 
 function openWindow(id, draw) {
   if (id === 'party') partyKickFor = null;     // the kick's question belongs to the window that asked it
@@ -3508,6 +3517,175 @@ function mainAction(slot) {
   return options.use ? 'use' : options.equip ? 'equip' : options.unequip ? 'unequip' : null;
 }
 
+// --- skills ----------------------------------------------------------------------------------------------
+// The skills window, as the Mana client's (gui/skilldialog.cpp): a tab per <set> of skills.xml, each skill the
+// character has with its icon, name, level and the description of the level reached, the skill points and the
+// button that raises the skill picked. Unlike there: a focus skill a script activated is marked (the server says
+// so and the Mana client skips it), a skill the server stops listing goes, and a skill whose data gives a spell's
+// line (ManaPlus's invokeCmd) always shows, with a button that puts that spell on the shortcut bar. Under the
+// skills, the spell shortcuts, and a field to write the line of another one. Without skills.xml, the Mana
+// client's one skill, "basic", in one tab.
+
+const skillsShown = { tab: 0, picked: new Map(), drawn: '' };   // the tab shown, the skill picked in each, what was drawn
+const testSkillTexts = new Map();    // the test API's names and descriptions in place of the data's
+const FALLBACK_SKILL = 1;            // the Mana client's skill without skills.xml (loadSkills, for tmwAthena)
+
+/** Whether the client data describes skills: the skills window's button shows only then, as the Mana client's. */
+function skillsDescribed() { return !!data && data.skillsRead && data.skillSets.some((set) => set.skills.length); }
+
+/** The tabs of the skills window: [{name, ids}]. */
+function skillTabs() {
+  if (!data.skillsRead || !data.skillSets.length) return [{ name: t('skills.fallbackTab'), ids: [FALLBACK_SKILL] }];
+  return data.skillSets.map((set, i) => ({ name: set.name || t('skills.setName', { n: i + 1 }), ids: set.skills }));
+}
+
+/** The rows of a tab: the skills the server lists, and the spells of the data; each with what it shows. */
+function skillRows(tab) {
+  const rows = [];
+  for (const id of tab.ids) {
+    const known = world.skills.known.get(id);
+    const skill = data.skills.get(id);
+    const fallback = !skill && id === FALLBACK_SKILL && !data.skillsRead;
+    if (!known && !skill?.invoke && !fallback) continue;     // level 0 and not raisable: hidden, as there
+    const level = known ? known.level : 0;
+    const entry = { name: fallback ? 'basic' : null, icon: null, description: '', ...(skill ? data.skillLevel(id, level) : {}),
+      ...(testSkillTexts.get(id) || {}) };
+    rows.push({ id, level, name: entry.name || t('skills.unnamed', { id }), icon: entry.icon, description: entry.description,
+      focus: world.skills.isFocus(known), active: world.skills.isActive(known), invoke: skill?.invoke || null });
+  }
+  return rows;
+}
+
+/** A skill's icon (a picture of the data, such as graphics/skills/…), on a canvas of its own. */
+function createSkillIcon(path) {
+  const icon = document.createElement('canvas');
+  icon.width = icon.height = 32;
+  if (path) {
+    resources.dyedImage(path, '').then((image) => {
+      if (!image) return;
+      const [width, height] = imageSize(image);
+      const scale = Math.min(1, 32 / Math.max(width, height));
+      icon.getContext('2d').drawImage(image, (32 - width * scale) / 2, (32 - height * scale) / 2, width * scale, height * scale);
+      icon.dataset.drawn = '1';
+    }).catch(() => null);
+  }
+  return icon;
+}
+
+/** The icon of a spell shortcut: the one of the skill that gave it, if any. */
+function spellIcon(spell) {
+  const skill = spell.skill !== null ? data.skills.get(spell.skill) : null;
+  return skill ? [...skill.levels.values()].find((entry) => entry.icon)?.icon || null : null;
+}
+
+function drawSkills() {
+  if ($('skills').hidden || !world) return;
+  const tabs = skillTabs();
+  skillsShown.tab = Math.min(skillsShown.tab, tabs.length - 1);
+  const tab = tabs[skillsShown.tab];
+  const rows = skillRows(tab);
+  if (!rows.some((row) => row.id === skillsShown.picked.get(skillsShown.tab))) skillsShown.picked.delete(skillsShown.tab);
+  const picked = skillsShown.picked.get(skillsShown.tab) ?? null;
+  const spells = shortcutBar ? shortcutBar.spells : [];
+  const drawn = JSON.stringify([tabs.map((x) => x.name), skillsShown.tab, rows, picked, spells, currentLanguage()]);
+  if (drawn !== skillsShown.drawn) {
+    skillsShown.drawn = drawn;
+    $('skills-tabs').replaceChildren(...tabs.map((x, i) => {
+      const b = createButton(x.name, () => { skillsShown.tab = i; drawSkills(); });
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(i === skillsShown.tab));
+      return b;
+    }));
+    $('skills-empty').hidden = rows.length > 0;
+    $('skills-empty').textContent = t('skills.empty');
+    $('skills-list').replaceChildren(...rows.map((row) => {
+      const div = document.createElement('div');
+      div.className = `skill-row${row.id === picked ? ' selected' : ''}${row.active ? ' active' : ''}`;
+      div.dataset.skill = row.id;
+      const pick = createButton('', () => { skillsShown.picked.set(skillsShown.tab, row.id); drawSkills(); }, 'skill-pick');
+      pick.setAttribute('aria-pressed', String(row.id === picked));
+      const text = document.createElement('span');
+      text.className = 'skill-text';
+      const name = document.createElement('strong');
+      name.textContent = row.name;
+      text.append(name);
+      if (row.description) {
+        const description = document.createElement('small');
+        description.textContent = row.description;
+        text.append(description);
+      }
+      const level = document.createElement('span');
+      level.className = 'skill-level';
+      level.textContent = row.level ? t('skills.level', { n: row.level }) : '';
+      pick.append(createSkillIcon(row.icon), text, level);
+      if (row.active) {
+        const mark = document.createElement('span');
+        mark.className = 'skill-active';
+        mark.textContent = t('skills.active');
+        text.append(mark);
+      }
+      pick.setAttribute('aria-label', [row.name, row.level ? t('skills.level', { n: row.level }) : '',
+        row.active ? t('skills.active') : '', row.description].filter(Boolean).join('. '));
+      div.append(pick);
+      if (row.invoke) {
+        const spell = { spell: row.invoke, skill: row.id };
+        const on = !!shortcutBar && shortcutBar.has(spell);
+        const toggle = createButton(t(on ? 'spells.onBar' : 'spells.put'), () => toggleSpellShortcut(spell), 'skill-shortcut');
+        toggle.setAttribute('aria-pressed', String(on));
+        toggle.setAttribute('aria-label', t(on ? 'spells.removeNamed' : 'spells.putNamed', { name: row.name }));
+        div.append(toggle);
+      }
+      return div;
+    }));
+    $('spell-shortcuts').replaceChildren(...spells.map((spell) => {
+      const li = document.createElement('li');
+      const line = document.createElement('code');
+      line.textContent = spell.spell;
+      const remove = createButton('✕', () => toggleSpellShortcut(spell));
+      remove.setAttribute('aria-label', t('spells.removeNamed', { name: spell.spell }));
+      li.append(line, remove);
+      return li;
+    }));
+    $('spell-none').hidden = spells.length > 0;
+  }
+  $('skills-points').textContent = t('skills.points', { n: world.skills.points });
+  const raise = $('skills-raise');
+  raise.disabled = picked === null || !world.skills.canRaise(picked);
+  const known = picked !== null ? world.skills.known.get(picked) : null;
+  raise.setAttribute('aria-label', known ? t('skills.raiseNamed', { name: rows.find((row) => row.id === picked).name, n: known.level })
+    : t('skills.raise'));
+}
+
+/** Puts a spell on the shortcut bar, or takes it off if it is there. */
+function toggleSpellShortcut(spell) {
+  if (!shortcutBar) return;
+  if (shortcutBar.has(spell)) shortcutBar.remove(spell);
+  else if (!shortcutBar.add(spell)) showNotice(t('shortcuts.full', { n: SHORTCUTS }));
+  drawHud();
+  drawSkills();
+}
+
+/** The line written in the skills window becomes a spell shortcut. */
+function addWrittenSpell() {
+  const line = $('spell-line').value.replace(/\s+/g, ' ').trim();
+  if (!line || !shortcutBar) return;
+  if (shortcutBar.has({ spell: line })) { showNotice(t('spells.already')); return; }
+  if (!shortcutBar.add({ spell: line, skill: null })) { showNotice(t('shortcuts.full', { n: SHORTCUTS })); return; }
+  $('spell-line').value = '';
+  drawHud();
+  drawSkills();
+}
+
+function setUpSkills() {
+  $('open-skills').addEventListener('click', () => { if (world && !panelInTheWay()) openWindow('skills', drawSkills); });
+  $('close-skills').addEventListener('click', () => { $('skills').hidden = true; updateButtons(); });
+  $('skills-raise').addEventListener('click', () => {
+    const picked = skillsShown.picked.get(skillsShown.tab);
+    if (picked !== undefined) world.skills.raise(picked);
+  });
+  $('spell-form').addEventListener('submit', (e) => { e.preventDefault(); addWrittenSpell(); });
+}
+
 // --- shortcut bar ----------------------------------------------------------------------------------------
 // A row of the HUD with the items the player put there from the bag. Tapping a shortcut does what the bag's
 // main button would do for its item: use it, equip it, or unequip it if it is worn. As in the Mana client
@@ -3517,8 +3695,13 @@ function mainAction(slot) {
 
 let shortcutsDrawn = '';         // what the bar shows: it is rebuilt only when this changes
 
-/** A shortcut's item against the inventory: how many there are, whether one is worn, and what a tap does. */
+/** A shortcut's item against the inventory: how many there are, whether one is worn, and what a tap does. A
+ *  spell shortcut: its line, and the name it shows (its line, with the target's mark as the word for it). */
 function shortcutState(item) {
+  if (item && typeof item === 'object') {
+    return { spell: item.spell, skill: item.skill, name: item.spell.split('<TARGET>').join(t('spells.target')),
+      icon: spellIcon(item) };
+  }
   let amount = 0, first = null, worn = null;
   for (const [slot, entry] of world.inventory) {
     if (entry.item !== item) continue;
@@ -3542,7 +3725,8 @@ function drawShortcuts() {
   const bar = $('shortcut-bar');
   if (!shortcutBar) return;
   const states = shortcutBar.places.slice(0, shortcutBar.length).map((item) => (item === null ? null : shortcutState(item)));
-  const drawn = JSON.stringify(states.map((s) => s && [s.item, s.amount, s.equipped, s.stacks]));
+  const drawn = JSON.stringify([states.map((s) => s && (s.spell ? [s.spell, s.icon] : [s.item, s.amount, s.equipped, s.stacks])),
+    currentLanguage()]);
   if (drawn !== shortcutsDrawn) {
     shortcutsDrawn = drawn;
     bar.replaceChildren(...states.map((state, place) => {
@@ -3553,6 +3737,23 @@ function drawShortcuts() {
         gap.dataset.place = place;
         gap.setAttribute('aria-hidden', 'true');
         return gap;
+      }
+      if (state.spell) {
+        // A spell: the icon of the skill that gave it, or else its first word.
+        const b = createButton('', () => triggerShortcut(place), 'shortcut spell');
+        if (state.icon) b.append(createSkillIcon(state.icon));
+        else {
+          const word = document.createElement('span');
+          word.className = 'spell-word';
+          word.textContent = state.spell.split(' ')[0];
+          b.append(word);
+        }
+        b.dataset.place = place;
+        b.dataset.key = place + 1;
+        b.setAttribute('aria-label', t('shortcuts.spell', { n: place + 1, line: state.name }));
+        b.title = state.name;
+        b.addEventListener('contextmenu', (e) => e.preventDefault());
+        return b;
       }
       const b = createButton('', () => triggerShortcut(place),
         `shortcut${state.amount ? '' : ' out'}${state.equipped ? ' equipped' : ''}`);
@@ -3581,6 +3782,9 @@ function drawShortcuts() {
 function triggerShortcut(place) {
   const item = shortcutBar.places[place];
   if (item == null) return;
+  // A spell is cast as typing it would be (a dead player may chat; the script decides): only the player's tap
+  // or key sends it, never sooner than the server takes a chat line.
+  if (typeof item === 'object') { world.castSpell(item.spell); return; }
   const state = shortcutState(item);
   if (state.amount && deadRefusal()) return;
   // Out of the item, the bag no longer shows it: the notice is where the shortcut can be removed.
@@ -3711,6 +3915,7 @@ let playerMenuOpenedAt = 0;
 
 function openPlayerMenu(being) {
   playerMenuFor = { id: being.id, name: being.name };
+  world.pickTarget(being);         // a spell shortcut names it
   if (!$('chat').hidden) closeChat();
   if ($('player-menu').hidden) playerMenuOpenedAt = performance.now();
   openWindow('player-menu', drawPlayerMenu);
@@ -5266,6 +5471,7 @@ function init() {
   setUpDeathCard();
   setUpActions();
   setUpStatus();
+  setUpSkills();
   setUpQuests();
   window.addEventListener('resize', resizeCanvas);
   window.addEventListener('orientationchange', resizeCanvas);
@@ -5326,6 +5532,8 @@ const TEST_CONTROLS = {
   storageUsed: 'storage-used', storagePick: 'storage-pick', storageLess: 'storage-less', storageMore: 'storage-more',
   storageCount: 'storage-count',
   storageAll: 'storage-all', storageMove: 'storage-move',
+  skills: 'open-skills', closeSkills: 'close-skills', skillsWindow: 'skills', skillsRaise: 'skills-raise',
+  skillsPoints: 'skills-points', spellLine: 'spell-line', spellAdd: 'spell-add',
 };
 const TEST_LISTS = {
   serverOption: '#server-list .server-option', gameWorld: '#game-world-list button',
@@ -5335,6 +5543,8 @@ const TEST_LISTS = {
   characterCard: '#selection-list button', tradeBagItem: '#trade-bag button',
   storageItem: '#storage-stored button', storageBagItem: '#storage-bag button',
   partyRow: '#party-rows .party-row', partyMember: '#party-members li', partyKick: '#party-members button.kick',
+  skillTab: '#skills-tabs button', skillRow: '#skills-list .skill-pick', skillShortcut: '#skills-list button.skill-shortcut',
+  spellShortcut: '#spell-shortcuts button',
 };
 const testErrors = [];
 window.addEventListener('error', (e) => testErrors.push(String(e.message)));
@@ -5474,6 +5684,8 @@ window.webClient = {
     const s = world.status, me = world.localPlayer;
     return { id: me.id, ...testLook(me), ...testShown(me), emote: currentEmote(me), speech: testSpeech(me), speechBox: testSpeechBox(me), name: s.name, x: me.x, y: me.y, dead: me.dead, covered: !!me.covered, hp: s.hp, maxHp: s.maxHp, mp: s.mp, maxMp: s.maxMp, nextExperience: s.nextExperience, level: s.level, coins: s.coins,
       experience: s.experience, statPoints: s.statPoints, sitting: me.sitting, moving: me.isMoving(),
+      jobLevel: s.jobLevel, jobExperience: s.jobExperience, nextJobExperience: s.nextJobExperience,
+      skillPoints: world.skills.points, attackRange: world.attackRange,
       statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0,
       weight: s.weight, maxWeight: s.maxWeight,
       stats: Object.fromEntries(Object.entries(s.stats).map(([name, stat]) => [name, stat.base])) };
@@ -5592,9 +5804,35 @@ window.webClient = {
   shortcuts: () => (shortcutBar ? shortcutBar.places : new Array(SHORTCUTS).fill(null)).map((item) => {
     if (item === null) return null;
     const s = shortcutState(item);
+    if (s.spell) return { spell: s.spell, skill: s.skill, name: s.name };
     return { item: s.item, name: s.name, amount: s.amount, equipped: s.equipped, usable: s.usable };
   }),
   quests: () => [...world.quests].map(([id, value]) => ({ id, value })),
+  /** The skills window and what it is drawn from: whether it is open, its tabs and the one shown, the rows of
+   *  that tab as drawn (id, name, level, description, whether its icon is drawn, whether it is a focus skill,
+   *  marked active, picked, and the line of its spell), the skill points and their words, whether the raise is
+   *  on; and the skills the server listed (id, level, canRaise, focus, active). */
+  skills: () => {
+    const tabs = world ? skillTabs() : [];
+    const rows = world && tabs.length ? skillRows(tabs[Math.min(skillsShown.tab, tabs.length - 1)]) : [];
+    const picked = skillsShown.picked.get(skillsShown.tab) ?? null;
+    return { open: !$('skills').hidden, tabs: tabs.map((x) => x.name), tab: skillsShown.tab,
+      rows: rows.map((row) => {
+        const shown = document.querySelector(`#skills-list .skill-row[data-skill="${row.id}"] canvas`);
+        return { id: row.id, name: row.name, level: row.level, description: row.description, focus: row.focus,
+          active: row.active, selected: row.id === picked, spell: row.invoke, icon: !!shown && shown.dataset.drawn === '1' };
+      }),
+      points: world.skills.points, pointsText: $('skills-points').textContent, canRaise: !$('skills-raise').disabled,
+      known: [...world.skills.known.values()].map((k) => ({ id: k.id, level: k.level, canRaise: k.canRaise,
+        focus: world.skills.isFocus(k), active: world.skills.isActive(k) })) };
+  },
+  /** Gives a skill another name and description, {name, description}, to test how the window holds long texts;
+   *  null gives back the data's. */
+  setSkillData: (id, texts) => {
+    if (texts) testSkillTexts.set(id, texts); else testSkillTexts.delete(id);
+    drawSkills();
+  },
+  setSpellLine: (text) => { $('spell-line').value = String(text); },
   dialog: () => ({
     open: !$('dialog').hidden, covered: talk.open && $('dialog').hidden, deaf: !$('dialog').hidden && dialogDeaf(), speaker: $('dialog-speaker').textContent, text: $('dialog-text').innerText,
     // The lines as drawn: a separator, or the runs of a line, each with its text, the text code that colors it
@@ -5662,7 +5900,7 @@ window.webClient = {
     gameWorldChoice: !$('game-world-screen').hidden,
     tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open, news: $('news').open,
     party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden, deathCard: !$('death-card').hidden,
-    storage: !$('storage').hidden }),
+    storage: !$('storage').hidden, skills: !$('skills').hidden }),
   /** The minimap: whether it is enlarged, and the dots it last drew, each with its kind (localPlayer, npc, monster,
    *  player or party), the being's or the member's id and name, its color, the tile it stands for (x, y; with
    *  fractions while a being walks), whether it falls inside what the minimap shows (shown), where it is on

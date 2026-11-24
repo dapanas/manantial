@@ -3,28 +3,48 @@
 // The shortcut bar's memory: which item each of its numbered places holds, kept on the device for one
 // character of one server. Nothing of it goes to the server. As in the Mana client (itemshortcut.cpp), a
 // shortcut is set to an item id, not to an inventory slot, so it stays set while the character has none of
-// that item; and it belongs to its place, so removing one leaves that place empty and moves no other.
+// that item; and it belongs to its place, so removing one leaves that place empty and moves no other. A place
+// may also hold a spell shortcut: {spell: the line it sends, skill: the id of the skill of skills.xml that gave
+// it, or null for one the player wrote}.
 
 export const SHORTCUTS = 5;      // how many fit in a row on a phone held upright without covering the buttons
+export const SPELL_LINE_MAX = 200;   // letters of a spell's line, as of any chat line (the chat field's)
+
+/** A spell shortcut as stored, or null when it is not one. */
+function spellOf(value) {
+  if (!value || typeof value !== 'object' || typeof value.spell !== 'string') return null;
+  const spell = value.spell.replace(/\s+/g, ' ').trim().slice(0, SPELL_LINE_MAX);
+  return spell ? { spell, skill: Number.isInteger(value.skill) ? value.skill : null } : null;
+}
+
+/** Whether two shortcuts are the same: one item, or one spell's line. */
+function same(a, b) {
+  return a === b || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && a.spell === b.spell);
+}
 
 export class ShortcutBar {
   /** server: what tells one game from another (host and port); character: the character's id on that server. */
   constructor(server, character) {
     this.key = `shortcuts:${server}:${character}`;
-    this.places = new Array(SHORTCUTS).fill(null);     // per place an item id, or null while it is empty; no repeats
+    this.places = new Array(SHORTCUTS).fill(null);     // per place an item id, a spell, or null while it is empty; no repeats
     try {
       // Stored as the list of places, null for an empty one. A bar stored before the places were fixed is a
       // plain list of item ids, which reads the same way: the first item in the first place, and so on.
       const stored = JSON.parse(localStorage.getItem(this.key) || '[]');
       if (Array.isArray(stored)) {
         stored.slice(0, SHORTCUTS).forEach((id, place) => {
-          if (Number.isInteger(id) && id > 0 && !this.has(id)) this.places[place] = id;
+          const shortcut = Number.isInteger(id) && id > 0 ? id : spellOf(id);
+          if (shortcut && !this.has(shortcut)) this.places[place] = shortcut;
         });
       }
     } catch { /* storage blocked or damaged: the bar starts empty and lasts for the session */ }
   }
 
-  has(item) { return this.places.includes(item); }
+  /** Whether an item (its id) or a spell ({spell}) is on the bar. */
+  has(shortcut) { return this.places.some((place) => same(place, shortcut)); }
+
+  /** The spell shortcuts, in the order of their places. */
+  get spells() { return this.places.filter((place) => place && typeof place === 'object'); }
 
   /** How many places are drawn: up to the last shortcut, so an empty place shows only before a shortcut. */
   get length() {
@@ -33,18 +53,20 @@ export class ShortcutBar {
     return length;
   }
 
-  /** Puts an item on the first empty place. Returns false if it was there already or no place is empty. */
+  /** Puts an item (its id), or a spell ({spell, skill}), on the first empty place. Returns false if it was there
+   *  already, no place is empty, or a spell has no line. */
   add(item) {
+    const shortcut = typeof item === 'object' ? spellOf(item) : item;
     const place = this.places.indexOf(null);
-    if (this.has(item) || place < 0) return false;
-    this.places[place] = item;
+    if (!shortcut || this.has(shortcut) || place < 0) return false;
+    this.places[place] = shortcut;
     this._save();
     return true;
   }
 
-  /** Removes an item; its place stays empty and the other shortcuts keep theirs. */
+  /** Removes an item or a spell; its place stays empty and the other shortcuts keep theirs. */
   remove(item) {
-    const place = this.places.indexOf(item);
+    const place = this.places.findIndex((held) => same(held, item));
     if (place < 0) return false;
     this.places[place] = null;
     this._save();

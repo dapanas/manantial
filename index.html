@@ -154,7 +154,10 @@
     <button id="open-bag" type="button" data-t="hud.bag">Bag</button>
   </div>
   <button id="open-quests" type="button" data-t="hud.quests">Quests</button>
-  <button id="open-settings" type="button" data-t="hud.settings">Settings</button>
+  <div id="settings-row">
+    <button id="open-settings" type="button" data-t="hud.settings">Settings</button>
+    <button id="open-skills" type="button" data-t="hud.skills" hidden>Skills</button>
+  </div>
   <button id="open-party" type="button" data-t="hud.party">Party</button>
   <button id="party-list" type="button" hidden><span id="party-rows"></span><span id="party-more" hidden></span></button>
   <div id="actions">
@@ -218,6 +221,30 @@
     <p id="status-stat-points"></p>
     <div id="status-stats"></div>
     <dl id="status-derived"></dl>
+  </section>
+
+  <section id="skills" class="window" hidden data-t-aria="skills.title">
+    <header>
+      <h2 data-t="skills.title">Skills</h2>
+      <button id="close-skills" class="close" type="button" data-t-aria="skills.close">✕</button>
+    </header>
+    <div id="skills-tabs" role="tablist" data-t-aria="skills.sets"></div>
+    <p id="skills-empty" hidden></p>
+    <div id="skills-list"></div>
+    <div id="skills-footer">
+      <p id="skills-points" aria-live="polite"></p>
+      <button id="skills-raise" type="button" data-t="skills.raise" disabled>Raise</button>
+    </div>
+    <section id="spells" data-t-aria="spells.title">
+      <h3 data-t="spells.title">Spell shortcuts</h3>
+      <p id="spell-none" class="settings-help" data-t="spells.none">A spell you write here goes to the shortcut bar.</p>
+      <ul id="spell-shortcuts"></ul>
+      <form id="spell-form">
+        <input id="spell-line" type="text" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false"
+               enterkeyhint="done" data-t-placeholder="spells.line" data-t-aria="spells.line">
+        <button id="spell-add" type="submit" data-t="spells.add">Add</button>
+      </form>
+    </section>
   </section>
 
   <section id="quests" class="window" hidden data-t-aria="quests.title">

@@ -59,6 +59,8 @@ function readCharacter(packet, base) {
     id: v.getUint32(base, true),
     experience: v.getUint32(base + 4, true),
     coins: v.getUint32(base + 8, true),
+    jobExperience: v.getUint32(base + 12, true),
+    jobLevel: v.getUint32(base + 16, true),
     hp: u16(42),
     maxHp: u16(44),
     species: u16(52),

@@ -94,6 +94,8 @@
   --quest-new: var(--highlight);
   --quest-active: #e4e8ee;
   --quest-mark: var(--text-on-highlight);
+  --skill-active: var(--success);
+  --skill-active-surface: var(--success-surface);
   --speech-bubble: color-mix(in srgb, var(--overlay) 82%, transparent);
   --speech-text: var(--text-on-overlay);
   --target-ring: #fff3b0;
@@ -670,6 +672,9 @@ button.danger:active { background: var(--danger-strong); }
 .shortcut.empty { background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-on-overlay) 22%, transparent); }
 .shortcut canvas { width: 32px; height: 32px; image-rendering: pixelated; pointer-events: none; }
 .shortcut.out canvas { opacity: 0.3; }
+/* A spell shortcut without an icon: its first word. */
+.shortcut .spell-word { max-width: 42px; overflow: hidden; font-size: 11px; font-weight: 700; text-overflow: ellipsis;
+  white-space: nowrap; pointer-events: none; }
 /* While the local player is dead, what it cannot do is dimmed: the shortcuts, and sitting. */
 #game-screen.local-dead :is(.shortcut, #action-sit) { opacity: 0.45; }
 .shortcut.equipped { box-shadow: inset 0 0 0 2px var(--highlight); }
@@ -731,9 +736,10 @@ button.danger:active { background: var(--danger-strong); }
   position: absolute; top: calc(80px + var(--safe-top)); left: 8px; min-height: 36px; padding: 0 12px;
   background: var(--overlay-hud); font-size: 14px;
 }
-#open-settings {
-  position: absolute; top: calc(124px + var(--safe-top)); left: 8px; min-height: 36px; padding: 0 12px;
-  background: var(--overlay-hud); font-size: 14px;
+/* The settings and, when the client data describes skills, the skills window's button beside it. */
+#settings-row { position: absolute; top: calc(124px + var(--safe-top)); left: 8px; display: flex; gap: 8px; pointer-events: none; }
+#open-settings, #open-skills {
+  min-height: 36px; padding: 0 12px; background: var(--overlay-hud); font-size: 14px; pointer-events: auto;
 }
 /* --- party: under the settings button, the button that opens the party window or, while in a party, the party
    list: the other party members, each with its name and, when the server tells it, its HP. A few rows, narrow,
@@ -990,6 +996,58 @@ button.danger:active { background: var(--danger-strong); }
 .stat small { display: block; color: var(--text-secondary); font-size: 13px; }
 .stat output { min-width: 2.5em; font-size: 18px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
 .stat button { min-width: 64px; min-height: 44px; padding: 0 10px; }
+/* --- skills: a tab per skill set, a row per skill (icon, name and description, level), the points and the
+   raise; under them the spell shortcuts and the field for another one --- */
+#skills-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
+#skills-tabs button { min-height: 40px; padding: 0 12px; background: var(--surface-raised); color: var(--text);
+  border: 2px solid var(--border); font-size: 14px; }
+#skills-tabs button[aria-selected="true"] { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
+/* The window keeps its points, its raise and its spells in view: the list of skills scrolls between them. */
+#skills { display: flex; flex-direction: column; overflow: hidden; }
+#skills > * { flex: none; }
+#skills-empty { margin: 4px 0 8px; color: var(--text-muted); }
+#skills-list { display: grid; align-content: start; gap: 6px; flex: 0 1 auto; min-height: 58px; overflow: auto; padding: 2px; }
+.skill-row { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.skill-pick { flex: 1 1 auto; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center;
+  gap: 10px; min-width: 0; min-height: 52px; padding: 6px 10px; border: 2px solid var(--border);
+  background: var(--surface-raised); color: var(--text); font-weight: 400; text-align: left; }
+.skill-pick canvas { width: 32px; height: 32px; image-rendering: pixelated; }
+.skill-text { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.skill-text strong { font-size: 15px; }
+.skill-text small { color: var(--text-muted); font-size: 13px; }
+.skill-level { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.skill-row.selected .skill-pick { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+/* A focus skill a script activated. */
+.skill-row.active .skill-pick { background: var(--skill-active-surface); }
+.skill-active { justify-self: start; padding: 1px 8px; border-radius: 999px; background: var(--skill-active);
+  color: var(--text-on-accent); font-size: 12px; font-weight: 700; }
+.skill-shortcut { flex: 0 0 auto; max-width: 34%; min-height: 44px; padding: 0 10px; font-size: 13px; overflow-wrap: anywhere; }
+.skill-shortcut[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); border: 2px solid var(--accent); }
+#skills-footer { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+#skills-points { flex: 1 1 auto; margin: 0; font-weight: 700; color: var(--accent-strong); }
+#skills-raise { min-width: 96px; min-height: 44px; }
+#skills-raise:disabled { opacity: 0.5; }
+#spells { margin-top: 12px; padding-top: 8px; border-top: 2px solid var(--border); }
+#spells h3 { margin: 0; font-size: 14px; color: var(--text-secondary); }
+#spell-shortcuts { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
+#spell-shortcuts li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#spell-shortcuts code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+#spell-shortcuts button { min-height: 44px; padding: 0 14px; background: none; color: var(--text); }
+#spell-form { display: flex; gap: 8px; margin-top: 8px; }
+#spell-line { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 10px; border: 2px solid var(--border);
+  border-radius: var(--radius-small); background: var(--surface-input); color: var(--text); font-size: 16px; }
+#spell-add { min-height: 44px; padding: 0 16px; }
+/* A phone held sideways: the skills on the left, the points, the raise and the spells on the right. */
+@media (max-height: 500px) and (min-width: 700px) {
+  #skills { display: grid; max-width: 760px; grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr); column-gap: 14px; }
+  #skills > header { grid-column: 1 / -1; }
+  #skills-tabs, #skills-empty, #skills-list { grid-column: 1; }
+  #skills-list { grid-row: 4; min-height: 0; }
+  #skills-footer { grid-column: 2; grid-row: 2; margin-top: 0; }
+  #spells { grid-column: 2; grid-row: 3 / 5; margin-top: 4px; min-height: 0; overflow: auto; }
+}
+
 /* --- settings: one row per control, each a finger high --- */
 :is(#settings, #party-sharing) label { display: flex; align-items: center; gap: 12px; min-height: 48px; border-top: 1px solid var(--border); }
 :is(#settings, #party-sharing) label > span { flex: 1 1 auto; }
