@@ -2472,6 +2472,8 @@ def step_hud_bars(session, args):
         session.until("the MP bar full with a maximum of 0, as the Mana client's", lambda: near("mp", 100), 3)
         if not session.read("controlBox('mpBar')"):
             raise Failure("with a maximum MP of 0 the MP bar went away")
+        if status_rows().get(names["mp"], "").replace(" ", "") != "0/0":
+            raise Failure("with a maximum MP of 0 the status window's MP row is %r" % status_rows().get(names["mp"]))
         stat(SP_NEXT_EXPERIENCE, 200)
         stat(SP_EXPERIENCE, 50)
         session.until("the experience bar at a quarter", lambda: near("experience", 25), 3)
