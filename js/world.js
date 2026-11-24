@@ -998,6 +998,19 @@ export class World {
         this._blowTold(this.beings.get(p.n('src id')), this.beings.get(p.n('dst id')), p.n('damage'), type);
         break;
       }
+      case 'SMSG_PLAYER_MOVE_TO_ATTACK': {
+        // The target is within reach but out of the line of fire (a wall between it and a bow; pc.cpp,
+        // pc_attack_timer): the server attacks no more until the player moves. The Mana client stands there; here
+        // the player comes one tile nearer, and attacks again from there.
+        const being = this.beings.get(p.n('block id'));
+        if (!being || !this.attacking || being.id !== this.target || this.localPlayer.isMoving() || this.awaitingArrival) break;
+        const c = being.tile();
+        const distance = Math.max(Math.abs(c.x - this.localPlayer.x), Math.abs(c.y - this.localPlayer.y));
+        if (distance <= 1) break;
+        this.pendingAction = { type: 'attack', id: being.id };
+        this._walkTo(c, distance - 1);
+        break;
+      }
       case 'SMSG_SKILL_DAMAGE':
         // A skill's blow (a monster's poison or self-destruction, skill.cpp): told as a hit, as the Mana client
         // does (beinghandler.cpp).
