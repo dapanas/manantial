@@ -274,6 +274,8 @@ export default {
   'spells.putNamed': 'Put {name} on the shortcut bar',
   'spells.removeNamed': 'Take {name} off the shortcut bar',
   'spells.already': 'That spell is already on the shortcut bar.',
+  'spells.tooLong': "With your target's name this spell is too long for a chat line.",
+  'spells.command': 'A line that starts with / is a chat command, not a spell.',
   'spells.target': '(target)',
   'quests.close': 'Close the quests',
   'quests.empty': 'You have no quests yet.',

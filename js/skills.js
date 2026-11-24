@@ -68,9 +68,15 @@ export class Skills {
     return OWN_FAILURES.includes(skill) ? t(`skills.failed.${skill}`) : '';
   }
 
-  /** The line a spell shortcut sends: its own, with the target's name in place of <TARGET>, or without it. */
-  spellLine(line, target) {
-    return line.split(TARGET_MARK).join(target || '').replace(/\s+/g, ' ').trim();
+  /** The line a spell shortcut sends: its own, its spaces as the chat field would leave them, with the target's
+   *  name in place of <TARGET> as it is written (two spaces in a row are another player's name), or without the
+   *  mark when there is no target. */
+  lineWithTarget(line, target) {
+    const pieces = line.split(TARGET_MARK).map((piece) => piece.replace(/\s+/g, ' '));
+    if (!target) return pieces.join('').replace(/\s+/g, ' ').trim();
+    pieces[0] = pieces[0].trimStart();
+    pieces[pieces.length - 1] = pieces[pieces.length - 1].trimEnd();
+    return pieces.join(target);
   }
 
   /** Whether a chat line may go now: the server drops one that comes within 300 ms of the one before. */

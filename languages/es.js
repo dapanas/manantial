@@ -275,6 +275,8 @@ export default {
   'spells.putNamed': 'Poner {name} en la barra de atajos',
   'spells.removeNamed': 'Quitar {name} de la barra de atajos',
   'spells.already': 'Ese hechizo ya está en la barra de atajos.',
+  'spells.tooLong': 'Con el nombre de tu objetivo este hechizo no cabe en una línea de chat.',
+  'spells.command': 'Una línea que empieza por / es un comando del chat, no un hechizo.',
   'spells.target': '(objetivo)',
   'quests.close': 'Cerrar las misiones',
   'quests.empty': 'Todavía no tienes misiones.',

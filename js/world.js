@@ -2027,13 +2027,18 @@ export class World {
   /**
    * Casts a spell from a spell shortcut: sends its line as a chat line, with the target's name in place of
    * <TARGET> (dropped when there is no target), as typing it would. Not sooner than the server takes a chat
-   * line, nor without a connection: returns whether it was sent.
+   * line, nor without a connection; a line that the chat would cut with the name in it is not sent at all, and
+   * the player is told (cut, it would name someone else). Returns whether it was sent.
    */
   castSpell(line) {
     if (this.offline || this.viewing || !this.skills.chatReady()) return false;
     const target = this.target !== null ? this.beings.get(this.target) : null;
-    const text = this.skills.spellLine(line, target && target.name);
-    if (!this._chatText(text)) return false;
+    const text = this.skills.lineWithTarget(line, target && target.name);
+    if (!text) return false;
+    if (this._chatText(text) !== text) {
+      this.events.notice(t('spells.tooLong'));
+      return false;
+    }
     this.say(text);
     return true;
   }
