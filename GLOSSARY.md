@@ -354,6 +354,12 @@ _Avoid_: selection (that is the item picked in the bag or the shop), focus, curs
 A step of a dialog where the script asks the player to type a number or a text.
 _Avoid_: input (that is the field the prompt shows), question
 
+**Text code**:
+A mark inside a text of a script, or of the client data, that changes how what follows it is shown, as the
+Mana client reads them: `##0` to `##9` a color, `##B` and `##b` bold and back, `@@link|label@@` a link, shown
+by its label, `###key;` the name of a key. The marks themselves are never shown.
+_Avoid_: markup, color code (that is one kind of text code), formatting tag, escape
+
 **Changes**:
 What a dialog gave to or took from the character, listed in the dialog as it happens.
 _Avoid_: rewards, prizes, loot
