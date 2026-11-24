@@ -58,6 +58,7 @@ print("\n".join([
     "--layered-npc-color", npcs["layered"]["color"],
     "--prompt-npc", at("asker"), "--shopkeeper", at("shopkeeper"),
     "--summoner", at("summoner"), "--announcer", at("crier"),
+    "--painter", at("painter"), "--painter-item", str(npcs["painter"]["linkItem"]),
     "--portal", "%d,%d" % (here["x"], here["y"]), "--portal-back", "%d,%d" % (back["x"], back["y"]),
     "--server", world["servers"]["live"]["name"], "--silent-server", world["servers"]["silent"]["name"],
 ]))

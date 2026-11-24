@@ -177,6 +177,38 @@ L_Unsigned:
 }
 
 """ % (place(n["crier"]), n["crier"]["name"], n["crier"]["class"], n["crier"]["name"])
+    text += ("// --painter: lines with the text codes the Mana client reads (colors, bold, links to an item, the name\n"
+             "// of a key, a separator), codes that are none, text that would be markup in a page, then a prompt whose\n"
+             "// answer it says back and a choice whose options carry codes.\n")
+    text += """%s|script|%s|%d
+{
+    mesn;
+    mes "A plain line: 2 # 3, a@b and [brackets].";
+    mes "##1red ##2green ##3blue##0 black, ##Bbold##b plain.";
+    mes "##4orange ##5yellow ##6pink ##7purple ##8gray ##9brown";
+    mes "##1##Bred and bold";
+    mes "Plain again after a colored line.";
+    mes "An unknown ##z code, and a broken one at the end ##";
+    mes "Items: [@@%d|@@] and [@@%d|a label@@], and @@ alone.";
+    mes "<b>not bold</b> <img src=x onerror=alert(1)> &amp;";
+    mes "---";
+    mes "Press ###keyTalk; to talk, not ###keyNothing;.";
+    next;
+    mesn;
+    mes "Write a word.";
+    input @t$;
+    mesn;
+    mes "You wrote " + @t$ + ". Which one?";
+    menu
+        "##2A green option", L_Close,
+        "##BA bold one", L_Close;
+
+L_Close:
+    close;
+}
+
+""" % (place(n["painter"]), n["painter"]["name"], n["painter"]["class"], n["painter"]["linkItem"],
+       n["painter"]["linkItem"])
     text += ("// --summoner: puts a monster on the tile of whoever talks to it, after removing the one of the last\n"
              "// time (killmonster with the event touches only its own). Monsters wander, so a tile alone finds none.\n")
     text += """%s|script|%s|%d
