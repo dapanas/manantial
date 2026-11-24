@@ -18,6 +18,7 @@ Usage:
   smoke_test.py --url URL --account-prefix PREFIX --user USER [--character NAME] [--cdp-port 9333] [--npc NAME] [--prompt-npc NAME] [--shopkeeper NAME]
                 [--layered-npc NAME --layered-npc-sprites N --layered-npc-color RRGGBB]
                 [--summoner NAME] [--announcer NAME] [--painter NAME --painter-item ID]
+                [--test-news]
                 [--storage-chest NAME] [--banker NAME --unstorable-item ID]
                 [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
                 [--second-user USER [--second-character NAME]]
@@ -10468,9 +10469,13 @@ def step_news(session, args):
     markup in it) breaks nothing; a reconnection reads no news; a changed text shows again at the next login,
     and Escape goes on; a file that never comes shows the notice loading, gives up by itself, and also at the
     press of "Continue". With no news file named by the game: news.txt at the server's update host, read from
-    another origin (the second file server), and an update host that is no http address, which is never asked."""
+    another origin (the second file server), and an update host that is no http address, which is never asked.
+    The step reads the test world's own news file line by line, so it is played only where the game's news is
+    that file (--test-news); a game with news of its own is logged in to by every other step, past its notice."""
     if not args.second_user:
         raise Skip("no second player given (--second-user)")
+    if not args.test_news:
+        raise Skip("the game's news is not the test world's (--test-news)")
     password = os.environ["SMOKE_SECOND_PASSWORD"]
     results = []
     other = Session(args.cdp_port, args.url)
@@ -11203,6 +11208,8 @@ def main():
     parser.add_argument("--announcer")
     parser.add_argument("--painter")
     parser.add_argument("--painter-item", type=int)
+    parser.add_argument("--test-news", action="store_true",
+                        help="the game's news file is the test world's (test-world/game/news.txt): play the news step")
     parser.add_argument("--update-host", metavar="URL",
                         help="the update host the login server announces: the news step fails unless the client "
                              "reads it, and reads the server's news from it; without it the step feeds one")

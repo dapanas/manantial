@@ -74,6 +74,7 @@ several=()
 [ -z "${SMOKE_SERVERS_URL:-}" ] || several=(--servers-url "$SMOKE_SERVERS_URL")
 # The update host the login server announces: the second file server's game/updates, as README.md has it.
 update_host="${SMOKE_UPDATE_HOST-${SMOKE_SERVERS_URL:+${SMOKE_SERVERS_URL%/}/game/updates}}"
+several+=(--test-news)
 [ -z "$update_host" ] || several+=(--update-host "$update_host")
 
 exec python3 "$HERE/../tools/smoke_test.py" --url "${SMOKE_URL:-http://127.0.0.1:8093/}" \
