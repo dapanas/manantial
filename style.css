@@ -888,8 +888,8 @@ button.danger:active { background: var(--danger-strong); }
 /* What the player opened is over the cards (the death card, the trade request, the party invitation: z-index
    5), however tall a game's texts and controls make it: a card never takes a tap meant for a window. The cards
    wait behind and show again when it closes. Under the overlay (10). */
-#dialog, #bag, #shop, #trade, .window, #chat { z-index: 6; }
-#dialog, #bag, #shop, #trade, .window {
+#dialog, #bag, #shop, #trade, #storage, .window, #chat { z-index: 6; }
+#dialog, #bag, #shop, #trade, #storage, .window {
   position: absolute;
   left: 8px;
   right: 8px;
@@ -1236,6 +1236,57 @@ button.danger:active { background: var(--danger-strong); }
 #overlay-detail.error { color: var(--danger-on-overlay-soft); }
 #overlay-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 #overlay-buttons button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
+
+/* --- storage: what is stored over what the character carries, each list scrolling inside the window; the
+   place where the amount is chosen is always there, so that picking an item moves nothing under the finger.
+   A dialog that waits for the storage to close is out of sight meanwhile. On a phone held sideways the two
+   lists go side by side. --- */
+#game-screen.storage-open #dialog { display: none; }
+#storage {
+  display: flex;
+  flex-direction: column;
+  max-width: 640px;
+  max-height: calc(100% - 20px - var(--safe-top) - var(--safe-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#storage[hidden] { display: none; }
+#storage header { display: flex; align-items: center; gap: 8px; }
+#storage h2 { flex: none; margin: 0; font-size: 15px; color: var(--accent-strong); }
+#storage-search { flex: 1 1 4em; min-width: 0; min-height: 40px; padding: 0 10px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input); font-size: 16px; }
+#close-storage { flex: none; min-height: 44px; margin: -8px -8px -4px 0; padding: 0 14px; background: none; color: var(--text); }
+#storage-lists { display: grid; gap: 4px; min-height: 0; }
+.storage-list { min-width: 0; }
+#storage h3 { margin: 6px 0 4px; font-size: 14px; }
+#storage h3 small { font-weight: 400; color: var(--text-muted); }
+.storage-empty { margin: 0 0 6px; color: var(--text-muted); font-size: 14px; }
+.storage-slots {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; max-height: 26vh; overflow: auto; overscroll-behavior: contain; padding: 2px;
+}
+.storage-slots .item-slot { min-height: 52px; overflow: hidden; }
+.storage-slots .item-slot.refused { opacity: 0.45; }
+#storage-pick { flex: none; display: grid; align-content: center; min-height: 84px; margin-top: 8px; padding-top: 8px; border-top: 2px solid var(--border); }
+#storage-hint { margin: 0; color: var(--text-muted); font-size: 14px; text-align: center; }
+#storage-pick-name { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#storage-amount { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+#storage-amount button:not(#storage-move) { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#storage-amount button:disabled { opacity: 0.55; }
+#storage-move { flex: 1 1 auto; min-width: 0; min-height: 44px; }
+#storage-count { min-width: 2em; font-size: 18px; font-weight: 700; text-align: center; }
+@media (max-height: 500px) and (min-width: 700px) {
+  #storage { max-width: 760px; }
+  #storage-lists { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .storage-slots { max-height: max(58px, calc(100vh - 236px - var(--safe-top) - var(--safe-bottom))); }
+  #storage-pick { min-height: 0; grid-template-columns: minmax(0, 1fr); }
+  #storage-pick-detail { display: flex; align-items: center; gap: 12px; }
+  #storage-pick-detail[hidden] { display: none; }
+  #storage-pick-name { flex: 0 1 40%; }
+  #storage-amount { flex: 1 1 auto; margin-top: 0; }
+  #storage-hint { min-height: 44px; display: grid; align-content: center; }
+  #storage-hint[hidden] { display: none; }
+}
 
 /* --- license notice: over any screen; its text scrolls inside it --- */
 button.link {

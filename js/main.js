@@ -931,6 +931,7 @@ async function startGame(session, user, say) {
     beingDied: onBeingDied,
     online: onOnlineList,
     trade: onTrade,
+    storage: drawStorage,
     party: onParty,
     partyHp: () => drawPartyList(),
     partyEnded: onPartyEnded,
@@ -1081,7 +1082,8 @@ function leaveGame() {
   sound.playMusic(null);
   closeChat();
   hideWindows();
-  for (const id of ['overlay', 'dialog', 'shop', 'trade', 'death-card', 'trade-request', 'party-invitation', 'party-list']) $(id).hidden = true;
+  for (const id of ['overlay', 'dialog', 'shop', 'trade', 'storage', 'death-card', 'trade-request', 'party-invitation', 'party-list']) $(id).hidden = true;
+  $('game-screen').classList.remove('storage-open');
   $('chat-log').replaceChildren();
   $('notices').replaceChildren();
   statusIcons.clear();
@@ -2133,9 +2135,10 @@ function typeInChat() {
   return true;
 }
 
-/** A dialog, a shop, the trade window or an overlay shows: the other windows do not open over it. */
+/** A dialog, a shop, the trade window, the storage window or an overlay shows: the other windows do not open
+ *  over it. */
 function panelInTheWay() {
-  return !$('dialog').hidden || !$('shop').hidden || !$('trade').hidden || !$('overlay').hidden;
+  return !$('dialog').hidden || !$('shop').hidden || !$('trade').hidden || !$('storage').hidden || !$('overlay').hidden;
 }
 
 /** H, as in the Mana client: closes the windows (not the chat, a dialog or a shop). */
@@ -2147,6 +2150,7 @@ function hideWindows() {
 /** Escape: closes the window on top, the chat, the shop or the enlarged minimap, in that order. */
 function closeTopWindow() {
   if (!$('trade').hidden) return false;    // the trade window's own keys (tradeKeys) handle it
+  if (!$('storage').hidden) return false;  // and the storage window's (storageKeys)
   const open = WINDOWS.find((id) => !$(id).hidden);
   if (open) { $(open).hidden = true; updateButtons(); return true; }
   if (!$('chat').hidden) { closeChat(); return true; }
@@ -2238,6 +2242,20 @@ function tradeKeys(e, key) {
   return /^[1-9]$/.test(key) || !!ARROWS[key];
 }
 
+/** The keys of the storage window: Escape closes it, telling the server, as closing the Mana client's does
+ *  (which has no key for the storage); Enter presses the button that moves the amount chosen. The arrows, the
+ *  number keys and Space do nothing meanwhile: the server takes no walk while the storage is open, and a
+ *  dialog that waits behind takes no key. Returns whether the key was the storage window's. */
+function storageKeys(e, key) {
+  if ($('storage').hidden || !$('overlay').hidden) return false;
+  if (key === 'escape') { if (!e.repeat) world.storage.close(); return true; }
+  if (key === 'enter') {
+    if (!e.repeat && !$('storage-pick-detail').hidden) $('storage-move').click();
+    return true;
+  }
+  return /^[1-9]$/.test(key) || !!ARROWS[key] || key === ' ';
+}
+
 function onKeyDown(e) {
   if (!e.ctrlKey) attackHeld = false;       // a release that was missed (the page had lost the focus)
   if ($('license').open) return;            // the license notice takes the keys (Tab, Escape) while it shows
@@ -2246,6 +2264,11 @@ function onKeyDown(e) {
   if (e.key === 'F11' && world && !$('game-screen').hidden && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
   if (e.target instanceof Element && e.target.closest('input, textarea, select')) {
     if (e.key === 'Escape' && e.target === $('chat-input')) { e.preventDefault(); closeChat(); }
+    // In the storage window's search field Escape empties it first, and closes the window when it is empty.
+    if (e.key === 'Escape' && e.target === $('storage-search') && world && !e.repeat) {
+      e.preventDefault();
+      if (e.target.value) { e.target.value = ''; drawStorage(); } else world.storage.close();
+    }
     return;
   }
   if (!world || $('game-screen').hidden) return;
@@ -2281,7 +2304,7 @@ function onKeyDown(e) {
     return;
   }
   const key = e.key.toLowerCase();
-  if (!e.ctrlKey && (dialogKeys(e, key) || shopKeys(e, key) || tradeKeys(e, key))) {
+  if (!e.ctrlKey && (storageKeys(e, key) || dialogKeys(e, key) || shopKeys(e, key) || tradeKeys(e, key))) {
     e.preventDefault();
     return;
   }
@@ -2668,6 +2691,7 @@ function drawHud() {
   drawShortcuts();
   if (world.shop) drawShop();          // the coins or the bag changed with the shop open
   if (!$('trade').hidden) drawTrade();
+  if (!$('storage').hidden) drawStorage();
 }
 
 // --- bag -------------------------------------------------------------------------------------------------
@@ -2684,7 +2708,7 @@ function createButton(text, action, className = '') {
 /** Chat and Bag can be opened when no other panel is taking up the bottom of the screen. */
 function updateButtons() {
   const free = $('dialog').hidden && $('chat').hidden && $('shop').hidden && $('trade').hidden
-    && WINDOWS.every((id) => $(id).hidden);
+    && $('storage').hidden && WINDOWS.every((id) => $(id).hidden);
   for (const id of ['open-chat', 'bottom-right', 'open-quests', 'open-settings', 'actions', 'minimap']) {
     $(id).hidden = !free;
   }
@@ -3926,6 +3950,158 @@ function setUpBag() {
   });
 }
 
+// --- storage ---------------------------------------------------------------------------------------------
+// The storage window, open while the server holds the storage open (storage.js): what is stored over what the
+// character carries, as the trade window puts the offers over the bag, and a search field that narrows both
+// lists by name, as the Mana client's storage window has one (gui/inventorywindow.cpp). An item touched goes
+// to the other list: one at a tap; of an item with an amount above one, how many is chosen first. What is
+// equipped is listed too, with its mark: the server unequips what is stored. A dialog that waits for the
+// storage to close (a banker's) stays out of sight behind the window and shows again when it closes.
+
+const storagePick = { from: null, slot: null, amount: 1 };   // the item picked ('stored' or 'bag', its slot), and how many
+// A move makes the lists flow anew under the finger: for a moment after one they take no tap, or the second
+// tap of a double tap would move whatever came to stand there. The player menu and the death card do the same.
+const STORAGE_TAPS_AFTER_MS = 350;
+let storageMovedAt = -Infinity;
+
+/** What the storage window lists, as [slot, entry] pairs: the storage by slot, and the inventory as the bag
+ *  orders it (what is equipped first); with a search, only the items whose name holds what was typed. */
+function storageLists() {
+  const query = $('storage-search').value.trim().toLowerCase();
+  const named = ([, entry]) => !query || data.item(entry.item).name.toLowerCase().includes(query);
+  return {
+    stored: [...world.storage.items].sort(([a], [b]) => a - b).filter(named),
+    bag: [...world.inventory].sort(([ia, a], [ib, b]) => (b.equipped ? 1 : 0) - (a.equipped ? 1 : 0) || ia - ib).filter(named),
+  };
+}
+
+/** The entry picked and how many of it can be moved at most; null when nothing is picked. */
+function storagePicked() {
+  if (!storagePick.from) return null;
+  const stored = storagePick.from === 'stored';
+  const entry = stored ? world.storage.items.get(storagePick.slot) : world.inventory.get(storagePick.slot);
+  if (!entry) return null;
+  return { entry, most: stored ? entry.amount : world.storage.storeLimit(storagePick.slot) };
+}
+
+/** Puts a list of the storage window in line with its entries: {slot, item, amount, classes, label, name}. A
+ *  slot drawn already stays as it is: with hundreds of slots, a move draws again only what it changed. */
+function drawStorageSlots(list, entries, from) {
+  const drawn = new Map([...list.children].map((b) => [b.dataset.drawn, b]));
+  list.replaceChildren(...entries.map((e) => {
+    const signature = [e.slot, e.item, e.amount, e.classes, e.label, e.name].join('|');
+    let b = drawn.get(signature);
+    if (!b) {
+      b = createSlot(e.item, e.amount, () => storageTap(from, e.slot), e.classes);
+      b.dataset.drawn = signature;
+      b.setAttribute('aria-label', e.name);
+      if (e.label) b.dataset.label = e.label;
+    }
+    return b;
+  }));
+}
+
+function drawStorage() {
+  const storage = world ? world.storage : null;
+  const box = $('storage');
+  const open = !!storage && storage.open;
+  $('game-screen').classList.toggle('storage-open', open);
+  if (!open) {
+    if (box.hidden) return;
+    box.hidden = true;
+    storagePick.from = null;
+    $('storage-search').value = '';
+    $('storage-stored').replaceChildren();
+    $('storage-bag').replaceChildren();
+    updateButtons();
+    return;
+  }
+  if (box.hidden) {
+    hideWindows();
+    closeChat();
+    box.hidden = false;
+    storagePick.from = null;
+    storageMovedAt = -Infinity;
+    $('storage-search').value = '';
+    updateButtons();
+  }
+  const lists = storageLists();
+  // What a search hides, or the server took away, is no longer picked.
+  if (storagePick.from && !lists[storagePick.from].some(([slot]) => slot === storagePick.slot)) storagePick.from = null;
+  let picked = storagePicked();
+  if (picked && picked.most < 1) { storagePick.from = null; picked = null; }
+  const used = { used: storage.used, max: storage.max };
+  $('storage-used').textContent = t('storage.used', used);
+  $('storage-used').setAttribute('aria-label', t('storage.usedLabel', used));
+  const amountOf = (entry) => (entry.amount > 1 ? ` × ${entry.amount}` : '');
+  const chosen = (from, slot) => (storagePick.from === from && storagePick.slot === slot ? ' selected' : '');
+  drawStorageSlots($('storage-stored'), lists.stored.map(([slot, entry]) => ({
+    slot, item: entry.item, amount: entry.amount, classes: chosen('stored', slot), label: '',
+    name: t('storage.retrieveItem', { name: `${data.item(entry.item).name}${amountOf(entry)}` }),
+  })), 'stored');
+  drawStorageSlots($('storage-bag'), lists.bag.map(([slot, entry]) => {
+    const refused = storage.refused.has(entry.item);
+    const marks = [entry.equipped && t('bag.equipped'), refused && t('storage.notStorable')].filter(Boolean);
+    return {
+      slot, item: entry.item, amount: entry.amount, label: entry.equipped ? t('bag.equipped') : '',
+      classes: `${entry.equipped ? ' equipped' : ''}${refused ? ' refused' : ''}${chosen('bag', slot)}`,
+      name: t('storage.storeItem', { name: [`${data.item(entry.item).name}${amountOf(entry)}`, ...marks].join(', ') }),
+    };
+  }), 'bag');
+  const searching = $('storage-search').value.trim() !== '';
+  $('storage-stored-empty').hidden = lists.stored.length > 0;
+  $('storage-stored-empty').textContent = t(searching && storage.items.size ? 'storage.noMatch' : 'storage.storedEmpty');
+  $('storage-bag-empty').hidden = lists.bag.length > 0;
+  $('storage-bag-empty').textContent = t(searching && world.inventory.size ? 'storage.noMatch' : 'storage.carriedEmpty');
+  // The place of the amount is always there, with a hint while nothing is picked: picking an item moves
+  // nothing under the finger.
+  $('storage-hint').hidden = !!picked;
+  $('storage-pick-detail').hidden = !picked;
+  if (!picked) return;
+  storagePick.amount = Math.max(1, Math.min(storagePick.amount, picked.most));
+  $('storage-pick-name').textContent = data.item(picked.entry.item).name;
+  $('storage-count').textContent = storagePick.amount;
+  $('storage-less').disabled = storagePick.amount <= 1;
+  $('storage-more').disabled = storagePick.amount >= picked.most;
+  $('storage-all').disabled = storagePick.amount >= picked.most;
+  $('storage-move').textContent = t(storagePick.from === 'stored' ? 'storage.retrieve' : 'storage.store', { n: storagePick.amount });
+}
+
+/** Asks the server to move the amount and takes the pick away; what cannot be moved is said by storage.js. */
+function storageSend(from, slot, amount) {
+  const sent = from === 'stored' ? world.storage.retrieve(slot, amount) : world.storage.store(slot, amount);
+  if (sent) storageMovedAt = performance.now();
+  storagePick.from = null;
+  drawStorage();
+}
+
+/** A tap on an item of the storage window: one goes to the other list at once; of several, it is picked and
+ *  the amount is chosen. What the storage would take none of is asked for all the same, which says why. */
+function storageTap(from, slot) {
+  if (!world || performance.now() - storageMovedAt < STORAGE_TAPS_AFTER_MS) return;
+  const entry = from === 'stored' ? world.storage.items.get(slot) : world.inventory.get(slot);
+  if (!entry) return;
+  const most = from === 'stored' ? entry.amount : world.storage.storeLimit(slot);
+  if (entry.amount > 1 && most > 0) {
+    Object.assign(storagePick, { from, slot, amount: 1 });
+    drawStorage();
+  } else storageSend(from, slot, 1);
+}
+
+function setUpStorage() {
+  $('close-storage').addEventListener('click', () => world.storage.close());
+  $('storage-search').addEventListener('input', () => drawStorage());
+  $('storage-less').addEventListener('click', () => { storagePick.amount--; drawStorage(); });
+  $('storage-more').addEventListener('click', () => { storagePick.amount++; drawStorage(); });
+  $('storage-all').addEventListener('click', () => {
+    const picked = storagePicked();
+    if (picked) { storagePick.amount = picked.most; drawStorage(); }
+  });
+  $('storage-move').addEventListener('click', () => {
+    if (storagePicked()) storageSend(storagePick.from, storagePick.slot, storagePick.amount);
+  });
+}
+
 // Notices (coins, experience, items) appear at the top for a few seconds. If a dialog is open, or opens right
 // after, they are also written inside it: that is where the player is looking when an NPC pays.
 // A notice may carry one action, { text, run }: it then shows a button with that text, stays long enough to be
@@ -3937,7 +4113,8 @@ const recentNotices = [];
 function showNotice(text, action = null) {
   recentNotices.push({ text, time: performance.now() });
   while (recentNotices.length > 8) recentNotices.shift();
-  if (!$('dialog').hidden) {
+  // Not in a dialog that waits behind the storage window: what is said there is about the storage.
+  if (!$('dialog').hidden && $('storage').hidden) {
     talk.changes = mergeNotices([...talk.changes, text]);
     drawChanges();
   }
@@ -4671,6 +4848,7 @@ function init() {
   setUpBag();
   setUpShop();
   setUpTrade();
+  setUpStorage();
   setUpParty();
   setUpPlayerMenu();
   setUpMinimap();
@@ -4731,7 +4909,9 @@ const TEST_CONTROLS = {
   keysWindow: 'keys', deathCard: 'death-card', deathRespawn: 'death-respawn', deathConfirm: 'death-confirm',
   deathCancel: 'death-cancel', cards: 'cards', dialogWindow: 'dialog', shopWindow: 'shop', tradeWindow: 'trade',
   chatWindow: 'chat', bagWindow: 'bag', statusWindow: 'status', questsWindow: 'quests', settingsWindow: 'settings',
-  partyWindow: 'party',
+  partyWindow: 'party', storageWindow: 'storage', closeStorage: 'close-storage', storageSearch: 'storage-search',
+  storageUsed: 'storage-used', storagePick: 'storage-pick', storageLess: 'storage-less', storageMore: 'storage-more',
+  storageAll: 'storage-all', storageMove: 'storage-move',
 };
 const TEST_LISTS = {
   serverOption: '#server-list .server-option', gameWorld: '#game-world-list button',
@@ -4739,6 +4919,7 @@ const TEST_LISTS = {
   bagItem: '#bag-slots button', bagButton: '#bag-buttons button', statButton: '.stat button', notice: '#notices .notice',
   chatLine: '#chat-history li', emote: '#emote-list button', onlinePlayer: '#chat-online-list button', creationColor: '#creation-colors button',
   characterCard: '#selection-list button', tradeBagItem: '#trade-bag button',
+  storageItem: '#storage-stored button', storageBagItem: '#storage-bag button',
   partyRow: '#party-rows .party-row', partyMember: '#party-members li', partyKick: '#party-members button.kick',
 };
 const testErrors = [];
@@ -5004,7 +5185,8 @@ window.webClient = {
     settings: !$('settings').hidden, characterSelection: !$('selection-screen').hidden, trade: !$('trade').hidden,
     gameWorldChoice: !$('game-world-screen').hidden,
     tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open,
-    party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden, deathCard: !$('death-card').hidden }),
+    party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden, deathCard: !$('death-card').hidden,
+    storage: !$('storage').hidden }),
   /** The minimap: whether it is enlarged, and the dots it last drew, each with its kind (localPlayer, npc, monster,
    *  player or party), the being's or the member's id and name, its color, the tile it stands for (x, y; with
    *  fractions while a being walks), whether it falls inside what the minimap shows (shown), where it is on
@@ -5083,7 +5265,7 @@ window.webClient = {
   /** Makes every window at least that tall (px), as a game's longer texts and extra controls do; null puts
    *  their own height back. */
   stretchWindows: (height) => {
-    for (const id of [...WINDOWS, 'shop', 'trade', 'dialog']) $(id).style.minHeight = height === null ? '' : `${height}px`;
+    for (const id of [...WINDOWS, 'shop', 'trade', 'storage', 'dialog']) $(id).style.minHeight = height === null ? '' : `${height}px`;
   },
   /** How opaque a control is drawn, with what holds it (1: fully; null when it does not show): what the
    *  client dims says it cannot be used now. */
@@ -5287,6 +5469,36 @@ window.webClient = {
   setPartyWaits: (waits) => world.party.setWaits(waits),
   /** Writes in the party window's name field. */
   setPartyName: (text) => { $('party-name-input').value = String(text); },
+  /** The storage window. open; used and max: the slots used and the slots there are, as the server told, and
+   *  usedText as the window writes them; search: what its search field holds; stored: what it lists of the
+   *  storage, in the order of storageItem:N ({slot, item, name, amount}); bag: what it lists of the inventory,
+   *  in the order of storageBagItem:N ({slot, item, name, amount, equipped, refused: the server refused to store
+   *  it in this session}); kept: how many slots of the storage hold something, whatever the search; picked:
+   *  the item whose amount is being chosen, {from: 'stored' or 'bag', slot, amount, most: how many can be
+   *  moved}, or null; emptyTexts: what the lists that show nothing say, the storage's first; dialogBehind: a
+   *  dialog waits out of sight behind the window; elements: the kinds of element its two lists hold. */
+  storage: () => {
+    const storage = world && world.storage;
+    const open = !!storage && storage.open && !$('storage').hidden;
+    const lists = open ? storageLists() : { stored: [], bag: [] };
+    const picked = open ? storagePicked() : null;
+    return {
+      open, used: open ? storage.used : 0, max: open ? storage.max : 0, usedText: open ? $('storage-used').textContent : '',
+      search: $('storage-search').value, kept: open ? storage.items.size : 0,
+      stored: lists.stored.map(([slot, entry]) => ({ slot, item: entry.item, name: data.item(entry.item).name, amount: entry.amount })),
+      bag: lists.bag.map(([slot, entry]) => ({ slot, item: entry.item, name: data.item(entry.item).name, amount: entry.amount,
+        equipped: !!entry.equipped, refused: storage.refused.has(entry.item) })),
+      picked: picked ? { from: storagePick.from, slot: storagePick.slot, amount: storagePick.amount, most: picked.most } : null,
+      emptyTexts: ['storage-stored-empty', 'storage-bag-empty'].filter((id) => testVisible($(id))).map((id) => $(id).textContent),
+      dialogBehind: open && !$('dialog').hidden,
+      elements: [...new Set([...document.querySelectorAll('#storage-stored *, #storage-bag *')].map((e) => e.tagName.toLowerCase()))],
+    };
+  },
+  /** Writes in the storage window's search field, as typing would. */
+  setStorageSearch: (text) => {
+    $('storage-search').value = String(text);
+    $('storage-search').dispatchEvent(new Event('input'));
+  },
   /** What the trade keeps between trades: tainted, while the server may still hold an offer of a trade that
    *  ended without its cancel; cleaning, while the client clears that before a request. */
   tradeSafety: () => ({ tainted: !!(world && world.trade.taint), cleaning: !!(world && world.trade.current && world.trade.current.cleaning) }),

@@ -8,6 +8,7 @@ import { loadSprite, Sprite } from './sprites.js';
 import { t } from './texts.js';
 import { isCharacterName } from './session.js';
 import { Trade } from './trade.js';
+import { Storage } from './storage.js';
 import { Party } from './party.js';
 import { plainText } from './text-codes.js';
 
@@ -413,6 +414,7 @@ export class World {
    *   online(players), died(), mapChange(name, x, y), disconnected({takenOver, code}) when the connection is
    *   lost (takenOver: the server said another session took the account; code: the server's, if it gave one),
    *   trade() when the trade or its request changed (world.trade.current),
+   *   storage() when the storage opened, closed or changed (world.storage),
    *   party() when the party, its invitation or its creation changed (world.party), partyHp() when only the
    *   HP of a party member did, partyEnded() when the local player left the party or was taken out of it,
    *   partyNaming() when the player asks to type a name for a party
@@ -427,6 +429,7 @@ export class World {
     this.characterId = session.character.id;
     this.trade = new Trade(this, trading);   // the trade with another player, or its request (trade.js)
     this.party = new Party(this);  // the local player's party, its invitation and its chat (party.js)
+    this.storage = new Storage(this);        // the account's storage, while it is open (storage.js)
     // The names of the players the server named in this session, by id (an account's id): who invites to a
     // party from out of sight is known by it when the server does not answer in time.
     this.playerNames = new Map();
@@ -543,8 +546,8 @@ export class World {
     this.connection.onPacket = null;
   }
 
-  /** The connection is lost: nothing more is sent, what depended on the server (dialog, shop, attack, a walk
-   *  under way) is dropped, and the interface is told. */
+  /** The connection is lost: nothing more is sent, what depended on the server (dialog, shop, storage, attack,
+   *  a walk under way) is dropped, and the interface is told. */
   _lost() {
     if (this.offline) return;
     this.offline = true;
@@ -558,6 +561,7 @@ export class World {
     this.target = null;
     this.trade.drop();
     this.party.drop();
+    this.storage.drop();           // the server closes and saves it with the session (map_quit)
     this.events.disconnected({ takenOver: TAKEN_OVER.includes(this.problem), code: this.problem });
   }
 
@@ -699,6 +703,7 @@ export class World {
   _handle(p) {
     if (p.name.startsWith('SMSG_TRADE_') && this.trade.handle(p)) return;
     if (p.name.startsWith('SMSG_PARTY_') && this.party.handle(p)) return;
+    if (p.name.startsWith('SMSG_PLAYER_STORAGE_') && this.storage.handle(p)) return;
     switch (p.name) {
       case 'SMSG_BEING_VISIBLE':
       case 'SMSG_BEING_SPAWN': {
@@ -930,7 +935,9 @@ export class World {
         const failure = p.n('pickup fail');
         if (failure !== 0) {
           const reason = t(PICKUP_FAILURES.includes(failure) ? `notice.pickUp.${failure}` : 'notice.cannotPickUp');
-          const item = this._pickUpRefused();
+          // With the storage open it answers a retrieve (storage_storageget): the bag or the weight refused it.
+          const retrieved = this.storage.retrieveRefused();
+          const item = retrieved !== null ? retrieved : this._pickUpRefused();
           this.events.notice(item !== null ? t('notice.pickUpWhat', { reason, item: this.data.item(item).name }) : reason);
           break;
         }
@@ -948,7 +955,8 @@ export class World {
           this.inventory.set(slot, { item, amount, type: p.n('item type'), positions, equipped: 0,
             isEquipment: positions !== 0 && positions !== AMMO_POSITION });
         }
-        if (!arrival) this.events.notice(`+${amount} ${this.data.item(item).name}`);
+        // What is retrieved shows in the storage window's two lists: no notice per move.
+        if (!arrival && !this.storage.open) this.events.notice(`+${amount} ${this.data.item(item).name}`);
         this._inventoryChanged();
         break;
       }
@@ -999,7 +1007,7 @@ export class World {
           const amount = p.n('amount');
           existing.amount -= amount;
           if (existing.amount <= 0) this.inventory.delete(slot);
-          this.events.notice(`−${amount} ${this.data.item(existing.item).name}`);
+          if (!this.storage.open) this.events.notice(`−${amount} ${this.data.item(existing.item).name}`);
         }
         this._inventoryChanged();
         break;
@@ -1209,6 +1217,9 @@ export class World {
       case 'SMSG_PLAYER_WARP':
         // From here on what comes waits for relocate() (which may run within this call, for the same map).
         this._held = [];
+        // The server closed the storage on its side without a word (pc_setpos): the window goes now, not when
+        // the new map is loaded, or what it moved meanwhile would be dropped.
+        this.storage.drop();
         this.events.mapChange(p.text('map name').replace(/\.gat$/, ''), p.n('x'), p.n('y'));
         break;
       case 'SMSG_MAP_MASK':
@@ -1238,7 +1249,7 @@ export class World {
         // The first of a connection, signed by the server, is its message of the day (pc_show_motd, sent once
         // on entering): kept once per session, since a reconnection brings it again.
         const text = p.tail();
-        if (this.trade.takesServerLine(text)) break;
+        if (this.trade.takesServerLine(text) || this.storage.takesServerLine(text)) break;
         const first = !this._serverSpoke;
         this._serverSpoke = true;
         const signed = `${SERVER_NAME} : `;
@@ -1370,6 +1381,7 @@ export class World {
   /** Forgets what was around the character and what it was doing, and puts it on (x, y). */
   _clearAround(x, y) {
     this._dropDialog();
+    this.storage.drop();           // a new session, or a map change: the server holds no storage open
     for (const id of [...this.beings.keys()]) if (id !== this.localPlayer.id) this.beings.delete(id);
     this.floorItems.clear();
     this.localPlayer.placeAt(x, y);
@@ -1484,7 +1496,8 @@ export class World {
   attackUnderWay() { return this.attacking || (this.pendingAction !== null && this.pendingAction.type === 'attack'); }
 
   canAct() {
-    return !this.offline && !this.viewing && !this.localPlayer.dead && this.activeNpc === null && this.shop === null && !this.trade.windowOpen;
+    return !this.offline && !this.viewing && !this.localPlayer.dead && this.activeNpc === null && this.shop === null
+      && !this.trade.windowOpen && !this.storage.open;
   }
 
   goTo(x, y) {
@@ -1914,6 +1927,7 @@ export class World {
     }
     this.trade.drop();
     this.party.drop();
+    this.storage.drop();
     this.close();
     return !!answer && answer.name === 'SMSG_CHAR_SWITCH_RESPONSE';
   }

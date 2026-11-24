@@ -370,6 +370,39 @@
     </div>
   </section>
 
+  <section id="storage" hidden data-t-aria="storage.window">
+    <header>
+      <h2 data-t="storage.title">Storage</h2>
+      <input id="storage-search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" data-t-placeholder="storage.search" data-t-aria="storage.search">
+      <button id="close-storage" type="button" data-t-aria="storage.close">✕</button>
+    </header>
+    <div id="storage-lists">
+      <div class="storage-list">
+        <h3><span data-t="storage.stored">Stored</span> <small id="storage-used"></small></h3>
+        <p id="storage-stored-empty" class="storage-empty" hidden></p>
+        <div id="storage-stored" class="storage-slots"></div>
+      </div>
+      <div class="storage-list">
+        <h3 data-t="storage.carried">You carry</h3>
+        <p id="storage-bag-empty" class="storage-empty" hidden></p>
+        <div id="storage-bag" class="storage-slots"></div>
+      </div>
+    </div>
+    <div id="storage-pick">
+      <p id="storage-hint" data-t="storage.hint">Touch an item to move it. Of several, you choose how many.</p>
+      <div id="storage-pick-detail" hidden>
+        <strong id="storage-pick-name"></strong>
+        <div id="storage-amount">
+          <button id="storage-less" type="button" data-t-aria="storage.less">−</button>
+          <output id="storage-count" aria-live="polite">1</output>
+          <button id="storage-more" type="button" data-t-aria="storage.more">+</button>
+          <button id="storage-all" type="button" data-t="storage.all">All</button>
+          <button id="storage-move" type="button"></button>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section id="dialog" hidden aria-live="polite">
     <h2 id="dialog-speaker"></h2>
     <div id="dialog-text"></div>
