@@ -493,6 +493,34 @@ What the server tells each player once on entering the game; in tmwAthena, that 
 and how to see its source. The chat history keeps it once per session; it never shows over the map.
 _Avoid_: MOTD, welcome message, licence line
 
+**News**:
+The text a game, or a server, has for whoever logs in, written with text codes: what changed, what is coming.
+The client reads it at each login and shows it when it is new to the browser, once.
+_Avoid_: announcement (a line the server sends everyone in the game), message of the day (lines in the chat on
+entering), updates, changelog, bulletin
+
+**News file**:
+The file the news is read from: the one the game file names, served with the game's own files, or else
+`news.txt` at the server's update host.
+_Avoid_: news feed, news page
+
+**Update host**:
+The address a login server announces to whoever logs in (`update_host` of its configuration), where the Mana
+client downloads its news and its client data. This client reads only the news there, and only when the game
+names no news file.
+_Avoid_: update server, updater, patch server
+
+**News notice**:
+The dialog that shows the news: by itself between the login and the character selection when the news is new
+to the browser, with "Continue", and again whenever the person asks, from the character selection and from the
+settings. A reconnection never shows it.
+_Avoid_: updater window (the Mana client's, which also downloads data), news window, news screen, popup
+
+**Link question**:
+What the news notice asks before it opens a link: the whole address the link leads to and its site, with "Open"
+and "Cancel". Only `http` and `https` addresses can be opened, in a new tab.
+_Avoid_: link dialog, URL prompt, redirect warning
+
 **Typed lines**:
 What the player sent from the chat field during the session, lines and commands, which Up and Down bring back
 into the field. Kept only in memory.
@@ -812,7 +840,8 @@ _Avoid_: project, app, product
 
 **Game file**:
 Where a game introduces itself to the client: its name, language, theme color, icons, the texts it wants
-changed, its theme, the sound format it also serves, its credit lines and the address of its source.
+changed, its theme, the sound format it also serves, its news file, its credit lines and the address of its
+source.
 _Avoid_: branding, theme (that is only the look), config
 
 **Theme**:
