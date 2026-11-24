@@ -5749,7 +5749,8 @@ window.webClient = {
     }
     const pieces = Object.fromEntries((options.items || []).map((id) => [id,
       { F: read.equipmentSprite(id, 0), M: read.equipmentSprite(id, 1), N: read.equipmentSprite(id, 3) }]));
-    return { start, first, found, links, pieces, effects: [...read.effects.keys()], files: [...read.filesRead], reads };
+    return { start, first, found, links, pieces, effects: [...read.effects.keys()], files: [...read.filesRead], reads,
+      skillSets: read.skillSets.map((set) => set.name), skillsRead: read.skillsRead };
   },
   /** What the char server will say of the character at the next reconnection, in place of some of what it
    *  says ({gender: 0, 1 or 3, hairStyle, hairColor}): a look changed while the connection was lost. */

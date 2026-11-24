@@ -252,8 +252,8 @@ export class GameData {
           type: node.getAttribute('type') || '',
           icon: image ? 'graphics/items/' + image : null,
         });
-      } else if (node.tagName === 'set' || node.tagName === 'skill-set') {
-        this._readSkillSet(node);
+      } else if ((node.tagName === 'set' || node.tagName === 'skill-set') && root.tagName === 'skills') {
+        this._readSkillSet(node);       // a set is the skills' only: elsewhere it is something else, or a mistake
       } else if (node.tagName === 'include') {
         includes.push(node);
       }
