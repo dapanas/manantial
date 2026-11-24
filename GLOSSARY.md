@@ -354,7 +354,9 @@ _Avoid_: stats (those are the character's), effect (that is a visual), bonuses, 
 
 **Dialog**:
 The exchange an NPC script runs with the local player, made of texts, choices and prompts until the script
-closes it.
+closes it. While the local player is dead it waits out of sight, as the server holds it, and shows again after
+a resurrection; a respawn ends it. Buttons of it that come under the finger without the player's doing take
+no tap for a moment.
 _Avoid_: conversation, talk, chat
 
 **Choice**:
