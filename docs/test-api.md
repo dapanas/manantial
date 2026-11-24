@@ -279,4 +279,5 @@ The controls are `skills` (the HUD's button), `closeSkills`, `skillsWindow`, `sk
 skill with a spell) and `spellShortcut` (the button that takes a spell shortcut off); `windows()` says whether
 `skills` is open. `setSkillData(id, {name, description})` gives a skill other texts (null gives back the data's),
 `setSpellLine(text)` writes in the spell field. `shortcuts()` gives a spell shortcut as `{spell, skill, name}`.
-`player()` carries `jobLevel`, `jobExperience`, `nextJobExperience`, `skillPoints` and `attackRange`.
+`player()` carries `jobLevel`, `jobExperience`, `nextJobExperience`, `skillPoints` and `attackRange`. `missiles()` also gives the last 16 missiles `fired` (`from`, `to`, `file`), and `blows()`
+the last 16 blows the client was told of (`from`, or `null`; `to`; `damage`).
