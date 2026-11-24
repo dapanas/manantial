@@ -269,3 +269,14 @@ variables now.
 `focused()` the named control that has the focus (`null` when none of them has it).
 **Its shape does not change when the client is renamed or reorganized:** that is what lets `smoke_test.py` keep
 working as a test after a large change.
+
+For the skills: `skills()` gives whether the skills window is `open`, its `tabs` (names) and the `tab` shown,
+the `rows` of that tab (`id`, `name`, `level`, `description`, `icon`: drawn, `focus`, `active`, `selected`,
+`spell`: the line of its spell or `null`), the skill `points` and their words (`pointsText`), whether the raise
+is on (`canRaise`), and the skills the server listed (`known`: `id`, `level`, `canRaise`, `focus`, `active`).
+The controls are `skills` (the HUD's button), `closeSkills`, `skillsWindow`, `skillsRaise`, `skillsPoints`,
+`spellLine` and `spellAdd`, and the lists `skillTab`, `skillRow`, `skillShortcut` (the "To the bar" button of a
+skill with a spell) and `spellShortcut` (the button that takes a spell shortcut off); `windows()` says whether
+`skills` is open. `setSkillData(id, {name, description})` gives a skill other texts (null gives back the data's),
+`setSpellLine(text)` writes in the spell field. `shortcuts()` gives a spell shortcut as `{spell, skill, name}`.
+`player()` carries `jobLevel`, `jobExperience`, `nextJobExperience`, `skillPoints` and `attackRange`.

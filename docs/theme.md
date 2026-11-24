@@ -145,6 +145,8 @@ step measures them); a theme that changes the surface should look at these too.
 | `--quest-new` | The quest marker over an NPC with a new quest ("!") | `var(--highlight)` |
 | `--quest-active` | The quest marker of a quest under way ("?") | `#e4e8ee` |
 | `--quest-mark` | The sign inside the marker | `var(--text-on-highlight)` |
+| `--skill-active` | The "Active" label of a focus skill in the skills window | `var(--success)` |
+| `--skill-active-surface` | The row of that skill | `var(--success-surface)` |
 | `--speech-bubble` | A speech bubble | `color-mix(in srgb, var(--overlay) 82%, transparent)` |
 | `--speech-text` | Its text | `var(--text-on-overlay)` |
 | `--target-ring` | The ring under the target | `#fff3b0` |

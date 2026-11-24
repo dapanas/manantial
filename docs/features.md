@@ -757,7 +757,36 @@ were lost on the way while the page loaded).
   stored before the places were fixed (a plain list of items) still loads. The bar is kept in the
   browser's storage, per server and character, and nothing of it goes to the server: another device, another
   browser, or the same page opened through another address starts with an empty bar; where storage is
-  blocked, the bar lasts for the session.
+  blocked, the bar lasts for the session. A place can also hold a spell shortcut (see the skills window): it
+  shows the icon of the skill that gave it, or else its first word, and a tap or its key casts the spell.
+- Skills window (`F5`, and a "Skills" button beside "Settings" only when the client data describes skills, as
+  the Mana client's window menu): a tab per `<set>` of `skills.xml` (read by its name, as the Mana client does,
+  and also when `settings.xml` names it, following its `<include>`s like any catalog), each skill the server
+  lists (`SMSG_PLAYER_SKILLS`, records of 37 bytes) with its icon, name, "Lvl N" and the description of the
+  highest `<skill level>` reached (or the first written). A skill the server stops listing goes at once (the
+  Mana client keeps it until restarted). Below: the skill points and "Raise" for the skill picked, on when the
+  server says it can be raised and the points reach its level, which is what the server charges (`pc_skillup`;
+  the Mana client asks only for one point): it sends `CMSG_SKILL_LEVELUP_REQUEST`, and the server's
+  `SMSG_PLAYER_SKILL_UP`, points and list come back. A focus skill a script activated (flag 4 of its record:
+  `poolskill`, `unpoolskill`) is marked "Active"; the Mana client skips that flag. Without `skills.xml`, the
+  Mana client's single skill "basic" in a tab "Skills". The window keeps its points, raise and spells in view
+  while the list scrolls; on a phone held sideways the list goes on the left.
+- Spells: a spell is a chat line a script registered (`registercmd`), which the server swallows (no echo, no
+  speech bubble) and answers with effects, MP, status effects and script messages, all already shown. Typed in
+  the chat it goes as any line. Under the skills, the spell shortcuts: a skill of `skills.xml` with a line of its
+  own (`invokeCmd`, as ManaPlus reads it; it always shows, without a level) has a "To the bar" button, and a
+  field takes any line the player writes. On the shortcut bar, a tap or the number key sends it with
+  `<TARGET>` replaced by the target's name (a being picked with a key, a monster attacked, or the player whose
+  player menu was opened while not attacking), or dropped without a target; never sooner than 350 ms after the
+  last chat line, since the server drops a line within 300 ms (a tap too soon does nothing), and only by the
+  player's tap or key. An attack spell (`overrideattack`) shows the weapon the server tells (items 1700 to
+  1707), its status icon (2000, 2001), its reach (`SMSG_PLAYER_ATTACK_RANGE`), and the missile of that item;
+  while attacking, the client follows a monster only as near as the weapon reaches.
+- Skill failures (`SMSG_SKILL_FAILED`): what failed (trade, emote, sit, chat room, party, shout) and why
+  (skill level, MP, HP, memos, too soon, coins, weapon, gems, weight, other), as the Mana client composes them,
+  in a notice and a server line of the chat history; warp, steal and envenom have their own words. The one the
+  server sends for an attack too soon carries the trade's number: it says only why. A party being started or
+  an invitation accepted take theirs from the party module.
 - Shops: tapping a shopkeeper opens a window with two tabs, what it sells and what it buys from the bag, with
   icon and price. The player picks an item and how many, and the button says the total before accepting. Tested
   against the server with a test shopkeeper (buy, sell, not enough coins), and also a shop opened from a dialog
@@ -832,9 +861,11 @@ were lost on the way while the page loaded).
   there, whatever the game: the Mana client shows it for every tmwAthena server (`canUseMagicBar`), and the
   server tells nothing that would say a game has no magic (its maximum MP comes from the level and
   intelligence and is never 0 by itself; the Mana client's gray bar for a magic attack of 0 never shows
-  either, since intelligence is at least 1). Job experience, which the Mana client shows only in its status
-  window and tmwAthena sends, is not shown. The card is 7 px taller for the MP bar (160 x 67 px on a phone).
-- Character status (by tapping the player card at the top): HP, MP, experience, weight, the six stats with
+  either, since intelligence is at least 1). Job level and job experience, as in the Mana client, are only in
+  the status window. The card is 7 px taller for the MP bar (160 x 67 px on a phone).
+- Character status (by tapping the player card at the top): HP, MP, experience, job level and job experience
+  (`SMSG_PLAYER_STAT_UPDATE_1` 55, `_2` 2 and 23; the job level the character list said until the server tells
+  it, which it does not at login), skill points (12), weight, the six stats with
   their button to spend stat points, and the combat values. A "+" on the card shows that there are stat points
   to spend.
 - Combat in view: a ring under the monster being attacked and an HP bar on wounded monsters (the server sends
@@ -941,7 +972,7 @@ The death card is no overlay: while dead the chat and the windows open as always
 | `Z` | Pick up the nearest floor item |
 | `S` | Sit down or stand up |
 | Left Shift | Stop attacking, also on the way to a monster, and drop the target |
-| `1` to `5` | The shortcuts of the shortcut bar, while it shows |
+| `1` to `5` | The shortcuts of the shortcut bar, while it shows: an item used or worn, or a spell cast |
 | Enter | Open the chat with the focus in its field (Enter there sends the line). In a dialog, as Space; on a prompt, it sends the field (or puts the focus in it); in a shop, it presses the button that buys or sells what is selected |
 | Space | Press the dialog's "Next" or "Close", or pick the highlighted option of a choice |
 | Up, Down | In a choice, move the highlight through the options and "Leave" (going round) |
@@ -950,6 +981,7 @@ The death card is no overlay: while dead the chat and the windows open as always
 | `H` | Close the windows (not the chat, a dialog or a shop) |
 | `F1` | The keys window |
 | `F2`, `F3` | The status, the bag |
+| `F5` | The skills window (never the browser's reload while playing) |
 | `F6` | Enlarge or shrink the minimap |
 | `F9` | The settings |
 | `F11` | The party window. A browser goes full screen with this key: while playing the client always cancels that, also from a text field or over a dialog, where the key does nothing (what a real browser then does is for a test by hand; `keys.html` asks for it) |
@@ -978,7 +1010,7 @@ amount chosen; the arrows, the number keys and Space do nothing there, nor in a 
 In its search field Escape empties the field first. The Mana client has no key for the storage either.
 
 Not yet, because the feature is not there: `R` (refuse trades), `O` and Right Ctrl, Right
-Alt (outfits), `F4` (equipment window), `F5` (skills), `F8` (shortcut window), `F10` (debug),
+Alt (outfits), `F4` (equipment window), `F8` (shortcut window), `F10` (debug),
 `F12` (emote shortcuts), `P` (screenshot), Page Up and Page Down (scroll the chat), `[` and
 `]` (chat tabs) and the number keys beyond 5 outside a dialog. The quests window has no
 factory key in the Mana client either.

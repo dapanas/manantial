@@ -12,11 +12,6 @@ under its `src/`). Nothing here has a date.
 
 Without these a game built on the base data cannot be played whole.
 
-- **Skills and magic.** The skills window (`F5`): the list with level and progress, raising one with skill
-  points, and the server's refusals. A spell typed in the chat reaches the server as any line does, and the
-  effects it answers with already show; everything the skill packets carry is missing.
-  `SMSG_PLAYER_SKILLS`, `SMSG_PLAYER_SKILL_UP`, `SMSG_SKILL_FAILED`, `CMSG_SKILL_LEVELUP_REQUEST`;
-  `gui/skilldialog.cpp`, `net/tmwa/abilityhandler.cpp`; `skills.xml` of the client data.
 - **Servers beyond the deployment's own.** A deployment lists the servers of its game and the player chooses
   among them, and among a server's game worlds. Still missing, of what the Mana client has
   (`gui/serverdialog.cpp`): a downloaded public list and a server the player adds. Both meet the browser's
