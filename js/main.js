@@ -3536,6 +3536,7 @@ function mainAction(slot) {
 
 const skillsShown = { tab: 0, picked: new Map(), drawn: '' };   // the tab shown, the skill picked in each, what was drawn
 const testSkillTexts = new Map();    // the test API's names and descriptions in place of the data's
+let testRealSkills = null;           // the game's skills while the test API shows another data's
 const FALLBACK_SKILL = 1;            // the Mana client's skill without skills.xml (loadSkills, for tmwAthena)
 
 /** Whether the client data describes skills: the skills window's button shows only then, as the Mana client's. */
@@ -5849,6 +5850,22 @@ window.webClient = {
     drawSkills();
   },
   setSpellLine: (text) => { $('spell-line').value = String(text); },
+  /** Shows the skills of another set of client data kept in that folder of the data (read as entering a game with
+   *  it would: one without skills.xml gives the fallback), in place of the game's; null gives back the game's. */
+  skillsDataFrom: async (folder) => {
+    if (testRealSkills) { Object.assign(data, testRealSkills); testRealSkills = null; }
+    if (folder) {
+      const base = `${resources.base}${folder}/`;
+      const read = new GameData(new Resources(base), `${base}index/items.json`);
+      if (!await read.load().then(() => true, () => false)) return false;
+      testRealSkills = { skillSets: data.skillSets, skills: data.skills, skillsRead: data.skillsRead };
+      Object.assign(data, { skillSets: read.skillSets, skills: read.skills, skillsRead: read.skillsRead });
+    }
+    skillsShown.drawn = '';
+    updateButtons();
+    drawSkills();
+    return true;
+  },
   dialog: () => ({
     open: !$('dialog').hidden, covered: talk.open && $('dialog').hidden, deaf: !$('dialog').hidden && dialogDeaf(), speaker: $('dialog-speaker').textContent, text: $('dialog-text').innerText,
     // The lines as drawn: a separator, or the runs of a line, each with its text, the text code that colors it
