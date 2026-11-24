@@ -210,8 +210,9 @@ _Avoid_: mob, enemy, creature
 
 **Target**:
 The being the local player has picked to act on: the monster it attacks, the monster, NPC or player picked
-with a key, or the player whose player menu was opened while not attacking. There is one at a time; stopping an
-attack drops it. A spell shortcut names it.
+with a key, or the player whose player menu was opened while not attacking. There is one at a time, marked on the
+map; stopping an attack drops it. A spell shortcut names it. A player picked by opening its player menu is a
+target for spells only: the attack keys go for a player only when it was picked with a key.
 _Avoid_: prey, victim, enemy, selection, focus
 
 **Attacking**:
@@ -326,7 +327,7 @@ _Avoid_: haircut, hairdo, hair dye
 ### Skills and magic
 
 **Skill**:
-A numbered ability the server keeps for a character with a level above 0 (tmwAthena's skill): the basic ones
+Something a character can do, which the server keeps by number with a level above 0 (tmwAthena's skill): the basic ones
 (emote, trade, party), magic and its schools, the focus skills. The server lists the ones the character has
 whenever they change; one that is no longer listed is gone. Its name, icon and the description of each level
 come from the client data's `skills.xml`.
@@ -354,7 +355,7 @@ describes skills.
 _Avoid_: skill dialog, skill tree, abilities window, spell book
 
 **Spell**:
-A line of chat that a script of the game takes as an incantation (`registercmd`): its first word, by custom
+A line of chat whose first word a script of the game registered (`registercmd`): that word, by custom
 starting with `#`, then what follows (often the name of who it is cast on). The server swallows it: nobody sees
 it, and what it does shows as effects, MP spent, status effects and the script's messages. To send one is to
 cast it, from the chat or from a spell shortcut.
@@ -364,8 +365,9 @@ incantation, invoke
 **Spell shortcut**:
 A shortcut that holds a spell's line instead of an item: a line the player writes in the skills window, or the one
 a skill of `skills.xml` gives (`invokeCmd`). A tap sends it, with `<TARGET>` in it replaced by the target's name,
-or dropped when there is no target. Nothing sends it but the player's tap or key, and never sooner than the
-server takes a chat line.
+or dropped when there is no target; the name goes in as it is written, and a line too long for the chat with it
+is not sent. Nothing sends it but the player's tap or key, and never sooner than the server takes a chat line.
+A line that starts with `/` is a chat command, never a spell shortcut.
 _Avoid_: macro, spell slot, quick cast, hotkey
 
 **Skill failure**:
