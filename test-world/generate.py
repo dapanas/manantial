@@ -531,7 +531,9 @@ def catalog_files():
         "catalogs/monsters/deeper/_include.xml": xml("monsters", '<include file="monster2005_Deep.xml"/>',
                                                      '<include file="../_include.xml"/>'),
         "catalogs/monsters/deeper/monster2005_Deep.xml": xml("monsters", monster(2005, "Deep")),
-        "catalogs/monsters.d/own.xml": xml("monsters", monster(2001, "Own first"), monster(2010, "Own second")),
+        # A <set> outside skills.xml is no skill set (the client reads sets under the root <skills> only).
+        "catalogs/monsters.d/own.xml": xml("monsters", monster(2001, "Own first"), monster(2010, "Own second"),
+                                           '<set name="Stray"><skill id="1" name="Stray"/></set>'),
         "catalogs/npcs.xml": xml("npcs", '<include name="npcs/_include.xml"/>'),
         "catalogs/npcs/_include.xml": xml("npcs", '<include name="../../npcs/npc900.xml"/>',
                                           '<include name="npcs/npc901.xml"/>'),

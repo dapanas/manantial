@@ -3,4 +3,5 @@
 <monsters>
   <monster id="2001" name="Own first"><sprite>monsters/maggot.xml</sprite></monster>
   <monster id="2010" name="Own second"><sprite>monsters/maggot.xml</sprite></monster>
+  <set name="Stray"><skill id="1" name="Stray"/></set>
 </monsters>

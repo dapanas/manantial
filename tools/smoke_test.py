@@ -664,6 +664,14 @@ def step_own_updates(session, args):
             raise Failure("a change of the inventory took away the weapon the server told the local player shows: %r"
                           % session.read("player()")["shown"])
         said.append("a weapon told by the server (%d) is shown and stays through a change of the inventory" % weapon)
+        # The same told by a change of look (SMSG_BEING_CHANGE_LOOKS2, as a spell's end tells it): taken too.
+        feed(session, "SMSG_BEING_CHANGE_LOOKS2", {"block id": me, "look type": 2, "weapon or name id or value": 0,
+                                                   "shield": shown.get("shield", 0)})
+        session.until("the weapon gone by a change of look", lambda: not session.read("player()")["shown"].get("weapon"), 3)
+        feed(session, "SMSG_BEING_CHANGE_LOOKS2", {"block id": me, "look type": 2, "weapon or name id or value": weapon,
+                                                   "shield": shown.get("shield", 0)})
+        session.until("the weapon back by a change of look", lambda: session.read("player()")["shown"].get("weapon") == weapon, 3)
+        said.append("a change of look about itself takes the weapon away and gives it back")
         other_gender = "F" if before["gender"] != "F" else "M"
         told("SMSG_PLAYER_MOVE", "a walk told about itself", {"weapon": 0, "sex": {"F": 0, "M": 1}[other_gender]},
              pos2=pos2(before["x"], before["y"], before["x"] + 5, before["y"]))
@@ -793,6 +801,8 @@ TEACH, FOCUS, UNFOCUS, FORGET = range(4)      # the options of the --teacher NPC
 SKILL_POOL, SKILL_MAGIC, SKILL_MAGIC_WAR, SKILL_BRAWLING, SKILL_SPEED = 339, 340, 342, 350, 352
 TAUGHT = {SKILL_MAGIC, SKILL_MAGIC_WAR, SKILL_POOL, SKILL_BRAWLING, SKILL_SPEED}
 SC_COOLDOWN, ATTACK_ICON = 71, 2000            # status effects of a spell's cooldown and of an attack spell
+SPACED_NAME = "Ana  Paz the long one"          # a fake player's name: two spaces in a row, and long
+SPELL_LINE_MAX = 200                           # letters of a spell's line (js/shortcuts.js)
 OVERRIDE_DART = 1704                           # the weapon a dart spell shows (the test world's attack spell)
 
 
@@ -897,25 +907,33 @@ def step_skills_window(session, args):
     focus = skill_tab(session, "Focus")
     if {r["id"] for r in focus["rows"]} != {SKILL_POOL, SKILL_BRAWLING, SKILL_SPEED}:
         raise Failure("the tab Focus shows %r" % [(r["id"], r["name"]) for r in focus["rows"]])
-    if "5" not in focus["pointsText"]:
-        raise Failure("the skill points read %r, not 5" % focus["pointsText"])
+    if focus["pointsText"] != page_text(session, "skills.points", {"n": 5}):
+        raise Failure("the skill points read %r, not %r" % (focus["pointsText"], page_text(session, "skills.points", {"n": 5})))
     session.tap_control("skillRow:%d" % [r["id"] for r in focus["rows"]].index(SKILL_BRAWLING))
     session.until("brawling picked and raisable", lambda: (skill_row(session, SKILL_BRAWLING) or {}).get("selected")
                   and skills_of(session)["canRaise"], 3)
     raises = sent(session, "CMSG_SKILL_LEVELUP_REQUEST")
-    session.tap_control("skillsRaise")
+    # A double tap raises once: the second tap comes before the server's answer to the first.
+    session.tap_control("skillsRaise", settled=False)
+    session.tap_control("skillsRaise", settled=False)
     session.until("brawling at level 2 and 4 points", lambda: skill_row(session, SKILL_BRAWLING)["level"] == 2
                   and skills_of(session)["points"] == 4, 5)
+    session.wait(0.5)
+    if sent(session, "CMSG_SKILL_LEVELUP_REQUEST") != raises + 1 or skill_row(session, SKILL_BRAWLING)["level"] != 2:
+        raise Failure("a double tap on the raise sent %d requests and left brawling at level %d"
+                      % (sent(session, "CMSG_SKILL_LEVELUP_REQUEST") - raises, skill_row(session, SKILL_BRAWLING)["level"]))
+    session.until("the raise on again after the server's answer", lambda: skills_of(session)["canRaise"], 3)
     if skill_row(session, SKILL_BRAWLING)["description"] != "Fists hit much harder.":
         raise Failure("brawling at level 2 says %r" % skill_row(session, SKILL_BRAWLING)["description"])
     session.tap_control("skillsRaise")
     session.until("brawling at level 3 and 2 points", lambda: skill_row(session, SKILL_BRAWLING)["level"] == 3
                   and skills_of(session)["points"] == 2, 5)
     if sent(session, "CMSG_SKILL_LEVELUP_REQUEST") != raises + 2:
-        raise Failure("two raises sent %d requests" % (sent(session, "CMSG_SKILL_LEVELUP_REQUEST") - raises))
+        raise Failure("a double tap and a tap sent %d requests, not 2" % (sent(session, "CMSG_SKILL_LEVELUP_REQUEST") - raises))
     if skills_of(session)["canRaise"]:
         raise Failure("brawling at level 3 with 2 points has the raise on (the server asks for 3)")
-    said.append("brawling raised twice, the points from 5 to 4 to 2, its description that of level 2, then no raise for want of points")
+    said.append("brawling raised twice (a double tap sent one request), the points from 5 to 4 to 2, its description that of "
+                "level 2, then no raise for want of points")
 
     close_skills(session)
     teacher(session, args, FOCUS, lambda: known_skills(session).get(SKILL_BRAWLING, {}).get("active"), "brawling active")
@@ -976,9 +994,20 @@ def step_skills_window(session, args):
         session.until("F5 to open the skills window", lambda: skills_of(session)["open"], 3)
         press(session, "F5")
         session.until("F5 to close it", lambda: not skills_of(session)["open"], 3)
+        # Typing a spell's line, F5 neither reloads the page nor closes the window.
+        open_skills(session)
+        session.tap_control("spellLine")
+        session.until("the spell's field to take the keys", lambda: session.read("focused()") == "spellLine", 3)
+        if not cancels(session, "F5", "F5", inside_field=True):
+            raise Failure("F5 typed in the spell's field was left to the browser, which reloads the page")
+        session.wait(0.3)
+        if not skills_of(session)["open"]:
+            raise Failure("F5 typed in the spell's field closed the skills window")
+        session.js("document.activeElement.blur()")
     finally:
         session.desktop(False)
-    said.append("inside the screen on a phone, sideways and on a computer, also made tall and with long texts; F5 opens and closes it")
+    said.append("inside the screen on a phone, sideways and on a computer, also made tall and with long texts; F5 opens and "
+                "closes it, and typing a spell it is neither the browser's nor the window's")
 
     close_skills(session)
     session.tap_control("status")
@@ -1010,6 +1039,23 @@ def step_skills_window(session, args):
         raise Failure("the skills taken away still show: %r" % skills_of(session)["rows"])
     close_skills(session)
     said.append("a list without them takes every row away, and so does the teacher taking them")
+
+    # Client data without skills.xml (a set of the test world's that has none): no skills button, and F5 shows the
+    # Mana client's one skill, "basic", in one tab.
+    session.js("window.webClient.skillsDataFrom('catalogs-plain')")
+    try:
+        session.until("no skills button without skills.xml", lambda: not session.read("controlPoint('skills')"), 3)
+        press(session, "F5")
+        session.until("F5 to open the skills window", lambda: skills_of(session)["open"], 3)
+        window = skills_of(session)
+        if window["tabs"] != [page_text(session, "skills.fallbackTab")] or [r["name"] for r in window["rows"]] != ["basic"]:
+            raise Failure("without skills.xml the skills window shows the tabs %r and the rows %r" % (
+                window["tabs"], [r["name"] for r in window["rows"]]))
+        close_skills(session)
+    finally:
+        session.js("window.webClient.skillsDataFrom(null)")
+    session.until("the skills button back with skills.xml", lambda: session.read("controlPoint('skills')"), 3)
+    said.append("without skills.xml: no skills button, and F5 shows %r in the tab %r" % ("basic", window["tabs"][0]))
     if session.read("errors()"):
         raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
     return "; ".join(said)
@@ -1024,6 +1070,66 @@ def script_said(session, text, since, kinds=("script", "server")):
 
 def spell_shortcuts(session):
     return [s for s in shortcuts(session) if s and s.get("spell")]
+
+
+def add_written_spell(session, line):
+    """Writes a spell's line in the skills window and adds it; returns the notices said meanwhile."""
+    open_skills(session)
+    before = session.read("notices()")
+    session.js("window.webClient.setSpellLine(%s)" % json.dumps(line))
+    session.tap_control("spellAdd")
+    session.wait(0.4)
+    return new_notices(session, before, 0)
+
+
+def remove_spell_shortcut(session, line):
+    """Takes the spell shortcut of that line off the shortcut bar, from the skills window."""
+    if not any(s["spell"] == line for s in spell_shortcuts(session)):
+        return
+    open_skills(session)
+    session.tap_control("spellShortcut:%d" % [s["spell"] for s in spell_shortcuts(session)].index(line))
+    session.until("the spell shortcut %r gone" % line, lambda: all(s["spell"] != line for s in spell_shortcuts(session)), 3)
+
+
+def row_of(session, me, reach):
+    """A direction from the local player along which the `reach` tiles after it are walkable, or None."""
+    return next(((dx, dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                 if all(session.read("walkable(%d, %d)" % (me["x"] + dx * k, me["y"] + dy * k)) for k in range(1, reach + 1))),
+                None)
+
+
+def fake_monster_at(session, x, y):
+    feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": FAKE_MONSTER_SPECIES, "speed": 150,
+                                         "pos": pos1(x, y), "hp": 50, "max hp": 50})
+
+
+def distance_to_fake(session):
+    me = session.read("player()")
+    them = next((b for b in session.read("beings()") if b["id"] == FAKE_MONSTER), None)
+    return max(abs(them["x"] - me["x"]), abs(them["y"] - me["y"])) if them else None
+
+
+def follow_fake(session, reach, start, moved, what):
+    """Attacks a fake monster `start` tiles away along a free row, then moves it to `moved` tiles: returns the
+    distance at which the local player stood after the first tap and after following it, and the walks sent."""
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 8)
+    me = session.read("player()")
+    way = row_of(session, me, moved + 1)
+    if way is None:
+        raise Skip("no free row of %d tiles beside the player for %s" % (moved + 1, what))
+    at = lambda k: (me["x"] + way[0] * k, me["y"] + way[1] * k)
+    fake_monster_at(session, *at(start))
+    session.until("the fake monster in view", lambda: distance_to_fake(session) == start, 3)
+    walks, acts = sent(session, "CMSG_PLAYER_CHANGE_DEST"), sent(session, "CMSG_PLAYER_CHANGE_ACT")
+    tap_being(session, FAKE_MONSTER, lambda: sent(session, "CMSG_PLAYER_CHANGE_ACT") > acts, "the attack on the fake monster (%s)" % what)
+    session.wait(0.8)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 8)
+    first = (distance_to_fake(session), sent(session, "CMSG_PLAYER_CHANGE_DEST") - walks)
+    fake_monster_at(session, *at(moved))
+    session.wait(0.5)
+    session.until("the player to stop after following", lambda: not session.read("player()")["moving"], 8)
+    session.wait(0.3)
+    return first, (distance_to_fake(session), sent(session, "CMSG_PLAYER_CHANGE_DEST") - walks)
 
 
 def step_spells(session, args):
@@ -1103,6 +1209,46 @@ def step_spells(session, args):
         said.append("the glow from skills.xml and a line written put on the shortcut bar; a tap cast it on the "
                     "teacher picked with N, two quick taps sent one line, and without a target nobody was named")
 
+        # A line that starts with "/" is a chat command: refused as a spell, with a word why.
+        told = add_written_spell(session, "/w <TARGET> hello")
+        if page_text(session, "spells.command") not in told or any(s["spell"].startswith("/") for s in spell_shortcuts(session)):
+            raise Failure("a spell written with a / was taken as %r, with the notices %r" % (spell_shortcuts(session), told))
+        close_skills(session)
+        said.append("a line with / refused: %r" % page_text(session, "spells.command"))
+
+        # A player picked by opening its player menu (fake: a name with two spaces, which the server's names
+        # allow): the target's mark on it, its name sent as written; a line too long with it is not sent.
+        me = session.read("player()")
+        fx, fy = free_tiles(session, me, 1, apart=2)[0]
+        add_fake_player(session, fx, fy, SPACED_NAME)
+        try:
+            session.until("the fake player in view", lambda: being(session, SPACED_NAME), 3)
+            tap_being(session, FAKE_PLAYER, lambda: session.read("playerMenu()")["open"], "the fake player's menu")
+            session.tap_control("closePlayerMenu")
+            session.until("the fake player marked as the target", lambda: (being(session, SPACED_NAME) or {}).get("target"), 3)
+            session.wait(0.4)
+            since = len(chat_lines(session))
+            session.tap_control("shortcut:%d" % on_target)
+            script_said(session, "Glow cast on %s." % SPACED_NAME, since)
+            long_line = "#glow <TARGET> " + "x" * (SPELL_LINE_MAX - len("#glow <TARGET> "))
+            add_written_spell(session, long_line)
+            close_skills(session)
+            place = next(i for i, s in enumerate(shortcuts(session)) if s and s.get("spell") == long_line)
+            session.wait(0.4)
+            before, noticed_before = sent(session, "CMSG_CHAT_MESSAGE"), session.read("notices()")
+            session.tap_control("shortcut:%d" % place)
+            told = session.until("a notice that the line is too long", lambda: new_notices(session, noticed_before, 0), 3)
+            session.wait(0.5)
+            if sent(session, "CMSG_CHAT_MESSAGE") != before or page_text(session, "spells.tooLong") not in told:
+                raise Failure("a spell too long with the target's name sent %d lines and said %r"
+                              % (sent(session, "CMSG_CHAT_MESSAGE") - before, told))
+            remove_spell_shortcut(session, long_line)
+            close_skills(session)
+        finally:
+            remove_fakes(session)
+        said.append("a player picked by its menu marked as the target, its name %r sent as written; with a line too long "
+                    "nothing sent and %r said" % (SPACED_NAME, page_text(session, "spells.tooLong")))
+
         # The attack spell, against a monster the summoner puts beside the player.
         teacher(session, args, TEACH, lambda: session.read("player()")["mp"] == session.read("player()")["maxMp"], "full MP")
         monsters = lambda: [b for b in session.read("beings()") if b["type"] == "monster" and not b["dead"]]
@@ -1117,6 +1263,31 @@ def step_spells(session, args):
         session.until("the dart's look, icon and reach", lambda: (lambda p: p["shown"].get("weapon") == OVERRIDE_DART
                       and p["attackRange"] == 4)(session.read("player()"))
                       and any(i["id"] == ATTACK_ICON and i["drawn"] for i in session.read("statusIcons()")), 5)
+        # Followed as far as the dart reaches (a fake monster: the server ignores the attack on it, and the dart's
+        # charges stay): 4 tiles away, the attack goes without a step; moved to 6, the player walks 2 and stops at 4;
+        # told by the server to come nearer (out of its line of fire), the player comes one tile nearer.
+        try:
+            (first, walked), (followed, walks) = follow_fake(session, 4, 4, 6, "the dart")
+            if first != 4 or walked:
+                raise Failure("attacking a monster 4 tiles away with the dart, the player sent %d walks and stands %r tiles "
+                              "from it" % (walked, first))
+            if followed != 4 or not walks:
+                raise Failure("with the dart, a monster that moved to 6 tiles was followed to %r tiles (%d walks)" % (followed, walks))
+            them = next(b for b in session.read("beings()") if b["id"] == FAKE_MONSTER)
+            me = session.read("player()")
+            walks = sent(session, "CMSG_PLAYER_CHANGE_DEST")
+            feed(session, "SMSG_PLAYER_MOVE_TO_ATTACK", {"block id": FAKE_MONSTER, "bl x": them["x"], "bl y": them["y"],
+                                                         "sd x": me["x"], "sd y": me["y"], "range": 4})
+            session.until("one tile nearer when the server says so", lambda: distance_to_fake(session) == 3
+                          and not session.read("player()")["moving"], 5)
+            if sent(session, "CMSG_PLAYER_CHANGE_DEST") != walks + 1:
+                raise Failure("coming nearer as the server said sent %d walks" % (sent(session, "CMSG_PLAYER_CHANGE_DEST") - walks))
+        finally:
+            press(session, "Shift")
+            remove_fakes(session)
+        said.append("the dart: a monster 4 tiles away attacked without a step, followed to 4 tiles, one tile nearer when "
+                    "the server said so")
+        session.until("the dart still on", lambda: session.read("player()")["attackRange"] == 4, 3)
         mine = session.read("player()")["id"]
         # The test API keeps the last 16 missiles and blows: the dart's are the last three of the player's.
         session.until("the attack button", lambda: session.read("controlPoint('attack')"), 5)
@@ -1138,10 +1309,21 @@ def step_spells(session, args):
         press(session, "Shift")
         said.append("the dart: weapon %d, status icon %d and reach 4 as told; its three missiles (%s) each did 7 damage to the monster; "
                     "after its charges the weapon and the reach came back" % (OVERRIDE_DART, ATTACK_ICON, flown[0].split("/")[-1]))
+        # The fists again: a monster 3 tiles away, and moved 2 more, is attacked from beside it.
+        try:
+            reach = session.read("player()")["attackRange"]
+            (first, _), (followed, _) = follow_fake(session, reach, 3, 5, "the fists")
+            if first != reach or followed != reach:
+                raise Failure("with a reach of %d, a monster 3 tiles away was attacked from %r tiles, and followed to %r"
+                              % (reach, first, followed))
+        finally:
+            press(session, "Shift")
+            remove_fakes(session)
+        said.append("with the fists (reach %d), a monster 3 tiles away and moved 2 more attacked from beside it" % reach)
     finally:
         close_chat(session)
         clear_windows(session)
-        for _ in range(3):
+        for _ in range(6):
             if not spell_shortcuts(session):
                 break
             open_skills(session)
@@ -1187,6 +1369,66 @@ def step_skill_failures(session, args):
             raise Failure("skill %d, btype %d, type %d: the chat history got %r" % (skill, btype, kind, lines))
         said.append(wanted)
     return "; ".join(said)
+
+
+def step_spell_on_player(session, args):
+    """A spell cast on the second player for real: the player whose player menu was opened becomes the target,
+    marked, and the glow's shortcut names it, which the script says back."""
+    other = second_player(args)
+    name = other.read("player()")["name"]
+    teacher(session, args, TEACH, lambda: SKILL_MAGIC in known_skills(session)
+            and session.read("player()")["mp"] == session.read("player()")["maxMp"], "magic and full MP")
+    first = session.read("player()")
+    walk_next_to(other, {"x": first["x"], "y": first["y"], "name": first["name"]}, reach=2, taps=80)
+    other.until("the second player to stop", lambda: not other.read("player()")["moving"], 6)
+    seen = session.until("the second player in view", lambda: being(session, name), 6)
+    glow = "#glow <TARGET>"
+    try:
+        open_skills(session)
+        spells = skill_tab(session, "Spells")
+        session.tap_control("skillShortcut:%d" % [r["name"] for r in spells["rows"]].index("Glow"))
+        session.until("the glow on the shortcut bar", lambda: any(s["spell"] == glow for s in spell_shortcuts(session)), 3)
+        close_skills(session)
+        press(session, "Shift")      # no target left from before
+        tap_being(session, seen["id"], lambda: session.read("playerMenu()")["open"], "the second player's menu")
+        session.tap_control("closePlayerMenu")
+        session.until("the second player marked as the target", lambda: (being(session, name) or {}).get("target"), 3)
+        session.wait(0.4)
+        since = len(chat_lines(session))
+        session.tap_control("shortcut:%d" % next(i for i, s in enumerate(shortcuts(session)) if s and s.get("spell") == glow))
+        script_said(session, "Glow cast on %s." % name, since)
+    finally:
+        press(session, "Shift")
+        close_chat(session)
+        remove_spell_shortcut(session, glow)
+        close_skills(session)
+    teacher(session, args, FORGET, lambda: SKILL_MAGIC not in known_skills(session), "magic taken away")
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "%s, picked by the player menu, marked as the target; the glow's shortcut cast on %s" % (name, name)
+
+
+def step_skill_damage(session, args):
+    """A blow dealt by a skill (SMSG_SKILL_DAMAGE: a monster's poison or self-destruction, skill.cpp), fed: told
+    as a blow, as the Mana client does, with its damage over the one struck."""
+    clear_windows(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    me = session.read("player()")
+    x, y = free_tiles(session, me, 1, apart=1)[0]
+    try:
+        fake_monster_at(session, x, y)
+        session.until("the fake monster in view", lambda: distance_to_fake(session) is not None, 3)
+        feed(session, "SMSG_SKILL_DAMAGE", {"skill id": 175, "src id": FAKE_MONSTER, "dst id": me["id"], "tick": 0,
+                                            "sdelay": 0, "ddelay": 0, "damage": 6, "skill level": 1, "div": 1,
+                                            "type or hit": 5})
+        blow = session.until("the skill's blow told", lambda: next((b for b in session.read("blows()")[-1:]
+                                                                    if b["from"] == FAKE_MONSTER and b["to"] == me["id"]), None), 3)
+        shown = session.read("floatingTexts()")
+        if blow["damage"] != 6 or not any(t["text"] == "6" for t in shown):
+            raise Failure("a skill's blow of 6 was told as %r, with the texts %r" % (blow, shown))
+    finally:
+        remove_fakes(session)
+    return "a monster's skill blow of 6 on the player told as a blow, its damage shown"
 
 
 # --- steps --------------------------------------------------------------------------------------------
@@ -1453,10 +1695,13 @@ def step_desktop_keys(session, args):
     press(session, "s")
     if cancels(session, "F3", "F3", inside_field=True):
         raise Failure("the client cancelled F3 typed in the chat field")
+    # F5, a reload in a browser, is never the browser's while playing, also typing; nor does it open the skills.
+    if not cancels(session, "F5", "F5", inside_field=True):
+        raise Failure("F5 typed in the chat field was left to the browser, which reloads the page")
     session.wait(1.0)
-    if session.read("player()")["sitting"] or window_open(session, "bag"):
-        raise Failure("a key typed in the chat field played: sitting %r, bag %r"
-                      % (session.read("player()")["sitting"], window_open(session, "bag")))
+    if session.read("player()")["sitting"] or window_open(session, "bag") or window_open(session, "skills"):
+        raise Failure("a key typed in the chat field played: sitting %r, bag %r, skills %r"
+                      % (session.read("player()")["sitting"], window_open(session, "bag"), window_open(session, "skills")))
     press(session, "Escape")
     session.until("Escape to leave the chat", lambda: not session.read("chat()")["open"]
                   and not session.read("chat()")["typing"], 4)
@@ -1502,7 +1747,7 @@ def step_desktop_keys(session, args):
     if errors:
         raise Failure("JavaScript errors: %s" % "; ".join(errors[:3]))
     return ("W and D did not walk; S sat and stood; F3, F2, F1, F6 and F7 opened their windows and Escape closed "
-            "them; Enter put the player in the chat field, where S and F3 did nothing; the browser kept Ctrl+R, "
+            "them; Enter put the player in the chat field, where S, F3 and F5 did nothing (F5 not the browser's either); the browser kept Ctrl+R, "
             "Ctrl+L, Cmd+S and F12, and F5 opened the skills; the keys window lists %d rows" % len(listed))
 
 
@@ -2092,7 +2337,14 @@ def step_death(session, args):
         session.until("the shortcut on the bar", lambda: any(session.read("shortcuts()")), 3)
         session.tap_control("closeBag")
         session.until("the bag to close", lambda: not session.read("bag()")["open"], 4)
-    place = next(i for i, shortcut in enumerate(session.read("shortcuts()")) if shortcut)
+    place = next(i for i, shortcut in enumerate(session.read("shortcuts()")) if shortcut and not shortcut.get("spell"))
+    # And a spell shortcut, where the client data describes skills: a dead player may still cast (a chat line).
+    spell = None
+    if session.read("controlPoint('skills')"):
+        spell = "#%s" % token()
+        add_written_spell(session, spell)
+        close_skills(session)
+    spell_place = next((i for i, s in enumerate(session.read("shortcuts()")) if s and s.get("spell") == spell), None)
 
     try:
         # The server holds the player alive: it must hear nothing of what is fed here.
@@ -2130,6 +2382,9 @@ def step_death(session, args):
         if any(value is None or value > 0.6 for value in dim) or session.read("controlOpacity('chat')") != 1:
             raise Failure("dead, the sit button and the shortcut are drawn at opacity %r, the chat button at %r" % (
                 dim, session.read("controlOpacity('chat')")))
+        if spell_place is not None and session.read("controlOpacity('shortcut:%d')" % spell_place) != 1:
+            raise Failure("dead, the spell shortcut is drawn at opacity %r, as if it could not be cast"
+                          % session.read("controlOpacity('shortcut:%d')" % spell_place))
         session.wait(2.2)                       # the notice is said once in a while: the next one is the shortcut's
         session.until("the notice to go", lambda: text("game.deadCannot") not in session.read("notices()"), 4)
         session.tap_control("shortcut:%d" % place)
@@ -2174,7 +2429,7 @@ def step_death(session, args):
         session.wait(1.6)
         camera_at_rest(session)
         result.append("a tap on the map, the sit button, a shortcut, its number key and the keys of a computer sent nothing; "
-                      "the sit button and the shortcuts dimmed")
+                      "the sit button and the item's shortcut dimmed, not the spell's")
 
         # The chat: a line goes out and comes back; the card leaves the field and its button free.
         said = "%s said while dead" % token()
@@ -2557,6 +2812,12 @@ def step_death(session, args):
                 login_slot(session)
                 log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
             except (Failure, SystemExit, KeyError, TypeError):
+                pass
+        if spell is not None:
+            try:
+                remove_spell_shortcut(session, spell)
+                close_skills(session)
+            except (Failure, SystemExit, KeyError, TypeError, ValueError):
                 pass
         if added is not None:
             try:
@@ -3725,6 +3986,12 @@ def step_party_answers(session, args):
         creates = sent("CMSG_PARTY_CREATE")
         invite_by_menu(session, guest)
         session.until("the party creation to be asked", lambda: sent("CMSG_PARTY_CREATE") == creates + 1, 6)
+        # Another skill's failure meanwhile (an emote's) is said as such, and the creation still waits.
+        feed(session, "SMSG_SKILL_FAILED", {"skill id": 1, "btype": 1, "type": 0})
+        noticed(session, "%s %s" % (text("skills.failed.emote"), text("skills.failed.why.0")),
+                "an emote's failure while a party is being started")
+        if not party_of(session)["starting"]:
+            raise Failure("an emote's failure ended the party creation under way: %r" % party_of(session))
         # As the server sends it (clif_skill_fail(sd, ONE, 0, 4): type 0, btype 4, the party's).
         feed(session, "SMSG_SKILL_FAILED", {"skill id": 1, "btype": 4, "type": 0})
         noticed(session, text("party.createNoSkill"), "a creation refused for want of a skill")
@@ -6508,6 +6775,8 @@ def step_catalog_includes(session, args):
         early = [f for f in start["files"] if f.startswith(("monsters/", "npcs/"))]
         if early:
             raise Failure("files a monster or NPC file includes were read at the start: %r" % early)
+        if got.get("skillSets") != [] or got.get("skillsRead") is not False:
+            raise Failure("a <set> in a monsters file was read as skills: %r (skills read: %r)" % (got.get("skillSets"), got.get("skillsRead")))
         if 9001 not in got["effects"]:
             raise Failure("the effect of a file included by a file included by settings.xml is unknown (files read: %r)" % files)
         # 2003 is in two files of several classes and 2050 in a list's own file and in the next list: the last
@@ -6561,7 +6830,7 @@ def step_catalog_includes(session, args):
                 raise Failure("a file that did not arrive once was asked for %r times, not twice" % {f: lost["reads"].get(f) for f in failing})
         said.append("test catalogs: %d files asked for 9 classes of 14, none at the start, none twice; the last read of a "
                     "class wins but over the game's own; a missing file and one that is not XML harm nothing; one that "
-                    "did not arrive is asked for again later; no offset is 1002"
+                    "did not arrive is asked for again later; no offset is 1002; a <set> outside skills.xml is no skill set"
                     % len([f for f in reads if f.startswith(("monsters/", "npcs/"))]))
     clear_windows(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
@@ -7861,11 +8130,29 @@ def step_player_fight(session, args):
                       and session.read("packetsSent()").get("CMSG_PLAYER_CHANGE_ACT", 0) > before, 3)
         press(session, "Shift")
         session.until("Left Shift to stop", lambda: not rival().get("attacked"), 3)
+        # The player whose menu was opened is the target, marked, but for spells only: X leaves it alone.
+        tap_being(session, FAKE_PLAYER, lambda: session.read("playerMenu()")["open"], "the player menu")
+        close_menu()
+        session.until("the player of the menu marked as the target", lambda: rival().get("target"), 3)
+        press(session, "x")
+        session.wait(0.8)
+        attacked = rival().get("attacked")
+        press(session, "Shift")
+        if attacked:
+            raise Failure("on a PvP map X attacked the player whose menu was opened, not picked with Q")
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 8)
+        if position(session) != (me["x"], me["y"]):
+            me = session.read("player()")
+            x, y = free_tiles(session, me, 1, apart=1)[0]
+            add_fake_player(session, x, y, "Rival test")
+            session.until("the fake player beside the local player again",
+                          lambda: (rival().get("x"), rival().get("y")) == (x, y), 3)
         press(session, "q")
         press(session, "x")
         session.until("X to attack the player picked with Q on a PvP map", lambda: rival().get("attacked"), 3)
         press(session, "Shift")
-        result.append("PvP map: Attack in the menu and Q then X attacked it; a tap only opened the menu")
+        result.append("PvP map: Attack in the menu and Q then X attacked it; a tap only opened the menu, and made it the "
+                      "target X leaves alone")
 
         # An attack on its way to a player (the menu's Attack, with the player some tiles away) ends when PvP
         # stops being allowed before it gets there: no attack is sent on arrival, and a notice says why.
@@ -11848,7 +12135,9 @@ STEPS = [
     Step("storage fed", step_storage_fed, "storage windows connection", wants=("storage_chest",)),
     Step("skills window", step_skills_window, "skills windows", option="teacher"),
     Step("spells", step_spells, "skills attacking chat items", option="teacher", wants=("summoner",)),
+    Step("spell on a player", step_spell_on_player, "skills players", needs=SECOND, option="teacher"),
     Step("skill failures", step_skill_failures, "skills notices"),
+    Step("skill damage", step_skill_damage, "skills attacking effects"),
     Step("keys fight", step_keys_fight, "attacking keys", option="summoner"),
     Step("fight", step_fight, "attacking", option="fight", wants=("summoner",)),
     Step("sound unlock", step_sound_unlock, "sound"),
