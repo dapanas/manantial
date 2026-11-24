@@ -49,7 +49,7 @@ and heard; `player()` and, for players, `beings()` carry `dir` (where it
 faces) and `shown` (what each equipment slot shows once replacements are applied: an item id, or a hair style
 as its negative; slots that show nothing left out). `notices()` gives the notices
 on screen and `packetsSent()` (how many packets of each name went to the map server) lets a test see that
-something sent nothing.
+something sent nothing; `packetTimes(name)` gives when the last few of a name went, in milliseconds of the page.
 For the screens: `windows()` says which one shows (`login`, `characterCreation`, `game`) and which window is
 open (`bag`, `status`, `quests`, `keys`, …); `login(user, password)` (with "new account" not ticked) and
 `createAccount(user, password)` (ticked) submit the login form, and `loginStatus()` gives its status line; its
@@ -81,7 +81,9 @@ layer over the beings draws, and so drawn again over it). Every entry of `beings
 have `gm` (an administrator), and every entry has `nameBox`, where its name was last drawn over the map (CSS pixels, measured
 through the size the drawing really has on screen; `null` when no name shows), and `sprites`: how many sprites the being is
 drawn with at the moment (an NPC of body, hair and three pieces of clothing has 5 once they are loaded).
-For the dialog: `dialog()` gives whether it is `open`, the `speaker`, the `text`, the `buttons` (their texts,
+For the dialog: `dialog()` gives whether it is `open`, whether it waits out of sight while the local player
+is dead (`covered`), whether its buttons take no tap yet (`deaf`: for a moment after they come without the
+player's doing), the `speaker`, the `text`, the `buttons` (their texts,
 in the order of `dialogButton:N`), the `input` of a prompt (`number`, `text` or `null`) and whether it has the
 focus (`inputFocused`), its `lines` as drawn (each a `separator` or its `text`, its own `color` and its `runs`:
 `text`, the text `code` that colors it, 0 to 9 or `null`, the `color` it is drawn with and whether it is drawn

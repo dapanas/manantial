@@ -449,8 +449,12 @@ were lost on the way while the page loaded).
   death again; `clif.cpp`, the `pc_isdead` checks): walking, attacking, sitting, picking up, talking to an NPC,
   and using, equipping, unequipping or dropping an item. A tap on the map, on the sit button or on a shortcut
   says "You cannot do that while dead" (once in a while, not at every tap), the shortcuts and the sit button are
-  dimmed, and the bag shows its items with their buttons unavailable and a line that says why; a dialog or a
-  shop open closes, as the server lets go of the NPC. What the server takes from a dead player works: the chat,
+  dimmed, and the bag shows its items with their buttons unavailable and a line that says why; a shop open
+  closes. A dialog open is covered, not ended: tmwAthena holds the NPC through a death (`pc_damage` leaves
+  `npc_id` alone) and lets go of it only at the map change of the respawn (`clif_parse_LoadEndAck`); a player
+  resurrected where it fell (an administrator's `@revive`, a script) finds the dialog again and answers it,
+  where a dialog ended at the death would leave the server waiting and the player unable to walk until the
+  next map change. A respawn ends it. What the server takes from a dead player works: the chat,
   whispers and the party chat (it relays each as anyone's), emotes, the online list, raising a stat, and
   everything of a party (inviting by `/party`, answering an invitation, leaving, kicking, the sharing); status,
   quests, settings, keys and the party window open as always. Trading is this client's own rule: the server
@@ -539,14 +543,19 @@ were lost on the way while the page loaded).
   While the storage is open the server takes no walk, attack, sit or drop, and neither does the client ask
   (`canAct`); the HUD's buttons are hidden as under any window. A dialog whose script waits for the storage to
   close (a banker's that goes on afterwards) stays alive out of sight behind the window and shows again, with
-  the script's next lines, when it closes; it takes no key meanwhile. A script that closed its dialog first
+  the script's next lines, when it closes; it takes no key meanwhile. The buttons of a dialog that come under
+  the finger without the player's doing take no tap for 350 ms (a key is not held back): those of a dialog
+  that shows when the storage window goes, of one a script opens by itself, of one back in sight after a
+  resurrection; a tap on its way to what was there would pick an option. What follows the player's own answer
+  ("Next", an option, a prompt's "Accept") within 2 s takes a tap at once. A script that closed its dialog first
   (`close2`), or had none, leaves nothing behind.
   Closing (the window's button, Escape) sends `CMSG_CLOSE_STORAGE` and closes at once; a field of the window
   that had the focus lets go of it. The server answers with `SMSG_PLAYER_STORAGE_CLOSE`; until that answer
   comes, a status the server sent before it heard the close (that of a move just asked) does not open the window
   again: it is held, and forgotten with the answer. With no answer in 3 s (the server held no storage open), a
-  status held opens the storage after all. The server takes one close every 100 ms: a second one within that
-  waits its turn. The server's `SMSG_PLAYER_STORAGE_CLOSE` also closes the window when it comes by itself: the
+  status held opens the storage after all. The server takes one close every 100 ms: each close waits its turn after the one
+  before it, whether that one went out or still waits. A close the server never answers, with no status since,
+  is told once more (the server answers every close of a storage it holds open). The server's `SMSG_PLAYER_STORAGE_CLOSE` also closes the window when it comes by itself: the
   server sends it when the player answers a trade request, accepting or declining (`trade.cpp`,
   `trade_tradeack`). The server closes the storage without a word on a map change, a respawn and the end of the
   session (`pc_setpos`, `map_quit`): the client then closes its window and sends nothing, at the map change's
