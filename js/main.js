@@ -3985,10 +3985,11 @@ function storagePicked() {
 }
 
 /** Puts a list of the storage window in line with its entries: {slot, item, amount, classes, label, name}. A
- *  slot drawn already stays as it is: with hundreds of slots, a move draws again only what it changed. */
+ *  slot drawn already stays as it is and where it is: with hundreds of slots, a move draws again only what it
+ *  changed, and the list stays scrolled where the player left it. */
 function drawStorageSlots(list, entries, from) {
   const drawn = new Map([...list.children].map((b) => [b.dataset.drawn, b]));
-  list.replaceChildren(...entries.map((e) => {
+  const wanted = entries.map((e) => {
     const signature = [e.slot, e.item, e.amount, e.classes, e.label, e.name].join('|');
     let b = drawn.get(signature);
     if (!b) {
@@ -3998,7 +3999,10 @@ function drawStorageSlots(list, entries, from) {
       if (e.label) b.dataset.label = e.label;
     }
     return b;
-  }));
+  });
+  const keep = new Set(wanted);
+  for (const b of [...list.children]) if (!keep.has(b)) b.remove();
+  wanted.forEach((b, i) => { if (list.children[i] !== b) list.insertBefore(b, list.children[i] || null); });
 }
 
 function drawStorage() {
@@ -5476,7 +5480,8 @@ window.webClient = {
    *  it in this session}); kept: how many slots of the storage hold something, whatever the search; picked:
    *  the item whose amount is being chosen, {from: 'stored' or 'bag', slot, amount, most: how many can be
    *  moved}, or null; emptyTexts: what the lists that show nothing say, the storage's first; dialogBehind: a
-   *  dialog waits out of sight behind the window; elements: the kinds of element its two lists hold. */
+   *  dialog waits out of sight behind the window; elements: the kinds of element its two lists hold; scrolled:
+   *  how far down the list of the storage is scrolled, in px. */
   storage: () => {
     const storage = world && world.storage;
     const open = !!storage && storage.open && !$('storage').hidden;
@@ -5490,9 +5495,14 @@ window.webClient = {
         equipped: !!entry.equipped, refused: storage.refused.has(entry.item) })),
       picked: picked ? { from: storagePick.from, slot: storagePick.slot, amount: storagePick.amount, most: picked.most } : null,
       emptyTexts: ['storage-stored-empty', 'storage-bag-empty'].filter((id) => testVisible($(id))).map((id) => $(id).textContent),
-      dialogBehind: open && !$('dialog').hidden,
+      dialogBehind: open && !$('dialog').hidden, scrolled: $('storage-stored').scrollTop,
       elements: [...new Set([...document.querySelectorAll('#storage-stored *, #storage-bag *')].map((e) => e.tagName.toLowerCase()))],
     };
+  },
+  /** Scrolls the storage window's list of the storage until storageItem:N is in sight, as a finger would. */
+  scrollStorageTo: (index) => {
+    const slot = document.querySelectorAll(TEST_LISTS.storageItem)[index];
+    if (slot) slot.scrollIntoView({ block: 'center' });
   },
   /** Writes in the storage window's search field, as typing would. */
   setStorageSearch: (text) => {
