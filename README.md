@@ -13,12 +13,11 @@ file server takes with `--game`: a name, texts, icons and a theme (see [the game
 ## Status
 
 It plays: login and account creation, several characters, walking by touch and by keyboard, NPC dialogs and
-shops, quests, fighting monsters and other players, dying with the game still in view, trade, parties (with
-their members on the minimap), chat with whispers and emotes, sound, and coming back by itself after a lost
+shops, storage, quests, fighting monsters and other players, dying with the game still in view, trade, parties
+(with their members on the minimap), chat with whispers and emotes, sound, and coming back by itself after a lost
 connection. [docs/features.md](docs/features.md) describes each feature.
 
-It does not do everything the Mana client does: skills and storage are missing,
-among others. [ROADMAP.md](ROADMAP.md) lists what is missing by priority, and
+It does not do everything the Mana client does: skills are missing, among others. [ROADMAP.md](ROADMAP.md) lists what is missing by priority, and
 [docs/mana-comparison.md](docs/mana-comparison.md) compares the two clients feature by feature.
 
 ## What it needs
@@ -78,6 +77,7 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/session.js` | Login: login server, char server, map server; creation of the account; the account's characters (enter, create, delete) and the change of character |
 | `js/party.js` | The local player's party: creating it by inviting, the invitation, the members and their HP, the sharing, the party chat, kicking and leaving, and every answer of the server |
 | `js/trade.js` | A trade with another player: the request, the two offers, confirming, agreeing, cancelling, and every answer of the server |
+| `js/storage.js` | The account's storage while the server holds it open: its lists, storing and retrieving, closing, and what the server refuses |
 | `js/reconnection.js` | The attempts to come back after a lost connection and their waits |
 | `js/resources.js` | Loading of XML and images; dyes for sprite sheets |
 | `js/sprites.js` | Animated sprites in the Mana ecosystem's XML format |

@@ -437,8 +437,8 @@ were lost on the way while the page loaded).
   player menu does: a double tap, or a tap on its way to something else, never respawns. On a phone held
   sideways the cards go to the top of the screen, between the player card and the minimap, clear of the chat
   field (three cards at once do not fit there). Whatever the player opens is over the cards, however tall a
-  game's texts and controls make it: a window, the bag, a dialog, a shop, the trade window, the chat and the
-  enlarged minimap; a card never takes a tap meant for them, and shows again when they close (a trade request
+  game's texts and controls make it: a window, the bag, a dialog, a shop, the trade window, the storage
+  window, the chat and the enlarged minimap; a card never takes a tap meant for them, and shows again when they close (a trade request
   or a party invitation that arrives behind a tall window waits there, and is declined by itself after its 30 s
   if never seen). The card takes
   no key, as the other cards: Enter writes in the chat as always and never respawns, a button reached with Tab
@@ -518,6 +518,53 @@ were lost on the way while the page loaded).
     are marked "changed".
   The server's configuration can turn trading off: `serve.py --no-trade` writes `"trade": false` in
   `config.json`, and then the player menu offers no trade, `/trade` says it is off and requests are declined.
+- Storage (`js/storage.js`), as in the Mana client against tmwAthena: the items an account keeps on the
+  server, shared by its characters. A script opens it (`openstorage`: a banker's dialog, a chest with no
+  dialog), and so does an administrator's `@storage`. The server sends the stored items in two lists, neither
+  when it would be empty, and then `SMSG_PLAYER_STORAGE_STATUS` (slots used and slots there are), which is
+  what opens the storage window, as in the Mana client: the lists wait for it, and an empty storage opens on
+  it alone.
+  The storage window: what is stored, with "used / maximum" as the server tells it, over what the character
+  carries (as the bag orders it), the same on a phone and on a computer; on a phone held sideways the two
+  lists go side by side. A search field narrows both lists to the items whose name holds what is typed (the
+  Mana client's storage window has one; a storage has 500 slots). A tap on an item there is one of moves it to
+  the other list; of an item with an amount above one the amount is chosen first, as in the trade window
+  (`−`, `+`, "All", then "Store N" or "Retrieve N"). The place where the amount is chosen is always there,
+  with a hint while nothing is picked, so that picking moves nothing under the finger; and for 350 ms after a
+  move the lists take no tap, since they flow anew and a double tap would move whatever came to stand there.
+  What is equipped is listed with its mark and can be stored: the server unequips it. No notice is shown per
+  item moved: the two lists show it.
+  While the storage is open the server takes no walk, attack, sit or drop, and neither does the client ask
+  (`canAct`); the HUD's buttons are hidden as under any window. A dialog whose script waits for the storage to
+  close (a banker's that goes on afterwards) stays alive out of sight behind the window and shows again, with
+  the script's next lines, when it closes; its keys do nothing meanwhile. A script that closed its dialog
+  first (`close2`), or had none, leaves nothing behind.
+  Closing (the window's button, Escape) sends `CMSG_CLOSE_STORAGE` and closes at once; the server's
+  `SMSG_PLAYER_STORAGE_CLOSE` closes it too (it sends it when the player accepts a trade). The server also
+  closes the storage without a word on a map change, a respawn and the end of the session (`pc_setpos`,
+  `map_quit`): the client then closes its window and sends nothing, at the map change's packet and on a lost
+  connection (the Mana client keeps its window, whose moves the server then drops). A death alone closes
+  nothing on the server (as read in `pc_damage`; not played against it): the window stays, with the death
+  card behind it, and items can still be moved, until the respawn.
+  What the server refuses without a word is not asked of it, and said instead: a new slot in a full storage,
+  more than 30,000 of an item in a slot (the amount offered stops at what still fits; stackable items of the
+  same id share a slot, equipment never does), and anything while a trade request waits, since the server
+  drops both moves while it holds the player as trading. The server does not pace the two moves (their flood
+  rate is off, unlike the trade's packets), so nothing is queued. An item that cannot be stored (mode 8 of
+  the server's item table, which no client data tells) is refused by the server with a line in English: the
+  client takes that line, says "… cannot be stored." in its own text, dims the item in the list and does not
+  ask for it again in that session; a server that words its line otherwise has it shown in the chat. A
+  retrieve that the bag or the weight refuses comes as a refused pick-up (`SMSG_PLAYER_INVENTORY_ADD` with a
+  failure): the notice gives the reason and names the item last asked for.
+  `SMSG_PLAYER_STORAGE_ADD` carries the amount added, not the total, and no item type: amounts add up in the
+  slot, and whether a new slot holds equipment comes from the item data. A list from the server is drawn as
+  what holds of it: a slot told twice keeps the last, a slot outside the storage, without an item or without
+  an amount is left out, and names and amounts are only ever text. A slot already drawn is kept as it is and
+  where it is, so a move in a storage of hundreds of slots draws again only what it changed and the list
+  stays scrolled where the player left it.
+  Whoever asks a player for a trade while a script holds that player's storage open is told it is busy, by
+  the server. A trade request or a party invitation that does arrive (a storage opened by `@storage`) shows
+  as a card behind the window, as with any window.
 - Fighting between players, only where tmwAthena allows it (`battle.cpp` `battle_check_target`, `pc.cpp`
   `pc_iskiller`): on a PvP map, which the server says on entering it (`SMSG_PVP_MAP_MODE` 1; it sends nothing on
   entering another map, so every map change starts without it), or between two players of the same PvP
@@ -805,6 +852,10 @@ with Left Ctrl held does not reach the page.
 
 In the trade window, Enter presses its main button (confirm, then agree) and Escape cancels the trade; the
 arrows and number keys do nothing there.
+
+In the storage window, Escape closes it and tells the server, and Enter presses the button that moves the
+amount chosen; the arrows, the number keys and Space do nothing there, nor in a dialog that waits behind it.
+In its search field Escape empties the field first. The Mana client has no key for the storage either.
 
 Not yet, because the feature is not there: `R` (refuse trades), `O` and Right Ctrl, Right
 Alt (outfits), `F4` (equipment window), `F5` (skills), `F8` (shortcut window), `F10` (debug),

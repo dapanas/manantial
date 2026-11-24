@@ -33,7 +33,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--page-background` | The page behind everything: around and under the game screen, and the browser bar of the neutral look | `#1c2027` |
 | `--screen-background` | Behind the login, character selection and character creation forms (any CSS background) | `linear-gradient(#2a313b, var(--page-background))` |
 | `--map-background` | The canvas where the map does not reach, and the minimap's | `#111418` |
-| `--surface` | Panels: the forms of the first screens, windows, dialog, bag, shop, trade; the chat field | `#f6f7f9` |
+| `--surface` | Panels: the forms of the first screens, windows, dialog, bag, shop, trade, storage; the chat field | `#f6f7f9` |
 | `--surface-raised` | Things on a panel: character cards, item slots, quests, trade offers, secondary buttons, key caps | `#ffffff` |
 | `--surface-input` | Text fields | `#ffffff` |
 | `--surface-pressed` | A card or slot while pressed | `#e3e7ed` |
@@ -174,7 +174,7 @@ step measures them); a theme that changes the surface should look at these too.
 | `--font-display` | The titles of the first screens | `var(--font-ui)` |
 | `--radius-small` | Text fields, item slots, HUD chips, chat lines | `8px` |
 | `--radius` | Buttons, cards, the minimap, boxes on panels | `10px` |
-| `--radius-large` | Windows, the dialog, the bag, the shop, the trade | `14px` |
+| `--radius-large` | Windows, the dialog, the bag, the shop, the trade, the storage | `14px` |
 | `--radius-panel` | The forms of the first screens | `14px` |
 | `--shadow` | The shadow of windows and forms | `0 6px 24px rgb(0 0 0 / 35%)` |
 
