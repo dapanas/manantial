@@ -20,6 +20,7 @@ Usage:
                 [--summoner NAME] [--announcer NAME] [--painter NAME --painter-item ID]
                 [--test-news]
                 [--storage-chest NAME] [--banker NAME --unstorable-item ID]
+                [--gender-npc NAME [--gendered-item ID]]
                 [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
                 [--second-user USER [--second-character NAME]]
                 [--creation-user USER [--creation-character NAME]] [--screenshots DIR]
@@ -80,6 +81,10 @@ Usage:
                       steps store and retrieve what the character carries (a piece of equipment and 3 or more
                       of another item) and end with the storage empty: what a run that failed left there is
                       retrieved by the next. Without it they say SKIP, or check only what is fed
+  --gender-npc NAME   an NPC with a menu of three options that give the character a gender: female, male and
+                      neutral, in that order (set Sex, 0; set Sex, 1; set Sex, 3). The character carries or
+                      wears the item --gendered-item ID (default 1202), a piece of equipment the client data
+                      draws differently on a female character. The step ends with the character neutral
   --banker NAME       an NPC with a menu of four options: the storage opened with its dialog waiting (it then
                       says a line that holds "closed again"), the storage opened after closing the dialog,
                       an item no storage takes given (--unstorable-item ID, its id), and that item taken back
@@ -494,6 +499,191 @@ def close_dialog(session, limit=10.0):
         except Failure:
             pass
     raise Failure("the dialog never closed")
+
+
+# --- gender -------------------------------------------------------------------------------------------
+
+GENDERS = (("F", 0, ("female", "unisex")), ("M", 1, ("male", "unisex")), (None, 3, ("other", "hidden", "unisex")))
+GENDER_NAMES = {"F": "female", "M": "male", None: "neutral"}
+
+
+def gender_sprites(session, hair_style, item):
+    """What the client data draws for each gender, read from the data itself and not through the client's
+    choice: {gender as player() tells it: {"body", "head" (the hair style's sprite file, without its dye),
+    "piece" (the item's sprite)}}, each None when the data has no drawing a character of that gender would get.
+    A drawing is for the genders its <sprite gender> names; "unisex", or none named, is for all."""
+    def sprites(text, only=None):
+        found = {}
+        for attributes, sprite in re.findall(r"<sprite\b([^>]*)>([^<]*)</sprite>", text or ""):
+            race = re.search(r'\brace="(-?\d+)"', attributes)
+            if only is not None and race and race.group(1) != only:
+                continue
+            gender = re.search(r'\bgender="(\w+)"', attributes)
+            found.setdefault(gender.group(1) if gender else "unisex", sprite.strip())
+        return found
+
+    race = session.js("window.webClient.dataFile('items/racesprite/item00100_Deprecated.xml')") or ""
+    base = re.search(r'<item\b[^>]*\bid="-100"[^>]*>(.*?)</item>', race, re.S)
+    bodies = sprites(base.group(1)) if base else {}
+    listed = session.js("window.webClient.dataFile('items/hairsprite/_include.xml')") or ""
+    file = next((name for name in re.findall(r'name="([^"]+)"', listed)
+                 if name.startswith("items/hairsprite/item%02d_" % hair_style)), None)
+    hair = sprites(session.js("window.webClient.dataFile(%s)" % json.dumps(file)), only="0") if file else {}
+    worn = item_index(session).get(str(item), {}).get("s", {})
+    pick = lambda drawings, names: next((drawings[name] for name in names if drawings.get(name)), None)
+    return {gender: {"body": pick(bodies, names), "head": pick(hair, names), "piece": pick(worn, names)}
+            for gender, _, names in GENDERS}
+
+
+def drawn_as(seen, wanted, gender, slot, who):
+    """Fails unless a player, as player() or beings() tells it, has that gender and is drawn with that gender's
+    body, hair and piece of the data."""
+    if not seen:
+        raise Failure("%s is not in view" % who)
+    name = GENDER_NAMES[gender]
+    if seen.get("gender") != gender:
+        raise Failure("%s has the gender %r, not %r (%s)" % (who, seen.get("gender"), gender, name))
+    want = wanted[gender]
+    if want["body"] and seen.get("body") != want["body"]:
+        raise Failure("%s, %s, is drawn with the body %r, not %r" % (who, name, seen.get("body"), want["body"]))
+    head = (seen.get("pieces", {}).get("head") or "").split("|")[0]
+    if want["head"] and head != want["head"].split("|")[0]:
+        raise Failure("%s, %s, is drawn with the hair %r, not %r" % (who, name, head, want["head"]))
+    if slot and want["piece"] and seen.get("pieces", {}).get(slot) != want["piece"]:
+        raise Failure("%s, %s, wears on its %s %r, not %r" % (who, name, slot, seen.get("pieces", {}).get(slot), want["piece"]))
+
+
+def distinct_drawings(wanted):
+    """How many different bodies, hairs and pieces the three genders have in this data, as a text."""
+    count = lambda key: len({wanted[gender][key] for gender, _, _ in GENDERS if wanted[gender][key]})
+    return "%d bodies, %d drawings of the hair and %d of the piece" % (count("body"), count("head"), count("piece"))
+
+
+def step_genders_in_view(session, args):
+    """A player of each gender, as the server tells them (0 female, 1 male, anything else neutral), is drawn
+    with that gender's body, hair and piece of the client data: the neutral one with the data's own neutral
+    drawings ("other", or "unisex" where there is none), not as a male one. Players that only this client sees."""
+    clear_windows(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    me = session.read("player()")
+    hair_style = 19 if session.js("window.webClient.dataFile('items/hairsprite/_include.xml')") and "item19_" in session.js(
+        "window.webClient.dataFile('items/hairsprite/_include.xml')") else me["hairStyle"] or 1
+    wanted = gender_sprites(session, hair_style, args.gendered_item)
+    if not wanted["F"]["body"]:
+        raise Skip("the client data has no body for a female character (items/racesprite)")
+    seen_as = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_PLAYER), None)
+    try:
+        for value, gender in ((0, "F"), (1, "M"), (3, None), (2, None), (0, "F"), (4, None)):
+            add_fake_player(session, me["x"] - 1, me["y"], "Gender %d" % value,
+                            look={"sex": value, "hair style": hair_style, "head mid": args.gendered_item})
+            def right():
+                seen = seen_as()
+                try:
+                    drawn_as(seen, wanted, gender, "torso", "a player of sex %d" % value)
+                except Failure:
+                    return False
+                return seen.get("sprites", 0) >= 3
+            try:
+                session.until("a player of sex %d drawn as %s" % (value, GENDER_NAMES[gender]), right, 6)
+            except Failure:
+                drawn_as(seen_as(), wanted, gender, "torso", "a player of sex %d" % value)
+                raise Failure("a player of sex %d has only %r of its sprites loaded: %r" % (value, (seen_as() or {}).get("sprites"), seen_as()))
+    finally:
+        remove_fakes(session)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "players of sex 0, 1, 3, 2 and 4 drawn female, male and neutral (%s), a change followed" % distinct_drawings(wanted)
+
+
+def step_gender(session, args):
+    """The local player's gender is its character's, and follows the server. The NPC of --gender-npc gives the
+    character each gender in turn, for real: at once the local player is drawn with that gender's body, hair
+    and piece of equipment (the item --gendered-item, worn), nothing it wears comes off, and the second player
+    sees the same. As female it leaves for the character selection, whose card shows the female body, comes
+    back in, and loses its connection: the gender stays. It ends neutral, as every character is born."""
+    other = second_player(args)
+    for player in (session, other):
+        clear_windows(player)
+        close_chat(player)
+    name = session.read("player()")["name"]
+    npc = find_being(session, args.gender_npc)
+    here = session.read("player()")
+    walk_next_to(other, {"x": here["x"], "y": here["y"], "name": name}, reach=3, taps=80)
+    item = args.gendered_item
+    worn = lambda: next((e for e in session.read("inventory()") if e["item"] == item and e["equipped"]), None)
+    if not worn():
+        bag = select_in_bag(session, item)
+        button = next((i for i, b in enumerate(bag["selected"]["buttons"]) if b["action"] and not b["disabled"]), None)
+        if button is None:
+            raise Failure("the bag offers no button to equip the item %d: %r" % (item, bag["selected"]["buttons"]))
+        session.tap_control("bagButton:%d" % button)
+        session.until("the item %d to be worn" % item, worn, 5)
+    close_bag(session)
+    slot = next((s for s, shown in session.read("player()")["shown"].items() if shown == item), None)
+    if not slot:
+        raise Failure("the item %d is worn and no equipment slot shows it: %r" % (item, session.read("player()")["shown"]))
+    wanted = gender_sprites(session, session.read("player()")["hairStyle"], item)
+    if not (wanted["F"]["piece"] and wanted["F"]["piece"] != wanted["M"]["piece"]):
+        raise Failure("the client data draws the item %d the same on a female and a male character: %r" % (item, wanted))
+
+    def give(option, gender):
+        """Asks the NPC for a gender and checks both players' sight of it."""
+        npc_now = find_being(session, args.gender_npc)
+        tap_being(session, npc_now["id"], lambda: len(session.read("dialog()")["buttons"]) >= 3, "the NPC's three genders")
+        session.tap_control("dialogButton:%d" % option)
+        what = GENDER_NAMES[gender]
+        try:
+            session.until("the local player to be %s" % what, lambda: session.read("player()")["gender"] == gender
+                          and session.read("player()")["body"] == wanted[gender]["body"], 6)
+        except Failure:
+            drawn_as(session.read("player()"), wanted, gender, slot, "the local player")
+            raise
+        close_dialog(session)
+        both_see(gender)
+        if not worn():
+            raise Failure("becoming %s took the item %d off, which every gender may wear" % (what, item))
+
+    def both_see(gender):
+        def settled(read, who):
+            def right():
+                try:
+                    drawn_as(read(), wanted, gender, slot, who)
+                except Failure:
+                    return False
+                return read().get("sprites", 3) >= 3
+            try:
+                return session.until("%s drawn as %s" % (who, GENDER_NAMES[gender]), right, 8)
+            except Failure:
+                drawn_as(read(), wanted, gender, slot, who)
+                raise
+        settled(lambda: session.read("player()"), "the local player")
+        settled(lambda: being(other, name), "%s as the second player sees it" % name)
+
+    said = []
+    give(1, "M")
+    give(0, "F")
+    said.append("male then female by the NPC, each drawn at once for the local player and for the second (%s)"
+                % distinct_drawings(wanted))
+    # Out to the character selection and back in: the card and the game draw the character's own gender.
+    change_character(session)
+    card = next((c for c in selection(session)["characters"] if c["name"] == name), None)
+    drawn_as(card, wanted, "F", None, "the card of %s in the character selection" % name)
+    enter_with(session, name)
+    in_view(session)
+    both_see("F")
+    said.append("female on its card of the character selection and back in the game")
+    comebacks = connection(session)["comebacks"]
+    session.js("window.webClient.dropConnection()")
+    session.until("the client to come back after a lost connection",
+                  lambda: connection(session)["comebacks"] > comebacks and connection(session)["status"] == "connected", 60)
+    both_see("F")
+    said.append("after a reconnection")
+    give(2, None)
+    said.append("neutral again with the data's neutral drawings")
+    for player in (session, other):
+        if player.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(player.read("errors()")[:3]))
+    return "; ".join(said)
 
 
 # --- steps --------------------------------------------------------------------------------------------
@@ -4508,6 +4698,11 @@ def create_a_character(session, other, args, user, password, name, existed):
         raise Failure("the screen still offers a gender to choose (controls %r, gender %r)"
                       % (offered, creation(other).get("gender")))
     body = creation(other)["preview"].get("gender", "missing")
+    # ...which is the neutral one, as the server creates every character.
+    neutral = gender_sprites(other, 1, 0)[None]["body"]
+    if body is not None or (neutral and creation(other)["preview"].get("body") != neutral):
+        raise Failure("the preview of a new character has the gender %r and the body %r, not the neutral one (%r)"
+                      % (body, creation(other)["preview"].get("body"), neutral))
 
     def change(what, control, key):
         """Taps a control and waits for the value and the drawing of the preview to change."""
@@ -10964,6 +11159,7 @@ GROUPS = {
     "effects": "particles: effects, status effects, floating text, missiles",
     "map": "what a map shows and keeps: tiles, chunks, masks, covered beings, map effects, ambient layers, a map change, the camera",
     "beings": "how beings are drawn: names, sprites, replacements, covered beings, the hover card",
+    "gender": "the three genders: players in view of each, the local player's own followed from the server",
     "attacking": "attacking monsters and players: the fight, PvP, missiles, floating text",
     "players": "the second player: seeing each other, sitting, turning, PvP between the two",
     "chat": "chat, whispers, the online list, commands, typed lines, completion, ignored players, emotes",
@@ -11016,6 +11212,7 @@ STEPS = [
     Step("neutral look", step_neutral_look, "theme"),
     Step("theme on canvas", step_theme_canvas, "theme beings"),
     Step("replacements", step_replacements, "beings"),
+    Step("genders in view", step_genders_in_view, "gender beings"),
     Step("stall", step_stall, "walking"),
     Step("smooth camera", step_smooth_camera, "walking map windows"),
     Step("camera shake", step_camera_shake, "map effects"),
@@ -11045,6 +11242,7 @@ STEPS = [
     Step("storage and a trade request", step_storage_trade, "storage trade", needs=SECOND, wants=("storage_chest",)),
     Step("party", step_party, "party chat", needs=SECOND),
     Step("dead player", step_dead_player, "players beings party", needs=SECOND),
+    Step("gender", step_gender, "gender players connection", needs=SECOND, option="gender_npc"),
     Step("party answers", step_party_answers, "party"),
     Step("party members", step_party_members, "party chat connection"),
     Step("party on the minimap", step_party_minimap, "party map"),
@@ -11289,6 +11487,8 @@ def main():
                              "reads it, and reads the server's news from it; without it the step feeds one")
     parser.add_argument("--banker")
     parser.add_argument("--storage-chest")
+    parser.add_argument("--gender-npc")
+    parser.add_argument("--gendered-item", type=int, default=1202)
     parser.add_argument("--unstorable-item", type=int)
     parser.add_argument("--fight", nargs="?", const=True, default=False, metavar="X,Y")
     parser.add_argument("--portal", metavar="X,Y", help="a portal of the map played, for the map change step")

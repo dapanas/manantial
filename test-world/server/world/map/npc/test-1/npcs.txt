@@ -167,3 +167,27 @@ test-1,24,26,0|script|Chest|111
     openstorage;
     end;
 }
+
+// --gender-npc: gives whoever asks the gender of the option chosen, in this order: female (0), male (1),
+// neutral (3). The server tells everyone in sight at once, the character too.
+test-1,22,29,0|script|Changer|200
+{
+    mesn;
+    mes "Which gender shall the server keep for you?";
+    menu
+        "Female.", L_Female,
+        "Male.", L_Male,
+        "Neutral.", L_Neutral;
+
+L_Female:
+    set Sex, 0;
+    close;
+
+L_Male:
+    set Sex, 1;
+    close;
+
+L_Neutral:
+    set Sex, 3;
+    close;
+}

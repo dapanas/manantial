@@ -32,6 +32,7 @@ the test room (24 x 24), joined by a portal each way. On the field:
 | Painter | `--painter`, `--painter-item` | Lines with text codes (colors, bold, links to an item the character carries, a key's name, a separator), codes that are none and text that would be markup in a page; then a prompt whose answer it says back, and a choice whose options carry codes |
 | Banker | `--banker`, `--unstorable-item` | Opens the storage from its dialog: with the dialog waiting behind, which goes on when the storage closes, or after closing it; lends the one item of the base that no storage takes, and takes it back, with whatever the character carries of its supplies beyond what the world gives (a test that failed with a supply stored makes the next login hand out another) |
 | Chest | `--storage-chest` | Opens the storage with no dialog |
+| Changer | `--gender-npc`, `--gendered-item` | Gives whoever asks the gender chosen: female, male or neutral (`set Sex`); the item is the supplies' shirt, which the base draws differently on a female character |
 
 Five Maggots live in a corner of the field. A hidden NPC gives every character that logs in what the test
 needs to carry: coins, a shirt and five of an item that is neither used nor worn (`supplies` in `world.json`).

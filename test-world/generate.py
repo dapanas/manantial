@@ -282,6 +282,30 @@ L_TakeBack:
     end;
 }
 """ % (place(n["chest"]), n["chest"]["name"], n["chest"]["class"])
+    text += ("\n// --gender-npc: gives whoever asks the gender of the option chosen, in this order: female (0), male (1),\n"
+             "// neutral (3). The server tells everyone in sight at once, the character too.\n")
+    text += """%s|script|%s|%d
+{
+    mesn;
+    mes "Which gender shall the server keep for you?";
+    menu
+        "Female.", L_Female,
+        "Male.", L_Male,
+        "Neutral.", L_Neutral;
+
+L_Female:
+    set Sex, 0;
+    close;
+
+L_Male:
+    set Sex, 1;
+    close;
+
+L_Neutral:
+    set Sex, 3;
+    close;
+}
+""" % (place(n["changer"]), n["changer"]["name"], n["changer"]["class"])
     return text
 
 
