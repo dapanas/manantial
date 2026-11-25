@@ -3135,6 +3135,12 @@ def tap_tab(session, index, close=False):
     session.tap_control(("chatTabClose:%d" if close else "chatTab:%d") % index)
 
 
+def close_whisper_tabs(session):
+    """Closes every whisper tab, by its ✕."""
+    for tab in [t for t in chat_tabs(session) if t["kind"] == "whisper"]:
+        close_tab(session, tab["name"])
+
+
 def open_tab(session, kind, name=None):
     """Opens the chat window if needed and taps a chat tab; waits for it to be the open one."""
     open_chat(session)
@@ -3287,6 +3293,8 @@ def step_whisper(session, args):
     whisperer's tab; a whisper to nobody refused."""
     other = second_player(args)
     me, them = session.read("player()")["name"], other.read("player()")["name"]
+    for player in (session, other):
+        close_whisper_tabs(player)       # those an earlier run left kept
     close_chat(other)
     sent = "%s secreto" % token()
     send_chat(session, "/w %s %s" % (quoted(them), sent))
@@ -3473,6 +3481,7 @@ def step_chat_tabs(session, args):
     me, them = session.read("player()")["name"], other.read("player()")["name"]
     for player in (session, other):
         clear_windows(player)
+        close_whisper_tabs(player)       # those an earlier run left kept
         close_chat(player)
     result = []
     # 1. A whisper that arrives with the chat closed: over the map, and in the whisperer's tab only, marked.
@@ -3594,7 +3603,9 @@ def step_chat_tabs(session, args):
     if strip["scrollWidth"] <= strip["clientWidth"] + 1:
         raise Failure("with %d tabs of long names the strip does not scroll sideways: %r" % (len(chat_tabs(session)), strip))
     if not chat_tabs(session)[tab_index(session, "whisper", names[-1])]["inView"]:
-        raise Failure("the tab just opened is out of the strip's view")
+        raise Failure("the tab just opened is out of the strip's view: %r" % chat_tabs(session))
+    if not strip["unreadLeft"] or strip["unreadRight"] or chat_tabs(session)[tab_index(session, "whisper", them)]["inView"]:
+        raise Failure("the marked tab of %s, out of view on the left, does not mark that edge only: %r" % (them, strip))
     three_screens(session, args, lambda what: chat_fits(session, what), "chat-tabs")
     for name in names:
         close_tab(session, name)
@@ -3700,7 +3711,7 @@ def step_item_links(session, args):
     if index is None:
         raise Failure("the line with a link shows no link to tap: %r" % [l for l in shown_lines(other) if l["text"] == said])
     other.tap_control("chatLink:%d" % index)
-    card = other.until("the item card", lambda: (lambda c: c["open"] and c)(item_card(other)), 3)
+    card = other.until("the item card with its icon", lambda: (lambda c: c["open"] and c["icon"] and c)(item_card(other)), 3)
     if (card["kind"], card["id"], card["name"]) != ("item", item, name) or card["buttons"]:
         raise Failure("the link opened the card %r" % card)
     if card["facts"] != other.read("itemFacts(%d)" % item) or not card["icon"]:
