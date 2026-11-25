@@ -21,7 +21,7 @@ Usage:
                 [--test-news]
                 [--storage-chest NAME] [--banker NAME --unstorable-item ID]
                 [--gender-npc NAME [--gendered-item ID]]
-                [--teacher NAME]
+                [--teacher NAME [--teacher-texts FILE]]
                 [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
                 [--second-user USER [--second-character NAME]]
                 [--creation-user USER [--creation-character NAME]] [--screenshots DIR]
@@ -94,6 +94,11 @@ Usage:
                       cooldown, "Glow cast on NAME." or "on yourself.", "You know no magic." without magic) and
                       "#dart" (an attack spell: look 1704, reach 4, icon 2000), and needs skills.xml to have a
                       tab Spells with Glow ("#glow <TARGET>") and Dart, as the test world's
+  --teacher-texts FILE  a JSON object with the words of a --teacher of another game, in place of the test world's:
+                      "tabs" ({"basic", "magic", "focus", "spells"}: the skill sets' names), "magic" and
+                      "magicLevel1" (magic's name and its level 1 description), "brawlingLevel2", "glow" and
+                      "dart" (the spells' names in skills.xml), "glowWords" and "dartWords" (what is typed),
+                      "noMagic", "castOn" (with {name}) and "yourself"; keys left out keep the test world's
   --banker NAME       an NPC with a menu of four options: the storage opened with its dialog waiting (it then
                       says a line that holds "closed again"), the storage opened after closing the dialog,
                       an item no storage takes given (--unstorable-item ID, its id), and that item taken back
@@ -811,6 +816,26 @@ SC_COOLDOWN, ATTACK_ICON = 71, 2000            # status effects of a spell's coo
 SPACED_NAME = "Ana  Paz the long one"          # a fake player's name: two spaces in a row, and long
 SPELL_LINE_MAX = 200                           # letters of a spell's line (js/shortcuts.js)
 OVERRIDE_DART = 1704                           # the weapon a dart spell shows (the test world's attack spell)
+# The words of the --teacher NPC's skills.xml and spells, the test world's; --teacher-texts FILE (JSON) names others
+# (a game's own, in its language), key by key.
+TEACHER_TEXTS = {
+    "tabs": {"basic": "Basic", "magic": "Magic", "focus": "Focus", "spells": "Spells"},
+    "magic": "Magic", "magicLevel1": "Casts level 1 spells.", "brawlingLevel2": "Fists hit much harder.",
+    "glow": "Glow", "dart": "Dart", "glowWords": "#glow", "dartWords": "#dart",
+    "noMagic": "You know no magic.", "castOn": "Glow cast on {name}.", "yourself": "yourself",
+}
+
+
+def taught(key):
+    return TEACHER_TEXTS[key]
+
+
+def tab_name(key):
+    return TEACHER_TEXTS["tabs"][key]
+
+
+def cast_on(name=None):
+    return TEACHER_TEXTS["castOn"].format(name=name or TEACHER_TEXTS["yourself"])
 
 
 def skills_of(session):
@@ -894,15 +919,15 @@ def step_skills_window(session, args):
             "the teacher's skills and 5 skill points")
     open_skills(session)
     window = skills_of(session)
-    for name in ("Basic", "Magic", "Focus", "Spells"):
+    for name in (tab_name(k) for k in ("basic", "magic", "focus", "spells")):
         if name not in window["tabs"]:
             raise Failure("the skills window's tabs are %r: no %r" % (window["tabs"], name))
-    magic = skill_tab(session, "Magic")
+    magic = skill_tab(session, tab_name("magic"))
     rows = {r["id"]: r for r in magic["rows"]}
     if set(rows) != {SKILL_MAGIC, SKILL_MAGIC_WAR}:
         raise Failure("the tab Magic shows %r, not magic and war magic" % [(r["id"], r["name"]) for r in magic["rows"]])
-    if rows[SKILL_MAGIC]["name"] != "Magic" or rows[SKILL_MAGIC]["level"] != 1 \
-            or rows[SKILL_MAGIC]["description"] != "Casts level 1 spells.":
+    if rows[SKILL_MAGIC]["name"] != taught("magic") or rows[SKILL_MAGIC]["level"] != 1 \
+            or rows[SKILL_MAGIC]["description"] != taught("magicLevel1"):
         raise Failure("magic at level 1 shows as %r" % rows[SKILL_MAGIC])
     session.until("the icons of the tab drawn", lambda: all(r["icon"] for r in skills_of(session)["rows"]), 4)
     session.tap_control("skillRow:%d" % [r["id"] for r in magic["rows"]].index(SKILL_MAGIC))
@@ -911,7 +936,7 @@ def step_skills_window(session, args):
         raise Failure("magic, which the server says cannot be raised, has the raise button on")
     said.append("tabs %s; magic and war magic at level 1 with the description of their level, magic not raisable"
                 % ", ".join(window["tabs"]))
-    focus = skill_tab(session, "Focus")
+    focus = skill_tab(session, tab_name("focus"))
     if {r["id"] for r in focus["rows"]} != {SKILL_POOL, SKILL_BRAWLING, SKILL_SPEED}:
         raise Failure("the tab Focus shows %r" % [(r["id"], r["name"]) for r in focus["rows"]])
     if focus["pointsText"] != page_text(session, "skills.points", {"n": 5}):
@@ -934,7 +959,7 @@ def step_skills_window(session, args):
         raise Failure("a double tap on the raise sent %d requests and left brawling at level %d"
                       % (sent(session, "CMSG_SKILL_LEVELUP_REQUEST") - raises, skill_row(session, SKILL_BRAWLING)["level"]))
     session.until("the raise on again after the server's answer", lambda: skills_of(session)["canRaise"], 3)
-    if skill_row(session, SKILL_BRAWLING)["description"] != "Fists hit much harder.":
+    if skill_row(session, SKILL_BRAWLING)["description"] != taught("brawlingLevel2"):
         raise Failure("brawling at level 2 says %r" % skill_row(session, SKILL_BRAWLING)["description"])
     session.tap_control("skillsRaise")
     session.until("brawling at level 3 and 2 points", lambda: skill_row(session, SKILL_BRAWLING)["level"] == 3
@@ -949,13 +974,13 @@ def step_skills_window(session, args):
     close_skills(session)
     teacher(session, args, FOCUS, lambda: known_skills(session).get(SKILL_BRAWLING, {}).get("active"), "brawling active")
     open_skills(session)
-    skill_tab(session, "Focus")
+    skill_tab(session, tab_name("focus"))
     if not skill_row(session, SKILL_BRAWLING)["active"] or skill_row(session, SKILL_SPEED)["active"]:
         raise Failure("with brawling active the window marks %r" % [(r["name"], r["active"]) for r in skills_of(session)["rows"]])
     close_skills(session)
     teacher(session, args, UNFOCUS, lambda: not known_skills(session)[SKILL_BRAWLING]["active"], "brawling no longer active")
     open_skills(session)
-    skill_tab(session, "Focus")
+    skill_tab(session, tab_name("focus"))
     if skill_row(session, SKILL_BRAWLING)["active"]:
         raise Failure("brawling deactivated is still marked")
     said.append("brawling marked while the server says it is the active focus, and unmarked")
@@ -1037,7 +1062,7 @@ def step_skills_window(session, args):
     said.append("the status window: job level 3, job experience 7 / %d, 2 skill points" % me["nextJobExperience"])
 
     open_skills(session)
-    skill_tab(session, "Focus")
+    skill_tab(session, tab_name("focus"))
     session.js("window.webClient.receivePacket('SMSG_PLAYER_SKILLS', {}, new Uint8Array(0))")
     session.until("every row gone from the open window when the server lists no skill",
                   lambda: not skills_of(session)["rows"] and not skills_of(session)["known"], 3)
@@ -1045,7 +1070,7 @@ def step_skills_window(session, args):
     teacher(session, args, FORGET, lambda: not (TAUGHT & set(known_skills(session))) and skills_of(session)["points"] == 0,
             "the skills taken away")
     open_skills(session)
-    skill_tab(session, "Magic")
+    skill_tab(session, tab_name("magic"))
     if skills_of(session)["rows"]:
         raise Failure("the skills taken away still show: %r" % skills_of(session)["rows"])
     close_skills(session)
@@ -1157,14 +1182,14 @@ def step_spells(session, args):
         raise Failure("the shortcut bar holds spells at the start: %r" % shortcuts(session))
     teacher(session, args, FORGET, lambda: SKILL_MAGIC not in known_skills(session), "magic taken away")
     since = len(chat_lines(session))
-    send_chat(session, "#glow")
-    script_said(session, "You know no magic.", since)
+    send_chat(session, taught("glowWords"))
+    script_said(session, taught("noMagic"), since)
     close_chat(session)
     teacher(session, args, TEACH, lambda: SKILL_MAGIC in known_skills(session)
             and session.read("player()")["mp"] == session.read("player()")["maxMp"], "magic and full MP")
     me = session.read("player()")
     since = len(chat_lines(session))
-    send_chat(session, "#glow")
+    send_chat(session, taught("glowWords"))
     seen = {"cooldown": False, "spent": False}
 
     def cast():
@@ -1173,8 +1198,8 @@ def step_spells(session, args):
         seen["spent"] |= now["mp"] == me["mp"] - 5
         return seen["cooldown"] and seen["spent"]
     session.until("5 MP spent and the cooldown on", cast, 4, step=0.05)
-    script_said(session, "Glow cast on yourself.", since)
-    if any("#glow" in l["text"] for l in chat_lines(session)[since:]):
+    script_said(session, cast_on(), since)
+    if any(taught("glowWords") in l["text"] for l in chat_lines(session)[since:]):
         raise Failure("the spell's line shows in the chat: %r" % chat_lines(session)[since:])
     close_chat(session)
     said.append("typed: refused without magic by the script's message; with it, 5 MP spent, the cooldown on, the "
@@ -1182,15 +1207,15 @@ def step_spells(session, args):
 
     try:
         open_skills(session)
-        spells = skill_tab(session, "Spells")
-        if [r["name"] for r in spells["rows"]] != ["Glow", "Dart"] or any(r["level"] for r in spells["rows"]):
+        spells = skill_tab(session, tab_name("spells"))
+        if [r["name"] for r in spells["rows"]] != [taught("glow"), taught("dart")] or any(r["level"] for r in spells["rows"]):
             raise Failure("the tab Spells shows %r" % spells["rows"])
         session.tap_control("skillShortcut:0")
-        session.until("the glow on the shortcut bar", lambda: [s["spell"] for s in spell_shortcuts(session)] == ["#glow <TARGET>"], 3)
-        session.js("window.webClient.setSpellLine('  #glow  ')")
+        session.until("the glow on the shortcut bar", lambda: [s["spell"] for s in spell_shortcuts(session)] == [taught("glowWords") + " <TARGET>"], 3)
+        session.js("window.webClient.setSpellLine('  %s  ')" % taught("glowWords"))
         session.tap_control("spellAdd")
         session.until("the line written on the shortcut bar", lambda: [s["spell"] for s in spell_shortcuts(session)]
-                      == ["#glow <TARGET>", "#glow"], 3)
+                      == [taught("glowWords") + " <TARGET>", taught("glowWords")], 3)
         close_skills(session)
         if args.screenshots:
             session.screenshot(args.screenshots / "phone-spell-shortcuts.png")
@@ -1202,11 +1227,11 @@ def step_spells(session, args):
         session.wait(0.4)
         since = len(chat_lines(session))
         session.tap_control("shortcut:%d" % on_target)
-        script_said(session, "Glow cast on %s." % npc["name"], since)
+        script_said(session, cast_on(npc["name"]), since)
         session.wait(0.4)
         since, before = len(chat_lines(session)), sent(session, "CMSG_CHAT_MESSAGE")
         session.double_tap("shortcut:%d" % plain)
-        script_said(session, "Glow cast on yourself.", since)
+        script_said(session, cast_on(), since)
         session.wait(0.6)
         if sent(session, "CMSG_CHAT_MESSAGE") != before + 1:
             raise Failure("two quick taps sent %d lines" % (sent(session, "CMSG_CHAT_MESSAGE") - before))
@@ -1215,7 +1240,7 @@ def step_spells(session, args):
         session.wait(0.4)
         since = len(chat_lines(session))
         session.tap_control("shortcut:%d" % on_target)
-        script_said(session, "Glow cast on yourself.", since)
+        script_said(session, cast_on(), since)
         said.append("the glow from skills.xml and a line written put on the shortcut bar; a tap cast it on the "
                     "teacher picked with N, two quick taps sent one line, and without a target nobody was named")
 
@@ -1239,8 +1264,8 @@ def step_spells(session, args):
             session.wait(0.4)
             since = len(chat_lines(session))
             session.tap_control("shortcut:%d" % on_target)
-            script_said(session, "Glow cast on %s." % SPACED_NAME, since)
-            long_line = "#glow <TARGET> " + "x" * (SPELL_LINE_MAX - len("#glow <TARGET> "))
+            script_said(session, cast_on(SPACED_NAME), since)
+            long_line = taught("glowWords") + " <TARGET> " + "x" * (SPELL_LINE_MAX - len(taught("glowWords") + " <TARGET> "))
             add_written_spell(session, long_line)
             close_skills(session)
             place = next(i for i, s in enumerate(shortcuts(session)) if s and s.get("spell") == long_line)
@@ -1268,7 +1293,7 @@ def step_spells(session, args):
         x, y = position(session)
         session.until("a monster beside the player", lambda: any(max(abs(m["x"] - x), abs(m["y"] - y)) <= 3 for m in monsters()), 5)
         weapon = session.read("player()")["shown"].get("weapon")
-        send_chat(session, "#dart")
+        send_chat(session, taught("dartWords"))
         close_chat(session)
         session.until("the dart's look, icon and reach", lambda: (lambda p: p["shown"].get("weapon") == OVERRIDE_DART
                       and p["attackRange"] == 4)(session.read("player()"))
@@ -1392,11 +1417,11 @@ def step_spell_on_player(session, args):
     walk_next_to(other, {"x": first["x"], "y": first["y"], "name": first["name"]}, reach=2, taps=80)
     other.until("the second player to stop", lambda: not other.read("player()")["moving"], 6)
     seen = session.until("the second player in view", lambda: being(session, name), 6)
-    glow = "#glow <TARGET>"
+    glow = taught("glowWords") + " <TARGET>"
     try:
         open_skills(session)
-        spells = skill_tab(session, "Spells")
-        session.tap_control("skillShortcut:%d" % [r["name"] for r in spells["rows"]].index("Glow"))
+        spells = skill_tab(session, tab_name("spells"))
+        session.tap_control("skillShortcut:%d" % [r["name"] for r in spells["rows"]].index(taught("glow")))
         session.until("the glow on the shortcut bar", lambda: any(s["spell"] == glow for s in spell_shortcuts(session)), 3)
         close_skills(session)
         press(session, "Shift")      # no target left from before
@@ -1406,7 +1431,7 @@ def step_spell_on_player(session, args):
         session.wait(0.4)
         since = len(chat_lines(session))
         session.tap_control("shortcut:%d" % next(i for i, s in enumerate(shortcuts(session)) if s and s.get("spell") == glow))
-        script_said(session, "Glow cast on %s." % name, since)
+        script_said(session, cast_on(name), since)
     finally:
         press(session, "Shift")
         close_chat(session)
@@ -12374,6 +12399,7 @@ def main():
     parser.add_argument("--banker")
     parser.add_argument("--storage-chest")
     parser.add_argument("--teacher")
+    parser.add_argument("--teacher-texts", type=Path)
     parser.add_argument("--gender-npc")
     parser.add_argument("--gendered-item", type=int, default=1202)
     parser.add_argument("--unstorable-item", type=int)
@@ -12402,6 +12428,10 @@ def main():
     parser.add_argument("--log", type=Path, metavar="FILE",
                         help="also write the run to this file: when it started, its options, every line, the result")
     args = parser.parse_args()
+    if args.teacher_texts:
+        texts = json.loads(args.teacher_texts.read_text(encoding="utf-8"))
+        TEACHER_TEXTS["tabs"].update(texts.pop("tabs", {}))
+        TEACHER_TEXTS.update(texts)
     check_steps()
     if args.list:
         print("\n".join(list_steps(args, given=bool(args.url))))
