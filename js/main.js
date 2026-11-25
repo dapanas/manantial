@@ -5054,7 +5054,9 @@ function drawChatBar(reveal = false) {
     box.dataset.key = tab.key;
     const unread = chatTabs.unread.has(tab.key);
     const label = tab.kind === 'general' ? t('chat.tab.general') : tab.kind === 'party' ? t('chat.party') : tab.name;
-    const button = createButton('', () => { openChatTab(tab.key); $('chat-input').focus(); }, 'chat-tab-name');
+    // On a touch screen the focus stays out of the field, so the on-screen keyboard does not cover the lines the
+    // player opened the tab to read.
+    const button = createButton('', () => { openChatTab(tab.key); if (keyboardFirst()) $('chat-input').focus(); }, 'chat-tab-name');
     button.setAttribute('role', 'tab');
     button.setAttribute('aria-selected', String(tab.key === chatTabs.open));
     button.dataset.unread = String(unread);
