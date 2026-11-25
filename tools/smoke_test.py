@@ -3730,6 +3730,13 @@ def chat_link_index(session, target, text=None):
     return None
 
 
+def tap_link(session, index):
+    """Taps the link chatLink:N, scrolled into the history's view first, as a finger would find it."""
+    session.js("document.querySelectorAll('#chat-history .text-link')[%d].scrollIntoView({block: 'nearest'})" % index)
+    session.wait(0.2)
+    session.tap_control("chatLink:%d" % index)
+
+
 def item_card(session):
     return session.read("itemCard()")
 
@@ -3790,7 +3797,7 @@ def step_item_links(session, args):
     drawn = next(l for l in shown_lines(other) if l["text"] == said)["links"]
     if drawn != wanted:
         raise Failure("the line with a link draws the links %r, not %r" % (drawn, wanted))
-    other.tap_control("chatLink:%d" % index)
+    tap_link(other, index)
     card = other.until("the item card with its icon", lambda: (lambda c: c["open"] and c["icon"] and c)(item_card(other)), 3)
     if (card["kind"], card["id"], card["name"]) != ("item", item, name) or card["buttons"]:
         raise Failure("the link opened the card %r" % card)
@@ -3898,7 +3905,7 @@ def step_item_links(session, args):
             color = (link if run["link"] else line["color"]) if run["code"] is None else codes[run["code"]]
             if run["color"] != color:
                 raise Failure("in a chat line %r (code %r) is drawn in %s, not %s" % (run["text"], run["code"], run["color"], color))
-        session.tap_control("chatLink:%d" % chat_link_index(session, "m1002"))
+        tap_link(session, chat_link_index(session, "m1002"))
         card = session.until("the monster card", lambda: (lambda c: c["open"] and c["drawn"] and c)(item_card(session)), 5)
         if (card["kind"], card["id"], card["name"]) != ("monster", 1002, monster) or card["buttons"]:
             raise Failure("the monster link opened the card %r" % card)
@@ -3949,7 +3956,7 @@ def step_item_links(session, args):
         "description": " ".join(["A description long enough to wrap over many lines of the card."] * 8)})))
     try:
         def check(what):
-            session.tap_control("chatLink:%d" % index)
+            tap_link(session, index)
             session.until("the item card", lambda: item_card(session)["open"], 3)
             session.frames(2)
             card_fits(session, what + ", with long texts")
