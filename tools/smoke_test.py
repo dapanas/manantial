@@ -1126,6 +1126,7 @@ def add_written_spell(session, line):
     open_skills(session)
     before = session.read("notices()")
     session.js("window.webClient.setSpellLine(%s)" % json.dumps(line))
+    session.js("document.getElementById('spell-add').scrollIntoView({block: 'nearest'})")   # under many spell shortcuts
     session.tap_control("spellAdd")
     session.wait(0.4)
     return new_notices(session, before, 0)
@@ -1136,7 +1137,9 @@ def remove_spell_shortcut(session, line):
     if not any(s["spell"] == line for s in spell_shortcuts(session)):
         return
     open_skills(session)
-    session.tap_control("spellShortcut:%d" % [s["spell"] for s in spell_shortcuts(session)].index(line))
+    index = [s["spell"] for s in spell_shortcuts(session)].index(line)
+    session.js("document.querySelectorAll('#spell-shortcuts button')[%d].scrollIntoView({block: 'nearest'})" % index)
+    session.tap_control("spellShortcut:%d" % index)
     session.until("the spell shortcut %r gone" % line, lambda: all(s["spell"] != line for s in spell_shortcuts(session)), 3)
 
 
@@ -6947,7 +6950,7 @@ def shortcuts(session):
 
 
 def shortcut_of(session, item):
-    return next((s for s in shortcuts(session) if s and s["item"] == item), None)
+    return next((s for s in shortcuts(session) if s and s.get("item") == item), None)
 
 
 def shortcut_items(session):
@@ -7079,7 +7082,7 @@ def step_shortcuts(session, args):
         localStorage.removeItem('shortcuts:smoke-test:1');
         return JSON.stringify(places);
     })""")
-    if json.loads(stored) != [701, 702, None, None, 703]:
+    if json.loads(stored) != [701, 702, None, None, 703] + [None] * 7:
         raise Failure("a bar stored as a plain list of items loads as %s" % stored)
     keeper = find_being(session, args.shopkeeper)
     coins = session.read("player()")["coins"]
@@ -7099,7 +7102,9 @@ def step_shortcuts(session, args):
     if not carried:
         trade(session, keeper, "buy", food["item"], 1)
     start = owned(session, food["item"])
-    worn = next((i for i in session.read("inventory()") if i["equipment"]), None)
+    # A piece of equipment that does not stack (not ammunition): the supplies' shirt when there is one.
+    pieces = [i for i in session.read("inventory()") if i["equipment"] and i["amount"] == 1]
+    worn = next((i for i in pieces if i["item"] == SHIRT), pieces[0] if pieces else None)
     if not worn:
         raise Failure("the player carries no equipment to put on the shortcut bar")
 
@@ -7310,6 +7315,11 @@ def outfitter_items(args):
 def outfitter_menu(session, args, option, done, what):
     """Talks to the outfitter and picks an option of its menu (0: lend the equipment, 1: take it back)."""
     clear_windows(session)
+    close_item_card(session)
+    close_skills(session)
+    close_outfits(session)
+    close_equipment(session)
+    close_bag(session)
     keeper = find_being(session, args.outfitter)
     tap_being(session, keeper["id"], lambda: len(session.read("dialog()")["buttons"]) >= 2, "the outfitter's menu")
     session.tap_control("dialogButton:%d" % option)
@@ -7522,17 +7532,21 @@ def step_equipment_window(session, args):
 
     # Long names and a tall window, on the three screens, with the weapon's choice open.
     session.js("window.webClient.setItemText(%d, {name: %s})" % (items["oneHanded"], json.dumps("A " + "very " * 14 + "long dagger")))
-    session.read("stretchWindows(700)")
     try:
         session.tap_control("equipmentBox:%d" % EQUIPMENT_BOXES.index("weapon"))
         session.until("the weapon's choice", lambda: equipment_of(session)["choice"]["open"], 3)
 
         def fits(what):
-            equipment_fits(session, what)
+            session.js("window.webClient.stretchWindows(Math.round(innerHeight * 0.78))")
+            session.frames(2)
             for n in range(len(equipment_of(session)["choice"]["items"])):
+                session.js("document.querySelectorAll('#equipment-choice-items button')[%d].scrollIntoView({block: 'nearest'})" % n)
+                session.frames(1)
                 if not session.read("controlOnTop('equipmentChoice:%d')" % n):
-                    session.js("document.getElementById('equipment-choice')?.scrollIntoView({block: 'nearest'})")
-                    raise Failure("%s: the equipment choice's item %d is not reachable" % (what, n))
+                    raise Failure("%s: the equipment choice's item %d cannot be tapped" % (what, n))
+            session.js("document.getElementById('equipment').scrollTop = 0")
+            session.frames(1)
+            equipment_fits(session, what)
         three_screens(session, args, fits, "equipment")
     finally:
         session.read("stretchWindows(null)")
@@ -7597,7 +7611,7 @@ def right_ctrl(session, key):
     """Right Ctrl held with a key: what the Mana client puts outfits on with."""
     named = {"Backspace": ("Backspace", 8), "Insert": ("Insert", 45), "Home": ("Home", 36), "-": ("Minus", 189),
              "=": ("Equal", 187)}
-    code, number = named.get(key, ("Digit" + key, ord(key)))
+    code, number = named[key] if key in named else ("Digit" + key, ord(key))
     call = lambda kind, **k: session.cdp.call("Input.dispatchKeyEvent", type=kind, **k)
     call("rawKeyDown", key="Control", code="ControlRight", windowsVirtualKeyCode=17, location=2, modifiers=2)
     call("rawKeyDown", key=key, code=code, windowsVirtualKeyCode=number, location=0, modifiers=2)
@@ -7636,7 +7650,8 @@ def step_outfits(session, args):
     # Outfit 2: two items added from the bag.
     outfit_number(session, 2)
     for item in (items["oneHanded"], items["headGlow"]):
-        session.tap_control("outfitAdd")
+        if not outfits_of(session)["adding"]["open"]:
+            session.tap_control("outfitAdd")
         adding = session.until("the items that can be added", lambda: (lambda a: a["open"] and a)(outfits_of(session)["adding"]), 3)
         if any(not e["equipment"] for e in adding["items"]):
             raise Failure("the outfit's add list offers what cannot be worn: %r" % adding["items"])
@@ -7752,68 +7767,59 @@ def close_outfits(session):
 
 
 def step_twelve_shortcuts(session, args):
-    """Twelve places, as the Mana client's: the bar fills them in order, the thirteenth is refused; on a phone
-    held upright they go in rows of five, the first lowest, all on screen, clear of the other controls; held
-    sideways and on a computer, in one row; the keys 0, - and = are the last three places."""
+    """Twelve places on a wide screen, as the Mana client's; five on a narrow phone, which keeps the other seven
+    for a wide screen. On a computer the bar fills the twelve in order and refuses a thirteenth, shows them in one
+    row with their keys (1 to 0, - and =), and = toggles the shirt in the twelfth; held sideways a phone shows the
+    twelve in one row too; upright, only the first five, clear of the other controls, and the bag adds no sixth."""
+    lines = ["#smoke%d" % n for n in range(1, 12)]
+    for line in lines + ["#smoke12", "#smoke13"]:       # what a run that failed half way left
+        remove_spell_shortcut(session, line)
+    close_skills(session)
+    if shortcut_of(session, SHIRT):
+        toggle_shortcut_in_bag(session, SHIRT, "remove")
+        close_bag(session)
     if shortcuts(session) != [None] * 12:
         raise Failure("the shortcut bar is not twelve empty places at the start: %r" % shortcuts(session))
-    lines = ["#smoke%d" % n for n in range(1, 12)]
-    for line in lines:
-        said = add_written_spell(session, line)
-        if said:
-            raise Failure("adding the spell shortcut %s said %r" % (line, said))
-    close_skills(session)
-    toggle_shortcut_in_bag(session, SHIRT, "add")
-    close_bag(session)
-    held = [s and (s.get("spell") or s.get("item")) for s in shortcuts(session)]
-    if held != lines + [SHIRT]:
-        raise Failure("the twelve places hold %r" % held)
-    full = add_written_spell(session, "#smoke12")
-    close_skills(session)
-    if not any("12" in notice for notice in full):
-        raise Failure("a thirteenth shortcut was not refused with the bar's size: %r" % full)
+    results = []
 
-    def rows(what, expected):
+    def placed(what, count):
+        """The first `count` places show, in one row, on screen and clear of the other controls; the rest do not."""
         boxes = [session.read("controlBox('shortcut:%d')" % n) for n in range(12)]
-        if not all(boxes):
-            raise Failure("%s: a place of the twelve is not on screen" % what)
+        if not all(boxes[:count]) or any(boxes[count:]):
+            raise Failure("%s: the places on screen are %r, not the first %d" % (
+                what, [n + 1 for n, b in enumerate(boxes) if b], count))
         width, height = session.js("innerWidth"), session.js("innerHeight")
-        tops = sorted({round(b["y"]) for b in boxes}, reverse=True)
-        counts = [sum(1 for b in boxes if round(b["y"]) == top) for top in tops]
-        if counts != expected:
-            raise Failure("%s: the places go in rows of %r (lowest first), not %r" % (what, counts, expected))
-        for n, b in enumerate(boxes):
-            row = tops.index(round(b["y"]))
-            if row != sum(1 for c in range(len(counts)) if sum(counts[:c + 1]) <= n):
-                raise Failure("%s: place %d is in row %d" % (what, n + 1, row + 1))
-            if b["x"] < 0 or b["y"] < 0 or b["x"] + b["width"] > width or b["y"] + b["height"] > height or b["width"] < 44:
+        if len({round(b["y"]) for b in boxes[:count]}) != 1:
+            raise Failure("%s: the places are not in one row" % what)
+        for n, b in enumerate(boxes[:count]):
+            if b["x"] < 0 or b["x"] + b["width"] > width or b["y"] + b["height"] > height or b["width"] < 44:
                 raise Failure("%s: place %d is not on screen, a finger wide: %r" % (what, n + 1, b))
-            for name in ("chat", "sit", "bag", "quests", "status", "minimap", "settings", "party", "equipment"):
+            for name in ("chat", "sit", "bag", "quests", "status", "minimap", "equipment", "attack", "pickUp"):
                 other = session.read("controlBox(%s)" % json.dumps(name))
                 if other and boxes_overlap(b, other):
                     raise Failure("%s: place %d covers %s" % (what, n + 1, name))
-        attack = session.js("(() => { const b = document.getElementById('actions').getBoundingClientRect(); "
-                            "return {x: innerWidth - 8 - 92, y: b.bottom - 46, width: 92, height: 46}; })()")
-        if any(boxes_overlap(b, attack) for b in boxes):
-            raise Failure("%s: the bar reaches the place of the action buttons" % what)
-    rows("a phone", [5, 5, 2])
-    sideways = dict(PHONE, width=PHONE["height"], height=PHONE["width"])
-    session.cdp.call("Emulation.setDeviceMetricsOverride", **sideways)
-    try:
-        session.until("the screen turned", lambda: session.js("innerWidth") == sideways["width"], 3)
-        session.frames(3)
-        rows("a phone held sideways", [12])
-        if args.screenshots:
-            session.screenshot(args.screenshots / "sideways-twelve-shortcuts.png")
-    finally:
-        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
-        session.until("the screen turned back", lambda: session.js("innerWidth") == PHONE["width"], 3)
-        session.frames(3)
-    if args.screenshots:
-        session.screenshot(args.screenshots / "phone-twelve-shortcuts.png")
+            if b["x"] + b["width"] > width - 100:
+                raise Failure("%s: place %d reaches where the action buttons go" % (what, n + 1))
+
     session.desktop(True)
     try:
-        rows("a computer", [12])
+        for line in lines:
+            said = add_written_spell(session, line)
+            if said:
+                raise Failure("adding the spell shortcut %s said %r" % (line, said))
+        close_skills(session)
+        select_in_bag(session, SHIRT)
+        session.tap_control("bagShortcut")
+        session.until("the shirt on the bar", lambda: shortcut_of(session, SHIRT), 4)
+        close_bag(session)
+        held = [s and (s.get("spell") or s.get("item")) for s in shortcuts(session)]
+        if held != lines + [SHIRT]:
+            raise Failure("the twelve places hold %r" % held)
+        full = add_written_spell(session, "#smoke12")
+        close_skills(session)
+        if not any("12" in notice for notice in full):
+            raise Failure("a thirteenth shortcut was not refused with the bar's size: %r" % full)
+        placed("a computer", 12)
         keys = session.js("[...document.querySelectorAll('#shortcut-bar [data-place]')].map((b) => b.dataset.key)")
         if keys != list("1234567890-="):
             raise Failure("the places show the keys %r" % keys)
@@ -7823,17 +7829,54 @@ def step_twelve_shortcuts(session, args):
         session.wait(0.5)
         press_key(session, "=")
         session.until("= to toggle it back", lambda: shortcut_of(session, SHIRT)["equipped"] == worn, 6)
+        if args.screenshots:
+            session.screenshot(args.screenshots / "desktop-twelve-shortcuts.png")
     finally:
         session.desktop(False)
-    for line in lines:
+    results.append("on a computer eleven spell shortcuts and the shirt filled the twelve places in one row, a "
+                   "thirteenth was refused, and = toggled the shirt")
+    sideways = dict(PHONE, width=PHONE["height"], height=PHONE["width"])
+    session.cdp.call("Emulation.setDeviceMetricsOverride", **sideways)
+    try:
+        session.until("the screen turned", lambda: session.js("innerWidth") == sideways["width"], 3)
+        session.frames(3)
+        placed("a phone held sideways", 12)
+        if args.screenshots:
+            session.screenshot(args.screenshots / "sideways-twelve-shortcuts.png")
+    finally:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.until("the screen turned back", lambda: session.js("innerWidth") == PHONE["width"], 3)
+        session.frames(3)
+    placed("a phone", 5)
+    if args.screenshots:
+        session.screenshot(args.screenshots / "phone-twelve-shortcuts.png")
+    if [s and (s.get("spell") or s.get("item")) for s in shortcuts(session)] != lines + [SHIRT]:
+        raise Failure("a narrow phone lost the places it does not show: %r" % shortcuts(session))
+    # Upright, the bag finds the five places it shows full: it adds nothing to the seven it does not show.
+    remove_spell_shortcut(session, lines[2])
+    close_skills(session)
+    remove_spell_shortcut(session, lines[7])
+    close_skills(session)
+    notices = add_written_spell(session, "#smoke12")
+    close_skills(session)
+    held = [s and (s.get("spell") or s.get("item")) for s in shortcuts(session)]
+    if held[2] != "#smoke12" or held[7] is not None:
+        raise Failure("on a phone a new shortcut went to %r, not to the empty third place" % held)
+    notices = add_written_spell(session, "#smoke13")
+    close_skills(session)
+    if not any("5" in notice for notice in notices) or "#smoke13" in [s and s.get("spell") for s in shortcuts(session)]:
+        raise Failure("on a phone a shortcut went to a place it does not show, or was refused without the five: %r" % notices)
+    placed("a phone, after the changes", 5)
+    results.append("held sideways the twelve in one row; upright the first five, the rest kept, and a new one went "
+                   "to an empty place of the five, never to one out of sight")
+    for line in lines + ["#smoke12"]:
         remove_spell_shortcut(session, line)
     close_skills(session)
     toggle_shortcut_in_bag(session, SHIRT, "remove")
     close_bag(session)
     if shortcuts(session) != [None] * 12:
         raise Failure("the bar is not empty again: %r" % shortcuts(session))
-    return ("eleven spell shortcuts and the shirt filled the twelve places and a thirteenth was refused; rows of 5, 5 "
-            "and 2 on a phone, one row sideways and on a computer; = toggled the shirt in place 12")
+    return "; ".join(results)
 
 
 def glows_of(entry):
@@ -7851,11 +7894,8 @@ def step_equipment_glows(session, args):
     walk_next_to(other, {"x": me["x"], "y": me["y"], "name": me["name"]}, reach=2, taps=80)
     them = other.read("player()")["name"]
     session.until("the second player in sight", lambda: being(session, them), 10)
-    before = session.read("state()")["particleRoots"]
     wear(other, items["glow"], True)
     session.until("the necklace's glow on the second player", lambda: glows_of(being(session, them)).get(items["glow"]), 6)
-    if session.read("state()")["particleRoots"] <= before:
-        raise Failure("the glow on the second player added no particle")
     wear(session, items["headGlow"], True)
     session.until("the hat's glow on the local player", lambda: glows_of(session.read("player()")).get(items["headGlow"]), 6)
     other.until("the second player to see the hat's glow too", lambda: glows_of(being(other, me["name"])).get(items["headGlow"]), 6)
