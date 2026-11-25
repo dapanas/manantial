@@ -443,10 +443,32 @@ A step of a dialog where the script asks the player to type a number or a text.
 _Avoid_: input (that is the field the prompt shows), question
 
 **Text code**:
-A mark inside a text of a script, or of the client data, that changes how what follows it is shown, as the
-Mana client reads them: `##0` to `##9` a color, `##B` and `##b` bold and back, `@@link|label@@` a link, shown
-by its label, `###key;` the name of a key. The marks themselves are never shown.
+A mark inside a text of a script, of the client data or of a chat line, that changes how what follows it is
+shown, as the Mana client reads them: `##0` to `##9` a color, `##B` and `##b` bold and back, `@@link|label@@` a
+link, shown by its label, `###key;` the name of a key. The marks themselves are never shown.
 _Avoid_: markup, color code (that is one kind of text code), formatting tag, escape
+
+**Item link**:
+A link of a text that stands for an item, `@@id|label@@`: shown by its label, or by the item's name when it has
+none, in the link's own color; tapped, it opens the item card. A player sends one by writing the item's name
+between square brackets, `[Name]`, which becomes a link when the line is sent if an item has that name, or from
+the bag's "Show in chat".
+_Avoid_: item tag, item reference, hyperlink
+
+**Monster link**:
+A link of a text that stands for a monster, `@@m` and the monster's id: shown by its label, or by the monster's
+name; tapped, it opens the monster card.
+_Avoid_: monster tag, mob link
+
+**Item card**:
+The small window an item link opens: the item's icon, name, description and item facts, the same as the bag
+shows for an item, to read only: nothing can be done with the item from it.
+_Avoid_: item popup (the Mana client's), tooltip, item window, item details
+
+**Monster card**:
+The small window a monster link opens: the monster standing, as the client data draws it, and its name, as the
+Mana client's monster popup shows them.
+_Avoid_: monster popup (the Mana client's), bestiary, monster info
 
 **Changes**:
 What a dialog gave to or took from the character, listed in the dialog as it happens.
@@ -529,11 +551,48 @@ _Avoid_: private message, PM, DM
 
 **Party chat**:
 What a party member says for the whole party to read, wherever each member is. It has no speech bubble.
-_Avoid_: party channel, party tab (the Mana client's), group chat
+_Avoid_: party channel, party tab (that is where the chat window shows it), group chat
+
+**Chat tab**:
+One of the parts the chat window sorts the chat history into, side by side above it, as the Mana client's tabs:
+the general tab, the party tab while the local player is in a party, and a whisper tab for each player whispered
+with. The open tab shows its lines and decides the recipient. `[` and `]` go to the tab before and after.
+_Avoid_: channel (tmwAthena has none), page, conversation, window (the chat window holds the tabs)
+
+**General tab**:
+The chat tab of everything that is neither a whisper nor the party chat: what is said nearby, announcements, the
+server's and the scripts' lines, the client's own. Open, the next line goes to everyone nearby. It is always
+there and cannot be closed.
+_Avoid_: local tab, main tab, all
+
+**Party tab**:
+The chat tab of the party chat, there only while the local player is in a party. Open, the next line goes to
+the party.
+_Avoid_: party channel, group tab
+
+**Whisper tab**:
+The chat tab of the whispers with one player, both ways, named after that player. It opens with the first
+whisper either way, or when the player asks for it (`/w name`, a line or a name tapped, the player menu); its ✕
+closes it, and the next whisper with that player opens it again. Open, the next line is whispered to that
+player. The whisper tabs and their lines are kept on the device for one account of one server (the kept
+whispers).
+_Avoid_: private tab, PM tab, query (the Mana client's command), conversation
+
+**Kept whispers**:
+The whisper tabs of an account and their last lines, kept in the browser's storage for that account of that
+server only, which bring them back after the page is loaded again. Another account on the same browser never
+sees them; without the browser's storage they last for the session.
+_Avoid_: chat log (that is the lines over the map), saved chat, history file
+
+**Unread mark**:
+The mark on a chat tab that holds a line the player has not seen: one that came while another tab was open,
+or while the chat window was closed. Opening the tab takes it away.
+_Avoid_: badge, notification, flash (the Mana client's word for it), highlight (that is a dialog's)
 
 **Recipient**:
-Who the next chat line goes to: everyone nearby, the party, or the one player it is whispered to.
-_Avoid_: target (that is the monster being attacked), channel, tab
+Who the next chat line goes to: everyone nearby, the party, or the one player it is whispered to. The open chat
+tab decides it; `/w` and `/p` send one line elsewhere without changing it.
+_Avoid_: target (that is the monster being attacked), channel, tab (the tab decides the recipient, it is not one)
 
 **Speech bubble**:
 A chat line drawn over the head of the being that said it, for a few seconds; over a dead player, right
@@ -542,11 +601,11 @@ _Avoid_: balloon, speech, floating text (that is the text that rises and fades)
 
 **Chat history**:
 The chat lines the client keeps for the session, oldest first, of every kind: said nearby, whispered, said in the party chat,
-announced by the server.
+announced by the server; each belongs to one chat tab, which keeps its last 256.
 _Avoid_: chat log (that is the few recent lines shown over the map), backlog, scrollback
 
 **Chat log**:
-The most recent chat lines shown over the map for a moment while the chat window is closed.
+The most recent chat lines shown over the map for a moment while the chat window is closed, of every chat tab.
 _Avoid_: chat history, feed
 
 **Announcement**:
@@ -827,7 +886,7 @@ _Avoid_: portrait, avatar, thumbnail
 
 **Window**:
 A panel that opens over the map and closes again: bag, status, skills, quests, settings, party, shop, chat, keys,
-trade, storage, player menu.
+trade, storage, player menu, item card, monster card.
 _Avoid_: panel, modal, popup
 
 **Bag**:
