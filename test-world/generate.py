@@ -308,7 +308,42 @@ L_Neutral:
     close;
 }
 """ % (place(n["changer"]), n["changer"]["name"], n["changer"]["class"])
-    return text + teacher_script(world)
+    return text + outfitter_script(world) + teacher_script(world)
+
+
+def outfitter_script(world):
+    """--outfitter: lends a piece of equipment for every equipment slot but the torso's (the supplies' shirt) and
+    the shield's (a bow takes it): a two-handed weapon and a one-handed one, ammunition, two items whose data
+    gives them an equipment glow (a necklace and a hat) and two rings; and takes all of it back. The bow's and
+    the arrows' scripts call functions of the base's scripts, which this world leaves out: empty ones stand in."""
+    o = world["npcs"]["outfitter"]
+    text = "\n// --outfitter: lends equipment for every equipment slot (first option) and takes it back (second).\n"
+    text += "".join("function|script|%s\n{\n    return;\n}\n\n" % name for name in o["functions"])
+    give = "".join('    if (countitem("%s") < %d) getitem "%s", %d - countitem("%s");\n' % (item, amount, item, amount, item)
+                   for item, amount in o["lends"].items())
+    take = "".join('    if (countitem("%s") > 0) delitem "%s", countitem("%s");\n' % (item, item, item)
+                   for item in o["lends"])
+    text += """%s|script|%s|%d
+{
+    mesn;
+    mes "Equipment for every place of the body, lent for the test.";
+    menu
+        "Dress me for the test.", L_Lend,
+        "Take it all back.", L_TakeBack;
+
+L_Lend:
+%s    mesn;
+    mes "Lent.";
+    close;
+
+L_TakeBack:
+%s    mesn;
+    mes "Taken back.";
+    close;
+}
+
+""" % (place(o), o["name"], o["class"], give, take)
+    return text
 
 
 def teacher_script(world):

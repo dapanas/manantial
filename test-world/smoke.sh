@@ -66,6 +66,8 @@ print("\n".join([
     "--storage-chest", at("chest"),
     "--gender-npc", at("changer"), "--gendered-item", str(npcs["changer"]["genderedItem"]),
     "--teacher", at("teacher"),
+    "--outfitter", at("outfitter"),
+    "--outfitter-items", ",".join("%s=%d" % kv for kv in npcs["outfitter"]["ids"].items()),
     "--portal", "%d,%d" % (here["x"], here["y"]), "--portal-back", "%d,%d" % (back["x"], back["y"]),
     "--server", world["servers"]["live"]["name"], "--silent-server", world["servers"]["silent"]["name"],
 ]))

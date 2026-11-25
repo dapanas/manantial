@@ -192,6 +192,57 @@ L_Neutral:
     close;
 }
 
+// --outfitter: lends equipment for every equipment slot (first option) and takes it back (second).
+function|script|CheckAmmo
+{
+    return;
+}
+
+function|script|CheckLauncher
+{
+    return;
+}
+
+test-1,18,30,0|script|Outfitter|200
+{
+    mesn;
+    mes "Equipment for every place of the body, lent for the test.";
+    menu
+        "Dress me for the test.", L_Lend,
+        "Take it all back.", L_TakeBack;
+
+L_Lend:
+    if (countitem("Bow") < 1) getitem "Bow", 1 - countitem("Bow");
+    if (countitem("Dagger") < 1) getitem "Dagger", 1 - countitem("Dagger");
+    if (countitem("Arrow") < 30) getitem "Arrow", 30 - countitem("Arrow");
+    if (countitem("HeartNecklace") < 1) getitem "HeartNecklace", 1 - countitem("HeartNecklace");
+    if (countitem("WeddingRing") < 1) getitem "WeddingRing", 1 - countitem("WeddingRing");
+    if (countitem("SimpleRing") < 1) getitem "SimpleRing", 1 - countitem("SimpleRing");
+    if (countitem("MoonshroomHat") < 1) getitem "MoonshroomHat", 1 - countitem("MoonshroomHat");
+    if (countitem("LeatherGloves") < 1) getitem "LeatherGloves", 1 - countitem("LeatherGloves");
+    if (countitem("CottonBoots") < 1) getitem "CottonBoots", 1 - countitem("CottonBoots");
+    if (countitem("CottonShorts") < 1) getitem "CottonShorts", 1 - countitem("CottonShorts");
+    mesn;
+    mes "Lent.";
+    close;
+
+L_TakeBack:
+    if (countitem("Bow") > 0) delitem "Bow", countitem("Bow");
+    if (countitem("Dagger") > 0) delitem "Dagger", countitem("Dagger");
+    if (countitem("Arrow") > 0) delitem "Arrow", countitem("Arrow");
+    if (countitem("HeartNecklace") > 0) delitem "HeartNecklace", countitem("HeartNecklace");
+    if (countitem("WeddingRing") > 0) delitem "WeddingRing", countitem("WeddingRing");
+    if (countitem("SimpleRing") > 0) delitem "SimpleRing", countitem("SimpleRing");
+    if (countitem("MoonshroomHat") > 0) delitem "MoonshroomHat", countitem("MoonshroomHat");
+    if (countitem("LeatherGloves") > 0) delitem "LeatherGloves", countitem("LeatherGloves");
+    if (countitem("CottonBoots") > 0) delitem "CottonBoots", countitem("CottonBoots");
+    if (countitem("CottonShorts") > 0) delitem "CottonShorts", countitem("CottonShorts");
+    mesn;
+    mes "Taken back.";
+    close;
+}
+
+
 // --teacher: its menu, in this order: magic (level 1), a school of magic (war, level 1), the focus skill
 // that lets one focus be active and two focus skills (brawling and speed, level 1), with 5 skill points,
 // job level 3 and 7 of job experience, and full MP; brawling activated as a focus; deactivated; every
