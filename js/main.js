@@ -19,7 +19,9 @@ import { NewsRead, fetchNews, gameNewsFile, ownNewsFile, hostNewsFile, linkAddre
 import { build } from './net.js';
 import { Particles } from './particles.js';
 import { loadSprite, Sprite } from './sprites.js';
-import { ShortcutBar, SHORTCUTS, isChatCommand } from './shortcuts.js';
+import { ShortcutBar, SHORTCUTS, PHONE_SHORTCUTS, SHORTCUT_KEYS, isChatCommand } from './shortcuts.js';
+import { equipmentBoxes, fitting, wearable } from './equipment.js';
+import { Outfits, OUTFITS, itemsToWear } from './outfits.js';
 import { IgnoreList } from './ignored.js';
 import { Sound } from './audio.js';
 import { Settings } from './settings.js';
@@ -28,6 +30,10 @@ import { theme, readTheme, rainbow } from './theme.js';
 const $ = (id) => document.getElementById(id);
 const TILES_ON_SHORT_SIDE = 11;  // how many tiles should be visible along the short side of the screen
 const MIN_TOUCH_SIZE = 44;       // minimum side, in screen points, of anything that can be tapped
+// A wide screen: a computer's, a tablet's, a phone held sideways; narrower is a phone held upright. The same
+// width style.css lays the page out by (its min-width: 700px). What cannot be placed well on a narrow phone is
+// left to wide screens: the shortcut bar's places beyond the fifth, the bag beside the equipment window.
+const WIDE_SCREEN = matchMedia('(min-width: 700px)');
 
 // What /config.json says of the deployment: its server list (one server, unless it lists several) and where
 // the diagnostics go. `config` is the server chosen, the one everything after the login screen belongs to:
@@ -1227,6 +1233,10 @@ async function startGame(session, user, say) {
   shortcutBar = new ShortcutBar(`${config.gameHost}:${config.gamePort}`, session.character.id);
   ignored = new IgnoreList(`${config.gameHost}:${config.gamePort}`, user);
   keptWhispers = new KeptWhispers(`${config.gameHost}:${config.gamePort}`, user, () => settings.get('keepWhispers'));
+  outfits = new Outfits(`${config.gameHost}:${config.gamePort}`, user);
+  outfitShown = 1;
+  outfitAdding = false;
+  outfitsDrawn = '';
   if (!settings.get('keepWhispers')) keptWhispers.forget();   // kept before the setting was turned off
   world = new World({ resources, data, map, session, trading: config.trade, chatMaxLine, events: {
     dialog: onDialog,
@@ -1860,7 +1870,9 @@ function frame(now) {
     updateMissiles();
     particleWork += performance.now() - particlesStart;
     drawStatusIcons(ms);
+    updateGlows(now);
     draw(ms);
+    if (!$('equipment').hidden) drawEquipmentPreview();
     drawMinimap(now);
     drawActions(now);
     drawDeathCard();
@@ -2380,6 +2392,10 @@ const pressedKeys = new Set();   // arrows held down
 let keysRequested = null;        // last tile requested with the keyboard, "x,y"
 let keysNextTime = 0;
 let attackHeld = false;          // Left Ctrl is held down
+let rightCtrlHeld = false;       // Right Ctrl is held down: the keys of OUTFIT_KEYS put outfits on
+// The keys that put on the outfits 1 to 15 with Right Ctrl (the Mana client's game.cpp), by code.
+const OUTFIT_KEYS = Object.fromEntries([...'1234567890'].map((d, i) => [`Digit${d}`, i + 1])
+  .concat([['Minus', 11], ['Equal', 12], ['Backspace', 13], ['Insert', 14], ['Home', 15]]));
 let attackNextTime = 0;
 
 // What each key does while playing. An action that returns false did nothing, and the browser keeps the key.
@@ -2399,6 +2415,8 @@ const KEY_ACTIONS = {
   f1: () => toggleWindow('keys', drawKeys),
   f2: () => toggleWindow('status', drawStatus),
   f3: () => toggleWindow('bag', drawBag),
+  f4: () => toggleWindow('equipment', openedEquipment),
+  o: () => toggleWindow('outfits', drawOutfits),
   // F5 is the skills window's key and, in a browser, a reload: while playing it is never the browser's.
   f5: () => { toggleWindow('skills', drawSkills); return true; },
   f9: () => toggleWindow('settings', drawSettings),
@@ -2416,10 +2434,11 @@ const EMOTE_KEY_NAMES = [...'1234567890', '-', '='];
 const KEYS_HELP = [
   [['keys.arrows'], 'keys.walk'], [['keys.leftCtrl', 'X'], 'keys.attack'], [['A'], 'keys.targetMonster'],
   [['N'], 'keys.targetNpc'], [['Q'], 'keys.targetPlayer'], [['T'], 'keys.talk'], [['Z'], 'keys.pickUp'],
-  [['S'], 'keys.sit'], [['keys.leftShift'], 'keys.stopAttack'], [[`1 – ${SHORTCUTS}`], 'keys.shortcuts'],
+  [['S'], 'keys.sit'], [['keys.leftShift'], 'keys.stopAttack'], [['1 – 0', '-', '='], 'keys.shortcuts'],
   [['keys.enter'], 'keys.chat'], [['keys.space'], 'keys.dialog'], [['keys.upDown'], 'keys.dialogChoose'],
   [['1 – 9'], 'keys.dialogNumber'], [['keys.escape'], 'keys.closeWindow'],
-  [['H'], 'keys.hide'], [['F1'], 'keys.help'], [['F2'], 'keys.status'], [['F3'], 'keys.bag'], [['F5'], 'keys.skills'],
+  [['H'], 'keys.hide'], [['F1'], 'keys.help'], [['F2'], 'keys.status'], [['F3'], 'keys.bag'], [['F4'], 'keys.equipment'],
+  [['O'], 'keys.outfits'], [['keys.outfitKeys'], 'keys.putOnOutfit'], [['F5'], 'keys.skills'],
   [['F9'], 'keys.settings'], [['F11'], 'keys.party'], [['F6'], 'keys.minimap'], [['F7'], 'keys.chatWindow'], [['[', ']'], 'keys.chatTabs'], [['Alt + 1 – 0', '-', '='], 'keys.emotes'],
   [['keys.altArrows'], 'keys.turn'],
 ];
@@ -2672,6 +2691,14 @@ function onKeyDown(e) {
     if (!e.repeat) world.stopAttack();
     return;
   }
+  // Right Ctrl held: its number keys, -, =, Backspace, Insert and Home put on the outfits 1 to 15, as in the Mana
+  // client (game.cpp, KEY_WEAR_OUTFIT). By the key's place (code), whatever the layout types there.
+  if (e.code === 'ControlRight') { rightCtrlHeld = true; return; }
+  if (e.ctrlKey && rightCtrlHeld && Object.hasOwn(OUTFIT_KEYS, e.code)) {
+    e.preventDefault();
+    if (!e.repeat && $('overlay').hidden) putOnOutfit(OUTFIT_KEYS[e.code]);
+    return;
+  }
   const key = e.key.toLowerCase();
   // Escape closes the item card first, whatever is under it (a dialog, a quest).
   if (key === 'escape' && !e.ctrlKey && closeLinkCard()) {
@@ -2688,9 +2715,10 @@ function onKeyDown(e) {
     return;
   }
   if (e.ctrlKey) return;         // Ctrl + anything else is the browser's
-  // The number keys trigger the shortcuts, as in the Mana client, while the shortcut bar is on screen.
-  if (/^[1-9]$/.test(key) && Number(key) <= SHORTCUTS && !$('shortcut-bar').hidden) {
-    if (!e.repeat) triggerShortcut(Number(key) - 1);
+  // The number keys, - and = trigger the shortcuts, as in the Mana client, while the shortcut bar is on screen.
+  const place = SHORTCUT_KEYS.indexOf(key);
+  if (place >= 0 && place < shownPlaces() && !$('shortcut-bar').hidden && !panelInTheWay()) {
+    if (!e.repeat) triggerShortcut(place);
     e.preventDefault();
     return;
   }
@@ -2706,10 +2734,12 @@ function setUpKeyboard() {
   };
   window.addEventListener('keyup', (e) => {
     if (e.code === 'ControlLeft') attackHeld = false;
+    if (e.code === 'ControlRight') rightCtrlHeld = false;
     if (pressedKeys.delete(e.key.toLowerCase()) && !pressedKeys.size) release();
   });
   window.addEventListener('blur', () => {
     attackHeld = false;
+    rightCtrlHeld = false;
     if (pressedKeys.size) { pressedKeys.clear(); release(); }
   });
   $('close-keys').addEventListener('click', () => { $('keys').hidden = true; updateButtons(); });
@@ -3064,6 +3094,8 @@ function drawHud() {
   if (!$('skills').hidden) drawSkills();
   drawBag();
   drawShortcuts();
+  drawEquipment();
+  drawOutfits();
   if (world.shop) drawShop();          // the coins or the bag changed with the shop open
   if (!$('trade').hidden) drawTrade();
   if (!$('storage').hidden) drawStorage();
@@ -3084,15 +3116,21 @@ function createButton(text, action, className = '') {
 function updateButtons() {
   const free = $('dialog').hidden && $('chat').hidden && $('shop').hidden && $('trade').hidden
     && $('storage').hidden && WINDOWS.every((id) => $(id).hidden);
-  for (const id of ['open-chat', 'bottom-right', 'open-quests', 'open-settings', 'actions', 'minimap']) {
+  for (const id of ['open-chat', 'bottom-right', 'quests-row', 'open-settings', 'actions', 'minimap']) {
     $(id).hidden = !free;
   }
+  const beside = !$('bag').hidden && BESIDE_BAG.some((id) => !$(id).hidden);
+  $('game-screen').classList.toggle('beside-bag', beside);
   // The party's place of the HUD: the party list while in a party, else the button of the party window.
   const inParty = !!world && !!world.party.current;
   $('open-party').hidden = !free || inParty;
   $('party-list').hidden = !free || !inParty;
   placeCards();
-  $('shortcut-bar').hidden = !free || !shortcutBar || !shortcutBar.length;
+  $('shortcut-bar').hidden = !free || !shortcutBar || !Math.min(shortcutBar.length, shownPlaces());
+  // The chat log goes over the bar: style.css puts it over one row; a second row (a wide screen too narrow for
+  // twelve in one) lifts it by that much more.
+  const extra = $('shortcut-bar').hidden ? 0 : Math.max(0, $('shortcut-bar').offsetHeight - 46);
+  $('chat-log').style.marginBottom = extra ? `${extra}px` : '';
   $('open-skills').hidden = !free || !skillsDescribed();
 }
 
@@ -3174,11 +3212,20 @@ function drawStatus() {
 }
 
 // The windows that take each other's place.
-const WINDOWS = ['bag', 'status', 'skills', 'quests', 'keys', 'settings', 'party', 'player-menu'];
+const WINDOWS = ['bag', 'equipment', 'outfits', 'status', 'skills', 'quests', 'keys', 'settings', 'party', 'player-menu'];
+// The windows the bag may stay open beside, on a wide screen: an item is dragged from it onto them.
+const BESIDE_BAG = ['equipment', 'outfits'];
+
+/** Whether two windows may show together: the bag and one of BESIDE_BAG, on a wide screen. */
+function besideEachOther(a, b) {
+  return WIDE_SCREEN.matches && ((a === 'bag' && BESIDE_BAG.includes(b)) || (b === 'bag' && BESIDE_BAG.includes(a)));
+}
 
 function openWindow(id, draw) {
   if (id === 'party') partyKickFor = null;     // the kick's question belongs to the window that asked it
-  for (const other of WINDOWS) $(other).hidden = other !== id;
+  if (id === 'outfits') outfitAdding = false;
+  for (const other of WINDOWS) $(other).hidden = other !== id && ($(other).hidden || !besideEachOther(id, other));
+  if (!$('item-card').hidden) closeLinkCard();  // what it offered belonged to the window before
   updateButtons();
   draw();
 }
@@ -3737,7 +3784,7 @@ function drawSkills() {
 function toggleSpellShortcut(spell) {
   if (!shortcutBar) return;
   if (shortcutBar.has(spell)) shortcutBar.remove(spell);
-  else if (!shortcutBar.add(spell)) showNotice(t('shortcuts.full', { n: SHORTCUTS }));
+  else if (!shortcutBar.add(spell, shownPlaces())) showNotice(t('shortcuts.full', { n: shownPlaces() }));
   drawHud();
   drawSkills();
 }
@@ -3749,7 +3796,7 @@ function addWrittenSpell() {
   // A chat command would go out as a line for everyone around: the chat field is where it runs.
   if (isChatCommand(line)) { showNotice(t('spells.command')); return; }
   if (shortcutBar.has({ spell: line })) { showNotice(t('spells.already')); return; }
-  if (!shortcutBar.add({ spell: line, skill: null })) { showNotice(t('shortcuts.full', { n: SHORTCUTS })); return; }
+  if (!shortcutBar.add({ spell: line, skill: null }, shownPlaces())) { showNotice(t('shortcuts.full', { n: shownPlaces() })); return; }
   $('spell-line').value = '';
   drawHud();
   drawSkills();
@@ -3800,10 +3847,15 @@ function shortcutState(item) {
   };
 }
 
+/** How many places of the shortcut bar show: all twelve on a wide screen, the first five on a narrow phone. The
+ *  others keep their shortcuts, and show again on a wide screen. */
+function shownPlaces() { return WIDE_SCREEN.matches ? SHORTCUTS : PHONE_SHORTCUTS; }
+
 function drawShortcuts() {
   const bar = $('shortcut-bar');
   if (!shortcutBar) return;
-  const states = shortcutBar.places.slice(0, shortcutBar.length).map((item) => (item === null ? null : shortcutState(item)));
+  const states = shortcutBar.places.slice(0, Math.min(shortcutBar.length, shownPlaces()))
+    .map((item) => (item === null ? null : shortcutState(item)));
   const drawn = JSON.stringify([states.map((s) => s && (s.spell ? [s.spell, s.icon] : [s.item, s.amount, s.equipped, s.stacks])),
     currentLanguage()]);
   if (drawn !== shortcutsDrawn) {
@@ -3814,6 +3866,7 @@ function drawShortcuts() {
         const gap = document.createElement('div');
         gap.className = 'shortcut empty';
         gap.dataset.place = place;
+        gap.dataset.key = SHORTCUT_KEYS[place];
         gap.setAttribute('aria-hidden', 'true');
         return gap;
       }
@@ -3828,7 +3881,7 @@ function drawShortcuts() {
           b.append(word);
         }
         b.dataset.place = place;
-        b.dataset.key = place + 1;
+        b.dataset.key = SHORTCUT_KEYS[place];
         b.setAttribute('aria-label', t('shortcuts.spell', { n: place + 1, line: state.name }));
         b.title = state.name;
         b.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -3846,7 +3899,7 @@ function drawShortcuts() {
       }
       if (state.equipped) b.dataset.label = t('bag.equipped');
       b.dataset.place = place;
-      b.dataset.key = place + 1;
+      b.dataset.key = SHORTCUT_KEYS[place];
       b.setAttribute('aria-label', t('shortcuts.shortcut', { n: place + 1, name: state.name, amount: state.amount })
         + (state.equipped ? `, ${t('bag.equipped')}` : ''));
       // A long touch is no gesture here: without this, a phone would answer it with its own menu.
@@ -3882,8 +3935,373 @@ function removeShortcut(item) {
 /** The bag's shortcut button: puts the item on the first empty place of the shortcut bar, or removes it if it is there. */
 function toggleShortcut(item) {
   if (shortcutBar.has(item)) shortcutBar.remove(item);
-  else if (!shortcutBar.add(item)) showNotice(t('shortcuts.full', { n: SHORTCUTS }));
+  else if (!shortcutBar.add(item, shownPlaces())) showNotice(t('shortcuts.full', { n: shownPlaces() }));
   drawHud();
+}
+
+// --- equipment window --------------------------------------------------------------------------------------
+// As the Mana client's (gui/equipmentwindow.cpp): the local player drawn among a box per equipment slot
+// (equipment.js). A filled box opens the item card with "Unequip", the ammunition's too; a two-handed weapon also
+// shows, faded, in the shield's box, and tapping that one is tapping the weapon. An empty box opens the
+// equipment choice: what the bag holds that goes there, equipped with a tap (the Mana client has no such list:
+// there one drags from the inventory, which a phone cannot). On a computer, an item dragged from the bag onto
+// the window is equipped, and one dragged out of a box is unequipped, as there. A narrow phone shows the boxes
+// in a compact grid beside a small figure; a wide screen, around it, as the Mana client places them.
+
+const PREVIEW_SIZE = 64;           // the equipment window's figure: a 64 x 64 canvas, the local player standing in it
+let equipmentChoice = null;        // the equipment slot whose choice shows, or null
+let equipmentDrawn = '';           // what the boxes and the choice show: they are made anew only when it changes
+let equipmentPreviewDrawn = false; // the local player was drawn in the window's figure
+
+/** What the boxes show now: equipment.js's boxes, each with the item's id. */
+function equipmentState() {
+  return equipmentBoxes(world.inventory).map((box) => ({ ...box, item: box.entry ? box.entry.item : 0,
+    amount: box.entry ? box.entry.amount : 0 }));
+}
+
+function slotName(slot) { return t(`equipment.slot.${slot}`); }
+
+function drawEquipment() {
+  if ($('equipment').hidden || !world) return;
+  const boxes = equipmentState();
+  const choice = equipmentChoice ? fitting(world.inventory, equipmentChoice) : null;
+  const drawn = JSON.stringify([boxes.map((b) => [b.slot, b.item, b.amount, b.blocked]), equipmentChoice,
+    choice && choice.map((slot) => [slot, world.inventory.get(slot).item, data.item(world.inventory.get(slot).item).name]),
+    currentLanguage(), world.localPlayer.dead]);
+  if (drawn === equipmentDrawn) return;
+  equipmentDrawn = drawn;
+  for (const element of [...$('equipment-boxes').querySelectorAll('.equipment-box')]) element.remove();
+  $('equipment-boxes').append(...boxes.map((box) => {
+    const b = createButton('', () => tapEquipmentBox(box.slot), `equipment-box${box.item ? ' filled' : ''}${box.blocked ? ' blocked' : ''}${equipmentChoice === box.slot ? ' selected' : ''}`);
+    b.dataset.slot = box.slot;
+    b.style.gridArea = box.slot;
+    if (box.item) {
+      b.append(createIcon(box.item));
+      if (box.slot === 'ammunition') {
+        const count = document.createElement('span');
+        count.className = 'amount';
+        count.textContent = box.amount;
+        b.append(count);
+      }
+      const name = data.item(box.item).name;
+      b.title = `${slotName(box.slot)}: ${name}`;
+      b.setAttribute('aria-label', box.blocked ? t('equipment.blocked', { slot: slotName(box.slot), name })
+        : box.slot === 'ammunition' ? t('equipment.boxAmount', { slot: slotName(box.slot), name, amount: box.amount })
+          : t('equipment.box', { slot: slotName(box.slot), name }));
+    } else {
+      const label = document.createElement('span');
+      label.className = 'equipment-slot-name';
+      label.textContent = slotName(box.slot);
+      b.append(label);
+      b.setAttribute('aria-label', t('equipment.boxEmpty', { slot: slotName(box.slot) }));
+    }
+    b.setAttribute('aria-expanded', String(!box.item && equipmentChoice === box.slot));
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+    return b;
+  }));
+  $('equipment-choice').hidden = !choice;
+  if (!choice) return;
+  $('equipment-choice-title').textContent = t('equipment.choice', { slot: slotName(equipmentChoice) });
+  $('equipment-choice-none').hidden = choice.length > 0;
+  $('equipment-choice-none').textContent = t('equipment.choiceNone');
+  $('equipment-choice-items').replaceChildren(...choice.map((slot) => {
+    const entry = world.inventory.get(slot);
+    const name = data.item(entry.item).name;
+    const b = createSlot(entry.item, entry.amount, () => chooseEquipment(slot), ' equipment-choice-item');
+    const label = document.createElement('span');
+    label.className = 'equipment-choice-name';
+    label.textContent = name;
+    b.append(label);
+    b.dataset.index = slot;
+    b.setAttribute('aria-label', name);
+    b.disabled = world.localPlayer.dead;
+    return b;
+  }));
+}
+
+/** A tap on a box: the item card of what it holds, with Unequip; for an empty one, its choice (or, tapped again,
+ *  none). */
+function tapEquipmentBox(slot) {
+  const box = equipmentState().find((b) => b.slot === slot);
+  if (box.entry) {
+    equipmentChoice = null;
+    drawEquipment();
+    const inventorySlot = box.inventorySlot;
+    openLinkCard(String(box.item), [{ text: t('itemCard.unequip'), run: () => {
+      if (deadRefusal()) return;
+      world.unequipItem(inventorySlot);
+      closeLinkCard();
+    } }]);
+    return;
+  }
+  equipmentChoice = equipmentChoice === slot ? null : slot;
+  drawEquipment();
+  if (equipmentChoice) $('equipment-choice').scrollIntoView({ block: 'nearest' });
+}
+
+function chooseEquipment(inventorySlot) {
+  if (deadRefusal()) return;
+  world.equipItem(inventorySlot);
+  equipmentChoice = null;
+  drawEquipment();
+}
+
+/** The local player in the window's figure, as it stands and faces now (the Mana client's PlayerBox). */
+function drawEquipmentPreview() {
+  const preview = $('equipment-preview');
+  const c = preview.getContext('2d', PREVIEW_CONTEXT);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, preview.width, preview.height);
+  const being = world.localPlayer;
+  equipmentPreviewDrawn = !!being.sprite;
+  if (!being.sprite) return;
+  c.imageSmoothingEnabled = false;
+  c.setTransform(1, 0, 0, 1, PREVIEW_FEET.x - being.px, PREVIEW_FEET.y - being.py);
+  being.draw(c);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+function setUpEquipment() {
+  $('open-equipment').addEventListener('click', () => { if (world && !panelInTheWay()) openWindow('equipment', openedEquipment); });
+  $('close-equipment').addEventListener('click', () => {
+    $('equipment').hidden = true;
+    equipmentChoice = null;
+    closeLinkCard();
+    updateButtons();
+  });
+  $('equipment-outfits').addEventListener('click', () => openWindow('outfits', drawOutfits));
+  $('equipment-preview').width = $('equipment-preview').height = PREVIEW_SIZE;
+  // A screen that becomes narrow (a phone turned upright): five places of the bar, and the bag no longer beside.
+  WIDE_SCREEN.addEventListener('change', () => {
+    if (!world) return;
+    if (!WIDE_SCREEN.matches && !$('bag').hidden && BESIDE_BAG.some((id) => !$(id).hidden)) $('bag').hidden = true;
+    drawHud();
+  });
+}
+
+function openedEquipment() {
+  equipmentChoice = null;
+  equipmentDrawn = '';
+  drawEquipment();
+}
+
+// --- outfits -----------------------------------------------------------------------------------------------
+// As the Mana client's outfit window (gui/outfitwindow.cpp): one outfit at a time, 1 to 15 going round, its
+// items, "Unequip first" and the button that puts it on; Right Ctrl with 1 to 0, -, =, Backspace, Insert or Home
+// puts on the outfits 1 to 15 from anywhere. There items come in by dragging them from the inventory; here also
+// by "Add", which lists what the bag holds that can be worn, and by "Take what I wear", which makes the outfit
+// what is worn now. An item of the outfit tapped opens its card with "Take out of the outfit" (the Mana client
+// takes it out when it is dragged away). Kept per account and server (outfits.js).
+
+let outfits = null;                // the account's outfits (outfits.js), for the server played
+let outfitShown = 1;               // the number of the outfit the window shows
+let outfitAdding = false;          // the list of what can be added shows
+let outfitsDrawn = '';
+
+/** The item ids the bag holds that can be worn, once each, in the inventory's order. */
+function wearableCarried() {
+  const ids = [];
+  for (const [, entry] of [...world.inventory].sort(([a], [b]) => a - b)) {
+    if (wearable(entry) && !ids.includes(entry.item)) ids.push(entry.item);
+  }
+  return ids;
+}
+
+function carriedEntry(item) {
+  let found = null;
+  for (const entry of world.inventory.values()) {
+    if (entry.item !== item) continue;
+    if (!found) found = { amount: 0, equipped: false };
+    found.amount += entry.amount;
+    found.equipped ||= !!entry.equipped;
+  }
+  return found;
+}
+
+function drawOutfits() {
+  if ($('outfits').hidden || !world || !outfits) return;
+  const outfit = outfits.get(outfitShown);
+  const adding = outfitAdding ? wearableCarried().filter((id) => !outfit.items.includes(id)) : null;
+  const drawn = JSON.stringify([outfitShown, outfit, adding, outfit.items.map(carriedEntry), currentLanguage(),
+    [...outfit.items, ...(adding || [])].map((id) => data.item(id).name)]);
+  if (drawn === outfitsDrawn) return;
+  outfitsDrawn = drawn;
+  $('outfit-number').textContent = t('outfits.number', { n: outfitShown });
+  $('outfit-empty').hidden = outfit.items.length > 0;
+  $('outfit-items').replaceChildren(...outfit.items.map((item) => {
+    const held = carriedEntry(item);
+    const name = data.item(item).name;
+    const b = createSlot(item, 1, () => openLinkCard(String(item), [{ text: t('itemCard.outfitRemove'), run: () => {
+      outfits.remove(outfitShown, item);
+      closeLinkCard();
+      drawOutfits();
+    } }]), `${held ? '' : ' missing'}${held && held.equipped ? ' equipped' : ''}`);
+    if (held && held.equipped) b.dataset.label = t('bag.equipped');
+    b.setAttribute('aria-label', held ? name : t('outfits.missing', { name }));
+    b.title = name;
+    return b;
+  }));
+  $('outfit-unequip-first-input').checked = outfit.unequipFirst;
+  $('outfit-put-on').disabled = !outfit.items.length;
+  $('outfit-adding').hidden = !adding;
+  $('outfit-add').setAttribute('aria-expanded', String(!!adding));
+  if (!adding) return;
+  $('outfit-adding-title').textContent = t('outfits.adding', { n: outfitShown });
+  $('outfit-adding-none').hidden = adding.length > 0;
+  $('outfit-adding-items').replaceChildren(...adding.map((item) => {
+    const name = data.item(item).name;
+    const b = createSlot(item, 1, () => { outfits.add(outfitShown, item); drawOutfits(); });
+    b.setAttribute('aria-label', name);
+    b.title = name;
+    return b;
+  }));
+}
+
+function stepOutfit(by) {
+  outfitShown = ((outfitShown - 1 + by + OUTFITS) % OUTFITS) + 1;
+  outfitAdding = false;
+  drawOutfits();
+}
+
+/** Puts on an outfit: its items to wear (outfits.js, as the Mana client picks them), the rest first taken off
+ *  if the outfit says so. One with nothing carried says so and sends nothing. */
+function putOnOutfit(number) {
+  if (!world || !outfits || deadRefusal()) return;
+  const outfit = outfits.get(number);
+  const items = itemsToWear(outfit.items, (id) => data.item(id).type || `#${id}`, carriedEntry, (id) => {
+    const held = [...world.inventory.values()].find((entry) => entry.item === id);
+    return held ? wearable(held) : data.item(id).type.startsWith('equip');
+  });
+  const carried = items.filter((id) => carriedEntry(id));
+  if (!carried.length) { showNotice(t('outfits.nothing', { n: number })); return; }
+  world.putOn(carried, outfit.unequipFirst);
+}
+
+function setUpOutfits() {
+  $('close-outfits').addEventListener('click', () => { $('outfits').hidden = true; closeLinkCard(); updateButtons(); });
+  $('outfit-previous').addEventListener('click', () => stepOutfit(-1));
+  $('outfit-next').addEventListener('click', () => stepOutfit(1));
+  $('outfit-unequip-first-input').addEventListener('change', (e) => {
+    outfits.setUnequipFirst(outfitShown, e.target.checked);
+    e.target.blur();               // the keys (O, Right Ctrl and a number) go on working once it is set
+    drawOutfits();
+  });
+  $('outfit-put-on').addEventListener('click', () => putOnOutfit(outfitShown));
+  $('outfit-add').addEventListener('click', () => { outfitAdding = !outfitAdding; drawOutfits(); });
+  $('outfit-take-worn').addEventListener('click', () => {
+    const worn = equipmentState().filter((box) => box.item && !box.blocked).map((box) => box.item);
+    outfits.set(outfitShown, worn);
+    outfitAdding = false;
+    drawOutfits();
+  });
+}
+
+// --- dragging ------------------------------------------------------------------------------------------------
+// On a computer, as the Mana client's (gui/dragndrop.h and the windows' handleDrop): an item of the bag dragged
+// onto the equipment window is equipped, onto the outfits window added to the outfit shown; an item dragged out
+// of an equipment box and let go outside the equipment window is unequipped. Only with a mouse: a finger that
+// moves scrolls a list. What moves is a copy of the item's icon; the tap that ends a drag selects nothing.
+
+const DRAG_AFTER_PX = 6;           // how far the pointer must move, button held, before a press becomes a drag
+let drag = null;                   // {from: 'bag' | 'equipment', inventorySlot, item, x, y, ghost}
+let dragEndedAt = -Infinity;
+
+function onDragStart(e) {
+  if (e.pointerType !== 'mouse' || e.button !== 0 || !world) return;
+  const bagSlot = e.target.closest?.('#bag-slots button');
+  const box = e.target.closest?.('#equipment-boxes .equipment-box.filled');
+  if (!bagSlot && !box) return;
+  const found = bagSlot ? Number(bagSlot.dataset.index) : equipmentState().find((b) => b.slot === box.dataset.slot)?.inventorySlot;
+  const entry = world.inventory.get(found);
+  if (!entry) return;
+  drag = { from: bagSlot ? 'bag' : 'equipment', inventorySlot: found, item: entry.item, x: e.clientX, y: e.clientY, ghost: null };
+  window.addEventListener('pointermove', onDragMove);
+  window.addEventListener('pointerup', onDragEnd, { once: true });
+}
+
+function onDragMove(e) {
+  if (!drag) return;
+  if (!drag.ghost) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAG_AFTER_PX) return;
+    drag.ghost = createIcon(drag.item);
+    drag.ghost.id = 'drag-ghost';
+    document.body.append(drag.ghost);
+  }
+  drag.ghost.style.left = `${e.clientX}px`;
+  drag.ghost.style.top = `${e.clientY}px`;
+}
+
+function onDragEnd(e) {
+  window.removeEventListener('pointermove', onDragMove);
+  const dragged = drag;
+  drag = null;
+  if (!dragged || !dragged.ghost) return;
+  dragged.ghost.remove();
+  dragEndedAt = performance.now();
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  const into = (id) => !!under && !$(id).hidden && $(id).contains(under);
+  const entry = world.inventory.get(dragged.inventorySlot);
+  if (!entry || entry.item !== dragged.item) return;
+  if (dragged.from === 'bag') {
+    if (into('equipment') && wearable(entry) && !entry.equipped && !deadRefusal()) world.equipItem(dragged.inventorySlot);
+    else if (into('outfits') && wearable(entry)) { outfits.add(outfitShown, entry.item); drawOutfits(); }
+  } else if (!into('equipment') && entry.equipped && !deadRefusal()) {
+    world.unequipItem(dragged.inventorySlot);
+  }
+}
+
+function setUpDragging() {
+  $('game-screen').addEventListener('pointerdown', onDragStart);
+  // The click that ends a drag is the drag's: it selects nothing and opens nothing.
+  $('game-screen').addEventListener('click', (e) => {
+    if (performance.now() - dragEndedAt < 300) { e.stopPropagation(); e.preventDefault(); dragEndedAt = -Infinity; }
+  }, true);
+}
+
+// --- equipment glows -----------------------------------------------------------------------------------------
+// As the Mana client's sprite particles (being.cpp addSpriteParticles, setSprite): an item a player wears whose
+// client data gives it a <particlefx> shows that effect, travelling with the player, for the local player and
+// every other player in sight; it goes when the item does. By what each equipment slot holds, before any
+// replacement hides it, as there.
+
+const GLOWS_EVERY_MS = 200;        // how often what is worn is compared with the glows shown
+let glowsNextTime = 0;
+
+function updateGlows(now) {
+  if (now < glowsNextTime) return;
+  glowsNextTime = now + GLOWS_EVERY_MS;
+  for (const being of world.beings.values()) {
+    if (being.type !== 'player') continue;
+    const wanted = new Map();
+    for (const [slot, item] of Object.entries(being.look)) {
+      if (!item) continue;
+      for (const file of data.item(item).particles || []) wanted.set(`${slot}:${item}:${file}`, { slot, item, file });
+    }
+    being.glows ||= new Map();
+    for (const [key, shown] of being.glows) {
+      if (wanted.has(key)) continue;
+      shown.cancelled = true;
+      for (const root of shown.roots) root.kill();
+      being.glows.delete(key);
+    }
+    for (const [key, glow] of wanted) {
+      if (being.glows.has(key)) continue;
+      const shown = { ...glow, roots: [], cancelled: false };
+      being.glows.set(key, shown);
+      const playing = world;
+      attachEffect(being, glow.file, true).then((roots) => {
+        if (world !== playing) return;
+        if (shown.cancelled) roots.forEach((root) => root.kill());
+        else shown.roots = roots;
+      }).catch((error) => log(`equipment glow ${glow.file}: ${error.message}`));
+    }
+  }
+}
+
+/** A being's equipment glows as the tests read them: [{slot, item, file, shown}]. */
+function testGlows(being) {
+  return [...(being.glows?.values() || [])].map((g) => ({ slot: g.slot, item: g.item, file: g.file,
+    shown: g.roots.some((root) => root.isAlive()) }));
 }
 
 // --- shop ------------------------------------------------------------------------------------------------
@@ -5172,8 +5590,12 @@ let linkCardFor = null;          // what the card shows: {kind: 'item' | 'monste
 let monsterCardTicket = 0;       // the monster card drawn last, so a slow sprite does not draw over the next card
 const MONSTER_CARD_SCALE = 2;    // how much bigger than its sprite the monster card draws the monster
 
-function openLinkCard(target) {
-  monsterCardTicket++;             // a monster still loading for the card before draws nothing now
+/** actions: the buttons the card offers for the item, [{text, run}] (an equipment box's Unequip, an outfit's
+ *  item's "Take out of the outfit"); none for a link, whose card is to read only. */
+function openLinkCard(target, actions = []) {
+  monsterCardTicket++;
+  $('item-card-actions').replaceChildren(...actions.map((action) => createButton(action.text, action.run)));
+  $('item-card-actions').hidden = !actions.length;             // a monster still loading for the card before draws nothing now
   const monster = /^m(\d+)$/.exec(target);
   const id = Number(monster ? monster[1] : target);
   linkCardFor = { kind: monster ? 'monster' : 'item', id, drawn: false };
@@ -5233,6 +5655,7 @@ async function drawMonsterCard(id) {
 function closeLinkCard() {
   if ($('item-card').hidden) return false;
   $('item-card').hidden = true;
+  $('item-card-actions').replaceChildren();
   linkCardFor = null;
   monsterCardTicket++;
   return true;
@@ -5864,6 +6287,9 @@ function init() {
   TOUCH_POINTER.addEventListener('change', markKeyboardFirst);
   setUpChat();
   setUpBag();
+  setUpEquipment();
+  setUpOutfits();
+  setUpDragging();
   setUpShop();
   setUpTrade();
   setUpStorage();
@@ -5936,6 +6362,11 @@ const TEST_CONTROLS = {
   storageAll: 'storage-all', storageMove: 'storage-move',
   skills: 'open-skills', closeSkills: 'close-skills', skillsWindow: 'skills', skillsRaise: 'skills-raise',
   skillsPoints: 'skills-points', spellLine: 'spell-line', spellAdd: 'spell-add',
+  equipment: 'open-equipment', closeEquipment: 'close-equipment', equipmentWindow: 'equipment',
+  equipmentPreview: 'equipment-preview', equipmentOutfits: 'equipment-outfits', outfitsWindow: 'outfits',
+  closeOutfits: 'close-outfits', outfitPrevious: 'outfit-previous', outfitNext: 'outfit-next',
+  outfitUnequipFirst: 'outfit-unequip-first', outfitPutOn: 'outfit-put-on', outfitAdd: 'outfit-add',
+  outfitTakeWorn: 'outfit-take-worn',
 };
 const TEST_LISTS = {
   serverOption: '#server-list .server-option', gameWorld: '#game-world-list button',
@@ -5948,6 +6379,8 @@ const TEST_LISTS = {
   partyRow: '#party-rows .party-row', partyMember: '#party-members li', partyKick: '#party-members button.kick',
   skillTab: '#skills-tabs button', skillRow: '#skills-list .skill-pick', skillShortcut: '#skills-list button.skill-shortcut',
   spellShortcut: '#spell-shortcuts button',
+  equipmentBox: '#equipment-boxes .equipment-box', equipmentChoice: '#equipment-choice-items button',
+  outfitItem: '#outfit-items button', outfitAddItem: '#outfit-adding-items button', itemCardAction: '#item-card-actions button',
 };
 const testErrors = [];
 const testItemTexts = new Map();     // the data's names and descriptions of items the test API renamed
@@ -6105,7 +6538,7 @@ window.webClient = {
       experience: s.experience, statPoints: s.statPoints, sitting: me.sitting, moving: me.isMoving(),
       jobLevel: s.jobLevel, jobExperience: s.jobExperience, nextJobExperience: s.nextJobExperience,
       skillPoints: world.skills.points, attackRange: world.attackRange,
-      statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0,
+      statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0, glows: testGlows(me),
       weight: s.weight, maxWeight: s.maxWeight,
       stats: Object.fromEntries(Object.entries(s.stats).map(([name, stat]) => [name, stat.base])) };
   },
@@ -6114,7 +6547,8 @@ window.webClient = {
     dead: b.dead, sitting: b.sitting, covered: !!b.covered, target: b.id === world.target, attacked: b.id === world.target && world.attacking,
     sprites: (b.sprite ? 1 : 0) + b.extras.length, nameBox: testCanvasBox(b.nameBox),
     nameColor: b.nameBox ? b.nameColor : null,
-    ...(b.type === 'player' ? { ...testLook(b), ...testShown(b), gm: !!b.gm, pvpChannel: world.pvpChannels.get(b.id) || 0 } : {}), emote: currentEmote(b), speech: testSpeech(b), speechBox: testSpeechBox(b),
+    ...(b.type === 'player' ? { ...testLook(b), ...testShown(b), gm: !!b.gm, pvpChannel: world.pvpChannels.get(b.id) || 0,
+      glows: testGlows(b) } : {}), emote: currentEmote(b), speech: testSpeech(b), speechBox: testSpeechBox(b),
     statusEffects: testStatusEffects(b) })),
   /** Reads the catalogs of a set of client data kept in `folder` of the data, as entering a game with it would,
    *  then looks for those monster and NPC classes, all at once: {start: what was known before looking, found:
@@ -6423,7 +6857,51 @@ window.webClient = {
     gameWorldChoice: !$('game-world-screen').hidden,
     tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open, news: $('news').open,
     party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden, deathCard: !$('death-card').hidden,
-    storage: !$('storage').hidden, skills: !$('skills').hidden }),
+    storage: !$('storage').hidden, skills: !$('skills').hidden, equipment: !$('equipment').hidden,
+    outfits: !$('outfits').hidden }),
+  /** The equipment window: whether it is open, its boxes in the order of equipmentBox:N (slot, the item's id or
+   *  0, its name, the amount for the ammunition, and whether a two-handed weapon blocks it), the equipment choice
+   *  (open, the slot, its items in the order of equipmentChoice:N: inventory slot, item, name; and the line that
+   *  says nothing fits, or ''), whether the local player is drawn in it (preview: drawn, checksum) and whether
+   *  the bag shows beside it. */
+  equipment: () => {
+    const open = !$('equipment').hidden;
+    const choiceOpen = open && !$('equipment-choice').hidden;
+    return {
+      open,
+      boxes: world ? equipmentState().map((b) => ({ slot: b.slot, item: b.item, name: b.item ? data.item(b.item).name : null,
+        amount: b.slot === 'ammunition' && b.item ? b.amount : null, blocked: b.blocked })) : [],
+      choice: { open: choiceOpen, slot: choiceOpen ? equipmentChoice : null,
+        items: choiceOpen ? [...document.querySelectorAll(TEST_LISTS.equipmentChoice)].map((b) => {
+          const entry = world.inventory.get(Number(b.dataset.index));
+          return { slot: Number(b.dataset.index), item: entry?.item ?? null, name: entry ? data.item(entry.item).name : null };
+        }) : [],
+        none: choiceOpen && !$('equipment-choice-none').hidden ? $('equipment-choice-none').textContent : '' },
+      preview: { drawn: open && equipmentPreviewDrawn, checksum: testCanvasChecksum($('equipment-preview')) },
+      beside: $('game-screen').classList.contains('beside-bag'),
+    };
+  },
+  /** The outfits window and the outfits kept: whether it is open, the number shown, its items in the order of
+   *  outfitItem:N (item, name, whether it is carried and worn), its unequipFirst, the list of what can be added
+   *  (adding: open, items in the order of outfitAddItem:N), the outfits kept for this account ({number, items,
+   *  unequipFirst}) and the server they are kept under (as outfits.js's Outfits takes it). */
+  outfits: () => {
+    const outfit = outfits ? outfits.get(outfitShown) : { items: [], unequipFirst: true };
+    const adding = !$('outfit-adding').hidden && !$('outfits').hidden;
+    return {
+      open: !$('outfits').hidden, number: outfitShown, unequipFirst: outfit.unequipFirst,
+      items: outfit.items.map((item) => { const held = world ? carriedEntry(item) : null;
+        return { item, name: data.item(item).name, carried: !!held, worn: !!held && held.equipped }; }),
+      adding: { open: adding, items: adding ? [...document.querySelectorAll(TEST_LISTS.outfitAddItem)].map((b, i) => {
+        const id = wearableCarried().filter((x) => !outfit.items.includes(x))[i];
+        return { item: id, name: data.item(id).name, equipment: true };
+      }) : [] },
+      kept: outfits ? new Outfits(`${config.gameHost}:${config.gamePort}`, account?.user ?? '').list() : [],
+      server: config ? `${config.gameHost}:${config.gamePort}` : null,
+    };
+  },
+  /** Takes every outfit of this account off the device and out of the session. */
+  forgetOutfits: () => { if (outfits) outfits.forget(); outfitsDrawn = ''; drawOutfits(); return true; },
   /** The minimap: whether it is enlarged, and the dots it last drew, each with its kind (localPlayer, npc, monster,
    *  player or party), the being's or the member's id and name, its color, the tile it stands for (x, y; with
    *  fractions while a being walks), whether it falls inside what the minimap shows (shown), where it is on

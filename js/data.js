@@ -67,7 +67,7 @@ const RETRY_FIRST_MS = 1000;
 const RETRY_MOST_MS = 30000;
 
 const NO_DATA = { description: '', type: '', icon: null, sprites: null, attackAction: null, facts: [], effect: '', weight: 0,
-  sounds: {}, replacements: [], missile: null, hitEffect: null, criticalHitEffect: null };
+  sounds: {}, replacements: [], missile: null, hitEffect: null, criticalHitEffect: null, particles: [] };
 
 /** An effect number of the data, or null when there is none (the Mana client then uses paths.xml's). */
 function effectNumber(value) {
@@ -254,6 +254,7 @@ export class GameData {
           description: node.getAttribute('description') || '',
           type: node.getAttribute('type') || '',
           icon: image ? 'graphics/items/' + image : null,
+          particles: [...node.children].filter((n) => n.tagName === 'particlefx').map((n) => n.textContent.trim()).filter(Boolean),
         });
       } else if ((node.tagName === 'set' || node.tagName === 'skill-set') && root.tagName === 'skills') {
         this._readSkillSet(node);       // a set is the skills' only: elsewhere it is something else, or a mistake
@@ -512,6 +513,7 @@ export class GameData {
           sounds: o.o && typeof o.o === 'object' ? o.o : {}, replacements: readReplacements(o.r),
           missile: typeof o.m === 'string' && o.m ? o.m : null, hitEffect: effectNumber(o.h),
           criticalHitEffect: effectNumber(o.c),
+          particles: Array.isArray(o.p) ? o.p.filter((file) => typeof file === 'string' && file) : [],
         });
       }
     } catch { /* no index: the items read from the game's own XML remain */ }

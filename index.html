@@ -153,7 +153,10 @@
     <button id="action-sit" type="button" data-t="hud.sit">Sit</button>
     <button id="open-bag" type="button" data-t="hud.bag">Bag</button>
   </div>
-  <button id="open-quests" type="button" data-t="hud.quests">Quests</button>
+  <div id="quests-row">
+    <button id="open-quests" type="button" data-t="hud.quests">Quests</button>
+    <button id="open-equipment" type="button" data-t="hud.equipment">Equipment</button>
+  </div>
   <div id="settings-row">
     <button id="open-settings" type="button" data-t="hud.settings">Settings</button>
     <button id="open-skills" type="button" data-t="hud.skills" hidden>Skills</button>
@@ -203,6 +206,7 @@
     <canvas id="monster-card-picture" width="1" height="1" hidden></canvas>
     <p id="item-card-description"></p>
     <ul id="item-card-facts" class="item-facts" data-t-aria="item.facts"></ul>
+    <div id="item-card-actions" hidden></div>
   </section>
 
   <section id="bag" hidden data-t-aria="bag.title">
@@ -218,6 +222,49 @@
       <ul id="bag-item-facts" class="item-facts" data-t-aria="item.facts"></ul>
       <p id="bag-note" class="settings-help" hidden></p>
       <div id="bag-buttons"></div>
+    </div>
+  </section>
+
+  <section id="equipment" class="window" hidden data-t-aria="equipment.title">
+    <header>
+      <h2 data-t="equipment.title">Equipment</h2>
+      <button id="equipment-outfits" type="button" class="secondary" data-t="equipment.outfits">Outfits</button>
+      <button id="close-equipment" class="close" type="button" data-t-aria="equipment.close">✕</button>
+    </header>
+    <div id="equipment-body">
+      <div id="equipment-boxes">
+        <canvas id="equipment-preview" width="64" height="64" role="img" data-t-aria="equipment.preview"></canvas>
+      </div>
+      <div id="equipment-choice" hidden>
+        <p id="equipment-choice-title"></p>
+        <div id="equipment-choice-items"></div>
+        <p id="equipment-choice-none" hidden></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="outfits" class="window" hidden data-t-aria="outfits.title">
+    <header>
+      <h2 data-t="outfits.title">Outfits</h2>
+      <button id="close-outfits" class="close" type="button" data-t-aria="outfits.close">✕</button>
+    </header>
+    <div id="outfit-number-row">
+      <button id="outfit-previous" type="button" data-t-aria="outfits.previous">◀</button>
+      <strong id="outfit-number" aria-live="polite"></strong>
+      <button id="outfit-next" type="button" data-t-aria="outfits.next">▶</button>
+    </div>
+    <p id="outfit-empty" data-t="outfits.empty">Nothing in this outfit yet.</p>
+    <div id="outfit-items"></div>
+    <label id="outfit-unequip-first" class="setting-switch"><span data-t="outfits.unequipFirst">Unequip first</span><input id="outfit-unequip-first-input" type="checkbox"></label>
+    <div id="outfit-buttons">
+      <button id="outfit-put-on" type="button" data-t="outfits.putOn">Put on</button>
+      <button id="outfit-add" type="button" class="secondary" aria-expanded="false" data-t="outfits.add">Add</button>
+      <button id="outfit-take-worn" type="button" class="secondary" data-t="outfits.takeWorn">Take what I wear</button>
+    </div>
+    <div id="outfit-adding" hidden>
+      <p id="outfit-adding-title"></p>
+      <div id="outfit-adding-items"></div>
+      <p id="outfit-adding-none" data-t="outfits.addingNone" hidden>You carry nothing else to wear.</p>
     </div>
   </section>
 

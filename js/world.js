@@ -1920,7 +1920,8 @@ export class World {
       use: !entry.isEquipment && !ammo
         && (entry.type === ITEM_TYPE_USE || this.data.item(entry.item).type === 'usable'),
       equip: (entry.isEquipment || ammo) && !entry.equipped,
-      unequip: entry.isEquipment && !!entry.equipped,
+      // Ammunition comes off as any equipment does (the server answers SMSG_PLAYER_UNEQUIP, pc_unequipitem).
+      unequip: (entry.isEquipment || ammo) && !!entry.equipped,
     };
   }
 
@@ -1939,6 +1940,31 @@ export class World {
   unequipItem(slot) {
     if (this.localPlayer.dead) return;
     this.connection.send('CMSG_PLAYER_UNEQUIP', { ioff2: slot });
+  }
+
+  /**
+   * Puts on a list of items, as the Mana client's OutfitWindow::wearOutfit: with unequipFirst, everything worn
+   * that is not in the list comes off first; then each item of the list the character carries and does not
+   * wear is equipped (the first slot that holds it). The server takes these requests in a burst (clif.cpp: no
+   * pace for CMSG_PLAYER_EQUIP and CMSG_PLAYER_UNEQUIP). Returns how many requests went.
+   */
+  putOn(items, unequipFirst) {
+    if (this.localPlayer.dead) return 0;
+    let sent = 0;
+    if (unequipFirst) {
+      for (const [slot, entry] of this.inventory) {
+        if (!entry.equipped || items.includes(entry.item)) continue;
+        this.unequipItem(slot);
+        sent++;
+      }
+    }
+    for (const item of items) {
+      const found = [...this.inventory].find(([, entry]) => entry.item === item);
+      if (!found || found[1].equipped || !(found[1].isEquipment || found[1].positions === AMMO_POSITION)) continue;
+      this.equipItem(found[0]);
+      sent++;
+    }
+    return sent;
   }
 
   dropItem(slot, amount = 1) {

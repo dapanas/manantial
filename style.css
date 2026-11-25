@@ -665,9 +665,12 @@ button.danger:active { background: var(--danger-strong); }
   left: 8px;
   bottom: calc(66px + var(--safe-bottom));
   display: flex;
+  flex-wrap: wrap-reverse;       /* a wide screen too narrow for twelve in a row: a second row, over the first */
+  max-width: calc(100% - 124px); /* clear of the action buttons on the right (92 px and the margins) */
   gap: 5px;
 }
 
+/* Over the bar's first row; main.js lifts it by any other row the bar has. */
 #shortcut-bar:not([hidden]) ~ #chat-log { bottom: calc(120px + var(--safe-bottom)); }
 
 .shortcut {
@@ -747,9 +750,10 @@ button.danger:active { background: var(--danger-strong); }
 
 /* Action buttons: provisional until the interface design is chosen. */
 #action-sit { padding: 0 14px; }
-#open-quests {
-  position: absolute; top: calc(80px + var(--safe-top)); left: 8px; min-height: 36px; padding: 0 12px;
-  background: var(--overlay-hud); font-size: 14px;
+/* The quests and, beside them, the equipment window's button. */
+#quests-row { position: absolute; top: calc(80px + var(--safe-top)); left: 8px; display: flex; gap: 8px; pointer-events: none; }
+#open-quests, #open-equipment {
+  min-height: 36px; padding: 0 12px; background: var(--overlay-hud); font-size: 14px; pointer-events: auto;
 }
 /* The settings and, when the client data describes skills, the skills window's button beside it. */
 #settings-row { position: absolute; top: calc(124px + var(--safe-top)); left: 8px; display: flex; gap: 8px; pointer-events: none; }
@@ -1090,6 +1094,10 @@ button.danger:active { background: var(--danger-strong); }
 #skills-raise { min-width: 96px; min-height: 44px; }
 #skills-raise:disabled { opacity: 0.5; }
 #spells { margin-top: 12px; padding-top: 8px; border-top: 2px solid var(--border); }
+/* Up to twelve spell shortcuts: their list scrolls, and the field for another stays in view. */
+#skills > #spells { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+#spells > * { flex: none; }
+#spells > #spell-shortcuts { flex: 0 1 auto; min-height: 96px; overflow: auto; }
 #spells h3 { margin: 0; font-size: 14px; color: var(--text-secondary); }
 #spell-shortcuts { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
 #spell-shortcuts li { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -1333,6 +1341,10 @@ button.danger:active { background: var(--danger-strong); }
 #monster-card-picture { display: block; max-width: 100%; height: auto; margin: 8px auto 0; image-rendering: pixelated; }
 #monster-card-picture[hidden], #item-card-icon[hidden], #item-card-description[hidden] { display: none; }
 #item-card-description { margin: 8px 0 0; font-size: 14px; color: var(--text-secondary); overflow-wrap: anywhere; }
+/* What can be done with the item, when the card was opened by an equipment box or an outfit's item. */
+#item-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#item-card-actions[hidden] { display: none; }
+#item-card-actions button { flex: 1 1 auto; min-height: 44px; }
 
 /* Text codes (js/text-codes.js): the runs of a script's text that a code colors or makes bold. */
 .text-code-0 { color: var(--text-code-0); }
@@ -1568,3 +1580,121 @@ button.link:active { background: var(--surface-pressed); }
   .notice.action { animation-duration: 0.01s; animation-delay: 6.8s; }
   #hp-fill, #mp-fill, #experience-fill { transition: none; }
 }
+
+/* --- equipment window: a box per equipment slot and the local player among them. On a narrow phone, and a phone
+   held sideways, a compact grid beside a small figure; on a wide screen, the boxes around the figure as the Mana
+   client places them. The equipment choice under the boxes (beside them, held sideways). --- */
+#equipment { max-width: 420px; }
+#equipment header { gap: 8px; }
+#equipment header h2 { flex: 1 1 auto; margin: 0; }
+#equipment-outfits { min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text);
+  border: 2px solid var(--border); font-size: 14px; }
+#equipment-boxes {
+  display: grid;
+  grid-template-columns: 96px repeat(4, 48px);
+  grid-template-rows: repeat(3, 48px);
+  grid-template-areas:
+    "player head necklace torso gloves"
+    "player weapon shield ring1 ring2"
+    "player legs feet ammunition .";
+  gap: 6px;
+  justify-content: center;
+  margin-top: 6px;
+}
+#equipment-preview { grid-area: player; align-self: center; justify-self: center; width: 96px; height: 96px;
+  image-rendering: pixelated; }
+.equipment-box {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+}
+.equipment-box:active { background: var(--surface-pressed); }
+.equipment-box canvas { width: 32px; height: 32px; image-rendering: pixelated; pointer-events: none; }
+.equipment-box.filled { background: var(--surface-tinted); border-color: var(--border-strong); }
+.equipment-box.blocked canvas { opacity: 0.45; }   /* a two-handed weapon that also takes the shield's place */
+.equipment-box.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+/* An empty box's name: small enough that a word of the slot's name stays whole in it. */
+.equipment-slot-name { max-width: 46px; overflow: hidden; font-size: 9px; font-weight: 600; line-height: 1.1;
+  text-align: center; pointer-events: none; }
+.equipment-box .amount { position: absolute; right: 2px; bottom: 0; color: var(--text); font-size: 11px; font-weight: 700;
+  text-shadow: 0 0 2px var(--surface-raised), 0 0 2px var(--surface-raised); pointer-events: none; }
+#equipment-choice { margin-top: 10px; padding-top: 8px; border-top: 2px solid var(--border); }
+#equipment-choice-title, #equipment-choice-none { margin: 0 0 6px; font-size: 14px; color: var(--text-secondary); }
+#equipment-choice-items { display: grid; gap: 6px; }
+.equipment-choice-item { display: flex; aspect-ratio: auto; justify-content: flex-start; gap: 10px; min-height: 52px;
+  padding: 4px 10px; text-align: left; }
+.equipment-choice-item canvas { flex: none; }
+.equipment-choice-name { min-width: 0; overflow-wrap: anywhere; color: var(--text); font-size: 14px; font-weight: 600; }
+@media (min-width: 700px) {
+  #equipment-boxes {
+    grid-template-columns: 52px 64px 64px 52px;
+    grid-template-rows: repeat(6, 52px);
+    grid-template-areas:
+      ".      head     head   ."
+      ".      necklace torso  ."
+      "gloves player   player ammunition"
+      "weapon player   player shield"
+      "ring1  player   player ring2"
+      ".      legs     feet   .";
+    gap: 8px;
+  }
+  #equipment-boxes .equipment-box { width: 52px; height: 52px; justify-self: center; }
+  #equipment-preview { width: 128px; height: 128px; }
+}
+@media (max-height: 500px) and (min-width: 700px) {
+  #equipment { max-width: 700px; }
+  #equipment-body { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: start; }
+  #equipment-boxes {
+    grid-template-columns: 96px repeat(4, 48px);
+    grid-template-rows: repeat(3, 48px);
+    grid-template-areas:
+      "player head necklace torso gloves"
+      "player weapon shield ring1 ring2"
+      "player legs feet ammunition .";
+    gap: 6px;
+  }
+  #equipment-boxes .equipment-box { width: 48px; height: 48px; }
+  #equipment-preview { width: 96px; height: 96px; }
+  #equipment-choice { margin-top: 6px; padding: 0 0 0 12px; border-top: 0; border-left: 2px solid var(--border);
+    max-height: calc(78vh - 80px); overflow: auto; }
+}
+
+/* --- outfits window: one outfit, its items, Unequip first and its buttons; the items that can be added --- */
+#outfits { max-width: 460px; }
+#outfit-number-row { display: flex; align-items: center; gap: 10px; margin: 2px 0 8px; }
+#outfit-number-row strong { flex: 1 1 auto; text-align: center; font-size: 16px; }
+#outfit-number-row button { min-width: 52px; min-height: 44px; background: var(--surface-raised); color: var(--text);
+  border: 2px solid var(--border); }
+#outfit-empty { margin: 0 0 8px; color: var(--text-muted); font-size: 14px; }
+#outfit-items, #outfit-adding-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; }
+#outfit-items .item-slot, #outfit-adding-items .item-slot { min-height: 52px; }
+#outfit-items .item-slot.missing canvas { opacity: 0.35; }
+#outfits label.setting-switch { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-top: 8px;
+  border-top: 1px solid var(--border); }
+#outfits label.setting-switch > span { flex: 1 1 auto; }
+#outfits input[type="checkbox"] { width: 26px; height: 26px; margin: 0 4px 0 0; accent-color: var(--accent); }
+#outfit-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#outfit-buttons button { flex: 1 1 auto; min-height: 44px; }
+#outfit-buttons button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#outfit-buttons button:disabled { opacity: 0.55; }
+#outfit-adding { margin-top: 10px; padding-top: 8px; border-top: 2px solid var(--border); }
+#outfit-adding-title, #outfit-adding-none { margin: 0 0 6px; font-size: 14px; color: var(--text-secondary); }
+
+/* On a wide screen the bag stays open beside the equipment or the outfits window, to drag from: the window on
+   the left, the bag on the right. */
+@media (min-width: 700px) {
+  #game-screen.beside-bag :is(#equipment, #outfits) { right: auto; width: min(420px, calc(50% - 14px)); margin: 0; }
+  #game-screen.beside-bag #bag { left: auto; width: min(560px, calc(100% - 28px - min(420px, calc(50% - 14px)))); margin: 0; }
+}
+
+/* What a mouse drags: the item's icon under the pointer. */
+#drag-ghost { position: fixed; z-index: 20; width: 40px; height: 40px; margin: -20px 0 0 -20px; image-rendering: pixelated;
+  pointer-events: none; opacity: 0.85; }

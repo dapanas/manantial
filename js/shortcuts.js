@@ -7,7 +7,10 @@
 // may also hold a spell shortcut: {spell: the line it sends, skill: the id of the skill of skills.xml that gave
 // it, or null for one the player wrote}.
 
-export const SHORTCUTS = 5;      // how many fit in a row on a phone held upright without covering the buttons
+export const SHORTCUTS = 12;     // places of the bar, as the Mana client's (itemshortcut.cpp, SHORTCUT_ITEMS)
+export const PHONE_SHORTCUTS = 5;   // the first places, the only ones a narrow phone shows: what fits in a row there
+// The key of each place, as the Mana client's (keyboardconfig.cpp, Shortcut1 to Shortcut12).
+export const SHORTCUT_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='];
 export const SPELL_LINE_MAX = 200;   // letters of a spell's line, as of any chat line (the chat field's)
 
 /** Whether a line is a chat command (it starts with /): the chat field runs it, a spell shortcut never sends it,
@@ -57,11 +60,11 @@ export class ShortcutBar {
     return length;
   }
 
-  /** Puts an item (its id), or a spell ({spell, skill}), on the first empty place. Returns false if it was there
-   *  already, no place is empty, or a spell has no line. */
-  add(item) {
+  /** Puts an item (its id), or a spell ({spell, skill}), on the first empty place of the first `among` places (the
+   *  ones on screen). Returns false if it was there already, none of those is empty, or a spell has no line. */
+  add(item, among = SHORTCUTS) {
     const shortcut = typeof item === 'object' ? spellOf(item) : item;
-    const place = this.places.indexOf(null);
+    const place = this.places.slice(0, among).indexOf(null);
     if (!shortcut || this.has(shortcut) || place < 0) return false;
     this.places[place] = shortcut;
     this._save();

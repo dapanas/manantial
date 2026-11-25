@@ -255,7 +255,8 @@ def item_index(folders):
     "strike": [file…]} the sounds of a weapon that hits or misses (paths under sfx/; the Mana client reads "miss"
     as "strike", resources/itemdb.cpp loadSoundRef), "r": [[sprite, direction, [[from, to]…]]…] its <replace>
     elements, the pieces it hides or changes while worn (attributes as written, "" when absent; from and to 0
-    when absent, as resources/itemdb.cpp loadReplacement reads them)}. Follows the includes from
+    when absent, as resources/itemdb.cpp loadReplacement reads them), "p": [file…] the particle effects of its
+    <particlefx> elements, which the player wearing it shows (its equipment glow)}. Follows the includes from
     settings.xml, like the Mana client; an item that appears twice keeps the first definition read."""
     def open_xml(path):
         for folder in folders:
@@ -317,6 +318,9 @@ def item_index(folders):
                                 for replace in node.findall("replace")]
                 if replacements:
                     entry["r"] = replacements
+                glows = [fx.text.strip() for fx in node.findall("particlefx") if (fx.text or "").strip()]
+                if glows:
+                    entry["p"] = glows
                 items.setdefault(node.get("id"), entry)
 
     settings = open_xml("settings.xml")
