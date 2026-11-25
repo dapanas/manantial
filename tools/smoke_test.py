@@ -1669,6 +1669,14 @@ def press(session, key, modifiers=0):
     session.key(key, False, modifiers)
 
 
+def type_key(session, key):
+    """A key that types its character into the field that has the focus, as a keyboard's would."""
+    code, number, _ = NAMED_KEYS[key]
+    for kind in ("keyDown", "keyUp"):
+        session.cdp.call("Input.dispatchKeyEvent", type=kind, key=key, code=code, windowsVirtualKeyCode=number,
+                         **({"text": key} if kind == "keyDown" else {}))
+
+
 def cancels(session, key, code, inside_field=False, **held):
     """Whether the client cancels the browser's own action for a key (held: ctrlKey, metaKey, altKey,
     shiftKey). With inside_field the key comes from the element that has the focus."""
@@ -3531,7 +3539,18 @@ def step_chat_tabs(session, args):
         raise Failure("the chat closed after a line of the whisper tab")
     if not chat_tabs(other)[tab_index(other, "whisper", me)]["unread"]:
         raise Failure("the answer did not mark the whisperer's tab, while its general tab is open: %r" % chat_tabs(other))
-    result.append("a line typed in the whisper tab went as a whisper")
+    # What a command answers goes to the tab it was typed in, and opens no tab of its own.
+    tabs = [(tab["kind"], tab["name"]) for tab in chat_tabs(session)]
+    before = len(chat_lines(session))
+    send_chat(session, "/help")
+    helped = session.until("the help", lambda: [l for l in chat_lines(session)[before:] if l["kind"] == "info"], 3)
+    session.wait(0.3)
+    if [(tab["kind"], tab["name"]) for tab in chat_tabs(session)] != tabs or any(not tab["name"] for tab in chat_tabs(session) if tab["kind"] == "whisper"):
+        raise Failure("/help typed in a whisper tab changed the tabs from %r to %r" % (tabs, chat_tabs(session)))
+    if any(line_tab(l) != ("whisper", them) for l in helped) or session.read("chat()")["recipient"] != them:
+        raise Failure("/help in %s's tab answered in %r, and the tab now whispers to %r" % (
+            them, sorted({line_tab(l) for l in helped}), session.read("chat()")["recipient"]))
+    result.append("a line typed in the whisper tab went as a whisper; /help answered there and opened no tab")
 
     # 3. A line said nearby goes to the general tab, which it marks while another tab is open; a line of a
     # player tapped there opens that player's tab.
@@ -3565,10 +3584,22 @@ def step_chat_tabs(session, args):
             raise Failure("going round with [ and ] ended on %r, not %r" % (opened(), order[at]))
         session.click(session.read("controlPoint('chatInput')"))
         session.until("the focus in the chat field", lambda: session.read("chat()")["typing"], 2)
-        press(session, "]")
+        session.js("window.webClient.setChatInput('a')")
+        type_key(session, "]")
         session.wait(0.3)
-        if opened() != order[at]:
-            raise Failure("] typed in the chat field changed the tab")
+        if opened() != order[at] or not session.read("chat()")["input"].endswith("]"):
+            raise Failure("] typed in the chat field changed the tab, or was not typed: %r" % session.read("chat()")["input"])
+        session.js("window.webClient.setChatInput('')")
+        session.js("document.activeElement.blur()")
+        # On a German Mac ] is Alt + 6, an emote's chord here: the tab key wins and no emote goes.
+        emotes = session.read("packetsSent()").get("CMSG_PLAYER_EMOTE", 0)
+        if not cancels(session, "]", "Digit6", altKey=True):
+            raise Failure("] typed with Alt (a German Mac) was left to the browser")
+        session.until("] typed with Alt to change the tab", lambda: opened() == order[(at + 1) % len(order)], 2)
+        if session.read("packetsSent()").get("CMSG_PLAYER_EMOTE", 0) != emotes:
+            raise Failure("] typed with Alt (a German Mac) also sent an emote")
+        cancels(session, "[", "Digit5", altKey=True)
+        session.until("[ typed with Alt to go back", lambda: opened() == order[at], 2)
         press(session, "Escape")
         session.until("Escape to close the chat", lambda: not session.read("chat()")["open"], 2)
         press(session, "]")
@@ -3583,9 +3614,20 @@ def step_chat_tabs(session, args):
 
     # 5. The ✕ of a whisper tab closes it, with its lines; the next whisper from that player opens it again.
     open_tab(session, "whisper", them)
+    held = "%s para ti solo" % token()
+    session.js("window.webClient.setChatInput(%s)" % json.dumps(held))
     close_tab(session, them)
     if not is_open_tab(session, "general") or any(line_tab(l) == ("whisper", them) for l in chat_lines(session)):
         raise Failure("closing the open whisper tab left %r open, or its lines" % session.read("chat()")["tab"])
+    # The line being written to that player is held once, not said to everyone nearby.
+    said = session.read("packetsSent()").get("CMSG_CHAT_MESSAGE", 0)
+    session.wait(CHAT_EVERY)
+    session.tap_control("chatSend")
+    noticed(session, session.read("text('chat.tabClosedHeld')"), "a line of a whisper tab closed")
+    session.wait(0.5)
+    if session.read("chat()")["input"] != held or session.read("packetsSent()").get("CMSG_CHAT_MESSAGE", 0) != said:
+        raise Failure("a line written in a whisper tab closed was sent to everyone, or left the field")
+    session.js("window.webClient.setChatInput('')")
     again = "%s otra vez" % token()
     open_tab(other, "whisper", me)
     send_chat(other, again)
@@ -3598,7 +3640,7 @@ def step_chat_tabs(session, args):
 
     # 6. Many tabs with long names: the strip scrolls sideways at a phone's width, the open tab in view; the
     # chat window fits the three screens.
-    names = ["Un nombre muy largo %02d" % n for n in range(1, 6)]
+    names = ["Un nombre muy largo %02d" % n for n in range(1, 5)] + ["General"]
     for name in names:
         send_chat(session, "/w %s" % quoted(name))
         session.until("/w %s alone to open its tab" % name, lambda: is_open_tab(session, "whisper", name), 3)
@@ -3607,6 +3649,9 @@ def step_chat_tabs(session, args):
         raise Failure("with %d tabs of long names the strip does not scroll sideways: %r" % (len(chat_tabs(session)), strip))
     if not chat_tabs(session)[tab_index(session, "whisper", names[-1])]["inView"]:
         raise Failure("the tab just opened is out of the strip's view: %r" % chat_tabs(session))
+    marks = [(tab["kind"], tab["mark"]) for tab in chat_tabs(session)]
+    if any(mark != (kind == "whisper") for kind, mark in marks):
+        raise Failure("the whisper tabs (one of a player named General) are not all marked, or another tab is: %r" % marks)
     if not strip["unreadLeft"] or strip["unreadRight"] or chat_tabs(session)[tab_index(session, "whisper", them)]["inView"]:
         raise Failure("the marked tab of %s, out of view on the left, does not mark that edge only: %r" % (them, strip))
     three_screens(session, args, lambda what: chat_fits(session, what), "chat-tabs")
@@ -3635,6 +3680,35 @@ def step_chat_tabs(session, args):
     if restored != lines or any(tab["unread"] for tab in chat_tabs(other)):
         raise Failure("the tab of %s came back with %r (it had %r), marked: %r" % (me, restored, lines, chat_tabs(other)))
     result.append("the second player's tab came back with its %d lines after a reload; the first player's tab of %s did not" % (len(lines), nobody))
+    # The setting "Keep whispers on this device": off, the account's kept whispers leave the device; on, they are
+    # kept again.
+    stored = lambda: session.js("Object.keys(localStorage).filter((k) => k.startsWith('whispers:') && k.endsWith(':%s')).length" % args.user)
+    session.js("window.webClient.setSetting('keepWhispers', false)")
+    if stored() or session.read("keptWhispers()"):
+        raise Failure("with the setting off the account's whispers are still kept")
+    session.js("window.webClient.setSetting('keepWhispers', true)")
+    if not stored() or not any(tab["name"] == nobody for tab in session.read("keptWhispers()")):
+        raise Failure("with the setting on again the account's whisper tabs are not kept")
+    result.append("the setting off took the kept whispers off the device, on kept them again")
+    # 8. Storage that throws (blocked, full): whispers still arrive and go, in their tab.
+    session.js("window.smokeStorage = [Storage.prototype.setItem, Storage.prototype.getItem];"
+               "Storage.prototype.setItem = Storage.prototype.getItem = function () { throw new DOMException('no', 'QuotaExceededError'); }")
+    try:
+        blocked = "%s sin almacenamiento" % token()
+        open_tab(other, "whisper", me)
+        send_chat(other, blocked)
+        session.until("a whisper with the storage blocked", lambda: any(l["text"] == blocked and line_tab(l) == ("whisper", them)
+                                                                       for l in chat_lines(session)), 6)
+        open_tab(session, "whisper", them)
+        reply = "%s igual responde" % token()
+        send_chat(session, reply)
+        other.until("the answer with the storage blocked", lambda: any(l["text"] == reply for l in chat_lines(other)), 6)
+        session.read("keptWhispers()")              # a write tried meanwhile
+        if session.read("errors()"):
+            raise Failure("storage that throws gave JavaScript errors: %r" % session.read("errors()")[:3])
+    finally:
+        session.js("[Storage.prototype.setItem, Storage.prototype.getItem] = window.smokeStorage")
+    result.append("with the storage throwing, a whisper came and went in its tab")
     for player, names in ((session, (nobody, them)), (other, (me,))):
         for name in names:
             close_tab(player, name)
@@ -3713,6 +3787,9 @@ def step_item_links(session, args):
     index = chat_link_index(other, str(item), said)
     if index is None:
         raise Failure("the line with a link shows no link to tap: %r" % [l for l in shown_lines(other) if l["text"] == said])
+    drawn = next(l for l in shown_lines(other) if l["text"] == said)["links"]
+    if drawn != wanted:
+        raise Failure("the line with a link draws the links %r, not %r" % (drawn, wanted))
     other.tap_control("chatLink:%d" % index)
     card = other.until("the item card with its icon", lambda: (lambda c: c["open"] and c["icon"] and c)(item_card(other)), 3)
     if (card["kind"], card["id"], card["name"]) != ("item", item, name) or card["buttons"]:
@@ -3722,8 +3799,14 @@ def step_item_links(session, args):
     if not is_open_tab(other, "general"):
         raise Failure("tapping a link in a line also opened the tab %r" % other.read("chat()")["tab"])
     card_fits(other, "a phone")
-    close_item_card(other)
-    result.append("its tap opened the item card of %r, read only" % name)
+    # Escape with the focus in the chat field closes the card first, and leaves the chat open.
+    other.tap_control("chatInput")
+    other.until("the focus in the chat field", lambda: other.read("chat()")["typing"], 3, step=0.05)
+    press(other, "Escape")
+    other.until("Escape to close the item card", lambda: not item_card(other)["open"], 2)
+    if not other.read("chat()")["open"]:
+        raise Failure("Escape in the chat field with the item card open closed the chat too")
+    result.append("its tap opened the item card of %r, read only; Escape from the field closed the card only" % name)
 
     # 3. A whisper carries a link too: /w converts it before it goes.
     whispered = "%s y esto [%s]" % (token(), name)
@@ -3731,6 +3814,12 @@ def step_item_links(session, args):
     got = other.until("the whisper with a link", lambda: next((l for l in chat_lines(other) if l["text"] == whispered), None), 6)
     if got["kind"] != "whisper" or got["links"] != [{"target": str(item), "label": name}]:
         raise Failure("the whisper with [%s] arrived as %r" % (name, got))
+    open_tab(other, "whisper", me)
+    drawn = next(l for l in shown_lines(other) if l["text"] == whispered)["links"]
+    if drawn != [{"target": str(item), "label": name}]:
+        raise Failure("the whisper with a link draws the links %r" % drawn)
+    close_tab(other, me)
+    close_chat(other)
     close_tab(session, them)
     close_chat(session)
 
@@ -3762,6 +3851,34 @@ def step_item_links(session, args):
         raise Failure("a line too long with its links was sent, or left the field")
     session.js("window.webClient.setChatInput('')")
     result.append("a line of %d letters too long with its link was not sent and stayed in the field" % len(long))
+    # The server's chat_maxline, 255 unless the game says otherwise: a map line of 228 bytes or more would be
+    # dropped and reported to the administrators, so it is not sent; one of 227 is. A whisper takes 253.
+    for kind, most, line_for in (("map", 227, lambda t: t), ("whisper", 253, lambda t: "/w %s %s" % (quoted(them), t))):
+        head = token() + " "
+        fits = head + "ñ" * ((most - len(head.encode())) // 2) + "a" * ((most - len(head.encode())) % 2)
+        over = fits + "a"
+        if len(fits.encode()) != most:
+            raise Failure("the test made a line of %d bytes, not %d" % (len(fits.encode()), most))
+        open_chat(session)
+        before = session.read("packetsSent()")
+        session.js("window.webClient.setChatInput(%s)" % json.dumps(line_for(over)))
+        session.wait(CHAT_EVERY)
+        session.tap_control("chatSend")
+        noticed(session, session.read("text('chat.tooLong')"), "a %s line of %d bytes" % (kind, most + 1))
+        if session.read("packetsSent()").get("CMSG_CHAT_MESSAGE", 0) != before.get("CMSG_CHAT_MESSAGE", 0) \
+                or session.read("packetsSent()").get("CMSG_CHAT_WHISPER", 0) != before.get("CMSG_CHAT_WHISPER", 0) \
+                or session.read("chat()")["input"] != line_for(over):
+            raise Failure("a %s line of %d bytes was sent, or left the field" % (kind, most + 1))
+        open_chat(session)
+        session.js("window.webClient.setChatInput(%s)" % json.dumps(line_for(fits)))
+        session.wait(CHAT_EVERY)
+        session.tap_control("chatSend")
+        other.until("the %s line of %d bytes" % (kind, most), lambda: any(l["text"] == fits for l in chat_lines(other)), 6)
+    close_tab(session, them)
+    close_tab(other, me)
+    close_chat(other)
+    open_chat(session)
+    result.append("a map line of 228 bytes and a whisper of 254 not sent; of 227 and 253, heard")
 
     # 6. Text codes painted in a chat line; a monster link opens the monster card.
     me_at = session.read("player()")
