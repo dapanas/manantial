@@ -424,10 +424,13 @@ were lost on the way while the page loaded).
 - Chat tabs, as the Mana client's (`gui/chatwindow.cpp`, `widgets/chattab.cpp`, `widgets/whispertab.cpp`,
   `net/tmwa/gui/partytab.cpp`): "General", "Party" while in a party, and one per player whispered with, named
   after that player, in a strip above the history that scrolls sideways when they do not fit (each tab at most
-  180 points wide, its name cut with an ellipsis). A whisper, received or sent, goes only to its partner's tab;
-  the party chat only to the party tab; everything else (what is said nearby, announcements, the server's and
-  the scripts' lines) to the general tab. The client's own lines (what a command answers, `/help`) go to the
-  tab that is open, as the Mana client writes a command's answer in the tab it was typed in. Each tab keeps its
+  180 points wide, its name cut with an ellipsis). A whisper tab carries a mark of its own before the name, a
+  small speech bubble drawn by the page and not written, so a player named "General" or "Party" cannot pass for
+  those tabs (it also has a ✕, which they lack). A whisper, received or sent, goes only to its partner's tab,
+  and only a whisper opens one; the party chat only to the party tab; everything else (what is said nearby,
+  announcements, the server's and the scripts' lines, the client's own notes such as what happens to the party)
+  to the general tab. What a command answers (`/help`, `/ignore`) goes to the tab it was typed in, as the Mana
+  client writes a command's answer there. Each tab keeps its
   last 256 lines. A tab with a line from someone else that the player has not seen, because another tab was open
   or the chat was closed, carries a dot; a marked tab scrolled out of the strip's view colors that edge of the
   strip. Arriving whispers sound as before. **The open tab decides the recipient**: the general tab speaks to
@@ -435,11 +438,15 @@ were lost on the way while the page loaded).
   `/p text` send one line elsewhere from any tab, without changing it. `[` and `]` go to the tab before and
   after, going round, outside a text field (in the field they are typed); with the chat closed they open it on
   that tab, without the focus in the field. A whisper tab's ✕ closes it with its lines, and the next whisper
-  with that player opens it again; the general tab cannot be closed, and the party tab goes with the party (its
+  with that player opens it again. A line being written when its whisper tab is closed is not said to whom the
+  tab before speaks: the next send gives a notice and leaves it in the field once, as a line written for a party
+  that ended. The general tab cannot be closed, and the party tab goes with the party (its
   lines too, as the Mana client deletes it), but stays through a lost connection while it is open, until the
   server tells the party again. The tab strip replaces the recipient buttons and the party button of earlier
   versions.
-- Kept whispers (`js/whispers.js`): the whisper tabs and their whispers (the last 256 of each) are kept in the
+- Kept whispers (`js/whispers.js`), while the settings' "Keep whispers on this device" is on, which it is unless
+  the person turns it off (turned off, the account's kept whispers are deleted from the device at once, and those
+  of another account when it next logs in on that browser): the whisper tabs and their whispers (the last 256 of each) are kept in the
   browser's storage (`localStorage`, under the key `whispers:` + the server's host and port + the account's user
   name), and come back, unmarked, when the account logs in again on that browser, also after the page is loaded
   again. On a shared device another account never sees them: each account of each server has its own key, and
@@ -447,7 +454,18 @@ were lost on the way while the page loaded).
   lines. Who uses the same browser with the same account sees them, as anyone with the browser's tools could
   read them: clearing the site's data removes them. When the storage is full the tabs whose last line is oldest
   are left out of it; without storage (blocked, private browsing) the tabs last for the session and the game
-  goes on. The Mana client keeps no tabs between sessions (it can write chat logs to files).
+  goes on. Lines close together are written at once a second later (and when the page is hidden or goes): one
+  write of 20 tabs of 256 lines takes about 6 ms on a Raspberry Pi 5. The Mana client keeps no tabs between sessions (it can write chat logs to files).
+- Line length. tmwAthena drops a chat line of `chat_maxline` bytes or more (its `battle_athena.conf`; 255 unless
+  the server sets it, up to 512), a map line (said nearby, a spell, a server command) of `chat_maxline` − 26 or
+  more, and any line of 486 or more, and tells its administrators that the player tried a too long line
+  (`clif_validate_chat`; the 486 holds for every kind because of how its condition is written). The Mana client
+  sends whatever is typed and the server drops it. Here a line the player types is measured in UTF-8 bytes,
+  after its item links are put in, against what the server takes, leaving a byte for the line's ending: with
+  255, 227 bytes for a map line and 253 for a whisper or a party line; with 512, 484 for each. One longer is
+  not sent, neither cut nor dropped: a notice says it is too long and it stays in the field. The field holds
+  200 letters. A game whose server sets another `chat_maxline` says so in its game file (`chatMaxLine`, see
+  [the game file](game-file.md)); the default is tmwAthena's own, 255, which is safe on any server.
 - What the server tells every player. An announcement (`SMSG_GM_CHAT`: an administrator's `@broadcast`,
   `@localbroadcast` or `@kami`, a script's `announce` or `mapannounce`, a broadcast from `ladmin`) shows for 6 to
   12 seconds as a band of its own (under the minimap on a phone, at the top between the player card and the
@@ -878,8 +896,8 @@ were lost on the way while the page loaded).
   every line sent, commands included (`/w name [Item]`, `/p`, `/me`). The bag's "Show in chat" closes the bag,
   opens the chat and writes `[Name] ` at the field's caret (the Mana client's `addItemText`); for an item whose
   name finds another item first, or holds a bracket, it writes the link itself, `@@id|Name@@`. A line too long
-  for the chat once its links are in (200 letters or 400 bytes, what the client sends, under the server's
-  `chat_maxline`) is not sent: a notice says so and it stays in the field; one without links is cut as before.
+  for the chat once its links are in is not sent: a notice says so and it stays in the field (see "Line
+  length").
   An ignored player's lines stay dropped, links and all. Not done: following a link to an address from a dialog
   or the chat (the Mana client asks first and opens it; the news notice does here).
 - Dialogs that ask for a value: a number or a text (`input` command), and leaving a choice without picking
@@ -1011,7 +1029,8 @@ were lost on the way while the page loaded).
   the client stays silent and the settings window says so. Not measured on a real device.
 - Settings window (`F9`, the Mana client's key, or the "Settings" button under "Quests"): sound on or off, the
   volume of the music and of the sound effects, whether names and speech bubbles show over the map (with
-  names off, only the target's shows; with bubbles off, the chat keeps the lines), and the smooth camera. It
+  names off, only the target's shows; with bubbles off, the chat keeps the lines), the smooth camera, and "Keep
+  whispers on this device" (see "Kept whispers"). It
   takes effect at once and is kept in the browser's storage (`js/settings.js`), for whoever uses that browser;
   where storage is blocked it lasts for the page. The smooth camera, while the person has not touched its
   switch, follows the device: off where it asks for reduced motion (`prefers-reduced-motion: reduce`).

@@ -9,12 +9,12 @@ What a test, or a person at the browser's console, can ask the running client. T
 For the chat: `chat()` gives the players ignored (`ignored`), the history of every tab (`lines`: kind, speaker, recipient, text, the
 `tab` it belongs to, `{kind: general | party | whisper, name}`, its `links` to items and monsters, `{target, label}`, and, for a
 whisper sent, whether it was delivered), who the next line goes to (`recipient`, `toParty`), the open `tab`, every tab of the
-strip in the order of `chatTab:N` (`tabs`: `kind`, `name`, `unread`, `open`, `inView`), the strip's widths and whether its edges
+strip in the order of `chatTab:N` (`tabs`: `kind`, `name`, `unread`, `open`, `inView`, `mark`: the whisper tab's drawn mark), the strip's widths and whether its edges
 carry an unread mark (`strip`: `scrollWidth`, `clientWidth`, `unreadLeft`, `unreadRight`), the open tab's lines as drawn in
 the order of `chatLine:N` (`shown`: `text`, `color`, `runs` as `dialog()` gives them, `links`), the online list while it shows
 and the lines over the map. The controls: `chatTabs` (the strip), `chatTab:N`, `chatTabClose:N` (the ✕ of the tab N, only on
 a whisper tab), `chatLink:N` (the links of the open tab's lines), `dialogLink:N` and `questLink:N`; `dialog()` carries the
-`links` of its text. `keptWhispers()` gives the whisper tabs this account keeps in the browser (`name`, `lines`: how many).
+`links` of its text. `keptWhispers()` writes what waits to be kept and gives the whisper tabs this account keeps in the browser (`name`, `lines`: how many); `settings()` and `setSetting` know `keepWhispers`.
 `itemCard()` describes the item card or the monster card (`open`, `kind`: item or monster, `id`, `name`, `description`,
 `facts`, `buttons` besides its ✕, `icon`: the item's drawn, `drawn`: its picture drawn), whose controls are `itemCard` and
 `closeItemCard`; `itemFacts(id)` gives an item's facts as the bag lists them, `setItemText(id, {name, description})` gives an

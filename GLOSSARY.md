@@ -574,14 +574,16 @@ _Avoid_: party channel, group tab
 The chat tab of the whispers with one player, both ways, named after that player. It opens with the first
 whisper either way, or when the player asks for it (`/w name`, a line or a name tapped, the player menu); its ✕
 closes it, and the next whisper with that player opens it again. Open, the next line is whispered to that
-player. The whisper tabs and their lines are kept on the device for one account of one server (the kept
-whispers).
+player. It carries a mark of its own, a small drawn speech bubble, so that no player's name passes for the
+general or the party tab. The whisper tabs and their lines are kept on the device for one account of one server
+(the kept whispers).
 _Avoid_: private tab, PM tab, query (the Mana client's command), conversation
 
 **Kept whispers**:
 The whisper tabs of an account and their last lines, kept in the browser's storage for that account of that
 server only, which bring them back after the page is loaded again. Another account on the same browser never
-sees them; without the browser's storage they last for the session.
+sees them; without the browser's storage they last for the session. The settings' "Keep whispers on this
+device", on unless turned off, allows it; off, the account's kept whispers are deleted.
 _Avoid_: chat log (that is the lines over the map), saved chat, history file
 
 **Unread mark**:
