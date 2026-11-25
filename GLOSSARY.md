@@ -887,6 +887,12 @@ played: where the being is while it is in sight, and where the server last told 
 when the member leaves the party, the map or the game.
 _Avoid_: party marker (a marker is a quest's or a portal's), blip, ping, member pin
 
+**Wide screen**, **Narrow phone**:
+A screen at least 700 CSS pixels wide (a computer's, a tablet's, a phone held sideways), the width the page's
+layout changes at, and one narrower (a phone held upright). What cannot be placed well and usably on a narrow
+phone is left to wide screens, never squeezed in.
+_Avoid_: desktop (a wide screen need not be a computer), mobile, breakpoint
+
 **Screen**:
 One of the stages that fill the whole page, one at a time: login, character selection, character creation, game.
 _Avoid_: page, view, scene
@@ -918,8 +924,8 @@ The window that shows the inventory.
 **Equipment window**:
 The window of the local player's equipment, as the Mana client's: the local player drawn in the middle and an
 equipment box per equipment slot around it. `F4` and the HUD's button open it. A filled box tapped opens the
-item card with "Unequip"; an empty one, the equipment choice. On a computer the bag can stay open beside it,
-and an item dragged from the bag onto it is equipped.
+item card with "Unequip"; an empty one, the equipment choice. On a wide screen the bag can stay open beside it,
+and with a mouse an item dragged from the bag onto it is equipped.
 _Avoid_: character window, paper doll, gear window, inventory (that is the items carried)
 
 **Equipment box**:
@@ -967,8 +973,8 @@ _Avoid_: social window (the Mana client's), party panel, group window
 **Shortcut bar**:
 The part of the HUD that holds shortcuts in twelve numbered places, as the Mana client's, so an item is used or
 equipped without opening the bag, or a spell cast without typing it. It shows the places up to the last
-shortcut, in rows of as many as fit beside the action buttons, the first row lowest: five on a phone held
-upright, all twelve in one row on a wider screen.
+shortcut: on a wide screen all twelve, in a row; on a narrow phone only the first five, and the other seven keep
+their shortcuts for a wide screen.
 _Avoid_: quick bar, hotbar, toolbar, quick slots
 
 **Shortcut**:
