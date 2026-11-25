@@ -14,7 +14,7 @@ file server takes with `--game`: a name, texts, icons and a theme (see [the game
 
 It plays: login and account creation, several characters, walking by touch and by keyboard, NPC dialogs and
 shops, storage, quests, skills and spells (typed or on the shortcut bar), fighting monsters and other players, dying with the game still in view, trade, parties
-(with their members on the minimap), chat with whispers and emotes, sound, and coming back by itself after a
+(with their members on the minimap), chat with tabs, whispers, item links and emotes, sound, and coming back by itself after a
 lost connection. [docs/features.md](docs/features.md) describes each feature.
 
 It does not do everything the Mana client does: the equipment window is missing, among others. [ROADMAP.md](ROADMAP.md) lists
@@ -88,12 +88,14 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/main.js` | Screens (login, character selection, character creation, game), drawing loop, touches, keys and interface (HUD, bag, shortcut bar, chat and its commands, speech bubbles, dialog, keys window) |
 | `js/shortcuts.js` | The places of the shortcut bar, the item each one holds, and how they are kept in the browser's storage |
 | `js/ignored.js` | The players an account ignores, kept in the browser's storage |
+| `js/item-links.js` | Item names between square brackets turned into item links in a line sent (from the Mana client's `chattab.cpp`) |
+| `js/whispers.js` | The kept whispers: an account's whisper tabs and their lines, kept in the browser's storage |
 | `js/audio.js` | Music and sound effects: unlocking, volumes, distance, fades, the page hidden |
 | `js/settings.js` | The settings of the device, kept in the browser's storage |
 | `js/texts.js`, `languages/` | Texts by language and the ones each game changes |
 | `js/particles.js` | Particle engine |
 | `js/news.js` | The news: where it is read from, reading it within limits, its rows, which links may be opened, and what the browser remembers of it |
-| `js/text-codes.js` | The text codes of a script's text (colors, bold, links, key names), read into runs |
+| `js/text-codes.js` | The text codes of a script's text or a chat line (colors, bold, links, key names), read into runs |
 | `js/theme.js` | The theme variables the drawing on the canvas reads, read again when a game's theme loads |
 | `style.css` | The page's look: the theme variables (the neutral look) and every rule, which takes its colors from them |
 | `js/diagnostics.js` | Sends the development server the errors and key moments, for debugging on devices |

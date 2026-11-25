@@ -417,10 +417,37 @@ were lost on the way while the page loaded).
   client's own is not (one notice either way); the base data gives it none.
 - Chat. What a being says in map chat (the local player, another player, an NPC that talks with `npctalk`)
   shows in a speech bubble over its head for 5 to 10 seconds, wrapped in short lines and cut with an ellipsis
-  after 120 letters; a whisper never shows as a bubble. Over the map, the last 5 lines show for 15 seconds. The
-  "Chat" button opens the chat window: the history (the last 256 lines, with their time, scrolled by touch,
-  each kind of line with its color), who the next line goes to, and the field. The history lasts until the page
-  is reloaded.
+  after 120 letters; a whisper never shows as a bubble. Over the map, the last 5 lines show for 15 seconds, of
+  every kind. The "Chat" button opens the chat window: the chat tabs, the open tab's lines (with their time,
+  scrolled by touch, each kind of line with its color), and the field. The history lasts until the page is
+  reloaded, but for the kept whispers (below).
+- Chat tabs, as the Mana client's (`gui/chatwindow.cpp`, `widgets/chattab.cpp`, `widgets/whispertab.cpp`,
+  `net/tmwa/gui/partytab.cpp`): "General", "Party" while in a party, and one per player whispered with, named
+  after that player, in a strip above the history that scrolls sideways when they do not fit (each tab at most
+  180 points wide, its name cut with an ellipsis). A whisper, received or sent, goes only to its partner's tab;
+  the party chat only to the party tab; everything else (what is said nearby, announcements, the server's and
+  the scripts' lines) to the general tab. The client's own lines (what a command answers, `/help`) go to the
+  tab that is open, as the Mana client writes a command's answer in the tab it was typed in. Each tab keeps its
+  last 256 lines. A tab with a line from someone else that the player has not seen, because another tab was open
+  or the chat was closed, carries a dot; a marked tab scrolled out of the strip's view colors that edge of the
+  strip. Arriving whispers sound as before. **The open tab decides the recipient**: the general tab speaks to
+  everyone nearby, the party tab to the party, a whisper tab whispers to its player; `/w name text` and
+  `/p text` send one line elsewhere from any tab, without changing it. `[` and `]` go to the tab before and
+  after, going round, outside a text field (in the field they are typed); with the chat closed they open it on
+  that tab, without the focus in the field. A whisper tab's ✕ closes it with its lines, and the next whisper
+  with that player opens it again; the general tab cannot be closed, and the party tab goes with the party (its
+  lines too, as the Mana client deletes it), but stays through a lost connection while it is open, until the
+  server tells the party again. The tab strip replaces the recipient buttons and the party button of earlier
+  versions.
+- Kept whispers (`js/whispers.js`): the whisper tabs and their whispers (the last 256 of each) are kept in the
+  browser's storage (`localStorage`, under the key `whispers:` + the server's host and port + the account's user
+  name), and come back, unmarked, when the account logs in again on that browser, also after the page is loaded
+  again. On a shared device another account never sees them: each account of each server has its own key, and
+  going back to the login screen forgets the tabs from memory. A tab closed is taken out of the storage with its
+  lines. Who uses the same browser with the same account sees them, as anyone with the browser's tools could
+  read them: clearing the site's data removes them. When the storage is full the tabs whose last line is oldest
+  are left out of it; without storage (blocked, private browsing) the tabs last for the session and the game
+  goes on. The Mana client keeps no tabs between sessions (it can write chat logs to files).
 - What the server tells every player. An announcement (`SMSG_GM_CHAT`: an administrator's `@broadcast`,
   `@localbroadcast` or `@kami`, a script's `announce` or `mapannounce`, a broadcast from `ladmin`) shows for 6 to
   12 seconds as a band of its own (under the minimap on a phone, at the top between the player card and the
@@ -434,18 +461,19 @@ were lost on the way while the page loaded).
   twice. It is a licence notice: it stays reachable in the history (until `/clear`) without covering the game.
   The server has no shutdown countdown: tmwAthena stops on a signal without telling the players, and the
   players see a lost connection.
-- Whispers. Tapping a line of the history that came from a player makes that player the recipient of the next
-  lines; the recipient control shows it and goes back to "Everyone" in one tap (the last player stays one tap
-  away). From the keyboard, `/w name text` or `/w "name with spaces" text`; `/w name` alone sets the recipient.
-  A whisper that was not delivered (not online, ignored) gives a notice and is struck through in the history;
-  one that arrived gives none. The chat window closes after a line said to everyone and stays open after a
-  whisper.
+- Whispers. A player's tab opens, or comes to the front, from `/w name` alone, a tap on a line that player said
+  (nearby or in the party chat), the player menu's "Whisper" and a tap on its name in the online list; from the
+  keyboard, `/w name text` or `/w "name with spaces" text` whispers one line, which goes to that tab (opened if
+  needed) without changing the open one. In a whisper tab or the party tab each line names who said it; over
+  the map, a whisper still says "(private)" or "To name". A whisper that was not delivered (not online,
+  ignored) gives a notice and is struck through in its tab; one that arrived gives none. The chat window closes
+  after a line said to everyone and stays open after a whisper.
 - Who is online: the "Online" button of the chat window, or `/who`, asks the server for the list
-  (`CMSG_ONLINE_LIST`: every player on the server with its level, hidden GMs left out); tapping a name makes it
-  the recipient.
+  (`CMSG_ONLINE_LIST`: every player on the server with its level, hidden GMs left out); tapping a name opens
+  that player's tab.
 - Chat commands: a line that starts with `/` is a command of the client and is never sent as chat: `/w`
   (also `/whisper`, `/msg`), `/who`, `/me text` (sent as `*text*`, as the Mana client does), `/ignore`,
-  `/unignore`, `/clear`, `/help`;
+  `/unignore`, `/clear` (empties the open tab, as the Mana client's), `/help`;
   an unknown one answers with a notice. A line that starts with `@` is a command of the server and travels as
   it is.
 - In the chat field, as in the Mana client (`gui/widgets/textfield.cpp`): Up and Down bring back the typed lines
@@ -501,14 +529,13 @@ were lost on the way while the page loaded).
   the members online are further apart than its `party_share_level` (10 by default): the client says so in
   words. Item sharing is kept and told by the server, which does nothing else with it (no code of tmwAthena's
   map server reads it). A leave the server does not answer within 5 s can be asked again.
-  **Party chat**: while in a party, a "Party" button beside the chat field sends the next lines to the party
-  ("Everyone" or the button again goes back); `/p text` says one line, and `/p` alone does what the button does.
-  The server sends a line to every party member wherever they are, the one who said it included, so a line
-  shows once it comes back; it has its own color, goes to the chat history and over the map like the rest,
-  has no speech bubble, and an ignored player's is dropped. The choice lasts through a lost connection, after
-  which the server tells the party again. A line written for the party is never said to everyone instead:
-  when the player was kicked while writing, or the party is not there yet, the line stays in the field and a
-  notice says there is no party.
+  **Party chat**: while in a party, the chat's party tab sends the next lines to the party; `/p text` says one
+  line from any tab, and `/p` alone opens the party tab. The server sends a line to every party member wherever
+  they are, the one who said it included, so a line shows once it comes back; it has its own color, goes to the
+  party tab and over the map, has no speech bubble, and an ignored player's is dropped. The open party tab
+  lasts through a lost connection, after which the server tells the party again. A line written for the party
+  is never said to everyone instead: when the player was kicked while writing (the party tab goes, the general
+  tab opens) or the party is not there yet, the line stays in the field and a notice says there is no party.
   What happens to the party (started, joined, a member joining, leaving or kicked, the sharing changed) is said
   in a notice and kept as a line of the chat history; the party the server tells on entering the game is no
   news. Leaving and kicking reach every member as the same packet: who is taken out without having asked reads
@@ -717,7 +744,8 @@ were lost on the way while the page loaded).
   typing `@pvp` (`pvp channel` step), whose blows the server dealt.
 - Ignoring a player (`js/ignored.js`): `/ignore name` (or `"name with spaces"`), `/unignore name`, and `/ignore`
   alone lists who is ignored. Without typing: tapping a line of that player in the history (or its name in the
-  online list) makes it the recipient, and the "⊘" button beside the recipient ignores it, or stops ignoring it.
+  online list) opens its tab, and the "⊘" button beside the tab strip, there on a whisper tab, ignores it, or
+  stops ignoring it.
   What an ignored player says nearby (line and speech bubble), whispers and shows (emotes) is dropped; what is
   already in the history stays. tmwAthena has no ignore list (it delivers every whisper, so the sender sees its
   whisper delivered and is not told), and the Mana client keeps its own on the client too
@@ -813,24 +841,47 @@ were lost on the way while the page loaded).
   `##B` and `##b` turn bold on and off; any other character after `##` ends the color, as an unknown code does
   there; every line starts plain again; a line that begins with `---` is a separator. A link, `@@id|label@@`,
   shows its label, or without one the name of the item (or, with `m` before the id, of the monster) it stands
-  for; it is text, not something to tap (item links are in the roadmap). `###keyTalk;` shows the key this
+  for, underlined in the link's color (`--text-link`; the Mana client's `##<`) unless its label sets a color of
+  its own; tapped, it opens the item card or the monster card (see "Item links"). Any other link (an address)
+  is text, in the color around it. `###keyTalk;` shows the key this
   client has for that action of the Mana client (the arrows, `T`, `N`, `F3`…); for an action it has no key for,
   the action's name without the marks, where the Mana client would leave `keyName;`. The marks themselves
   never show. What a script or a player wrote reaches the page only as text nodes and as spans the client
   makes, never as markup: a code or a tag inside a prompt's answer that a script says back is painted or shown
-  as text. A link's label starts in the color around it and what follows the link has that color again,
-  whatever the label set, as there. A code is one character whole (an emoji after `##` goes with it). Each
+  as text. What follows a link has the color around it again, whatever the label set, as there. A code is one character whole (an emoji after `##` goes with it). Each
   line a script sends is painted once and added under those drawn. A quest's text in the quests window is
   painted the same way, but for the names of keys, which the Mana client does not put in there either. Where
-  codes are not painted they are taken out, in two ways. What a script or the server says is read as the Mana
-  client reads it, links as their label or name, also on a line that starts with `---`: an NPC's line and its
-  speech bubble, announcements, the server's lines, the options of a choice (the Mana client paints the chat
-  on its own window's background, where here it is light text over the map; it takes codes out of speech
-  bubbles too, `Being::setSpeech`; its list of options shows them as written). What a player typed (said
-  nearby, whispered, said in the party chat, and its speech bubble) loses only what is surely a code, `##` and
-  a digit or a letter, and a link to an item by its number: "what does ## mean?" stays whole (`cleanTyped` in
-  `js/world.js`). Not done: the Mana client's chat colors by letter (`##H`, `##C`, `##G`…), which no script
-  of the base data uses.
+  codes are not painted they are taken out: a speech bubble (as the Mana client's `Being::setSpeech`), an
+  announcement's band, a notice, the options of a choice (the Mana client's list shows them as written).
+  **Chat lines are painted too**, in the history and over the map, as the Mana client's chat window paints
+  every line (its `BrowserBox` reads links and colors in them, not the names of keys): each color from a theme
+  variable of the chat's own (`--chat-text-code-0` to `9`, the same hues lightened to read on the dark panel;
+  `##0`, black there, is the panel's text color), links in `--chat-link`, tappable in the history (over the
+  map the lines take no tap). What a player typed (said nearby, whispered, said in the party chat) is read with
+  less than a script's text: only `##` and a digit or a letter is a code and only a link to an item or a
+  monster by its number is a link, so "what does ## mean?" stays whole (`typed` in `js/text-codes.js`); a
+  speech bubble shows the same without the codes. The client's own lines show as written. Not done: the Mana
+  client's chat colors by letter (`##H`, `##C`, `##G`…), which no script of the base data uses; each ends the
+  color.
+- Item links, as the Mana client's (`gui/widgets/itemlinkhandler.cpp`, `chattab.cpp`). Tapping a link to an
+  item, in a chat line of the history, a dialog or a quest's text, opens the **item card**: the item's icon,
+  name, description and facts, as the bag shows them, with nothing to do with the item (the Mana client's item
+  popup); it shows over everything but the overlay, at the top of the screen, and closes with its ✕ or Escape.
+  A link to a monster (`@@m1002|@@`) opens the **monster card**: the monster standing, facing down, drawn twice
+  its size, and its name (the Mana client's monster popup). The line around a link does not take that tap.
+  **Sending one**: an item's name between square brackets in a line sent, `[Insect Leg]`, becomes
+  `[@@518|Insect Leg@@]` before the line goes, as the Mana client's `ChatTab::chatInput` makes it
+  (`js/item-links.js`): the brackets stay, the label is the name as typed, the name is matched trimmed and
+  without regard to case (here also beyond ASCII letters), among several items with one name the first read
+  (the lowest id of the item index), and a name no item has stays as written. Its rules too: of brackets inside
+  brackets the innermost is taken, `[]` is skipped, and a `[` followed by `@` ends the search. It applies to
+  every line sent, commands included (`/w name [Item]`, `/p`, `/me`). The bag's "Show in chat" closes the bag,
+  opens the chat and writes `[Name] ` at the field's caret (the Mana client's `addItemText`); for an item whose
+  name finds another item first, or holds a bracket, it writes the link itself, `@@id|Name@@`. A line too long
+  for the chat once its links are in (200 letters or 400 bytes, what the client sends, under the server's
+  `chat_maxline`) is not sent: a notice says so and it stays in the field; one without links is cut as before.
+  An ignored player's lines stay dropped, links and all. Not done: following a link to an address from a dialog
+  or the chat (the Mana client asks first and opens it; the news notice does here).
 - Dialogs that ask for a value: a number or a text (`input` command), and leaving a choice without picking
   ("Leave it"). By keyboard (see "Keys"): the arrows move a highlight through the options of a choice, Enter
   or Space picks it and the number keys pick an option directly; on a screen at least 700 points wide used

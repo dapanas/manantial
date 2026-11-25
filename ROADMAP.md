@@ -38,11 +38,11 @@ Without these a game built on the base data cannot be played whole.
   the enlarged minimap, or a map of the maps.
 - **Death, the rest.** A dead player cannot be tapped (no player menu on it: whispering to it goes through the
   chat); the Mana client's 27 phrases are one here; nothing counts down or respawns by itself.
-- **Chat.** Tabs (general, one per whisper, party; `[` and `]`), item links to send and to tap
-  (`gui/widgets/itemlinkhandler.cpp`; a dialog shows a link's label as plain text), text codes painted in chat
-  lines as they are in a dialog (`gui/widgets/browserbox.cpp`), degrees of
-  ignoring and friends (`playerrelations.cpp`), Page Up and Page Down to scroll, and the commands not there yet:
-  `/where`, `/query`, `/away`, `/present`, `/toggle`, `/record`.
+- **Chat.** Degrees of ignoring and friends (`playerrelations.cpp`), Page Up and Page Down to scroll, links to
+  an address in a dialog or the chat (the Mana client asks before opening one, as the news notice does here), a
+  whisper tab's own commands (`/close`, and `/ignore` alone for its player), and the commands not there yet:
+  `/where`, `/query`, `/away`, `/present`, `/toggle`, `/record`. (Tabs, item and monster links and painted chat
+  lines are done: features.md, "Chat tabs" and "Item links".)
 - **Emote shortcuts that can be changed** (the Mana client's `F12` window, `emoteshortcut.cpp`), and keys that
   can be changed at all (`gui/setup_keyboard.cpp`).
 - **Twelve item shortcuts** instead of five, and the keys beyond `5` (`itemshortcut.cpp`).
@@ -71,7 +71,8 @@ Without these a game built on the base data cannot be played whole.
   tmwAthena generates none.
 - **Translated base data.** The names and descriptions of the base's items, monsters and NPCs appear as they
   come, in English, whatever the language of the game file.
-- **Chat history kept between visits.** It is lost with the page.
+- **Chat history kept between visits.** Only the whisper tabs come back (the kept whispers); the general and
+  party tabs are lost with the page.
 - **Ambient sound per map**, if a game wants it: neither client has it.
 
 ## 4. The repository itself

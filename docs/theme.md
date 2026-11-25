@@ -108,7 +108,21 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--chat-server` | Lines of the server and of scripts | `#e3e8ef` |
 | `--chat-announcement` | Announcements in the chat | `var(--highlight)` |
 | `--chat-party` | A line of the party chat | `#d9f7cf` |
-| `--chat-party-speaker` | Who said it | `#a4e58c` |
+| `--chat-party-speaker` | Who said it; the party tab's name | `#a4e58c` |
+| `--chat-link` | A link to an item or a monster in a chat line | `#8fd3ff` |
+| `--chat-tab-unread` | The dot of a chat tab with a line not seen, and the strip's edge when that tab is out of view | `var(--highlight)` |
+| `--chat-text-code-0` | Text after `##0` in a chat line (the Mana client's black: on the dark panel, the panel's text) | `var(--text-on-overlay)` |
+| `--chat-text-code-1` | After `##1` in a chat line (its red, lightened to read on the dark panel) | `#ff8a8a` |
+| `--chat-text-code-2` | After `##2` (its green) | `#7ee07e` |
+| `--chat-text-code-3` | After `##3` (its blue) | `#9cb9ff` |
+| `--chat-text-code-4` | After `##4` (its orange) | `#ffb46a` |
+| `--chat-text-code-5` | After `##5` (its yellow) | `#ffe36e` |
+| `--chat-text-code-6` | After `##6` (its pink) | `#ff94e0` |
+| `--chat-text-code-7` | After `##7` (its purple) | `#cca8ff` |
+| `--chat-text-code-8` | After `##8` (its gray) | `#bcc3cd` |
+| `--chat-text-code-9` | After `##9` (its brown) | `#dcaa7e` |
+
+A whisper tab's name is in `--chat-whisper-speaker` while it is not the open tab, which is in `--accent`.
 
 **Text codes**
 
@@ -128,6 +142,7 @@ step measures them); a theme that changes the surface should look at these too.
 | `--text-code-7` | After `##7` (its purple) | `#7a1ad6` |
 | `--text-code-8` | After `##8` (its gray) | `#5f6672` |
 | `--text-code-9` | After `##9` (its brown, as it is) | `#8e4c17` |
+| `--text-link` | A link to an item or a monster in a dialog's line or a quest's text (the Mana client's link color) | `var(--accent)` |
 
 **Drawn on the canvas (`js/theme.js` reads these)**
 
