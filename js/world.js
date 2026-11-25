@@ -72,6 +72,8 @@ const SPEECH_TIME_PER_LETTER = 60;   // ms added for each letter beyond SPEECH_Q
 const SPEECH_QUICK_READ = 30;
 const SPEECH_MAX_LENGTH = 120;       // letters
 const CHAT_HISTORY = 256;      // chat lines kept (the Mana client's default chatLogLength)
+const CHAT_LETTERS = 200;      // the longest line the client sends, in letters (the chat field's own length)
+export const CHAT_MAX_LINE = 255;   // tmwAthena's chat_maxline unless the server sets another (game.json chatMaxLine)
 const MAX_NAME_BYTES = 23;     // a character name travels in 24 bytes, the last one a null
 // The server's answer to a whisper (tmwa/src/map/clif.cpp, clif_wis_end): 0 delivered, 1 the recipient is not
 // online (or does not exist), 2 the recipient ignores the sender. A failure's code is part of the text key
@@ -432,7 +434,8 @@ export class World {
    *   HP of a party member did, partyEnded() when the local player left the party or was taken out of it,
    *   partyNaming() when the player asks to type a name for a party
    */
-  constructor({ resources, data, map, session, events, trading = true }) {
+  constructor({ resources, data, map, session, events, trading = true, chatMaxLine = CHAT_MAX_LINE }) {
+    this.chatMaxLine = chatMaxLine;    // the server's chat_maxline, as the game says it (chatBytes)
     this.resources = resources;
     this.data = data;
     this.map = map;
@@ -509,7 +512,8 @@ export class World {
     // 'script' (a script's message), 'info' (the client itself).
     // status, of a whisper sent: 'sent', 'delivered' or 'failed'.
     this.chatHistory = [];
-    this.infoTab = 'general';      // the tab the client's own lines go to: the one open when they are written
+    this.infoTab = 'general';      // the tab the client's own lines go to: the general tab, or while a command
+                                   // runs, the tab it was typed in (never a whisper tab that is not there)
     this.sentWhispers = [];        // whispers sent whose answer has not come, oldest first: {line, sentAt}
     this.online = null;            // who is online, as last answered: [{name, level, gm}]
     this.clock = 0;
@@ -2008,7 +2012,7 @@ export class World {
     if (!line.text) return null;
     line.tab = kind === 'whisper' ? whisperTab(line.speaker) : kind === 'whisperSent' ? whisperTab(to)
       : kind === 'party' ? 'party'
-        : kind === 'info' && !(this.infoTab === 'party' && !this.party.current) ? this.infoTab : 'general';
+        : kind === 'info' && !(this.infoTab === 'party' && !this.party.current) && this.infoTab ? this.infoTab : 'general';
     return line;
   }
 
@@ -2070,13 +2074,28 @@ export class World {
     this.events.chat(null);
   }
 
-  /** Whether a line goes whole, as typed: the chat would cut a longer one (_chatText). */
-  fitsChat(text) { return this._chatText(text) === text.trim(); }
+  /** Whether a line goes whole, as typed: the chat would cut a longer one (_chatText). kind: 'map' (said
+   *  nearby, a spell, a server command), 'whisper' or 'party'. */
+  fitsChat(text, kind = 'map') { return this._chatText(text, kind) === text.trim(); }
 
-  /** The server drops long messages and warns the administrators: it is cut by bytes, not by letters. */
-  _chatText(text) {
-    let clean = text.trim().slice(0, 200);
-    while (new TextEncoder().encode(clean).length > 400) clean = clean.slice(0, -1);
+  /**
+   * The most bytes of UTF-8 a line of that kind may have. tmwAthena drops a line of chat_maxline bytes or more
+   * (its battle_athena.conf; 255 unless the server sets it, up to 512), a map line of chat_maxline - 26 or more,
+   * and anything of 486 or more, and tells the administrators that the player tried a too long line
+   * (clif_validate_chat). The bytes it counts may hold the line's ending zero: one byte more is left for it.
+   * The Mana client sends a line whatever its length (the server drops it); this client keeps under the limit.
+   */
+  chatBytes(kind = 'map') {
+    const most = Math.min(this.chatMaxLine - (kind === 'map' ? 26 : 0), 486) - 2;
+    return Math.max(0, most);
+  }
+
+  /** A line cut to what the server takes: CHAT_LETTERS letters, and the bytes chatBytes says. Cut by bytes, not by
+   *  letters, never through a letter. */
+  _chatText(text, kind = 'map') {
+    let clean = Array.from(text.trim()).slice(0, CHAT_LETTERS).join('');
+    const most = this.chatBytes(kind);
+    while (new TextEncoder().encode(clean).length > most) clean = Array.from(clean).slice(0, -1).join('');
     return clean;
   }
 
@@ -2107,12 +2126,12 @@ export class World {
 
   /** Says a line in the party chat (only the text, as the Mana client sends it). The line reaches the history
    *  when the server sends it back. Returns false when there is no party to hear it. */
-  partySay(text) { return this.party.say(this._chatText(text)); }
+  partySay(text) { return this.party.say(this._chatText(text, 'party')); }
 
   /** Sends a whisper. The line goes into the history at once; the server's answer says whether it arrived. */
   whisper(name, text) {
     const to = name.trim();
-    const clean = this._chatText(text);
+    const clean = this._chatText(text, 'whisper');
     if (!to || !clean) return false;
     if (new TextEncoder().encode(to).length > MAX_NAME_BYTES) {
       this.events.notice(t('chat.whisper.1', { name: to }));

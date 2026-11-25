@@ -921,6 +921,16 @@ button.danger:active { background: var(--danger-strong); }
 .chat-tab-whisper:not(:has(> [aria-selected="true"])) .chat-tab-name { color: var(--chat-whisper-speaker); }
 .chat-tab-party:not(:has(> [aria-selected="true"])) .chat-tab-name { color: var(--chat-party-speaker); }
 .chat-tab-whisper .chat-tab-name { padding-right: 4px; }
+/* A whisper tab's own mark, drawn and not written: a small speech bubble before the name, so a player named
+   "General" or "Party" cannot pass for those tabs. */
+.chat-tab-whisper .chat-tab-name::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 7px;
+  border: 2px solid currentColor;
+  border-radius: 6px 6px 6px 1px;
+}
 .unread-mark { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--chat-tab-unread); }
 .chat-tab-close { flex: none; min-width: 36px; min-height: 44px; padding: 0 10px 0 4px; background: none; font-size: 13px; opacity: 0.85; }
 .chat-tab-close:active { background: none; opacity: 1; }

@@ -248,7 +248,7 @@ export class GameData {
       } else if (node.tagName === 'item') {
         // Fallback in case there is no index: the items written in the file itself (the game's own).
         const image = node.getAttribute('image');
-        this.items.set(id, {
+        this.setItem(id, {
           ...NO_DATA,
           name: node.getAttribute('name'),
           description: node.getAttribute('description') || '',
@@ -505,7 +505,7 @@ export class GameData {
       const r = await fetch(this.itemIndex);
       if (!r.ok) return;
       for (const [id, o] of Object.entries(await r.json())) {
-        this.items.set(Number(id), {
+        this.setItem(Number(id), {
           name: o.n || t('item.unnamed', { id }), description: o.d || '', type: o.t || '',
           icon: o.i ? 'graphics/items/' + o.i : null, sprites: o.s || null, attackAction: o.a || null,
           facts: Array.isArray(o.f) ? o.f : [], effect: o.e || '', weight: o.w || 0,
@@ -615,13 +615,18 @@ export class GameData {
 
   item(id) { return this.items.get(id) || { ...NO_DATA, name: t('item.unnamed', { id }) }; }
 
+  /** Puts an item into the data (or puts another in its place): the names itemByName finds are read anew. */
+  setItem(id, item) {
+    this.items.set(id, item);
+    this._itemNames = null;
+  }
+
   /** The id of the item of that name, as the Mana client's ItemDB::get(name) finds it for an item link typed
    *  as [Name]: the name trimmed and in lower case (here also its letters beyond ASCII); of several items with
    *  one name, the one read first (the lowest id, when the item index gave them); 0 when no item has it. */
   itemByName(name) {
-    if (!this._itemNames || this._itemNamesOf !== this.items.size) {
+    if (!this._itemNames) {
       this._itemNames = new Map();
-      this._itemNamesOf = this.items.size;
       for (const [id, item] of this.items) {
         const key = normalName(item.name);
         if (key && item.name !== t('item.unnamed', { id }) && !this._itemNames.has(key)) this._itemNames.set(key, id);

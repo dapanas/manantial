@@ -11,7 +11,7 @@ import { Reconnection } from './reconnection.js';
 import { Resources } from './resources.js';
 import { GameData, NEUTRAL } from './data.js';
 import { GameMap, TILE } from './map.js';
-import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS, TYPED_KINDS, whisperTab } from './world.js';
+import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS, TYPED_KINDS, whisperTab, CHAT_MAX_LINE } from './world.js';
 import { parseTextCodes, chatRuns } from './text-codes.js';
 import { linkItemNames } from './item-links.js';
 import { KeptWhispers } from './whispers.js';
@@ -53,6 +53,7 @@ let ignored = null;              // the players the account ignores (ignored.js)
 let lastFrameTime = 0;
 let configReady = null;          // promise of the configuration
 let serversReady = null;         // promise of the server choice built (or not needed): the login waits for it
+let chatMaxLine = CHAT_MAX_LINE;   // the server's chat_maxline, as the game file says it (world.js, chatBytes)
 let newCharacterStats = startingStats(null);   // the stats a new character starts with (the game file may set them)
 // The account of the session, {user, password}, to log in again after a lost connection. Only in memory: never
 // in the browser's storage nor in the address, and forgotten on going back to the login screen.
@@ -261,6 +262,11 @@ async function loadGame() {
     document.title = game.name;
     $('game-name').textContent = game.name;
     document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', game.shortName || game.name);
+  }
+  if (game.chatMaxLine !== undefined) {
+    const line = Number(game.chatMaxLine);
+    if (Number.isInteger(line) && line >= 30 && line <= 512) chatMaxLine = line;
+    else console.warn('game.json: chatMaxLine must be the server\'s chat_maxline, a whole number from 30 to 512; using 255');
   }
   if (typeof game.soundFallback === 'string') {
     sound = new Sound({ fallback: game.soundFallback.toLowerCase(), dataUrl: config ? config.data : undefined });
@@ -1220,8 +1226,9 @@ async function startGame(session, user, say) {
   const map = await GameMap.load(resources, session.mapName.replace(/\.gat$/, ''));
   shortcutBar = new ShortcutBar(`${config.gameHost}:${config.gamePort}`, session.character.id);
   ignored = new IgnoreList(`${config.gameHost}:${config.gamePort}`, user);
-  keptWhispers = new KeptWhispers(`${config.gameHost}:${config.gamePort}`, user);
-  world = new World({ resources, data, map, session, trading: config.trade, events: {
+  keptWhispers = new KeptWhispers(`${config.gameHost}:${config.gamePort}`, user, () => settings.get('keepWhispers'));
+  if (!settings.get('keepWhispers')) keptWhispers.forget();   // kept before the setting was turned off
+  world = new World({ resources, data, map, session, trading: config.trade, chatMaxLine, events: {
     dialog: onDialog,
     change: drawHud,
     shop: drawShop,
@@ -1377,9 +1384,10 @@ function leaveGame() {
   chatTabs.open = 'general';
   chatTabs.whispers = [];
   chatTabs.unread.clear();
+  if (keptWhispers) keptWhispers.flush();   // what waited to be kept, before the tabs are forgotten
   keptWhispers = null;
   closeLinkCard();
-  partyLineHeld = false;
+  heldLine = null;
   onlineShown = false;
   playerMenuFor = null;
   partyKickFor = null;
@@ -2609,7 +2617,8 @@ function onKeyDown(e) {
     e.preventDefault();
   }
   if (e.target instanceof Element && e.target.closest('input, textarea, select')) {
-    if (e.key === 'Escape' && e.target === $('chat-input')) { e.preventDefault(); closeChat(); }
+    // Escape in the chat field closes the item card first, when one shows, and then the chat.
+    if (e.key === 'Escape' && e.target === $('chat-input')) { e.preventDefault(); if (!closeLinkCard()) closeChat(); }
     // In the storage window's fields: Escape closes the window, after emptying the search field if it holds
     // something; Enter in the amount's field presses the button that moves that many.
     if (world && !e.repeat && $('storage').contains(e.target)) {
@@ -2624,6 +2633,14 @@ function onKeyDown(e) {
     return;
   }
   if (!world || $('game-screen').hidden) return;
+  // [ and ]: the chat tab before and after, as in the Mana client; by the character the key types, whatever
+  // the keyboard needs for it: AltGr on many layouts (reported as Ctrl and Alt), Alt + 5 and 6 on a German Mac,
+  // which is why they come before the emote chords.
+  if ((e.key === '[' || e.key === ']') && !e.metaKey && (!e.ctrlKey || e.getModifierState('AltGraph'))) {
+    e.preventDefault();
+    if (!e.repeat) chatTabKey(e.key === ']' ? 1 : -1);
+    return;
+  }
   // Alt + a number key, - or =: an emote, as in the Mana client. Only those Alt chords: the others stay the
   // browser's. By the key's place (code), since Alt changes the letter a key types on a Mac.
   if (e.altKey && !e.ctrlKey && !e.metaKey && Object.hasOwn(EMOTE_KEYS, e.code)) {
@@ -2636,13 +2653,6 @@ function onKeyDown(e) {
   if (e.altKey && !e.ctrlKey && !e.metaKey && ARROWS[e.key.toLowerCase()]) {
     e.preventDefault();
     if (!e.repeat && $('overlay').hidden) world.turn(e.key.slice(5).toLowerCase());
-    return;
-  }
-  // [ and ]: the chat tab before and after, as in the Mana client; by the character the key types, whatever
-  // the keyboard needs for it (AltGr, which the browser reports as Ctrl and Alt, on many layouts).
-  if ((e.key === '[' || e.key === ']') && !e.metaKey && (!e.ctrlKey || e.getModifierState('AltGraph'))) {
-    e.preventDefault();
-    if (!e.repeat) chatTabKey(e.key === ']' ? 1 : -1);
     return;
   }
   if (e.metaKey || e.altKey) return;
@@ -3179,11 +3189,12 @@ function setUpStatus() {
 }
 
 // --- settings --------------------------------------------------------------------------------------------
-// The settings of this device: sound, the two volumes, the names and speech bubbles over the map, and the smooth
-// camera. Each control takes effect at once and is kept (settings.js).
+// The settings of this device: sound, the two volumes, the names and speech bubbles over the map, the smooth
+// camera, and whether whisper tabs are kept on the device. Each control takes effect at once and is kept (settings.js).
 
 const SETTING_INPUTS = { sound: 'setting-sound-input', music: 'setting-music-input', effects: 'setting-effects-input',
-  names: 'setting-names-input', bubbles: 'setting-bubbles-input', smoothCamera: 'setting-camera-input' };
+  names: 'setting-names-input', bubbles: 'setting-bubbles-input', smoothCamera: 'setting-camera-input',
+  keepWhispers: 'setting-keep-whispers-input' };
 
 function drawSettings() {
   for (const [name, id] of Object.entries(SETTING_INPUTS)) {
@@ -3202,6 +3213,10 @@ function drawSettings() {
 function changeSetting(name, value) {
   settings.set(name, value);
   if (['sound', 'music', 'effects'].includes(name)) applySoundSettings();
+  // Off, the account's kept whispers leave the device at once; on again, its whisper tabs are kept from now.
+  if (name === 'keepWhispers' && keptWhispers) {
+    if (settings.get('keepWhispers')) { saveKeptWhispers(); keptWhispers.flush(); } else keptWhispers.forget();
+  }
   drawSettings();
 }
 
@@ -4229,7 +4244,7 @@ function onPartyEnded() {
   chatTabs.unread.delete('party');
   if (open) chatTabs.open = 'general';
   world.forgetChatTab('party', true);
-  if (open) { openChatTab('general'); partyLineHeld = true; } else drawChatBar();
+  if (open) { openChatTab('general'); heldLine = 'party.notInParty'; } else drawChatBar();
 }
 
 /** The player asks to type a name for a party: the party window, with the focus in its name field. */
@@ -4826,7 +4841,8 @@ const chatTabs = {
   unread: new Set(),             // the tabs with a line the player has not seen
 };
 let keptWhispers = null;         // the account's kept whispers (whispers.js)
-let partyLineHeld = false;       // the party ended while the next line was going to it: that line is not sent
+let heldLine = null;             // the tab the next line was being written for went (the party ended, the whisper
+                                 // tab was closed): that line is not sent elsewhere, but held once with this notice
 let onlineShown = false;         // the chat window shows who is online in place of the history
 
 /** The tabs in the strip's order: [{key, kind: 'general' | 'party' | 'whisper', name}]. The party tab shows
@@ -4841,10 +4857,11 @@ function chatTabList() {
 function whisperTabOf(key) { return chatTabs.whispers.find((tab) => tab.key === key) || null; }
 
 /** The player the open tab whispers to, or null. */
-function chatRecipient() { return whisperTabOf(chatTabs.open)?.name ?? null; }
+function chatRecipient() { return whisperTabOf(chatTabs.open)?.name || null; }
 
 /** The whisper tab of a player, opened (at the end of the strip) when it is not there yet. Returns its key. */
 function ensureWhisperTab(name) {
+  if (!String(name || '').trim()) return 'general';      // nobody's tab: never one without a name
   const key = whisperTab(name);
   if (!whisperTabOf(key)) chatTabs.whispers.push({ key, name });
   return key;
@@ -4855,8 +4872,7 @@ function openChatTab(key) {
   if (!chatTabList().some((tab) => tab.key === key)) key = 'general';
   chatTabs.open = key;
   chatTabs.unread.delete(key);
-  partyLineHeld = false;
-  if (world) world.infoTab = key;
+  heldLine = null;
   if (onlineShown) showOnline(false);
   drawChatBar(true);
   if (!$('chat').hidden) drawChatHistory(true);
@@ -4878,6 +4894,7 @@ function openWhisperTab(name) {
 /** Closes a whisper tab with its lines, as the Mana client deletes one; the next whisper opens it again. The tab
  *  before it opens when it was the open one. */
 function closeWhisperTab(key) {
+  const wasOpen = chatTabs.open === key;   // asked first: forgetting the lines draws the strip, which opens another
   const list = chatTabList();
   const at = list.findIndex((tab) => tab.key === key);
   if (at < 0 || list[at].kind !== 'whisper') return;
@@ -4885,8 +4902,11 @@ function closeWhisperTab(key) {
   chatTabs.unread.delete(key);
   world.forgetChatTab(key);
   saveKeptWhispers();
-  if (chatTabs.open === key) openChatTab(list[at - 1].key);
-  else drawChatBar();
+  if (wasOpen) {
+    openChatTab(list[at - 1].key);
+    // What was being written to that player is not said to whom the tab before speaks.
+    if ($('chat-input').value.trim()) heldLine = 'chat.tabClosedHeld';
+  } else drawChatBar();
 }
 
 /** [ and ]: the tab before or after the open one, going round, as the Mana client's prevTab and nextTab. */
@@ -4899,8 +4919,9 @@ function stepChatTab(by) {
 /** The kept whispers: every whisper tab and its whispers, for this account of this server. */
 function saveKeptWhispers() {
   if (!keptWhispers || !world) return;
-  keptWhispers.save(chatTabs.whispers.map((tab) => ({ name: tab.name,
-    lines: world.chatHistory.filter((line) => line.tab === tab.key && ['whisper', 'whisperSent'].includes(line.kind)) })));
+  const playing = world;
+  keptWhispers.save(() => chatTabs.whispers.map((tab) => ({ name: tab.name,
+    lines: playing.chatHistory.filter((line) => line.tab === tab.key && ['whisper', 'whisperSent'].includes(line.kind)) })));
 }
 
 /** On entering the game: the account's whisper tabs and their lines, as they were kept. */
@@ -5009,7 +5030,9 @@ function onChat(line) {
   // A whisper that arrives sounds, as in the Mana client (chattab.cpp, playNotification), unless the person is
   // typing in the chat.
   if (line && line.kind === 'whisper' && document.activeElement !== $('chat-input')) sound.play(WHISPER_SOUND);
-  if (line && line.tab.startsWith('whisper:')) ensureWhisperTab(line.kind === 'whisperSent' ? line.to : line.speaker);
+  // Only a whisper opens a whisper tab; a line of the client's in an open one adds none.
+  if (line && line.kind === 'whisper' && line.speaker) ensureWhisperTab(line.speaker);
+  if (line && line.kind === 'whisperSent' && line.to) ensureWhisperTab(line.to);
   if (line && markedLine(line) && (line.tab !== chatTabs.open || $('chat').hidden)) chatTabs.unread.add(line.tab);
   if (!line) $('chat-log').replaceChildren(...[...$('chat-log').children].filter((li) => world.chatHistory.includes(li.line)));
   else if (!['info', 'announcement', 'messageOfTheDay'].includes(line.kind)) {
@@ -5045,7 +5068,6 @@ function drawChatBar(reveal = false) {
   if (!world) return;
   const list = chatTabList();
   if (!list.some((tab) => tab.key === chatTabs.open)) chatTabs.open = 'general';
-  world.infoTab = chatTabs.open;
   const strip = $('chat-tabs');
   const scrolled = strip.scrollLeft;   // drawn again, the strip stays where the player swiped it
   strip.replaceChildren(...list.map((tab) => {
@@ -5147,10 +5169,11 @@ function onOnlineList(players) {
 // down, and its name: its MonsterPopup). Links of the chat history, a dialog and a quest's text.
 
 let linkCardFor = null;          // what the card shows: {kind: 'item' | 'monster', id}
-let monsterCardTicket = 0;
-const MONSTER_CARD_SCALE = 2;    // how much bigger than its sprite the monster card draws the monster       // the monster drawn last, so a slow sprite does not draw over the next one
+let monsterCardTicket = 0;       // the monster card drawn last, so a slow sprite does not draw over the next card
+const MONSTER_CARD_SCALE = 2;    // how much bigger than its sprite the monster card draws the monster
 
 function openLinkCard(target) {
+  monsterCardTicket++;             // a monster still loading for the card before draws nothing now
   const monster = /^m(\d+)$/.exec(target);
   const id = Number(monster ? monster[1] : target);
   linkCardFor = { kind: monster ? 'monster' : 'item', id, drawn: false };
@@ -5296,11 +5319,12 @@ function sayToEveryone(text) {
   closeChat();
 }
 
-/** Whether a line the player typed may go: one whose item links made it too long for the chat is not sent (cut,
- *  a link would break), and the player is told. The line stays in the field. */
-function fitsWithLinks(text, linked) {
-  if (!linked || world.fitsChat(text)) return true;
-  showNotice(t('chat.linksTooLong'));
+/** Whether a line the player typed may go whole: one too long for what the server takes (world.js, chatBytes;
+ *  with its item links, if it got any) is not sent, neither cut nor dropped by the server, and the player is
+ *  told. The line stays in the field. kind: 'map', 'whisper' or 'party'. */
+function fitsChat(text, linked, kind) {
+  if (world.fitsChat(text, kind)) return true;
+  showNotice(t(linked ? 'chat.linksTooLong' : 'chat.tooLong'));
   return false;
 }
 
@@ -5321,7 +5345,7 @@ const CHAT_COMMANDS = {
   w: (args, linked) => {
     const { name, text } = parseWhisper(args);
     if (!name) showNotice(t('chat.whisperNoName'));
-    else if (text) { if (!fitsWithLinks(text, linked)) return false; world.whisper(name, text); }
+    else if (text) { if (!fitsChat(text, linked, 'whisper')) return false; world.whisper(name, text); }
     else openWhisperTab(name);                             // a name alone: that player's tab
     return true;
   },
@@ -5329,7 +5353,7 @@ const CHAT_COMMANDS = {
   // An action, as the Mana client sends it: the text between asterisks, in map chat.
   me: (args, linked) => {
     if (!args) return true;
-    if (!fitsWithLinks(`*${args}*`, linked)) return false;
+    if (!fitsChat(`*${args}*`, linked, 'map')) return false;
     sayToEveryone(`*${args}*`);
     return true;
   },
@@ -5367,7 +5391,7 @@ const CHAT_COMMANDS = {
   // Not one of the Mana client's commands (it has the party tab for it): one line to the party from any tab;
   // alone, the party tab.
   p: (args, linked) => {
-    if (args) { if (!fitsWithLinks(args, linked)) return false; world.partySay(args); }
+    if (args) { if (!fitsChat(args, linked, 'party')) return false; world.partySay(args); }
     else if (world.party.current) openChatTab('party');
     else showNotice(t('party.notInParty'));
     return true;
@@ -5494,10 +5518,14 @@ function submitChat(typed) {
   const text = typed.trim();
   if (!text) return true;
   const toParty = chatTabs.open === 'party';
-  if ((toParty || partyLineHeld) && !world.party.current && !/^[/@]/.test(text)) {
+  if (heldLine && !/^[/@]/.test(text)) {
+    showNotice(t(heldLine));
+    heldLine = null;
+    return false;
+  }
+  if (toParty && !world.party.current && !/^[/@]/.test(text)) {
     showNotice(t('party.notInParty'));
-    partyLineHeld = false;
-    if (!world.offline && toParty) openChatTab('general');
+    if (!world.offline) openChatTab('general');
     drawChatBar();
     return false;
   }
@@ -5508,12 +5536,18 @@ function submitChat(typed) {
     const space = line.indexOf(' ');
     const command = (space < 0 ? line.slice(1) : line.slice(1, space)).toLowerCase();
     const run = Object.hasOwn(CHAT_COMMANDS, command) ? CHAT_COMMANDS[command] : null;
-    if (!run) showNotice(t('chat.unknownCommand', { command: `/${command}` }));
-    else if (run(space < 0 ? '' : line.slice(space + 1).trim(), linked) === false) return false;
+    if (!run) { showNotice(t('chat.unknownCommand', { command: `/${command}` })); return true; }
+    // What the command answers goes to the tab it was typed in, as in the Mana client.
+    world.infoTab = chatTabs.open;
+    try {
+      if (run(space < 0 ? '' : line.slice(space + 1).trim(), linked) === false) return false;
+    } finally {
+      if (world) world.infoTab = 'general';
+    }
     return true;
   }
-  if (!fitsWithLinks(line, linked)) return false;
   const to = chatRecipient();
+  if (!fitsChat(line, linked, toParty && !line.startsWith('@') ? 'party' : to !== null && !line.startsWith('@') ? 'whisper' : 'map')) return false;
   if (toParty && !line.startsWith('@')) world.partySay(line);
   else if (to !== null && !line.startsWith('@')) world.whisper(to, line);
   else sayToEveryone(line);
@@ -5785,6 +5819,10 @@ function setUpChat() {
   $('chat-history').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('li')) choose(e); });
   // The links of the chat history, of a dialog and of a quest's text open their card (before the line takes the tap).
   document.addEventListener('click', onLinkTap, true);
+  // What waits to be kept is written before the page goes (a reload, a closed tab, a phone that hides it).
+  const keepNow = () => { if (keptWhispers) keptWhispers.flush(); };
+  window.addEventListener('pagehide', keepNow);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) keepNow(); });
   $('close-item-card').addEventListener('click', closeLinkCard);
 }
 
@@ -6277,7 +6315,8 @@ window.webClient = {
    *  recipient of a whisper sent; status, of a whisper sent: sent, delivered or failed; tab, the tab it belongs
    *  to ({kind: general, party or whisper, name: the player's of a whisper tab, else ''}); links, its links to
    *  items and monsters ({target, label}). tab is the open tab; tabs, every tab in the strip's order (chatTab:N),
-   *  each with its unread mark, whether it is open and whether it is in the strip's view; strip, the strip's
+   *  each with its unread mark, whether it is open, whether it is in the strip's view and whether it carries the
+   *  whisper tab's own mark (mark); strip, the strip's
    *  widths (it scrolls sideways when scrollWidth is the larger) and whether a marked tab out of its view marks its left or
    *  right edge. shown: the open tab's lines as drawn, in the
    *  order of chatLine:N, each with its runs (as dialog() gives them) and its color. log is what shows over the
@@ -6310,7 +6349,9 @@ window.webClient = {
       tabs: chatTabList().map((tab) => {
         const box = $('chat-tabs').querySelector(`[data-key="${CSS.escape(tab.key)}"]`);
         const at = box ? box.getBoundingClientRect() : null;
+        const before = box ? getComputedStyle(box.querySelector('.chat-tab-name'), '::before') : null;
         return { kind: tab.kind, name: tab.name, unread: chatTabs.unread.has(tab.key), open: tab.key === chatTabs.open,
+          mark: !!before && before.content !== 'none' && parseFloat(before.width) > 0,
           inView: !!at && !$('chat').hidden && at.left >= strip.left - 0.5 && at.right <= strip.right + 0.5 };
       }),
       strip: { scrollWidth: $('chat-tabs').scrollWidth, clientWidth: $('chat-tabs').clientWidth,
@@ -6330,7 +6371,7 @@ window.webClient = {
     };
   },
   /** The whisper tabs this account keeps in the browser for this server, as kept: [{name, lines}]. */
-  keptWhispers: () => (keptWhispers ? keptWhispers.load().map((tab) => ({ name: tab.name, lines: tab.lines.length })) : []),
+  keptWhispers: () => (keptWhispers ? (keptWhispers.flush(), keptWhispers.load()).map((tab) => ({ name: tab.name, lines: tab.lines.length })) : []),
   /** The item card (or the monster card): whether it shows, what for (kind item or monster, its id), the name,
    *  description and facts it shows, the buttons it has besides its ✕ (none: it is to read only), whether the
    *  item's icon is drawn, and of a monster whether its picture is drawn. */
@@ -6350,9 +6391,13 @@ window.webClient = {
   setItemText: (id, texts) => {
     const item = data.items.get(id);
     if (!item) return;
-    if (texts === null) { if (testItemTexts.has(id)) Object.assign(item, testItemTexts.get(id)); testItemTexts.delete(id); return; }
+    if (texts === null) {
+      if (testItemTexts.has(id)) data.setItem(id, { ...item, ...testItemTexts.get(id) });
+      testItemTexts.delete(id);
+      return;
+    }
     if (!testItemTexts.has(id)) testItemTexts.set(id, { name: item.name, description: item.description });
-    Object.assign(item, texts);
+    data.setItem(id, { ...item, ...texts });
   },
   /** The emote picker: whether it shows, and the emotes it offers, in the order of emote:N. */
   emotes: () => ({ open: !$('emote-picker').hidden && !$('chat').hidden,

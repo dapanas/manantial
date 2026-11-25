@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright © 2026 Daniel Pérez and contributors
 // The settings of the client on this device (the settings window): sound, the volume of the music and of the
-// sound effects, whether names and speech bubbles show over the map, and whether the camera is smooth. They
+// sound effects, whether names and speech bubbles show over the map, whether the camera is smooth, and whether
+// whisper tabs are kept on the device. They
 // belong to whoever uses the browser, not to an account, and are kept in its storage; where storage is blocked
 // they last for the page.
 
@@ -16,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   names: true,                     // the names of players and NPCs over the map (the target's always shows)
   bubbles: true,                   // speech bubbles over whoever speaks (the chat keeps the lines anyway)
   smoothCamera: true,              // the camera follows with a soft delay and shakes on death (false: glued)
+  keepWhispers: true,              // the whisper tabs and their lines kept on the device, per account (whispers.js)
 };
 
 // Settings that follow the device until the person chooses: what each is worth meanwhile. Asked on every read,
