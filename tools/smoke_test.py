@@ -282,7 +282,10 @@ class Session:
         player's doing takes none for a moment), unless settled is False."""
         if settled and name.startswith("dialogButton"):
             self.until("the dialog to take taps", lambda: not self.read("dialog()").get("deaf"), 2, step=0.03)
-        self.tap(self.read("controlPoint(%s)" % json.dumps(name)))
+        point = self.read("controlPoint(%s)" % json.dumps(name))
+        if not point:
+            raise Failure("nothing to tap: the control %s is not on screen" % name)
+        self.tap(point)
 
     def double_tap(self, name):
         """Two quick taps on a control, about 0.1 s apart: what a finger does (two tap_control()s, each asking
