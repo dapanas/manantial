@@ -3858,11 +3858,15 @@ def step_item_links(session, args):
         raise Failure("a line too long with its links was sent, or left the field")
     session.js("window.webClient.setChatInput('')")
     result.append("a line of %d letters too long with its link was not sent and stayed in the field" % len(long))
-    # The server's chat_maxline, 255 unless the game says otherwise: a map line of 228 bytes or more would be
-    # dropped and reported to the administrators, so it is not sent; one of 227 is. A whisper takes 253.
-    for kind, most, line_for in (("map", 227, lambda t: t), ("whisper", 253, lambda t: "/w %s %s" % (quoted(them), t))):
+    # The server's chat_maxline as the client follows it (255 unless the game file says otherwise): a line one
+    # byte longer than what it allows would be dropped and reported to the administrators, so it is not sent; one
+    # of exactly that many bytes is. With 255, 227 bytes for a map line and 253 for a whisper; with 512, 484 each.
+    limits = session.read("chat()")["chatBytes"]
+    for kind, most, line_for in (("map", limits["map"], lambda t: t),
+                                 ("whisper", limits["whisper"], lambda t: "/w %s %s" % (quoted(them), t))):
         head = token() + " "
-        fits = head + "ñ" * ((most - len(head.encode())) // 2) + "a" * ((most - len(head.encode())) % 2)
+        room = most - len(head.encode())
+        fits = head + "€" * (room // 3) + "a" * (room % 3)      # three bytes a letter: under the field's 200 letters
         over = fits + "a"
         if len(fits.encode()) != most:
             raise Failure("the test made a line of %d bytes, not %d" % (len(fits.encode()), most))
@@ -3885,7 +3889,8 @@ def step_item_links(session, args):
     close_tab(other, me)
     close_chat(other)
     open_chat(session)
-    result.append("a map line of 228 bytes and a whisper of 254 not sent; of 227 and 253, heard")
+    result.append("with chat_maxline %d, a map line of %d bytes and a whisper of %d not sent; of %d and %d, heard" % (
+        session.read("chat()")["chatMaxLine"], limits["map"] + 1, limits["whisper"] + 1, limits["map"], limits["whisper"]))
 
     # 6. Text codes painted in a chat line; a monster link opens the monster card.
     me_at = session.read("player()")

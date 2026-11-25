@@ -6354,6 +6354,9 @@ window.webClient = {
           mark: !!before && before.content !== 'none' && parseFloat(before.width) > 0,
           inView: !!at && !$('chat').hidden && at.left >= strip.left - 0.5 && at.right <= strip.right + 0.5 };
       }),
+      // The server's chat_maxline the client follows, and the bytes a line of each kind may have with it.
+      chatMaxLine: world.chatMaxLine,
+      chatBytes: { map: world.chatBytes('map'), whisper: world.chatBytes('whisper'), party: world.chatBytes('party') },
       strip: { scrollWidth: $('chat-tabs').scrollWidth, clientWidth: $('chat-tabs').clientWidth,
         unreadLeft: $('chat-tabs').classList.contains('unread-left'), unreadRight: $('chat-tabs').classList.contains('unread-right') },
       lines: world.chatHistory.map((line) => ({ kind: line.kind, speaker: line.speaker, to: line.to || null,

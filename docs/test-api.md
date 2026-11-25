@@ -14,7 +14,7 @@ carry an unread mark (`strip`: `scrollWidth`, `clientWidth`, `unreadLeft`, `unre
 the order of `chatLine:N` (`shown`: `text`, `color`, `runs` as `dialog()` gives them, `links`), the online list while it shows
 and the lines over the map. The controls: `chatTabs` (the strip), `chatTab:N`, `chatTabClose:N` (the ✕ of the tab N, only on
 a whisper tab), `chatLink:N` (the links of the open tab's lines), `dialogLink:N` and `questLink:N`; `dialog()` carries the
-`links` of its text. `keptWhispers()` writes what waits to be kept and gives the whisper tabs this account keeps in the browser (`name`, `lines`: how many); `settings()` and `setSetting` know `keepWhispers`.
+`links` of its text. `chat()` also gives the server's `chatMaxLine` the client follows and the bytes a line may have with it (`chatBytes`: `map`, `whisper`, `party`). `keptWhispers()` writes what waits to be kept and gives the whisper tabs this account keeps in the browser (`name`, `lines`: how many); `settings()` and `setSetting` know `keepWhispers`.
 `itemCard()` describes the item card or the monster card (`open`, `kind`: item or monster, `id`, `name`, `description`,
 `facts`, `buttons` besides its ✕, `icon`: the item's drawn, `drawn`: its picture drawn), whose controls are `itemCard` and
 `closeItemCard`; `itemFacts(id)` gives an item's facts as the bag lists them, `setItemText(id, {name, description})` gives an
