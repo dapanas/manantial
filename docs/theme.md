@@ -33,15 +33,15 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--page-background` | The page behind everything: around and under the game screen, and the browser bar of the neutral look | `#1c2027` |
 | `--screen-background` | Behind the login, character selection and character creation forms (any CSS background) | `linear-gradient(#2a313b, var(--page-background))` |
 | `--map-background` | The canvas where the map does not reach, and the minimap's | `#111418` |
-| `--surface` | Panels: the forms of the first screens, windows, dialog, bag, shop, trade, storage; the chat field | `#f6f7f9` |
-| `--surface-raised` | Things on a panel: character cards, item slots, quests, trade offers, secondary buttons, key caps | `#ffffff` |
+| `--surface` | Panels: the forms of the first screens, windows (the equipment and outfits windows too), dialog, bag, shop, trade, storage; the chat field | `#f6f7f9` |
+| `--surface-raised` | Things on a panel: character cards, item slots, empty equipment boxes, quests, trade offers, secondary buttons, key caps | `#ffffff` |
 | `--surface-input` | Text fields | `#ffffff` |
 | `--surface-pressed` | A card or slot while pressed | `#e3e7ed` |
 | `--surface-selected` | The character card selected | `#e8f0fa` |
-| `--surface-tinted` | Labels of what an item does or a dialog changed, the trade summary, an equipped item's slot | `#e5e9ef` |
+| `--surface-tinted` | Labels of what an item does or a dialog changed, the trade summary, an equipped item's slot, a filled equipment box | `#e5e9ef` |
 | `--preview-background` | Behind a character's preview (creation, selection) | `#dde3ea` |
 | `--border` | Borders and separators on panels | `#cbd2db` |
-| `--border-strong` | The border of an equipped item's slot | `#8d98a8` |
+| `--border-strong` | The border of an equipped item's slot and of a filled equipment box | `#8d98a8` |
 
 **Text**
 
@@ -49,7 +49,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 |---|---|---|
 | `--text` | Text on panels | `#1b1f27` |
 | `--text-secondary` | Descriptions, the names of figures in the status window, finished quests | `#465061` |
-| `--text-muted` | Hints, empty lists, the dialog's "leave" option; the background of the pressed ignore button | `#576174` |
+| `--text-muted` | Hints, empty lists, the name of an empty equipment box, the dialog's "leave" option; the background of the pressed ignore button | `#576174` |
 | `--text-on-accent` | Text on accent, danger, success and warning backgrounds | `#ffffff` |
 | `--text-on-overlay` | Text over the map: HUD, chat, notices, announcements, overlay; its translucent tints (bar tracks, outlines, times) | `#ffffff` |
 | `--text-on-highlight` | Text on the highlight: the stat points badge | `#1b1f27` |
@@ -58,7 +58,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 
 | Variable | Role | Default |
 |---|---|---|
-| `--accent` | Buttons, focus, selection, ticks and sliders | `#2d62a6` |
+| `--accent` | Buttons, focus, selection (the equipment box whose choice shows), ticks and sliders | `#2d62a6` |
 | `--accent-strong` | A pressed button; window titles, prices, coins, figures to notice | `#1e4577` |
 | `--accent-surface` | A light tint of the accent: a fact that takes away, the sound note | `#dfe9f6` |
 | `--highlight` | Experience, the stat points badge, coins, an equipped shortcut, announcements, the frame of the trade request and of the party invitation | `#f0b72f` |

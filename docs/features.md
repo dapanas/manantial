@@ -4,7 +4,23 @@ Every feature of the client, with what it follows of the Mana client, what the s
 measured. What is still missing is in the [roadmap](../ROADMAP.md); the comparison with the Mana client, feature
 by feature, in [mana-comparison.md](mana-comparison.md).
 
-Contents: [Losing the connection](#losing-the-connection), [What it does](#what-it-does), [Keys](#keys).
+Contents: [Narrow phones and wide screens](#narrow-phones-and-wide-screens), [Losing the connection](#losing-the-connection), [What it does](#what-it-does), [Keys](#keys).
+
+## Narrow phones and wide screens
+
+A design rule: what cannot be placed well and usably on a narrow phone (a phone held upright, narrower than the
+700 CSS pixels at which the page's layout changes: `style.css`'s `min-width: 700px`, `WIDE_SCREEN` in
+`js/main.js`) is left to wide screens (a computer, a tablet, a phone held sideways), never squeezed in. What a
+narrow phone does without:
+
+- The shortcut bar's places 6 to 12: it shows the first five, and the other seven keep their shortcuts for a
+  wide screen. The bag and the skills window add a shortcut only to a place on screen.
+- The bag beside the equipment window or the outfits window: on a narrow phone each takes the other's place.
+- Dragging, which needs a mouse anyway.
+
+What is basic stays on the phone, laid out to fit: the equipment window is a compact grid beside a small figure
+there.
+
 
 ## Losing the connection
 
@@ -789,14 +805,18 @@ were lost on the way while the page loaded).
   or mana says it heals that much ("Heals 15 health"). The facts come from the client data's `<item>`
   attributes through the item index (`serve.py`, `"f"`, `"e"` and `"w"`); the effect text is in the data's
   language, like the names.
-- Shortcut bar: a row of 5 numbered places over the bottom buttons, shown only while it has a shortcut and no
-  window is open. An item gets there from the bag: with an item that can be used or equipped selected, "Add
-  shortcut" puts it on the first empty place, and for an item that is on the bar the same button removes it.
+- Shortcut bar: a row of 12 numbered places over the bottom buttons, as the Mana client's, on a wide screen; on a
+  narrow phone the first 5 (the others keep their shortcuts, and show on a wide screen). It shows only while it
+  has a shortcut on screen and no window is open; a wide screen too narrow for twelve beside the action buttons
+  gives it a second row, over the first, and the chat log goes over both. An item gets there from the bag: with
+  an item that can be used or equipped selected, "Add shortcut" puts it on the first empty place on screen, and
+  for an item that is on the bar the same button removes it.
   As in the Mana client, a shortcut belongs to its place: removing one leaves that place empty, and the
   others keep their place and their key. An empty place is drawn, as an outline that does nothing, only
   before a shortcut; the empty places after the last shortcut are not drawn. Tapping a
   shortcut does what the bag's main button would: use the item, equip it, or unequip it if it is worn; the
-  keys 1 to 5 do the same while no text field has the focus. Each shortcut shows the icon, the amount (of
+  keys `1` to `0`, `-` and `=` (shown on each place where there is a keyboard) do the same while no text field
+  has the focus and no dialog, shop, trade or storage window shows. Each shortcut shows the icon, the amount (of
   what stacks) and a mark when equipped. As in the Mana client, a shortcut is set to an item, not to a slot,
   and stays when the character runs out of it: dimmed, with a 0. Tapping it then uses nothing and gives a
   notice that none is left, with a button that removes the shortcut (the bag no longer shows the item); that
@@ -806,6 +826,42 @@ were lost on the way while the page loaded).
   browser, or the same page opened through another address starts with an empty bar; where storage is
   blocked, the bar lasts for the session. A place can also hold a spell shortcut (see the skills window): it
   shows the icon of the skill that gave it, or else its first word, and a tap or its key casts the spell.
+- Equipment window (`F4`, and the HUD's "Equipment" button beside "Quests"), as the Mana client's: the local
+  player drawn as it stands among a box per equipment slot, eleven by the Mana client's names (head, necklace,
+  torso, gloves, weapon, shield, ring 1, ring 2, legs, feet, ammunition: `js/equipment.js`, by the bits of the
+  server's positions; an item goes in the box of its lowest bit, as the Mana client's `getSlot`). On a narrow
+  phone and a phone held sideways the boxes are a compact grid beside a small figure; on a wide screen of some
+  height they stand around a larger one, where the Mana client places them. A filled box shows the item's icon
+  (the ammunition's with its amount); an empty one, its slot's name. A two-handed weapon also shows, faded, in
+  the shield's box, as there. Tapping a filled box (the faded one too) opens the item card with "Unequip",
+  which also takes off the ammunition (the server answers `SMSG_PLAYER_UNEQUIP` with the ammunition's position;
+  before, nothing could take arrows off). Tapping an empty box opens the equipment choice under the boxes
+  (beside them, held sideways): every item carried and not worn that goes there, with its icon and name, equipped
+  with a tap, or a line that says nothing goes there; tapping the box again closes it. The Mana client has no such
+  list: there an item is dragged from the inventory, which a phone cannot do. With a mouse, an item of the bag
+  dragged onto the window is equipped (the server picks its slot), and an item dragged out of a box and let go
+  outside the window is unequipped, as there; on a wide screen the bag stays open beside the window (the window
+  on the left, the bag on the right) when either is opened while the other shows. Dead, nothing is equipped or
+  unequipped (the dead-player notice).
+- Outfits (`O`, and the equipment window's "Outfits"), as the Mana client's outfit window: 15 outfits, one shown
+  at a time (◀ and ▶ go round), each a list of items without repeats and its "Unequip first" (on for a new
+  one). "Put on" (or Right Ctrl with `1` to `0`, `-`, `=`, `Backspace`, `Insert` or `Home`, for the outfits 1 to
+  15, from anywhere but a text field) takes off first, when Unequip first is on, everything worn that is not in
+  the outfit, and then equips each of its items the character carries and does not wear, in one burst (the
+  server paces neither request). Of a kind of item (the client data's type) an outfit holds more of than can be
+  worn at once (one; two rings), it puts on the next ones in line after those worn, as there. An outfit of which
+  nothing is carried says so and sends nothing. Items come in by "Add" (the items carried that can be worn and
+  are not in it, one tap each), by "Take what I wear" (the outfit becomes what is worn now) and, with a mouse,
+  by dragging from the bag onto the window; one goes out from its item card ("Take out of the outfit"). Items not
+  carried show dimmed, worn ones marked. The outfits are kept in the browser's storage for one account of one
+  server (`js/outfits.js`, key `outfits:HOST:PORT:USER`), as the kept whispers are; an outfit with no items is
+  not kept, as there. The Mana client's Right Alt with a number (copy that outfit into the one shown) is not
+  here: Alt with a number is an emote. The window is comfortable on a narrow phone and stays there.
+- Equipment glows, as the Mana client's sprite particles: an item worn whose client data gives it a
+  `<particlefx>` (in the item index, `"p"`) shows that effect, travelling with the player, for the local player
+  and every player in sight, by what each equipment slot holds (before a replacement hides it, as there); it
+  goes when the item is unequipped or the player leaves the view. In The Mana World's data: the Heart Necklace,
+  the Dark Talisman, the Guardian Wings, the Mana Pearl and the four shroom hats.
 - Skills window (`F5`, and a "Skills" button beside "Settings" only when the client data describes skills, as
   the Mana client's window menu): a tab per `<set>` of `skills.xml` (read by its name, as the Mana client does,
   and also when `settings.xml` names it, following its `<include>`s like any catalog), each skill the server
@@ -1057,15 +1113,18 @@ The death card is no overlay: while dead the chat and the windows open as always
 | `Z` | Pick up the nearest floor item |
 | `S` | Sit down or stand up |
 | Left Shift | Stop attacking, also on the way to a monster, and drop the target |
-| `1` to `5` | The shortcuts of the shortcut bar, while it shows: an item used or worn, or a spell cast |
+| `1` to `0`, `-`, `=` | The shortcuts of the shortcut bar, while they show (the first five on a narrow phone): an item used or worn, or a spell cast. Not over a dialog, a shop, a trade or the storage |
+| `F4` | The equipment window |
+| `O` | The outfits window |
+| Right Ctrl + `1` to `0`, `-`, `=`, `Backspace`, `Insert`, `Home` | Put on the outfits 1 to 15. By the key's place, whatever the layout types there; a computer without a Right Ctrl (most laptops of one maker) has the outfits window's "Put on" |
 | Enter | Open the chat with the focus in its field (Enter there sends the line). In a dialog, as Space; on a prompt, it sends the field (or puts the focus in it); in a shop, it presses the button that buys or sells what is selected |
 | Space | Press the dialog's "Next" or "Close", or pick the highlighted option of a choice |
 | Up, Down | In a choice, move the highlight through the options and "Leave" (going round) |
 | `1` to `9` | In a choice, pick that option. While a dialog shows, the number keys do nothing else (no shortcut) |
-| Escape | Close the window on top (keys, bag, status, quests, settings, party), else the chat, else the shop, else the enlarged minimap. In a dialog: "Leave" on a choice, "Close" on its last step |
+| Escape | Close the item card, else the window on top (keys, bag, equipment, outfits, status, quests, settings, party), else the chat, else the shop, else the enlarged minimap. In a dialog: "Leave" on a choice, "Close" on its last step |
 | `H` | Close the windows (not the chat, a dialog or a shop) |
 | `F1` | The keys window |
-| `F2`, `F3` | The status, the bag |
+| `F2`, `F3` | The status, the bag (on a wide screen, beside the equipment or outfits window when one is open) |
 | `F5` | The skills window (never the browser's reload while playing, also in a text field) |
 | `F6` | Enlarge or shrink the minimap |
 | `F9` | The settings |

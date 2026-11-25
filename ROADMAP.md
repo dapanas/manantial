@@ -19,8 +19,6 @@ Without these a game built on the base data cannot be played whole.
   game would also need its own game file, theme and client data, which a page loads once. Also missing: client
   data on another origin than the page's, and a real second char server in the test world (the smoke test
   feeds the login answer).
-- **Equipment window and ammunition.** One slot per equipment slot and an unequip button (`F4`,
-  `gui/equipmentwindow.cpp`). Equipped ammunition cannot be unequipped today (`SMSG_PLAYER_ARROW_EQUIP`).
 - **The bag's missing parts.** Bars of weight and of free slots, a search box, and dropping an amount in
   between one and all (`gui/itemamountwindow.cpp`).
 - **Stats at character creation.** The Mana client lets the player distribute 30 points among the six stats;
@@ -45,8 +43,8 @@ Without these a game built on the base data cannot be played whole.
   lines are done: features.md, "Chat tabs" and "Item links".)
 - **Emote shortcuts that can be changed** (the Mana client's `F12` window, `emoteshortcut.cpp`), and keys that
   can be changed at all (`gui/setup_keyboard.cpp`).
-- **Twelve item shortcuts** instead of five, and the keys beyond `5` (`itemshortcut.cpp`).
-- **Outfits.** Sets of equipment put on with a key (`gui/outfitwindow.cpp`).
+- **Outfits, the rest.** The Mana client's Right Alt with a number, which copies that outfit into the one shown:
+  Alt with a number is an emote here, so it would need another key.
 - **A key to refuse every trade request** (`R` in the Mana client).
 - **An amount that can be written in the trade window and the shop**, as in the storage window, whose field
   brings what is typed within what can be moved: those two have `−`, `+` and a button for all of it.
@@ -55,7 +53,6 @@ Without these a game built on the base data cannot be played whole.
 - **The target's animated cursor** in three sizes and two colors (`actorsprite.cpp` `loadTargetCursor`), and an
   NPC's name cut at its `#`.
 - **Bouncing damage text**, and the damage a monster took added up beside its name.
-- **Equipment glows.** Particles attached to a worn item (`being.cpp` `addSpriteParticles`).
 - **The gender mark by a name.** The Mana client's "Show gender" setting adds ♀ or ♂ after a player's name
   (`being.cpp` `updateName`); here nothing marks it. Choosing a gender is not the client's to offer: the
   protocol has no field for it at character creation and the server ignores a new account's; a script of the
@@ -98,4 +95,5 @@ They are described in [docs/deploying.md](docs/deploying.md): "[Known limits](do
 "[Known server risks](docs/deploying.md#known-server-risks)", which whoever runs a game should know.
 
 Not checked: the attack animations specific to each weapon (bow, spear) and the pieces of the `misc1` and
-`misc2` equipment positions.
+`misc2` equipment positions. On real devices: Right Ctrl with a number on a computer's browser (a page may take
+it, but a browser or a system could keep it), and dragging with a touchpad.

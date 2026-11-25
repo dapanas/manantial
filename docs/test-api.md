@@ -129,13 +129,28 @@ text}` (`name` the client data's attribute, or `effect`, or `weight`).
 For the items: `inventory()` gives each entry's `slot`, `item`, `name`, `amount`, whether it is `equipped`,
 whether its main button uses it (`usable`) or equips and unequips it (`equipment`); `bag()` describes the bag
 window: `open`, its `items` in the order of `bagItem:N`, the entry `selected`, and what the `bagShortcut`
-control offers for it (`shortcut`: `add`, `remove` or `null`). `shortcuts()` gives the shortcut bar as five
-entries, one per place, `null` for an empty place: per shortcut the `item`, its `name`, the `amount` the
+control offers for it (`shortcut`: `add`, `remove` or `null`). `shortcuts()` gives the shortcut bar as twelve
+entries, one per place (on a narrow phone only the first five show, and `shortcut:N` of the others has no box), `null` for an empty place: per shortcut the `item`, its `name`, the `amount` the
 character has (0 when it ran out), whether one is `equipped` and whether a tap uses it (`usable`) or equips
 and unequips it. `shortcut:N` is the place N (from 0), wherever it is drawn, whether it holds a shortcut or is
 drawn empty; a place that is not drawn has no box. `notices()` gives only their texts; the first notice on
 screen is the control `notice`, and the button a notice may carry (the one that removes a shortcut whose item
 ran out) is the control `noticeButton`. The items of `shop()` say whether each is `usable`.
+For the equipment: `equipment()` gives whether the equipment window is `open`, its `boxes` in the order of
+`equipmentBox:N` (`slot`: `head`, `necklace`, `torso`, `gloves`, `weapon`, `shield`, `ring1`, `ring2`, `legs`, `feet`
+or `ammunition`; the `item` in it or 0, its `name`, the `amount` of the ammunition, and whether a two-handed weapon
+`blocked` it), the equipment `choice` (`open`, its `slot`, its `items` in the order of `equipmentChoice:N`: the
+inventory `slot`, `item` and `name`; and `none`, the line that says nothing fits, or `''`), the `preview` (`drawn`:
+the local player is drawn in it, and a `checksum` of its pixels) and whether the bag shows `beside` it. `outfits()`
+gives whether the outfits window is `open`, the `number` shown, its `items` in the order of `outfitItem:N` (`item`,
+`name`, whether it is `carried` and `worn`), its `unequipFirst`, the `adding` list (`open`, its `items` in the order of
+`outfitAddItem:N`), the outfits `kept` in the browser's storage for this account (`number`, `items`,
+`unequipFirst`) and the `server` they are kept under; `forgetOutfits()` takes them all away. The item card's
+buttons are `itemCardAction:N` (Unequip, or "Take out of the outfit"). Controls: `equipment` (the HUD's button),
+`equipmentWindow`, `closeEquipment`, `equipmentPreview`, `equipmentOutfits`, `outfitsWindow`, `closeOutfits`,
+`outfitPrevious`, `outfitNext`, `outfitUnequipFirst`, `outfitPutOn`, `outfitAdd`, `outfitTakeWorn`; `windows()` says
+whether `equipment` and `outfits` show. `player()` and, for players, `beings()` carry their equipment `glows`
+(`slot`, `item`, the effect `file`, and whether its particles are `shown`).
 For the keys: each entry of `beings()` says whether it is the `target` and whether the local player is attacking
 it (`attacked`); `chat()` says whether its field has the focus (`typing`); `keys()` gives the rows of the keys
 window (`keys`, as written there, and `action`), and `closeKeys` is its close control.

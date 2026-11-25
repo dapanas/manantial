@@ -13,11 +13,11 @@ file server takes with `--game`: a name, texts, icons and a theme (see [the game
 ## Status
 
 It plays: login and account creation, several characters, walking by touch and by keyboard, NPC dialogs and
-shops, storage, quests, skills and spells (typed or on the shortcut bar), fighting monsters and other players, dying with the game still in view, trade, parties
+shops, storage, quests, the equipment window and outfits, skills and spells (typed or on the shortcut bar), fighting monsters and other players, dying with the game still in view, trade, parties
 (with their members on the minimap), chat with tabs, whispers, item links and emotes, sound, and coming back by itself after a
 lost connection. [docs/features.md](docs/features.md) describes each feature.
 
-It does not do everything the Mana client does: the equipment window is missing, among others. [ROADMAP.md](ROADMAP.md) lists
+It does not do everything the Mana client does: the bag's search and bars, among others. [ROADMAP.md](ROADMAP.md) lists
 what is missing by priority, and [docs/mana-comparison.md](docs/mana-comparison.md) compares the two clients
 feature by feature.
 
@@ -30,6 +30,12 @@ feature by feature.
   for the automated tests.
 
 There is no build step: the modules are JavaScript that the browser loads as they are.
+
+## Phones first, wide screens too
+
+What cannot be placed well and usably on a narrow phone (one held upright) is left to wide screens, a computer, a
+tablet or a phone held sideways, never squeezed in; what is basic, as equipping, stays on the phone, laid out to
+fit. [docs/features.md](docs/features.md#narrow-phones-and-wide-screens) lists what a narrow phone does without.
 
 ## Quick start with the test world
 
@@ -87,6 +93,8 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/world.js` | Game state: beings and their clothing, floor items, bag, chat history; incoming packets and the player's actions |
 | `js/main.js` | Screens (login, character selection, character creation, game), drawing loop, touches, keys and interface (HUD, bag, shortcut bar, chat and its commands, speech bubbles, dialog, keys window) |
 | `js/shortcuts.js` | The places of the shortcut bar, the item each one holds, and how they are kept in the browser's storage |
+| `js/equipment.js` | The equipment slots as the equipment window shows them, the slot an item goes in, what fits a slot (from the Mana client's `inventoryhandler.cpp` and `equipmentwindow.cpp`) |
+| `js/outfits.js` | The outfits, kept in the browser's storage per account and server, and which items one puts on (from the Mana client's `outfitwindow.cpp`) |
 | `js/ignored.js` | The players an account ignores, kept in the browser's storage |
 | `js/item-links.js` | Item names between square brackets turned into item links in a line sent (from the Mana client's `chattab.cpp`) |
 | `js/whispers.js` | The kept whispers: an account's whisper tabs and their lines, kept in the browser's storage |
