@@ -180,20 +180,29 @@
       </header>
       <div id="emote-list"></div>
     </div>
-    <div id="chat-recipient" role="group" data-t-aria="chat.recipient">
-      <button id="chat-to-everyone" type="button" aria-pressed="true" data-t="chat.everyone">Everyone</button>
-      <button id="chat-to-player" type="button" aria-pressed="false" hidden></button>
+    <div id="chat-bar">
+      <div id="chat-tabs" role="tablist" data-t-aria="chat.tabs"></div>
       <button id="chat-ignore" type="button" aria-pressed="false" hidden data-t-aria="chat.ignore">⊘</button>
       <button id="chat-who" type="button" data-t="chat.who" data-t-aria="chat.whoAsk">Online</button>
     </div>
     <form id="chat-form">
       <button id="chat-emotes" type="button" aria-pressed="false" data-t-aria="emote.open">☺</button>
-      <button id="chat-to-party" type="button" aria-pressed="false" hidden data-t="chat.party" data-t-aria="chat.partyAsk">Party</button>
       <input id="chat-input" type="text" maxlength="200" data-t-placeholder="hud.chatInput" autocomplete="off"
              autocapitalize="sentences" enterkeyhint="send">
       <button id="chat-send" type="submit" data-t="hud.chatSend">Send</button>
       <button id="close-chat" type="button" data-t-aria="hud.chatClose">✕</button>
     </form>
+  </section>
+
+  <section id="item-card" hidden role="dialog" data-t-aria="itemCard.title">
+    <header>
+      <canvas id="item-card-icon" width="32" height="32"></canvas>
+      <h2 id="item-card-name"></h2>
+      <button id="close-item-card" class="close" type="button" data-t-aria="itemCard.close">✕</button>
+    </header>
+    <canvas id="monster-card-picture" width="1" height="1" hidden></canvas>
+    <p id="item-card-description"></p>
+    <ul id="item-card-facts" class="item-facts" data-t-aria="item.facts"></ul>
   </section>
 
   <section id="bag" hidden data-t-aria="bag.title">

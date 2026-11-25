@@ -11,8 +11,10 @@ import { Reconnection } from './reconnection.js';
 import { Resources } from './resources.js';
 import { GameData, NEUTRAL } from './data.js';
 import { GameMap, TILE } from './map.js';
-import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS } from './world.js';
-import { parseTextCodes } from './text-codes.js';
+import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS, TYPED_KINDS, whisperTab } from './world.js';
+import { parseTextCodes, chatRuns } from './text-codes.js';
+import { linkItemNames } from './item-links.js';
+import { KeptWhispers } from './whispers.js';
 import { NewsRead, fetchNews, gameNewsFile, ownNewsFile, hostNewsFile, linkAddress, newsRows, newsMark } from './news.js';
 import { build } from './net.js';
 import { Particles } from './particles.js';
@@ -1218,6 +1220,7 @@ async function startGame(session, user, say) {
   const map = await GameMap.load(resources, session.mapName.replace(/\.gat$/, ''));
   shortcutBar = new ShortcutBar(`${config.gameHost}:${config.gamePort}`, session.character.id);
   ignored = new IgnoreList(`${config.gameHost}:${config.gamePort}`, user);
+  keptWhispers = new KeptWhispers(`${config.gameHost}:${config.gamePort}`, user);
   world = new World({ resources, data, map, session, trading: config.trade, events: {
     dialog: onDialog,
     change: drawHud,
@@ -1246,6 +1249,7 @@ async function startGame(session, user, say) {
     mapChange: onMapChange,
     disconnected: onConnectionLost,
   } });
+  restoreKeptWhispers();
   try { localStorage.setItem('user', user); } catch { /* storage blocked */ }
   $('password').value = '';
   showScreen('game-screen');
@@ -1369,9 +1373,12 @@ function drawReconnection() {
 function leaveGame() {
   reconnection.stop();
   takenOver = null;
-  chatRecipient = null;          // a shared device: the next account does not whisper to this one's partner
-  chatPartner = null;
-  chatToParty = false;
+  // A shared device: the next account sees nothing of this one's tabs, nor whispers to its partners.
+  chatTabs.open = 'general';
+  chatTabs.whispers = [];
+  chatTabs.unread.clear();
+  keptWhispers = null;
+  closeLinkCard();
   partyLineHeld = false;
   onlineShown = false;
   playerMenuFor = null;
@@ -2405,7 +2412,7 @@ const KEYS_HELP = [
   [['keys.enter'], 'keys.chat'], [['keys.space'], 'keys.dialog'], [['keys.upDown'], 'keys.dialogChoose'],
   [['1 – 9'], 'keys.dialogNumber'], [['keys.escape'], 'keys.closeWindow'],
   [['H'], 'keys.hide'], [['F1'], 'keys.help'], [['F2'], 'keys.status'], [['F3'], 'keys.bag'], [['F5'], 'keys.skills'],
-  [['F9'], 'keys.settings'], [['F11'], 'keys.party'], [['F6'], 'keys.minimap'], [['F7'], 'keys.chatWindow'], [['Alt + 1 – 0', '-', '='], 'keys.emotes'],
+  [['F9'], 'keys.settings'], [['F11'], 'keys.party'], [['F6'], 'keys.minimap'], [['F7'], 'keys.chatWindow'], [['[', ']'], 'keys.chatTabs'], [['Alt + 1 – 0', '-', '='], 'keys.emotes'],
   [['keys.altArrows'], 'keys.turn'],
 ];
 
@@ -2445,6 +2452,18 @@ function toggleWindow(id, draw) {
   return true;
 }
 
+/** [ or ]: the next or the previous chat tab; with the chat closed, it opens on that tab, without the focus in its
+ *  field (so the next key goes on through the tabs). Not over a dialog, a shop or an overlay. */
+function chatTabKey(by) {
+  if ($('chat').hidden) {
+    if (panelInTheWay()) return false;
+    hideWindows();
+    openChat(false);
+  }
+  stepChatTab(by);
+  return true;
+}
+
 function toggleChat() {
   if (!$('chat').hidden) { closeChat(); return true; }
   return typeInChat();
@@ -2466,12 +2485,14 @@ function panelInTheWay() {
 
 /** H, as in the Mana client: closes the windows (not the chat, a dialog or a shop). */
 function hideWindows() {
+  closeLinkCard();
   for (const id of WINDOWS) $(id).hidden = true;
   updateButtons();
 }
 
-/** Escape: closes the window on top, the chat, the shop or the enlarged minimap, in that order. */
+/** Escape: closes the item card, the window on top, the chat, the shop or the enlarged minimap, in that order. */
 function closeTopWindow() {
+  if (closeLinkCard()) return true;        // the item card, over everything
   if (!$('trade').hidden) return false;    // the trade window's own keys (tradeKeys) handle it
   if (!$('storage').hidden) return false;  // and the storage window's (storageKeys)
   const open = WINDOWS.find((id) => !$(id).hidden);
@@ -2617,6 +2638,13 @@ function onKeyDown(e) {
     if (!e.repeat && $('overlay').hidden) world.turn(e.key.slice(5).toLowerCase());
     return;
   }
+  // [ and ]: the chat tab before and after, as in the Mana client; by the character the key types, whatever
+  // the keyboard needs for it (AltGr, which the browser reports as Ctrl and Alt, on many layouts).
+  if ((e.key === '[' || e.key === ']') && !e.metaKey && (!e.ctrlKey || e.getModifierState('AltGraph'))) {
+    e.preventDefault();
+    if (!e.repeat) chatTabKey(e.key === ']' ? 1 : -1);
+    return;
+  }
   if (e.metaKey || e.altKey) return;
   // Enter and Space on a button reached with Tab press that button, as on any page.
   if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof Element
@@ -2635,6 +2663,11 @@ function onKeyDown(e) {
     return;
   }
   const key = e.key.toLowerCase();
+  // Escape closes the item card first, whatever is under it (a dialog, a quest).
+  if (key === 'escape' && !e.ctrlKey && closeLinkCard()) {
+    e.preventDefault();
+    return;
+  }
   if (!e.ctrlKey && (storageKeys(e, key) || dialogKeys(e, key) || shopKeys(e, key) || tradeKeys(e, key))) {
     e.preventDefault();
     return;
@@ -3459,6 +3492,9 @@ function drawBag() {
   const shortcut = (action || onBar)
     && createButton(t(onBar ? 'bag.removeShortcut' : 'bag.addShortcut'), () => toggleShortcut(entry.item), 'secondary');
   if (shortcut) shortcut.id = 'bag-shortcut';
+  // The client's own matter too, also for a dead player (who may chat): the item's link in the chat field.
+  const show = createButton(t('bag.showInChat'), () => showInChat(entry.item), 'secondary');
+  show.id = 'bag-show-in-chat';
   // Dead, the items show and none can be used, equipped or dropped (the server refuses each): the buttons
   // stay, unavailable, with a line that says why. The shortcut button is the client's own matter.
   const dead = world.localPlayer.dead;
@@ -3473,10 +3509,27 @@ function drawBag() {
   $('bag-buttons').replaceChildren(...[
     action && act(t(ITEM_ACTIONS[action].text), () => ITEM_ACTIONS[action].run(index)),
     shortcut,
+    show,
     !entry.equipped && act(t('bag.drop'), () => world.dropItem(index, 1), 'secondary'),
     !entry.equipped && entry.amount > 1
       && act(t('bag.dropAll'), () => world.dropItem(index, entry.amount), 'secondary'),
   ].filter(Boolean));
+}
+
+/** The bag's "Show in chat", as the Mana client's ChatWindow::addItemText: "[Name] " at the caret of the chat
+ *  field, which becomes the item's link when the line goes (item-links.js). An item whose name finds another item
+ *  first, or holds a bracket, goes in as its link itself, "@@id|Name@@", so the link is always to this item. */
+function showInChat(id) {
+  const name = data.item(id).name;
+  const text = data.itemByName(name) === id && !/[[\]]/.test(name) ? `[${name}]` : `@@${id}|${name}@@`;
+  if (panelInTheWay()) return;
+  hideWindows();
+  openChat();
+  const field = $('chat-input');
+  const caret = field.selectionStart ?? field.value.length;
+  field.value = `${field.value.slice(0, caret)}${text} ${field.value.slice(caret)}`;
+  field.setSelectionRange(caret + text.length + 1, caret + text.length + 1);
+  recall = null;
 }
 
 // --- what an item does ----------------------------------------------------------------------------------
@@ -3988,9 +4041,9 @@ function setUpPlayerMenu() {
   });
   $('player-menu-whisper').addEventListener('click', () => {
     if (!playerMenuFor) return;
+    const name = playerMenuFor.name;
     closePlayerMenu();
-    setChatRecipient(playerMenuFor.name);
-    openChat();
+    openWhisperTab(name);
   });
   $('player-menu-ignore').addEventListener('click', () => {
     if (!playerMenuFor || !ignored) return;
@@ -4164,16 +4217,19 @@ function onParty() {
   drawPartyInvitation();
   if (!$('party').hidden) drawPartyWindow();
   if (!$('player-menu').hidden) drawPlayerMenu();
-  drawChatRecipient();
+  drawChatBar();
   updateButtons();
 }
 
-/** The local player left the party or was taken out of it: the next chat line no longer goes to it, and one
- *  being written for it is held back once (submitChat). */
+/** The local player left the party or was taken out of it: the party tab goes with its lines, as the Mana
+ *  client's; when it was open the general tab opens, and the line being written for the party is held back once
+ *  (submitChat). */
 function onPartyEnded() {
-  if (chatToParty) partyLineHeld = true;
-  chatToParty = false;
-  drawChatRecipient();
+  const open = chatTabs.open === 'party';
+  chatTabs.unread.delete('party');
+  if (open) chatTabs.open = 'general';
+  world.forgetChatTab('party', true);
+  if (open) { openChatTab('general'); partyLineHeld = true; } else drawChatBar();
 }
 
 /** The player asks to type a name for a party: the party window, with the focus in its name field. */
@@ -4756,48 +4812,194 @@ function showAnnouncement(line) {
 }
 
 // --- chat ------------------------------------------------------------------------------------------------
-// Over the map, the last few lines show for a while and fade. The chat window shows the whole history
-// (world.chatHistory), who the next line goes to, and the field. A line that starts with "/" is a command of
-// the client; one that starts with "@" is a command of the server and travels as it is.
+// Over the map, the last few lines show for a while and fade, of every tab. The chat window shows the chat tabs,
+// as the Mana client's (gui/chatwindow.cpp, widgets/chattab.cpp, widgets/whispertab.cpp, net/tmwa/gui/
+// partytab.cpp): the general tab, the party tab while in a party and a whisper tab per player whispered with;
+// the open one shows its lines (world.chatHistory) and decides who the next line goes to. A line that starts
+// with "/" is a command of the client; one that starts with "@" is a command of the server and travels as it is.
 
 const CHAT_LOG_LINES = 5;        // lines over the map
 const CHAT_LOG_MS = 15000;       // how long each one stays
-let chatRecipient = null;        // name of the player the next lines are whispered to; null: everyone nearby
-let chatPartner = null;          // the last player chosen as recipient: stays one tap away
-let chatToParty = false;         // the next lines go to the party chat (the recipient is then nobody's name)
+const chatTabs = {
+  open: 'general',               // the open tab: 'general', 'party' or a whisper tab (whisperTab(name))
+  whispers: [],                  // the whisper tabs, in the order they opened: [{key, name}]
+  unread: new Set(),             // the tabs with a line the player has not seen
+};
+let keptWhispers = null;         // the account's kept whispers (whispers.js)
 let partyLineHeld = false;       // the party ended while the next line was going to it: that line is not sent
 let onlineShown = false;         // the chat window shows who is online in place of the history
 
-/** One line of chat as a list item: time (in the history), who, and the text. */
-function createChatLine(line, withTime) {
+/** The tabs in the strip's order: [{key, kind: 'general' | 'party' | 'whisper', name}]. The party tab shows
+ *  while in a party, and stays open through a lost connection, after which the server tells the party again. */
+function chatTabList() {
+  const list = [{ key: 'general', kind: 'general', name: '' }];
+  if (world && (world.party.current || chatTabs.open === 'party')) list.push({ key: 'party', kind: 'party', name: '' });
+  for (const tab of chatTabs.whispers) list.push({ key: tab.key, kind: 'whisper', name: tab.name });
+  return list;
+}
+
+function whisperTabOf(key) { return chatTabs.whispers.find((tab) => tab.key === key) || null; }
+
+/** The player the open tab whispers to, or null. */
+function chatRecipient() { return whisperTabOf(chatTabs.open)?.name ?? null; }
+
+/** The whisper tab of a player, opened (at the end of the strip) when it is not there yet. Returns its key. */
+function ensureWhisperTab(name) {
+  const key = whisperTab(name);
+  if (!whisperTabOf(key)) chatTabs.whispers.push({ key, name });
+  return key;
+}
+
+/** Opens a tab: its lines show, its mark goes, and the next lines go to whom it says. */
+function openChatTab(key) {
+  if (!chatTabList().some((tab) => tab.key === key)) key = 'general';
+  chatTabs.open = key;
+  chatTabs.unread.delete(key);
+  partyLineHeld = false;
+  if (world) world.infoTab = key;
+  if (onlineShown) showOnline(false);
+  drawChatBar(true);
+  if (!$('chat').hidden) drawChatHistory(true);
+}
+
+/** The tab of a player, asked for by the player (/w name, a line or a name tapped, the player menu): opened in
+ *  the chat, with the focus in the field. Not for the local player's own name. */
+function openWhisperTab(name) {
+  const to = String(name || '').trim();
+  if (!to) return;
+  if (to.toLowerCase() === world.status.name.toLowerCase()) { showNotice(t('chat.whisperSelf')); return; }
+  const key = ensureWhisperTab(to);
+  saveKeptWhispers();
+  if ($('chat').hidden) { if (panelInTheWay()) return; hideWindows(); openChat(); }
+  openChatTab(key);
+  $('chat-input').focus();
+}
+
+/** Closes a whisper tab with its lines, as the Mana client deletes one; the next whisper opens it again. The tab
+ *  before it opens when it was the open one. */
+function closeWhisperTab(key) {
+  const list = chatTabList();
+  const at = list.findIndex((tab) => tab.key === key);
+  if (at < 0 || list[at].kind !== 'whisper') return;
+  chatTabs.whispers = chatTabs.whispers.filter((tab) => tab.key !== key);
+  chatTabs.unread.delete(key);
+  world.forgetChatTab(key);
+  saveKeptWhispers();
+  if (chatTabs.open === key) openChatTab(list[at - 1].key);
+  else drawChatBar();
+}
+
+/** [ and ]: the tab before or after the open one, going round, as the Mana client's prevTab and nextTab. */
+function stepChatTab(by) {
+  const list = chatTabList();
+  const at = Math.max(0, list.findIndex((tab) => tab.key === chatTabs.open));
+  openChatTab(list[(at + by + list.length) % list.length].key);
+}
+
+/** The kept whispers: every whisper tab and its whispers, for this account of this server. */
+function saveKeptWhispers() {
+  if (!keptWhispers || !world) return;
+  keptWhispers.save(chatTabs.whispers.map((tab) => ({ name: tab.name,
+    lines: world.chatHistory.filter((line) => line.tab === tab.key && ['whisper', 'whisperSent'].includes(line.kind)) })));
+}
+
+/** On entering the game: the account's whisper tabs and their lines, as they were kept. */
+function restoreKeptWhispers() {
+  const kept = keptWhispers ? keptWhispers.load() : [];
+  const lines = [];
+  for (const tab of kept) {
+    ensureWhisperTab(tab.name);
+    lines.push(...tab.lines);
+  }
+  if (lines.length) world.restoreChatLines(lines);
+}
+
+/** A line came from someone else (a whisper received, a line said nearby, an announcement…): it marks its tab
+ *  when the player is not looking at it. Not the local player's own lines nor the client's. */
+function markedLine(line) {
+  if (['local', 'whisperSent', 'info'].includes(line.kind)) return false;
+  return !(line.kind === 'party' && line.speaker === world.status.name);
+}
+
+/** What a link of a text leads to, when the client follows it: an item's id, or a monster's after "m". */
+function followedLink(target) { return /^m?\d+$/.test(target) && Number(target.replace('m', '')) > 0; }
+
+/**
+ * Nodes for runs of painted text (text-codes.js): a text node per plain run, a span per run with a color
+ * (text-code-N) or bold (text-bold), and the runs of a link the client follows inside one element of class
+ * text-link: a button to tap where `tap` says so (the item card or the monster card opens), a span elsewhere.
+ * What a script or a player wrote is only ever text, never markup.
+ */
+function paintRuns(runs, tap = true) {
+  const nodes = [];
+  let holder = null;
+  for (const run of runs) {
+    let node = document.createTextNode(run.text);
+    if (run.color !== null || run.bold) {
+      node = document.createElement('span');
+      node.className = [run.color === null ? '' : `text-code-${run.color}`, run.bold ? 'text-bold' : ''].filter(Boolean).join(' ');
+      node.textContent = run.text;
+    }
+    const link = run.link && followedLink(run.link) ? run.link : null;
+    if (!link) { holder = null; nodes.push(node); continue; }
+    if (!holder || holder.dataset.link !== link) {
+      holder = document.createElement(tap ? 'button' : 'span');
+      if (tap) holder.type = 'button';
+      holder.className = 'text-link';
+      holder.dataset.link = link;
+      nodes.push(holder);
+    }
+    holder.append(node);
+  }
+  return nodes;
+}
+
+/** One line of chat as a list item: time (in the history), who, and the text, its codes painted as the Mana
+ *  client's chat does (no names of keys; a player's line read as typed). In the history a whisper tab and the
+ *  party tab name who said each line, as the Mana client's; over the map, where every kind shows, a line says
+ *  its kind too. */
+function createChatLine(line, inHistory) {
   const li = document.createElement('li');
   li.className = `chat-${line.kind}${line.status === 'failed' ? ' failed' : ''}`;
-  if (withTime) {
+  if (inHistory) {
     const time = document.createElement('time');
     const date = new Date(line.time);
     time.dateTime = date.toISOString();
     time.textContent = date.toLocaleTimeString(currentLanguage(), { hour: '2-digit', minute: '2-digit' });
     li.append(time);
   }
-  const who = line.kind === 'whisper' ? t('hud.whisper', { name: line.speaker })
-    : line.kind === 'whisperSent' ? t('chat.toName', { name: line.to })
-      : line.kind === 'announcement' ? announcedBy(line)
-        : line.kind === 'party' ? (line.speaker ? t('chat.partyFrom', { name: line.speaker }) : t('chat.party'))
-          : line.kind === 'messageOfTheDay' ? t('chat.server') : line.speaker;
+  const inTab = inHistory && ['whisper', 'whisperSent', 'party'].includes(line.kind);
+  const who = inTab ? line.speaker || t('chat.party')
+    : line.kind === 'whisper' ? t('hud.whisper', { name: line.speaker })
+      : line.kind === 'whisperSent' ? t('chat.toName', { name: line.to })
+        : line.kind === 'announcement' ? announcedBy(line)
+          : line.kind === 'party' ? (line.speaker ? t('chat.partyFrom', { name: line.speaker }) : t('chat.party'))
+            : line.kind === 'messageOfTheDay' ? t('chat.server') : line.speaker;
   if (who) {
     const b = document.createElement('b');
     b.textContent = `${who}: `;
     li.append(b);
   }
-  li.append(line.text);
+  const text = document.createElement('span');
+  text.className = 'chat-text';
+  if (line.kind === 'info') text.textContent = line.text;      // the client's own words: no codes in them
+  else {
+    text.append(...paintRuns(chatRuns(line.raw ?? line.text, { link: codeNames.link, links: true, follows: followedLink,
+      typed: TYPED_KINDS.has(line.kind) }), inHistory));
+  }
+  li.append(text);
   if (line.status === 'failed') li.title = t('chat.notDelivered');
-  // A line that came from a player (or went to one) can be tapped to write to that player.
-  const name = line.kind === 'whisperSent' ? line.to : ['player', 'whisper'].includes(line.kind) ? line.speaker : '';
-  if (withTime && name) {
+  // A line another player said (nearby, or in the party chat) can be tapped to open that player's tab.
+  const name = line.kind === 'player' || (line.kind === 'party' && line.speaker && line.speaker !== world.status.name)
+    ? line.speaker : '';
+  if (inHistory && name) {
     li.dataset.name = name;
-    li.tabIndex = 0;
-    li.setAttribute('role', 'button');
-    li.setAttribute('aria-label', `${li.textContent} · ${t('chat.writeTo', { name })}`);
+    // A line that holds links to tap is no button itself (a button inside a button is none): it still takes the tap.
+    if (!text.querySelector('button')) {
+      li.tabIndex = 0;
+      li.setAttribute('role', 'button');
+      li.setAttribute('aria-label', `${li.textContent} · ${t('chat.writeTo', { name })}`);
+    }
   }
   return li;
 }
@@ -4807,6 +5009,8 @@ function onChat(line) {
   // A whisper that arrives sounds, as in the Mana client (chattab.cpp, playNotification), unless the person is
   // typing in the chat.
   if (line && line.kind === 'whisper' && document.activeElement !== $('chat-input')) sound.play(WHISPER_SOUND);
+  if (line && line.tab.startsWith('whisper:')) ensureWhisperTab(line.kind === 'whisperSent' ? line.to : line.speaker);
+  if (line && markedLine(line) && (line.tab !== chatTabs.open || $('chat').hidden)) chatTabs.unread.add(line.tab);
   if (!line) $('chat-log').replaceChildren(...[...$('chat-log').children].filter((li) => world.chatHistory.includes(li.line)));
   else if (!['info', 'announcement', 'messageOfTheDay'].includes(line.kind)) {
     // An announcement shows apart (showAnnouncement); the message of the day stays in the history only.
@@ -4816,57 +5020,96 @@ function onChat(line) {
     while ($('chat-log').children.length > CHAT_LOG_LINES) $('chat-log').firstChild.remove();
     setTimeout(() => li.remove(), CHAT_LOG_MS);
   }
+  if (!line || line.tab.startsWith('whisper:')) saveKeptWhispers();
   if (!$('chat').hidden) {
-    drawChatHistory(!line || line.kind === 'local' || line.kind === 'whisperSent' || line.kind === 'info'
-      || (line.kind === 'party' && line.speaker === world.status.name));
+    drawChatBar();
+    if (!line || line.tab === chatTabs.open) {
+      drawChatHistory(!line || line.kind === 'local' || line.kind === 'whisperSent' || line.kind === 'info'
+        || (line.kind === 'party' && line.speaker === world.status.name));
+    }
   }
 }
 
-/** Draws the history. It stays at the newest line if it was there (or if toEnd says so). */
+/** Draws the open tab's lines. It stays at the newest line if it was there (or if toEnd says so). */
 function drawChatHistory(toEnd = false) {
   const list = $('chat-history');
   const atEnd = toEnd || list.scrollHeight - list.scrollTop - list.clientHeight < 24;
-  list.replaceChildren(...world.chatHistory.map((line) => createChatLine(line, true)));
+  list.replaceChildren(...world.chatHistory.filter((line) => line.tab === chatTabs.open)
+    .map((line) => createChatLine(line, true)));
   if (atEnd) list.scrollTop = list.scrollHeight;
 }
 
-function drawChatRecipient() {
-  const inParty = !!world && !!world.party.current;
-  $('chat-to-everyone').setAttribute('aria-pressed', String(chatRecipient === null && !chatToParty));
-  $('chat-to-party').hidden = !inParty;
-  $('chat-to-party').setAttribute('aria-pressed', String(chatToParty));
-  $('chat-to-player').hidden = chatPartner === null;
-  $('chat-to-player').textContent = chatPartner === null ? '' : t('chat.toName', { name: chatPartner });
-  $('chat-to-player').setAttribute('aria-pressed', String(chatRecipient !== null));
-  $('chat-input').placeholder = chatToParty ? t('chat.inputParty')
-    : chatRecipient === null ? t('hud.chatInput') : t('chat.inputTo', { name: chatRecipient });
-  // The player chosen (by tapping a line or a name) can be ignored from here, without typing.
+/** The tab strip, the field's placeholder and, on a whisper tab, the button that ignores its player. With
+ *  reveal, the open tab is brought into the strip's view. */
+function drawChatBar(reveal = false) {
+  if (!world) return;
+  const list = chatTabList();
+  if (!list.some((tab) => tab.key === chatTabs.open)) chatTabs.open = 'general';
+  world.infoTab = chatTabs.open;
+  const strip = $('chat-tabs');
+  const scrolled = strip.scrollLeft;   // drawn again, the strip stays where the player swiped it
+  strip.replaceChildren(...list.map((tab) => {
+    const box = document.createElement('div');
+    box.className = `chat-tab chat-tab-${tab.kind}`;
+    box.dataset.key = tab.key;
+    const unread = chatTabs.unread.has(tab.key);
+    const label = tab.kind === 'general' ? t('chat.tab.general') : tab.kind === 'party' ? t('chat.party') : tab.name;
+    const button = createButton('', () => { openChatTab(tab.key); $('chat-input').focus(); }, 'chat-tab-name');
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-selected', String(tab.key === chatTabs.open));
+    button.dataset.unread = String(unread);
+    const name = document.createElement('span');
+    name.textContent = label;
+    button.append(name);
+    if (unread) {
+      const mark = document.createElement('span');
+      mark.className = 'unread-mark';
+      mark.setAttribute('aria-hidden', 'true');
+      button.append(mark);
+      button.setAttribute('aria-label', t('chat.tab.unread', { name: label }));
+    }
+    box.append(button);
+    if (tab.kind === 'whisper') {
+      const close = createButton('✕', () => closeWhisperTab(tab.key), 'chat-tab-close');
+      close.setAttribute('aria-label', t('chat.tab.close', { name: tab.name }));
+      box.append(close);
+    }
+    return box;
+  }));
+  strip.scrollLeft = scrolled;
+  if (reveal) {
+    const open = strip.querySelector(`[data-key="${CSS.escape(chatTabs.open)}"]`);
+    if (open && open.offsetLeft < strip.scrollLeft) strip.scrollLeft = open.offsetLeft;
+    else if (open && open.offsetLeft + open.offsetWidth > strip.scrollLeft + strip.clientWidth) {
+      strip.scrollLeft = open.offsetLeft + open.offsetWidth - strip.clientWidth;
+    }
+  }
+  markHiddenUnread();
+  const to = chatRecipient();
+  $('chat-input').placeholder = chatTabs.open === 'party' ? t('chat.inputParty')
+    : to === null ? t('hud.chatInput') : t('chat.inputTo', { name: to });
+  // The player of the whisper tab can be ignored from here, without typing.
   const ignore = $('chat-ignore');
-  ignore.hidden = chatRecipient === null;
-  if (chatRecipient !== null && ignored) {
-    const isIgnored = ignored.has(chatRecipient);
-    // A sign rather than a word: the row also holds "Everyone", the player and "Online" on a phone's width.
+  ignore.hidden = to === null;
+  if (to !== null && ignored) {
+    const isIgnored = ignored.has(to);
     ignore.setAttribute('aria-pressed', String(isIgnored));
-    ignore.setAttribute('aria-label', t(isIgnored ? 'chat.unignoreName' : 'chat.ignoreName', { name: chatRecipient }));
+    ignore.setAttribute('aria-label', t(isIgnored ? 'chat.unignoreName' : 'chat.ignoreName', { name: to }));
     ignore.title = ignore.getAttribute('aria-label');
   }
 }
 
-/** The next lines go to the party chat, or stop going to it (then to everyone nearby). */
-function setChatToParty(on) {
-  chatToParty = on && !!world.party.current;
-  partyLineHeld = false;
-  if (chatToParty) chatRecipient = null;
-  drawChatRecipient();
-}
-
-/** Who the next lines go to: a player's name, or null for everyone nearby. */
-function setChatRecipient(name) {
-  chatRecipient = name;
-  chatToParty = false;
-  partyLineHeld = false;
-  if (name !== null) chatPartner = name;
-  drawChatRecipient();
+/** A marked tab scrolled out of the strip's view marks the strip's edge on that side, so it is not missed. */
+function markHiddenUnread() {
+  const strip = $('chat-tabs');
+  let left = false, right = false;
+  for (const box of strip.children) {
+    if (!chatTabs.unread.has(box.dataset.key)) continue;
+    if (box.offsetLeft < strip.scrollLeft - 1) left = true;
+    if (box.offsetLeft + box.offsetWidth > strip.scrollLeft + strip.clientWidth + 1) right = true;
+  }
+  strip.classList.toggle('unread-left', left);
+  strip.classList.toggle('unread-right', right);
 }
 
 function showOnline(shown) {
@@ -4877,15 +5120,14 @@ function showOnline(shown) {
   if (!shown) drawChatHistory(true);
 }
 
-/** The server's answer to "who is online": names to tap, in the chat window. */
+/** The server's answer to "who is online": names to tap, in the chat window, each opening that player's tab. */
 function onOnlineList(players) {
   if ($('chat').hidden) return;
   $('chat-online-title').textContent = t('chat.online', { n: players.length });
   $('chat-online-list').replaceChildren(...players.map((player) => {
     const b = createButton(player.name, () => {
-      setChatRecipient(player.name);
       showOnline(false);
-      $('chat-input').focus();
+      openWhisperTab(player.name);
     });
     const level = document.createElement('small');
     level.textContent = t('chat.level', { level: player.level });
@@ -4894,6 +5136,90 @@ function onOnlineList(players) {
     return b;
   }));
   showOnline(true);
+}
+
+// --- link cards -------------------------------------------------------------------------------------------
+// What a link of a text opens when tapped, as the Mana client's ItemLinkHandler (gui/widgets/itemlinkhandler.cpp)
+// does: an item's link, the item card (its icon, name, description and facts, as the bag shows them, with nothing
+// to do with the item: the Mana client's ItemPopup); a monster's, the monster card (the monster standing, facing
+// down, and its name: its MonsterPopup). Links of the chat history, a dialog and a quest's text.
+
+let linkCardFor = null;          // what the card shows: {kind: 'item' | 'monster', id}
+let monsterCardTicket = 0;
+const MONSTER_CARD_SCALE = 2;    // how much bigger than its sprite the monster card draws the monster       // the monster drawn last, so a slow sprite does not draw over the next one
+
+function openLinkCard(target) {
+  const monster = /^m(\d+)$/.exec(target);
+  const id = Number(monster ? monster[1] : target);
+  linkCardFor = { kind: monster ? 'monster' : 'item', id, drawn: false };
+  const card = $('item-card');
+  card.classList.toggle('monster', !!monster);
+  $('item-card-icon').hidden = !!monster;
+  $('monster-card-picture').hidden = !monster;
+  $('item-card-facts').hidden = !!monster;
+  $('item-card-description').hidden = !!monster;
+  if (monster) drawMonsterCard(id);
+  else {
+    const item = data.item(id);
+    $('item-card-name').textContent = item.name;
+    $('item-card-description').textContent = item.description;
+    $('item-card-description').hidden = !item.description;
+    drawFacts($('item-card-facts'), id);
+    const icon = $('item-card-icon');
+    icon.getContext('2d').clearRect(0, 0, icon.width, icon.height);
+    const shown = linkCardFor;
+    data.icon(id).then((image) => {
+      if (!image || linkCardFor !== shown) return;
+      const [width, height] = imageSize(image);
+      icon.getContext('2d').drawImage(image, (32 - width) / 2, (32 - height) / 2);
+      shown.drawn = true;
+    });
+  }
+  card.hidden = false;
+  $('close-item-card').focus({ preventScroll: true });
+}
+
+async function drawMonsterCard(id) {
+  const ticket = ++monsterCardTicket;
+  const shown = linkCardFor;
+  const picture = $('monster-card-picture');
+  picture.getContext('2d').clearRect(0, 0, picture.width, picture.height);
+  const known = data.monster(id);
+  $('item-card-name').textContent = known?.name || t('monster.unnamed');
+  const info = await data.monsterInfo(id);
+  if (ticket !== monsterCardTicket) return;
+  $('item-card-name').textContent = info?.name || t('monster.unnamed');
+  const being = new Being(0, 'monster', id, 0, 0);
+  await dressBeing(being, data, resources);
+  if (ticket !== monsterCardTicket || !being.sprite) return;
+  // The whole monster, standing and facing down: the canvas takes the size its sprites take.
+  const box = being.boundsInto({ x: 0, y: 0, width: 0, height: 0 });
+  picture.width = Math.max(1, Math.ceil(box.width));
+  picture.height = Math.max(1, Math.ceil(box.height));
+  picture.style.width = `${picture.width * MONSTER_CARD_SCALE}px`;   // pixels kept whole, as the map draws them
+  const c = picture.getContext('2d');
+  c.imageSmoothingEnabled = false;
+  c.setTransform(1, 0, 0, 1, -being.px - box.x, -being.py - box.y);
+  being.draw(c);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  shown.drawn = true;
+}
+
+function closeLinkCard() {
+  if ($('item-card').hidden) return false;
+  $('item-card').hidden = true;
+  linkCardFor = null;
+  monsterCardTicket++;
+  return true;
+}
+
+/** A tap on a link of a text: its card, and nothing else (the line around it is not tapped). */
+function onLinkTap(e) {
+  const link = e.target instanceof Element ? e.target.closest('button.text-link') : null;
+  if (!link || !world) return;
+  e.stopPropagation();
+  e.preventDefault();
+  openLinkCard(link.dataset.link);
 }
 
 // --- emotes ---------------------------------------------------------------------------------------------
@@ -4941,14 +5267,17 @@ function showEmotes(shown) {
   }));
 }
 
-function openChat() {
+/** Opens the chat window on the open tab, whose mark goes. focus: with the focus in its field (not when [ or ]
+ *  opened it, so that the next [ or ] goes on through the tabs). */
+function openChat(focus = true) {
   $('chat').hidden = false;
   $('chat-log').hidden = true;
+  chatTabs.unread.delete(chatTabs.open);
   showOnline(false);
   showEmotes(false);
-  drawChatRecipient();
+  drawChatBar(true);
   updateButtons();
-  $('chat-input').focus();
+  if (focus) $('chat-input').focus();
 }
 
 function closeChat() {
@@ -4965,6 +5294,14 @@ function sayToEveryone(text) {
   closeChat();
 }
 
+/** Whether a line the player typed may go: one whose item links made it too long for the chat is not sent (cut,
+ *  a link would break), and the player is told. The line stays in the field. */
+function fitsWithLinks(text, linked) {
+  if (!linked || world.fitsChat(text)) return true;
+  showNotice(t('chat.linksTooLong'));
+  return false;
+}
+
 /** "name text" or '"name with spaces" text', as the Mana client reads it (commandhandler.cpp, handleMsg). */
 function parseWhisper(args) {
   if (args.startsWith('"')) {
@@ -4975,19 +5312,27 @@ function parseWhisper(args) {
   return space < 0 ? { name: args, text: '' } : { name: args.slice(0, space), text: args.slice(space + 1).trim() };
 }
 
-// The client's commands, by the word after the "/". The Mana client's names for them (commandhandler.cpp).
+// The client's commands, by the word after the "/". The Mana client's names for them (commandhandler.cpp). Each
+// gets what follows the command and whether item links were put in the line; one that returns false did not
+// send what the player wrote, which stays in the field.
 const CHAT_COMMANDS = {
-  w: (args) => {
+  w: (args, linked) => {
     const { name, text } = parseWhisper(args);
     if (!name) showNotice(t('chat.whisperNoName'));
-    else if (text) world.whisper(name, text);
-    else if (name.toLowerCase() === world.status.name.toLowerCase()) showNotice(t('chat.whisperSelf'));
-    else setChatRecipient(name);                           // a name alone: the next lines go to that player
+    else if (text) { if (!fitsWithLinks(text, linked)) return false; world.whisper(name, text); }
+    else openWhisperTab(name);                             // a name alone: that player's tab
+    return true;
   },
   who: () => world.requestOnlineList(),
   // An action, as the Mana client sends it: the text between asterisks, in map chat.
-  me: (args) => { if (args) sayToEveryone(`*${args}*`); },
-  clear: () => world.clearChat(),
+  me: (args, linked) => {
+    if (!args) return true;
+    if (!fitsWithLinks(`*${args}*`, linked)) return false;
+    sayToEveryone(`*${args}*`);
+    return true;
+  },
+  // As the Mana client's /clear: empties the open tab.
+  clear: () => world.clearChat(chatTabs.open),
   // Ignoring a player, as the Mana client does (commandhandler.cpp, handleIgnore): kept by this client only.
   ignore: (args) => {
     const name = parseName(args);
@@ -5017,12 +5362,13 @@ const CHAT_COMMANDS = {
     if (!being) { showNotice(t('party.notNear', { name })); return; }
     world.party.invite(being);
   },
-  // Not one of the Mana client's commands (it has a tab for the party chat): one line to the party; alone, the
-  // next lines go to it, as /w with a name alone.
-  p: (args) => {
-    if (args) world.partySay(args);
-    else if (world.party.current) setChatToParty(true);
+  // Not one of the Mana client's commands (it has the party tab for it): one line to the party from any tab;
+  // alone, the party tab.
+  p: (args, linked) => {
+    if (args) { if (!fitsWithLinks(args, linked)) return false; world.partySay(args); }
+    else if (world.party.current) openChatTab('party');
     else showNotice(t('party.notInParty'));
+    return true;
   },
   help: () => {
     for (const name of ['title', 'w', 'who', 'me', 'trade', 'party', 'p', 'ignore', 'unignore', 'clear', 'help']) world.chatInfo(t(`chat.help.${name}`));
@@ -5052,7 +5398,7 @@ function setIgnored(name, ignore) {
   const changed = ignore ? ignored.add(name) : ignored.remove(name);
   world.chatInfo(t(ignore ? (changed ? 'chat.ignoring' : 'chat.alreadyIgnored') : (changed ? 'chat.unignored' : 'chat.notIgnored'), { name }));
   if (ignore && changed) world.forgetSpeechOf(name);
-  drawChatRecipient();
+  drawChatBar();
 }
 
 // --- what was typed, and completing a word ---------------------------------------------------------------
@@ -5137,30 +5483,38 @@ function onChatFieldKey(e) {
   }
 }
 
-/** What the player wrote in the chat field: a command, or a line for the current recipient. Returns false when
- *  the line was not sent and stays in the field: one written for the party, with no party to hear it (the
- *  player was kicked while writing, or the server has not told the party again after a lost connection). It
- *  never goes to everyone instead. */
+/** What the player wrote in the chat field: a command, or a line for whom the open tab says. Item names between
+ *  square brackets become item links first, as the Mana client does (item-links.js). Returns false when the line
+ *  was not sent and stays in the field: one too long once its links are in, or one written for the party with no
+ *  party to hear it (the player was kicked while writing, or the server has not told the party again after a
+ *  lost connection), which never goes to everyone instead. */
 function submitChat(typed) {
   const text = typed.trim();
   if (!text) return true;
-  if ((chatToParty || partyLineHeld) && !world.party.current && !/^[/@]/.test(text)) {
+  const toParty = chatTabs.open === 'party';
+  if ((toParty || partyLineHeld) && !world.party.current && !/^[/@]/.test(text)) {
     showNotice(t('party.notInParty'));
     partyLineHeld = false;
-    if (!world.offline) chatToParty = false;
-    drawChatRecipient();
+    if (!world.offline && toParty) openChatTab('general');
+    drawChatBar();
     return false;
   }
   rememberTyped(text);
-  if (text.startsWith('/')) {
-    const space = text.indexOf(' ');
-    const command = (space < 0 ? text.slice(1) : text.slice(1, space)).toLowerCase();
+  const line = linkItemNames(text, (name) => data.itemByName(name));
+  const linked = line !== text;
+  if (line.startsWith('/')) {
+    const space = line.indexOf(' ');
+    const command = (space < 0 ? line.slice(1) : line.slice(1, space)).toLowerCase();
     const run = Object.hasOwn(CHAT_COMMANDS, command) ? CHAT_COMMANDS[command] : null;
-    if (run) run(space < 0 ? '' : text.slice(space + 1).trim());
-    else showNotice(t('chat.unknownCommand', { command: `/${command}` }));
-  } else if (chatToParty && !text.startsWith('@')) world.partySay(text);
-  else if (chatRecipient !== null && !text.startsWith('@')) world.whisper(chatRecipient, text);
-  else sayToEveryone(text);
+    if (!run) showNotice(t('chat.unknownCommand', { command: `/${command}` }));
+    else if (run(space < 0 ? '' : line.slice(space + 1).trim(), linked) === false) return false;
+    return true;
+  }
+  if (!fitsWithLinks(line, linked)) return false;
+  const to = chatRecipient();
+  if (toParty && !line.startsWith('@')) world.partySay(line);
+  else if (to !== null && !line.startsWith('@')) world.whisper(to, line);
+  else sayToEveryone(line);
   return true;
 }
 
@@ -5270,20 +5624,16 @@ const codeNames = {
 /**
  * A text with its text codes painted (text-codes.js), as the Mana client's BrowserBox paints an NPC's line or a
  * quest's: {separator, text, nodes}. keys: whether "###keyTalk;" is read as a key's name, which the Mana client
- * does in a dialog and not in a quest's text. The nodes are text nodes and spans made here, a span per run that has a
- * color (class text-code-N, whose color is the theme variable --text-code-N) or is bold (text-bold): what a
- * script or a player wrote is only ever text, never markup.
+ * does in a dialog and not in a quest's text. The nodes are made by paintRuns: text nodes, a span per run that
+ * has a color (class text-code-N, whose color is the theme variable --text-code-N) or is bold (text-bold), and a
+ * button per link to an item or a monster, which opens its card: what a script or a player wrote is only ever
+ * text, never markup.
  */
 function paintedText(text, keys = true) {
-  const { separator, runs } = parseTextCodes(text, keys ? codeNames : { link: codeNames.link });
-  const nodes = runs.map((run) => {
-    if (run.color === null && !run.bold) return document.createTextNode(run.text);
-    const span = document.createElement('span');
-    span.className = [run.color === null ? '' : `text-code-${run.color}`, run.bold ? 'text-bold' : ''].filter(Boolean).join(' ');
-    span.textContent = run.text;
-    return span;
-  });
-  return { separator, text: runs.map((run) => run.text).join(''), nodes };
+  const names = { link: codeNames.link, links: true, follows: followedLink };
+  if (keys) names.key = codeNames.key;
+  const { separator, runs } = parseTextCodes(text, names);
+  return { separator, text: runs.map((run) => run.text).join(''), nodes: paintRuns(runs) };
 }
 
 /** Empties the dialog's text. */
@@ -5407,18 +5757,17 @@ function onDialog(event) {
 }
 
 function setUpChat() {
-  $('open-chat').addEventListener('click', openChat);
+  $('open-chat').addEventListener('click', () => openChat());
   $('close-chat').addEventListener('click', closeChat);
   $('chat-form').addEventListener('submit', (e) => {
     e.preventDefault();
     if (submitChat($('chat-input').value)) $('chat-input').value = '';
   });
-  $('chat-to-everyone').addEventListener('click', () => setChatRecipient(null));
-  $('chat-to-player').addEventListener('click', () => setChatRecipient(chatPartner));
-  $('chat-to-party').addEventListener('click', () => { setChatToParty(!chatToParty); $('chat-input').focus(); });
   $('chat-who').addEventListener('click', () => world.requestOnlineList());
+  $('chat-tabs').addEventListener('scroll', markHiddenUnread, { passive: true });
   $('chat-ignore').addEventListener('click', () => {
-    if (chatRecipient !== null) setIgnored(chatRecipient, !ignored.has(chatRecipient));
+    const to = chatRecipient();
+    if (to !== null) setIgnored(to, !ignored.has(to));
   });
   $('chat-input').addEventListener('keydown', onChatFieldKey);
   $('chat-emotes').addEventListener('click', () => showEmotes($('emote-picker').hidden));
@@ -5428,11 +5777,13 @@ function setUpChat() {
   const choose = (e) => {
     const li = e.target instanceof Element && e.target.closest('li[data-name]');
     if (!li) return;
-    setChatRecipient(li.dataset.name);
-    $('chat-input').focus();
+    openWhisperTab(li.dataset.name);
   };
   $('chat-history').addEventListener('click', choose);
-  $('chat-history').addEventListener('keydown', (e) => { if (e.key === 'Enter') choose(e); });
+  $('chat-history').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('li')) choose(e); });
+  // The links of the chat history, of a dialog and of a quest's text open their card (before the line takes the tap).
+  document.addEventListener('click', onLinkTap, true);
+  $('close-item-card').addEventListener('click', closeLinkCard);
 }
 
 // --- start-up --------------------------------------------------------------------------------------------
@@ -5509,8 +5860,8 @@ const TEST_CONTROLS = {
   shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', overlayButton: 'overlay-button',
   settings: 'open-settings', closeSettings: 'close-settings', settingSound: 'setting-sound',
   settingMusic: 'setting-music-input', settingEffects: 'setting-effects-input', settingNames: 'setting-names',
-  settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatToEveryone: 'chat-to-everyone',
-  chatToPlayer: 'chat-to-player', chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
+  settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs',
+  chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
   creationName: 'creation-name', creationPreviousStyle: 'creation-previous-style', creationNextStyle: 'creation-next-style',
   creationCreate: 'creation-create', creationBack: 'creation-back', bagShortcut: 'bag-shortcut',
   noticeButton: 'notice-button', closeKeys: 'close-keys', overlaySecondButton: 'overlay-second-button',
@@ -5531,7 +5882,7 @@ const TEST_CONTROLS = {
   partyShareExperience: 'party-share-experience', partyShareItems: 'party-share-items',
   partyKickConfirm: 'party-kick-confirm', partyKickCancel: 'party-kick-cancel', partyAccept: 'party-accept',
   partyDecline: 'party-decline', partyDeclineIgnore: 'party-decline-ignore', partyInvitationText: 'party-invitation-text',
-  chatParty: 'chat-to-party', partyName: 'party-name-input', partyStart: 'party-start',
+  itemCard: 'item-card', closeItemCard: 'close-item-card', bagShowInChat: 'bag-show-in-chat', partyName: 'party-name-input', partyStart: 'party-start',
   closePlayerMenu: 'close-player-menu', tradeAccept: 'trade-accept', tradeDecline: 'trade-decline',
   tradeRequestCancel: 'trade-request-cancel', tradeLess: 'trade-less', tradeMore: 'trade-more', tradeAll: 'trade-all',
   tradeAdd: 'trade-add', tradeCoins: 'trade-coins-input', tradeCoinsSet: 'trade-coins-set', tradeConfirm: 'trade-confirm',
@@ -5550,7 +5901,8 @@ const TEST_LISTS = {
   serverOption: '#server-list .server-option', gameWorld: '#game-world-list button',
   dialogButton: '#dialog-buttons button', newsLink: '#news-body button.news-link', shopItem: '#shop-slots button', shopConfirm: '#shop-buttons button',
   bagItem: '#bag-slots button', bagButton: '#bag-buttons button', statButton: '.stat button', notice: '#notices .notice',
-  chatLine: '#chat-history li', emote: '#emote-list button', onlinePlayer: '#chat-online-list button', creationColor: '#creation-colors button',
+  chatLine: '#chat-history li', chatTab: '#chat-tabs .chat-tab-name', chatLink: '#chat-history .text-link',
+  dialogLink: '#dialog-text .text-link', questLink: '#quests-list .text-link', emote: '#emote-list button', onlinePlayer: '#chat-online-list button', creationColor: '#creation-colors button',
   characterCard: '#selection-list button', tradeBagItem: '#trade-bag button',
   storageItem: '#storage-stored button', storageBagItem: '#storage-bag button',
   partyRow: '#party-rows .party-row', partyMember: '#party-members li', partyKick: '#party-members button.kick',
@@ -5558,6 +5910,7 @@ const TEST_LISTS = {
   spellShortcut: '#spell-shortcuts button',
 };
 const testErrors = [];
+const testItemTexts = new Map();     // the data's names and descriptions of items the test API renamed
 window.addEventListener('error', (e) => testErrors.push(String(e.message)));
 window.addEventListener('unhandledrejection', (e) => testErrors.push(String((e.reason && e.reason.message) || e.reason)));
 
@@ -5566,6 +5919,8 @@ function testElement(name) {
   // shortcut:N is the place N of the shortcut bar, whether it holds a shortcut or is drawn empty.
   if (kind === 'announcement') return document.querySelector('#announcements .announcement:last-child');
   if (kind === 'shortcut') return document.querySelector(`#shortcut-bar [data-place="${Number(index) || 0}"]`);
+  // chatTabClose:N is the ✕ of the tab N of the strip (only a whisper tab has one).
+  if (kind === 'chatTabClose') return document.querySelectorAll('#chat-tabs .chat-tab')[Number(index) || 0]?.querySelector('.chat-tab-close') || null;
   if (TEST_LISTS[kind]) return document.querySelectorAll(TEST_LISTS[kind])[Number(index) || 0] || null;
   return TEST_CONTROLS[kind] ? $(TEST_CONTROLS[kind]) : null;
 }
@@ -5583,14 +5938,27 @@ function testVisible(element) {
 function testPaintedLines(lines) {
   return lines.map((line) => ({
     separator: line.tagName === 'HR', text: line.textContent, color: getComputedStyle(line).color,
-    runs: [...line.childNodes].map((node) => {
-      const element = node.nodeType === Node.ELEMENT_NODE ? node : line;
-      const code = /(?:^| )text-code-(\d)(?: |$)/.exec(node.nodeType === Node.ELEMENT_NODE ? node.className : '');
-      const style = getComputedStyle(element);
-      return { text: node.textContent, code: code ? Number(code[1]) : null, color: style.color,
-        bold: Number(style.fontWeight) >= 600 };
-    }),
+    runs: testRuns(line),
   }));
+}
+
+/** The runs of a painted text as drawn: each with its text, the text code that colors it (0 to 9, or null), the
+ *  color and weight it is drawn with, and the link it is the label of (what the link leads to), or null. */
+function testRuns(holder) {
+  const runs = [];
+  const read = (node, parent, link) => {
+    if (node.nodeType === Node.ELEMENT_NODE && node.classList.contains('text-link')) {
+      for (const inner of node.childNodes) read(inner, node, node.dataset.link);
+      return;
+    }
+    const element = node.nodeType === Node.ELEMENT_NODE ? node : parent;
+    const code = /(?:^| )text-code-(\d)(?: |$)/.exec(node.nodeType === Node.ELEMENT_NODE ? node.className : '');
+    const style = getComputedStyle(element);
+    runs.push({ text: node.textContent, code: code ? Number(code[1]) : null, color: style.color,
+      bold: Number(style.fontWeight) >= 600, link: link || null });
+  };
+  for (const node of holder.childNodes) read(node, holder, null);
+  return runs;
 }
 
 function testSpeech(being) {
@@ -5871,6 +6239,8 @@ window.webClient = {
     // The lines as drawn: a separator, or the runs of a line, each with its text, the text code that colors it
     // (0 to 9, or null), and the color and weight it is drawn with; and every element the text holds.
     lines: testPaintedLines([...$('dialog-text').children]),
+    // What each link to tap leads to, in the order of dialogLink:N.
+    links: [...document.querySelectorAll(TEST_LISTS.dialogLink)].map((b) => b.dataset.link),
     elements: [...$('dialog-text').querySelectorAll('*')].map((element) => element.tagName.toLowerCase()),
     // Whether each line drawn was made once: a new line is added to those there, which are not made again.
     linesKept: $('dialog-text').children.length > 0 && talk.made === $('dialog-text').children.length,
@@ -5898,20 +6268,90 @@ window.webClient = {
       items: list.map((o) => ({ item: o.item, name: data.item(o.item).name, price: o.price,
         usable: data.item(o.item).type === 'usable' })) };
   },
-  /** The chat: whether its window is open, who the next line goes to (null: everyone nearby), the history
-   *  (oldest first, in the order of chatLine:N) and, while the window lists who is online, that list (in the
-   *  order of onlinePlayer:N). kind: local, player, npc, whisper, whisperSent, announcement, messageOfTheDay,
-   *  server, script, info. speaker is who said it (of an announcement, the administrator, or ''); to, the recipient of a whisper sent; status, of a whisper sent: sent,
-   *  delivered or failed. log is what shows over the map right now. */
-  chat: () => ({
-    open: !$('chat').hidden, recipient: chatRecipient, toParty: chatToParty, input: $('chat-input').value,
-    typing: document.activeElement === $('chat-input'),
-    lines: world.chatHistory.map((line) => ({ kind: line.kind, speaker: line.speaker, to: line.to || null,
-      text: line.text, time: line.time, status: line.status || null })),
-    online: onlineShown && world.online ? world.online.map((p) => ({ name: p.name, level: p.level })) : null,
-    ignored: ignored ? ignored.list() : [],
-    log: $('chat-log').hidden ? [] : [...$('chat-log').children].map((li) => li.textContent),
-  }),
+  /** The chat: whether its window is open, who the next line goes to (null: everyone nearby; toParty: the party),
+   *  the history of every tab (oldest first) and, while the window lists who is online, that list (in the order
+   *  of onlinePlayer:N). kind: local, player, npc, whisper, whisperSent, party, announcement, messageOfTheDay,
+   *  server, script, info. speaker is who said it (of an announcement, the administrator, or ''); to, the
+   *  recipient of a whisper sent; status, of a whisper sent: sent, delivered or failed; tab, the tab it belongs
+   *  to ({kind: general, party or whisper, name: the player's of a whisper tab, else ''}); links, its links to
+   *  items and monsters ({target, label}). tab is the open tab; tabs, every tab in the strip's order (chatTab:N),
+   *  each with its unread mark, whether it is open and whether it is in the strip's view; strip, the strip's
+   *  widths (it scrolls sideways when scrollWidth is the larger) and whether a marked tab out of its view marks its left or
+   *  right edge. shown: the open tab's lines as drawn, in the
+   *  order of chatLine:N, each with its runs (as dialog() gives them) and its color. log is what shows over the
+   *  map right now. */
+  chat: () => {
+    const strip = $('chat-tabs').getBoundingClientRect();
+    const tabOf = (key) => {
+      const whisper = whisperTabOf(key);
+      return whisper ? { kind: 'whisper', name: whisper.name } : key.startsWith('whisper:') ? { kind: 'whisper', name: key.slice(8) }
+        : { kind: key, name: '' };
+    };
+    // Runs side by side of one link are one link, as paintRuns draws them.
+    const linksOf = (line) => {
+      if (line.kind === 'info') return [];
+      const list = [];
+      let previous = null;
+      for (const run of chatRuns(line.raw ?? line.text, { link: codeNames.link, links: true, follows: followedLink,
+        typed: TYPED_KINDS.has(line.kind) })) {
+        const link = run.link && followedLink(run.link) ? run.link : null;
+        if (link && link === previous) list[list.length - 1].label += run.text;
+        else if (link) list.push({ target: link, label: run.text });
+        previous = link;
+      }
+      return list;
+    };
+    return {
+      open: !$('chat').hidden, recipient: chatRecipient(), toParty: chatTabs.open === 'party', input: $('chat-input').value,
+      typing: document.activeElement === $('chat-input'),
+      tab: tabOf(chatTabs.open),
+      tabs: chatTabList().map((tab) => {
+        const box = $('chat-tabs').querySelector(`[data-key="${CSS.escape(tab.key)}"]`);
+        const at = box ? box.getBoundingClientRect() : null;
+        return { kind: tab.kind, name: tab.name, unread: chatTabs.unread.has(tab.key), open: tab.key === chatTabs.open,
+          inView: !!at && !$('chat').hidden && at.left >= strip.left - 0.5 && at.right <= strip.right + 0.5 };
+      }),
+      strip: { scrollWidth: $('chat-tabs').scrollWidth, clientWidth: $('chat-tabs').clientWidth,
+        unreadLeft: $('chat-tabs').classList.contains('unread-left'), unreadRight: $('chat-tabs').classList.contains('unread-right') },
+      lines: world.chatHistory.map((line) => ({ kind: line.kind, speaker: line.speaker, to: line.to || null,
+        text: line.text, time: line.time, status: line.status || null, tab: tabOf(line.tab), links: linksOf(line) })),
+      shown: [...document.querySelectorAll(TEST_LISTS.chatLine)].map((li) => {
+        const line = world.chatHistory.filter((l) => l.tab === chatTabs.open)[[...li.parentElement.children].indexOf(li)];
+        const text = li.querySelector('.chat-text');
+        return { kind: line ? line.kind : null, speaker: line ? line.speaker : null, text: text.textContent,
+          color: getComputedStyle(text).color, runs: testRuns(text),
+          links: [...text.querySelectorAll('.text-link')].map((b) => ({ target: b.dataset.link, label: b.textContent })) };
+      }),
+      online: onlineShown && world.online ? world.online.map((p) => ({ name: p.name, level: p.level })) : null,
+      ignored: ignored ? ignored.list() : [],
+      log: $('chat-log').hidden ? [] : [...$('chat-log').children].map((li) => li.textContent),
+    };
+  },
+  /** The whisper tabs this account keeps in the browser for this server, as kept: [{name, lines}]. */
+  keptWhispers: () => (keptWhispers ? keptWhispers.load().map((tab) => ({ name: tab.name, lines: tab.lines.length })) : []),
+  /** The item card (or the monster card): whether it shows, what for (kind item or monster, its id), the name,
+   *  description and facts it shows, the buttons it has besides its ✕ (none: it is to read only), whether the
+   *  item's icon is drawn, and of a monster whether its picture is drawn. */
+  itemCard: () => {
+    const open = !$('item-card').hidden && !!linkCardFor;
+    return { open, kind: open ? linkCardFor.kind : null, id: open ? linkCardFor.id : null,
+      name: open ? $('item-card-name').textContent : null,
+      description: open && !$('item-card-description').hidden ? $('item-card-description').textContent : '',
+      facts: open && !$('item-card-facts').hidden ? [...$('item-card-facts').children].map((li) => li.textContent) : [],
+      buttons: [...$('item-card').querySelectorAll('button')].filter((b) => b !== $('close-item-card')).map((b) => b.textContent),
+      icon: open && linkCardFor.kind === 'item' && linkCardFor.drawn, drawn: open && !!linkCardFor.drawn };
+  },
+  /** An item's facts as the bag and the item card list them (their texts). */
+  itemFacts: (id) => itemFacts(id).map((fact) => fact.text),
+  /** Gives an item another name and description for the client ({name, description}), as a game's longer texts
+   *  would; null puts the data's back. */
+  setItemText: (id, texts) => {
+    const item = data.items.get(id);
+    if (!item) return;
+    if (texts === null) { if (testItemTexts.has(id)) Object.assign(item, testItemTexts.get(id)); testItemTexts.delete(id); return; }
+    if (!testItemTexts.has(id)) testItemTexts.set(id, { name: item.name, description: item.description });
+    Object.assign(item, texts);
+  },
   /** The emote picker: whether it shows, and the emotes it offers, in the order of emote:N. */
   emotes: () => ({ open: !$('emote-picker').hidden && !$('chat').hidden,
     emotes: data.emotes.map((e) => ({ id: e.id, name: e.name })) }),
@@ -6440,6 +6880,18 @@ window.webClient = {
   },
   /** The colors of the text codes ##0 to ##9 as the page resolves their theme variables (--text-code-0 to 9)
    *  now, in the form a computed color has. */
+  /** The color a theme variable resolves to now, in the form a computed color has: themeColor('--text-link'). */
+  themeColor: (name) => {
+    const probe = document.createElement('span');
+    probe.hidden = true;
+    document.body.append(probe);
+    probe.style.color = `var(${name})`;
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  },
+  /** The colors of the text codes ##0 to ##9 in chat lines (--chat-text-code-0 to 9), as textCodeColors. */
+  chatCodeColors: () => Array.from({ length: 10 }, (_, code) => window.webClient.themeColor(`--chat-text-code-${code}`)),
   textCodeColors: () => {
     const probe = document.createElement('span');
     probe.hidden = true;

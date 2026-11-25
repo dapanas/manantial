@@ -114,17 +114,21 @@ export function cleanText(text, data = null) {
   return plainText(text, data ? { link: (target) => data.linkName(target) } : {});
 }
 
-/** What a player typed, with only what is surely a code taken out: a color or bold code ("##" and a digit or a
- *  letter) and a link to an item ("@@" and its number), shown by its label or the item's name. "##" on its
- *  own, or before anything else, is what the player wrote: "what does ## mean?" stays whole. */
+/** What a player typed, with only what is surely a code taken out (text-codes.js, `typed`): a color or bold
+ *  code ("##" and a digit or a letter) and a link to an item or a monster ("@@", maybe "m", and its number),
+ *  shown by its label or the name it stands for. "##" on its own, or before anything else, is what the player
+ *  wrote: "what does ## mean?" stays whole. */
 export function cleanTyped(text, data = null) {
-  return text.replace(/##[0-9a-zA-Z]/g, '')
-    .replace(/@@(\d+)\|([^@]*)@@/g, (whole, id, label) => label || (data && data.linkName(id)) || '');
+  return plainText(text, { typed: true, link: (target) => (data ? data.linkName(target) : '') });
 }
 
 // The kinds of chat line a player typed: said nearby (by another or by the local player), whispered either
 // way, said in the party chat. The others are a script's or the server's.
-const TYPED_KINDS = new Set(['player', 'local', 'whisper', 'whisperSent', 'party']);
+export const TYPED_KINDS = new Set(['player', 'local', 'whisper', 'whisperSent', 'party']);
+
+/** The chat tab a line goes to (the Mana client's tabs, chatwindow.cpp): 'general', 'party', or the whisper
+ *  tab of a player, 'whisper:' and its name in lower case (names are compared without regard to case). */
+export function whisperTab(name) { return `whisper:${String(name).toLowerCase()}`; }
 
 function direction(dx, dy, current) {
   if (dy > 0 && dx === 0) return 'down';
@@ -497,13 +501,15 @@ export class World {
     this.pvpMap = false;
     this.pvpChannels = new Map();
     this._attackedBy = new Map();  // another player's id -> when its blow on the local player was last told
-    // Chat history, oldest first: {time, kind, speaker, to, text, status}. kind: 'local' (the local player),
+    // Chat history, oldest first: {time, kind, speaker, to, text, raw, tab, status}. text: what shows, without
+    // text codes; raw: as it came, with them; tab: the chat tab it belongs to (whisperTab). kind: 'local' (the local player),
     // 'player', 'npc' (any other being that talks), 'whisper' (received), 'whisperSent', 'party' (the party chat,
     // the local player's lines too), 'announcement' (to
     // every player; speaker: the administrator, if any), 'messageOfTheDay', 'server' (the server to this player),
     // 'script' (a script's message), 'info' (the client itself).
     // status, of a whisper sent: 'sent', 'delivered' or 'failed'.
     this.chatHistory = [];
+    this.infoTab = 'general';      // the tab the client's own lines go to: the one open when they are written
     this.sentWhispers = [];        // whispers sent whose answer has not come, oldest first: {line, sentAt}
     this.online = null;            // who is online, as last answered: [{name, level, gm}]
     this.clock = 0;
@@ -1994,15 +2000,45 @@ export class World {
 
   // --- chat ------------------------------------------------------------------------------------------
 
-  /** Adds a line to the chat history and tells the interface. Returns the line, or null if it had no text. */
-  _chatLine(kind, text, { speaker = '', to = '', status = '' } = {}) {
-    const line = { time: Date.now(), kind, speaker: cleanText(speaker).replace(/#.*$/, '').trim(), to,
-      text: (TYPED_KINDS.has(kind) ? cleanTyped(text, this.data) : cleanText(text, this.data)).trim(), status };
+  /** A line of the chat history, made but not added (see _chatLine); null if it has no text. */
+  makeChatLine(kind, text, { speaker = '', to = '', status = '', time = Date.now() } = {}) {
+    const raw = String(text).trim();
+    const line = { time, kind, speaker: cleanText(speaker).replace(/#.*$/, '').trim(), to,
+      text: (TYPED_KINDS.has(kind) ? cleanTyped(raw, this.data) : cleanText(raw, this.data)).trim(), raw, status };
     if (!line.text) return null;
+    line.tab = kind === 'whisper' ? whisperTab(line.speaker) : kind === 'whisperSent' ? whisperTab(to)
+      : kind === 'party' ? 'party'
+        : kind === 'info' && !(this.infoTab === 'party' && !this.party.current) ? this.infoTab : 'general';
+    return line;
+  }
+
+  /** Adds a line to the chat history and tells the interface. Each chat tab keeps its last CHAT_HISTORY lines.
+   *  Returns the line, or null if it had no text. */
+  _chatLine(kind, text, options = {}) {
+    const line = this.makeChatLine(kind, text, options);
+    if (!line) return null;
     this.chatHistory.push(line);
-    while (this.chatHistory.length > CHAT_HISTORY) this.chatHistory.shift();
+    let count = 0;
+    for (const l of this.chatHistory) if (l.tab === line.tab) count++;
+    if (count > CHAT_HISTORY) this.chatHistory.splice(this.chatHistory.findIndex((l) => l.tab === line.tab), 1);
     this.events.chat(line);
     return line;
+  }
+
+  /** Puts lines kept from an earlier visit (the kept whispers) at the start of the history, as they were. */
+  restoreChatLines(lines) {
+    const made = lines.map((l) => this.makeChatLine(l.kind, l.raw, l)).filter(Boolean);
+    this.chatHistory.unshift(...made);
+    this.events.chat(null);
+  }
+
+  /** Takes the lines of a chat tab out of the history (a whisper tab closed, the party left). With keepInfo the
+   *  client's own lines of it go to the general tab instead (what it said of the party that ended). */
+  forgetChatTab(tab, keepInfo = false) {
+    // The whispers of it still waiting for their answer stay in sentWhispers: answers come in order.
+    for (const line of this.chatHistory) if (keepInfo && line.tab === tab && line.kind === 'info') line.tab = 'general';
+    this.chatHistory = this.chatHistory.filter((line) => line.tab !== tab);
+    this.events.chat(null);
   }
 
   /** Takes the speech bubble off the players of that name (one just ignored). */
@@ -2028,10 +2064,14 @@ export class World {
   /** A line of the server's to this player that the client puts into words (a skill failure). */
   serverLine(text) { return this._chatLine('server', text); }
 
-  clearChat() {
-    this.chatHistory = [];
+  /** Empties a chat tab, as the Mana client's /clear empties the one open. */
+  clearChat(tab = 'general') {
+    this.chatHistory = this.chatHistory.filter((line) => line.tab !== tab);
     this.events.chat(null);
   }
+
+  /** Whether a line goes whole, as typed: the chat would cut a longer one (_chatText). */
+  fitsChat(text) { return this._chatText(text) === text.trim(); }
 
   /** The server drops long messages and warns the administrators: it is cut by bytes, not by letters. */
   _chatText(text) {

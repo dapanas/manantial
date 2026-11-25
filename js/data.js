@@ -26,6 +26,9 @@ export const FEMALE = 0;
 export const MALE = 1;
 export const NEUTRAL = 3;
 
+/** A name as items are looked up by it: trimmed and in lower case. */
+function normalName(name) { return String(name || '').trim().toLowerCase(); }
+
 /**
  * Among the drawings the client data has for something (a body, a hair style, a worn piece), by the gender each
  * <sprite gender> names, the one for a player of that gender (0 female, 1 male, anything else neutral), as the
@@ -611,6 +614,21 @@ export class GameData {
   }
 
   item(id) { return this.items.get(id) || { ...NO_DATA, name: t('item.unnamed', { id }) }; }
+
+  /** The id of the item of that name, as the Mana client's ItemDB::get(name) finds it for an item link typed
+   *  as [Name]: the name trimmed and in lower case (here also its letters beyond ASCII); of several items with
+   *  one name, the one read first (the lowest id, when the item index gave them); 0 when no item has it. */
+  itemByName(name) {
+    if (!this._itemNames || this._itemNamesOf !== this.items.size) {
+      this._itemNames = new Map();
+      this._itemNamesOf = this.items.size;
+      for (const [id, item] of this.items) {
+        const key = normalName(item.name);
+        if (key && item.name !== t('item.unnamed', { id }) && !this._itemNames.has(key)) this._itemNames.set(key, id);
+      }
+    }
+    return this._itemNames.get(normalName(name)) || 0;
+  }
 
   /** What a link of a text stands for, as the Mana client's ItemLinkHandler::captionForLink: an item's name by
    *  its id, a monster's by "m" and its id; '' when it is neither or the data does not have it. */
