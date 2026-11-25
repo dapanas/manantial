@@ -924,13 +924,14 @@ The window that shows the inventory.
 **Equipment window**:
 The window of the local player's equipment, as the Mana client's: the local player drawn in the middle and an
 equipment box per equipment slot around it. `F4` and the HUD's button open it. A filled box tapped opens the
-item card with "Unequip"; an empty one, the equipment choice. On a wide screen the bag can stay open beside it,
-and with a mouse an item dragged from the bag onto it is equipped.
+item card with "Unequip"; an empty one, the equipment choice. On a wide screen with room for both (not a phone
+held sideways, unless it has a mouse) the bag can stay open beside it, and with a mouse an item dragged from the
+bag onto it is equipped.
 _Avoid_: character window, paper doll, gear window, inventory (that is the items carried)
 
 **Equipment box**:
 One box of the equipment window: an equipment slot, with the icon of the item in it, the amount for the
-ammunition, and its name when it is empty.
+ammunition, and when it is empty a short name of its place on the body, which a game's texts may change.
 _Avoid_: slot (that is the inventory's), cell, socket
 
 **Equipment choice**:
