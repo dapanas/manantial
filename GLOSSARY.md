@@ -310,7 +310,7 @@ _Avoid_: class level, profession, trade (a trade is between two players), job (a
 
 **Look**:
 What a player shows to others: gender, hair style, hair color and the equipment worn.
-_Avoid_: appearance, outfit, skin
+_Avoid_: appearance, outfit (that is a saved set of equipment), skin
 
 **Gender**:
 One of the three values the server keeps for a character and its look shows: female (0), male (1) or neutral
@@ -391,12 +391,26 @@ One place in the inventory.
 _Avoid_: cell, index, position
 
 **Equipment**:
-The inventory items a character is wearing. To equip is to put one on; to unequip, to take it off.
-_Avoid_: gear, outfit, wear
+The inventory items a character is wearing, ammunition included. To equip is to put one on; to unequip, to take
+it off.
+_Avoid_: gear, outfit (that is a saved set of equipment), wear
 
 **Equipment slot**:
-The place on the body where an equipped item goes: legs, torso, hat, weapon, shield and so on.
-_Avoid_: equip position, body part, layer
+The place on the body where an equipped item goes. tmwAthena has eleven, by the Mana client's names: head,
+necklace, torso, gloves, weapon, shield, ring 1, ring 2, legs, feet and ammunition. An item goes in the one the
+server's tables give it, two-handed weapons in two. Where the client data draws the necklace and the rings, its
+sprites call them `cape`, `misc1` and `misc2`; those names stay the drawing's.
+_Avoid_: equip position, body part, layer, slot alone (that is the inventory's)
+
+**Ammunition**:
+What the ammunition slot holds (arrows, sling bullets): one kind at a time, with every one the character carries
+of it, which a ranged weapon uses up. It is equipped and unequipped as any equipment.
+_Avoid_: arrows (one kind of it), projectile, missile (that is the particle that flies), quiver
+
+**Two-handed weapon**:
+A weapon that takes the weapon slot and the shield slot at once (a bow). The equipment window shows it in both,
+faded in the shield's.
+_Avoid_: two-hander, 2H
 
 **Replacement**:
 What a worn piece does to another part of the look while it is worn, as its item's `<replace>` says: hides it,
@@ -461,8 +475,9 @@ name; tapped, it opens the monster card.
 _Avoid_: monster tag, mob link
 
 **Item card**:
-The small window an item link opens: the item's icon, name, description and item facts, the same as the bag
-shows for an item, to read only: nothing can be done with the item from it.
+The small window that shows one item: the item's icon, name, description and item facts, the same as the bag
+shows for it. Opened by an item link, it is to read only; opened by an equipment box, it offers "Unequip"; by an
+item of the outfits window, "Take out of the outfit".
 _Avoid_: item popup (the Mana client's), tooltip, item window, item details
 
 **Monster card**:
@@ -782,6 +797,12 @@ _Avoid_: animation, visual, FX
 **Particle**:
 One moving image or point of an effect, with its own position, speed and lifetime.
 
+**Equipment glow**:
+The effect a worn item's `<particlefx>` gives it in the client data, as the Mana client's sprite particles: it
+travels with the player wearing it, for the local player and for every other player in sight, from the moment
+the item shows on the player until it is unequipped or the player leaves the view.
+_Avoid_: aura, item effect (an effect is a numbered visual), sparkle, glow alone
+
 **Emitter**:
 The part of an effect that keeps creating particles.
 _Avoid_: spawner, source, generator
@@ -887,12 +908,49 @@ character that will wear it exists, and each character's on the character select
 _Avoid_: portrait, avatar, thumbnail
 
 **Window**:
-A panel that opens over the map and closes again: bag, status, skills, quests, settings, party, shop, chat, keys,
-trade, storage, player menu, item card, monster card.
+A panel that opens over the map and closes again: bag, equipment, outfits, status, skills, quests, settings,
+party, shop, chat, keys, trade, storage, player menu, item card, monster card.
 _Avoid_: panel, modal, popup
 
 **Bag**:
 The window that shows the inventory.
+
+**Equipment window**:
+The window of the local player's equipment, as the Mana client's: the local player drawn in the middle and an
+equipment box per equipment slot around it. `F4` and the HUD's button open it. A filled box tapped opens the
+item card with "Unequip"; an empty one, the equipment choice. On a computer the bag can stay open beside it,
+and an item dragged from the bag onto it is equipped.
+_Avoid_: character window, paper doll, gear window, inventory (that is the items carried)
+
+**Equipment box**:
+One box of the equipment window: an equipment slot, with the icon of the item in it, the amount for the
+ammunition, and its name when it is empty.
+_Avoid_: slot (that is the inventory's), cell, socket
+
+**Equipment choice**:
+The list an empty equipment box opens under the boxes: the items of the inventory that go in that equipment
+slot, each equipped with a tap, or a line that says there are none.
+_Avoid_: picker, dropdown, selector
+
+**Dragging**:
+On a computer, holding the mouse's button on an item and letting it go elsewhere, as in the Mana client: from the
+bag onto the equipment window, to equip it; onto the outfits window, to add it to the outfit shown; and an item
+of an equipment box let go outside the equipment window, to unequip it. A phone has none: taps do all of it.
+_Avoid_: drag and drop, DnD, moving
+
+**Outfit**:
+A set of equipment the player saved under a number, 1 to 15, as the Mana client's: a list of items. To put it on
+is to equip each of its items the character carries and does not wear yet, and first, when its "Unequip first"
+is on (it is unless turned off), to unequip whatever is worn that is not in it. The outfits are kept in the
+browser's storage for one account of one server, as the kept whispers are.
+_Avoid_: set, loadout, wardrobe, preset, look (that is what others see)
+
+**Outfits window**:
+The window of the outfits: one at a time, its number with the buttons to the one before and after, its items,
+its "Unequip first", and the buttons that put it on, add an item carried to it, and make it what is worn now.
+`O` opens it, and its button in the equipment window. Right `Ctrl` with `1` to `0`, `-`, `=`, `Backspace`,
+`Insert` or `Home` puts on the outfits 1 to 15 without opening it, as in the Mana client.
+_Avoid_: wardrobe, outfit dialog, outfit editor
 
 **Party list**:
 The short list of the HUD that shows, while the local player is in a party, the other party members: each
@@ -907,8 +965,10 @@ says how to start one, and asks for the party's name when the server took none o
 _Avoid_: social window (the Mana client's), party panel, group window
 
 **Shortcut bar**:
-The row of the HUD that holds shortcuts in numbered places, so an item is used or equipped without opening the
-bag, or a spell cast without typing it.
+The part of the HUD that holds shortcuts in twelve numbered places, as the Mana client's, so an item is used or
+equipped without opening the bag, or a spell cast without typing it. It shows the places up to the last
+shortcut, in rows of as many as fit beside the action buttons, the first row lowest: five on a phone held
+upright, all twelve in one row on a wider screen.
 _Avoid_: quick bar, hotbar, toolbar, quick slots
 
 **Shortcut**:
@@ -917,7 +977,8 @@ the character runs out of that item, and every shortcut keeps its place when ano
 _Avoid_: hotkey, quick slot, favorite
 
 **Place**:
-One of the numbered positions of the shortcut bar, which holds a shortcut or is empty. Its number is its key.
+One of the twelve numbered positions of the shortcut bar, which holds a shortcut or is empty. Its key is its
+number for the first nine, then `0`, `-` and `=`, as in the Mana client.
 _Avoid_: slot (that is a place in the inventory), cell, position
 
 **Key**:
