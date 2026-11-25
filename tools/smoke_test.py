@@ -13091,7 +13091,11 @@ def step_new_version(session, args):
         raise Failure("the page played says it runs %r, the file server serves %s" % (own, version))
     loaded = session.js("performance.getEntriesByType('resource').map((e) => e.name)"
                         ".filter((n) => n.startsWith(location.origin) && n.endsWith('.js'))")
-    unversioned = [name for name in loaded if "/v/%s/" % version not in name]
+    # A module the test itself imports to look inside the page (import('./js/settings.js')) comes by its plain
+    # address, as a second copy: only a module the page loaded by no versioned address at all counts.
+    prefix = "/v/%s/" % version
+    unversioned = [name for name in loaded if prefix not in name
+                   and not any(other.endswith(prefix + name.split("/", 3)[3]) for other in loaded)]
     if unversioned or not any(name.endswith("/languages/es.js") for name in loaded):
         raise Failure("modules loaded without the version: %s (of %d)" % (unversioned[:4], len(loaded)))
     result = ["the page and its %d modules on v/%s/, kept for good, the page asked again" % (len(loaded), version)]
