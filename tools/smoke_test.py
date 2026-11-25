@@ -97,7 +97,7 @@ Usage:
   --teacher-texts FILE  a JSON object with the words of a --teacher of another game, in place of the test world's:
                       "tabs" ({"basic", "magic", "focus", "spells"}: the skill sets' names), "magic" and
                       "magicLevel1" (magic's name and its level 1 description), "brawlingLevel2", "glow" and
-                      "dart" (the spells' names in skills.xml), "glowWords" and "dartWords" (what is typed),
+                      "dart" (the spells' names in skills.xml), "glowWords" and "dartWords" (what is typed), "glowMp",
                       "noMagic", "castOn" (with {name}) and "yourself"; keys left out keep the test world's
   --banker NAME       an NPC with a menu of four options: the storage opened with its dialog waiting (it then
                       says a line that holds "closed again"), the storage opened after closing the dialog,
@@ -821,7 +821,7 @@ OVERRIDE_DART = 1704                           # the weapon a dart spell shows (
 TEACHER_TEXTS = {
     "tabs": {"basic": "Basic", "magic": "Magic", "focus": "Focus", "spells": "Spells"},
     "magic": "Magic", "magicLevel1": "Casts level 1 spells.", "brawlingLevel2": "Fists hit much harder.",
-    "glow": "Glow", "dart": "Dart", "glowWords": "#glow", "dartWords": "#dart",
+    "glow": "Glow", "dart": "Dart", "glowWords": "#glow", "dartWords": "#dart", "glowMp": 5,
     "noMagic": "You know no magic.", "castOn": "Glow cast on {name}.", "yourself": "yourself",
 }
 
@@ -1078,20 +1078,23 @@ def step_skills_window(session, args):
 
     # Client data without skills.xml (a set of the test world's that has none): no skills button, and F5 shows the
     # Mana client's one skill, "basic", in one tab.
-    session.js("window.webClient.skillsDataFrom('catalogs-plain')")
-    try:
-        session.until("no skills button without skills.xml", lambda: not session.read("controlPoint('skills')"), 3)
-        press(session, "F5")
-        session.until("F5 to open the skills window", lambda: skills_of(session)["open"], 3)
-        window = skills_of(session)
-        if window["tabs"] != [page_text(session, "skills.fallbackTab")] or [r["name"] for r in window["rows"]] != ["basic"]:
-            raise Failure("without skills.xml the skills window shows the tabs %r and the rows %r" % (
-                window["tabs"], [r["name"] for r in window["rows"]]))
-        close_skills(session)
-    finally:
+    if not session.js("window.webClient.skillsDataFrom('catalogs-plain')"):
         session.js("window.webClient.skillsDataFrom(null)")
-    session.until("the skills button back with skills.xml", lambda: session.read("controlPoint('skills')"), 3)
-    said.append("without skills.xml: no skills button, and F5 shows %r in the tab %r" % ("basic", window["tabs"][0]))
+        said.append("no test data without skills.xml here (the test world's catalogs-plain): that case not tried")
+    else:
+        try:
+            session.until("no skills button without skills.xml", lambda: not session.read("controlPoint('skills')"), 3)
+            press(session, "F5")
+            session.until("F5 to open the skills window", lambda: skills_of(session)["open"], 3)
+            window = skills_of(session)
+            if window["tabs"] != [page_text(session, "skills.fallbackTab")] or [r["name"] for r in window["rows"]] != ["basic"]:
+                raise Failure("without skills.xml the skills window shows the tabs %r and the rows %r" % (
+                    window["tabs"], [r["name"] for r in window["rows"]]))
+            close_skills(session)
+        finally:
+            session.js("window.webClient.skillsDataFrom(null)")
+        session.until("the skills button back with skills.xml", lambda: session.read("controlPoint('skills')"), 3)
+        said.append("without skills.xml: no skills button, and F5 shows %r in the tab %r" % ("basic", window["tabs"][0]))
     if session.read("errors()"):
         raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
     return "; ".join(said)
@@ -1195,15 +1198,15 @@ def step_spells(session, args):
     def cast():
         now = session.read("player()")
         seen["cooldown"] |= any(e["id"] == SC_COOLDOWN for e in now["statusEffects"])
-        seen["spent"] |= now["mp"] == me["mp"] - 5
+        seen["spent"] |= now["mp"] == me["mp"] - taught("glowMp")
         return seen["cooldown"] and seen["spent"]
-    session.until("5 MP spent and the cooldown on", cast, 4, step=0.05)
+    session.until("%d MP spent and the cooldown on" % taught("glowMp"), cast, 4, step=0.05)
     script_said(session, cast_on(), since)
     if any(taught("glowWords") in l["text"] for l in chat_lines(session)[since:]):
         raise Failure("the spell's line shows in the chat: %r" % chat_lines(session)[since:])
     close_chat(session)
-    said.append("typed: refused without magic by the script's message; with it, 5 MP spent, the cooldown on, the "
-                "script's line, and the spell itself never in the chat")
+    said.append("typed: refused without magic by the script's message; with it, %d MP spent, the cooldown on, the "
+                "script's line, and the spell itself never in the chat" % taught("glowMp"))
 
     try:
         open_skills(session)
@@ -1222,6 +1225,9 @@ def step_spells(session, args):
         places = [i for i, s in enumerate(shortcuts(session)) if s and s.get("spell")]
         on_target, plain = places
         npc = find_being(session, args.teacher)
+        # N picks the nearest NPC: next to the teacher, so that another NPC as near is not picked instead.
+        walk_next_to(session, npc, reach=1)
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
         press(session, "n")
         session.until("the teacher as the target", lambda: (being(session, npc["name"]) or {}).get("target"), 3)
         session.wait(0.4)
@@ -3924,7 +3930,16 @@ def step_party(session, args):
         other.until("the leader ignored", lambda: me["name"] in other.read("chat()")["ignored"], 3)
         close_chat(other)
         here = position(other)
-        away = {"x": here[0] + (20 if here[0] < 32 else -20), "y": here[1], "name": "a place out of sight"}
+        # A walkable tile about 20 tiles to one side, far from --portal when it is given (a walk into it changes
+        # the map): on a game's map the tile straight across may be inside a building.
+        portal = tile_option(args.portal) if args.portal else None
+        tiles = [(here[0] + dx, here[1] + dy) for dx in (20, -20, 22, -22, 24, -24) for dy in (0, 2, -2, 4, -4)]
+        tiles = [t for t in tiles if t[0] >= 1 and t[1] >= 1 and other.read("walkable(%d, %d)" % t)]
+        if portal:
+            tiles = [t for t in tiles if abs(t[0] - portal[0]) + abs(t[1] - portal[1]) >= 8]
+        if not tiles:
+            raise Failure("no walkable tile about 20 tiles from %r" % (here,))
+        away = {"x": tiles[0][0], "y": tiles[0][1], "name": "a place out of sight"}
         walk_next_to(other, away, reach=1, taps=80)
         other.until("the leader out of the other's sight", lambda: not being(other, me["name"]), 10)
         answers = other.read("packetsSent()").get("CMSG_PARTY_INVITED", 0)
