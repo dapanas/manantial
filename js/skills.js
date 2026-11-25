@@ -30,6 +30,7 @@ const PARTY = 4;                 // BSKILL_JOINPARTY
 const OWN_FAILURES = [27, 50, 52];   // SKILL_WARP, SKILL_STEAL, SKILL_ENVENOM: skills with words of their own
 const SPELL_EVERY_MS = 350;      // the server's 300 ms between two chat lines, and a margin for the way there
 const RAISE_WAIT_MS = 1500;      // how long a raise waits for the server's answer before another may be asked
+const RAISE_TAP_MS = 500;        // and at least this long: a double tap's second tap may come after a quick answer
 export const TARGET_MARK = '<TARGET>';   // in a spell's line: the target's name (ManaPlus's word for it)
 
 export class Skills {
@@ -38,8 +39,9 @@ export class Skills {
     // id -> {id, level, flags, mp, range, canRaise}: what the server last listed (SMSG_PLAYER_SKILLS).
     this.known = new Map();
     this.points = 0;               // skill points (SP_SKILLPOINT)
-    // A raise asked and not yet answered ({id, timer}): no other is asked meanwhile, or a double tap would spend
-    // twice. The server answers one it takes (SMSG_PLAYER_SKILL_UP) and says nothing of one it refuses.
+    // A raise asked and not yet answered ({at, timer}): no other is asked meanwhile, or a double tap would spend
+    // twice. The server answers one it takes (SMSG_PLAYER_SKILL_UP) and says nothing of one it refuses; on a near
+    // server the answer comes before a double tap's second tap, so the wait is never shorter than a double tap.
     this.raising = null;
   }
 
@@ -58,16 +60,27 @@ export class Skills {
     const world = this.world;
     if (world.offline || world.viewing || !this.canRaise(id)) return false;
     world.connection.send('CMSG_SKILL_LEVELUP_REQUEST', { 'skill id': id });
-    this.raising = { id, timer: setTimeout(() => { this.raising = null; world.events.change(); }, RAISE_WAIT_MS) };
+    this.raising = { at: performance.now(), timer: null };
+    this._raiseDone(RAISE_WAIT_MS);
     world.events.change();
     return true;
   }
 
+  /** Lets another raise be asked in that many ms, or as soon as a double tap is over if that is later. */
+  _raiseDone(ms) {
+    const raising = this.raising;
+    clearTimeout(raising.timer);
+    const wait = Math.max(ms, RAISE_TAP_MS - (performance.now() - raising.at));
+    raising.timer = setTimeout(() => {
+      if (this.raising !== raising) return;
+      this.raising = null;
+      this.world.events.change();
+    }, wait);
+  }
+
   /** The server answered the raise waiting, or listed the skills anew: another may be asked. */
   _raiseAnswered() {
-    if (!this.raising) return;
-    clearTimeout(this.raising.timer);
-    this.raising = null;
+    if (this.raising) this._raiseDone(0);
   }
 
   /** The words of a skill failure, or '' when the Mana client has none for it. */
