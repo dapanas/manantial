@@ -39,6 +39,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -415,6 +416,111 @@ def validate_file_server():
     return failures
 
 
+# A page of a client folder in miniature, for the versioned addresses: an attribute, an inline module's import,
+# references that are not the client's own (an icon, a page, an address elsewhere), which stay as written.
+VERSION_PAGE = """<!doctype html>
+<html><head>
+<link rel="stylesheet" href="style.css"><link rel="icon" href="icons/a.png"><link rel="manifest" href="manifest.webmanifest">
+</head><body><header>x</header><a href="keys.html">keys</a><a href="https://example.org/js/a.js">elsewhere</a>
+<script type="module" src="js/a.js"></script>
+<script type="module">import { b } from './js/b.js'; import('./languages/en.js');</script>
+</body></html>
+"""
+
+
+def validate_versions():
+    """tools/serve.py's client version and versioned addresses: the page rewritten (only the client's code, style
+    sheet and languages, attributes and imports) and carrying the version; /version never kept; an address of the
+    version served kept for good, one of another version served but asked again, anything else under v/ refused;
+    the page's entity tag answered with 304 only while the version holds; a change of a file seen without a
+    restart."""
+    failures = 0
+
+    def fail(text):
+        nonlocal failures
+        failures += 1
+        print("FAIL: tools/serve.py: %s" % text)
+    serve = load_serve()
+    with tempfile.TemporaryDirectory() as temp:
+        client, data = Path(temp) / "client", Path(temp) / "data"
+        for folder in (client / "js", client / "languages", client / "tools", data):
+            folder.mkdir(parents=True)
+        (client / "index.html").write_text(VERSION_PAGE)
+        (client / "keys.html").write_text(VERSION_PAGE)
+        for name in ("js/a.js", "js/b.js", "languages/en.js", "style.css", "README.md", "tools/x.py"):
+            (client / name).write_text("// %s\n" % name)
+        version = serve.client_version(client)
+        page = serve.versioned_page(VERSION_PAGE, version)
+        for wanted in ('<head>\n<meta name="client-version" content="%s">' % version,
+                       'href="v/%s/style.css"' % version, 'src="v/%s/js/a.js"' % version,
+                       "from './v/%s/js/b.js'" % version, "import('./v/%s/languages/en.js')" % version,
+                       'href="icons/a.png"', 'href="manifest.webmanifest"', 'href="keys.html"',
+                       'href="https://example.org/js/a.js"', "<header>x</header>"):
+            if wanted not in page:
+                fail("versioned_page leaves no %r" % wanted)
+        (client / "README.md").write_text("changed\n")
+        if serve.client_version(client) != version:
+            fail("a change of a file it does not serve changes the client version")
+        port = free_port()
+        server = subprocess.Popen([sys.executable, str(CLIENT / "tools" / "serve.py"), "--port", str(port),
+                                   "--client", str(client), "--data", str(data)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+        def get(path, headers=None):
+            request = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), headers=headers or {})
+            try:
+                with urllib.request.urlopen(request, timeout=10) as reply:
+                    return reply.status, reply.headers, reply.read().decode("utf-8", "replace")
+            except urllib.error.HTTPError as error:
+                return error.code, error.headers, ""
+        try:
+            for _ in range(100):
+                if ask(port, b"HEAD / HTTP/1.0\r\n\r\n") is not None or server.poll() is not None:
+                    break
+                time.sleep(0.1)
+            status, headers, body = get("/version")
+            if (status, body) != (200, version) or headers.get("Cache-Control") != "no-store":
+                fail("/version answers %d %r with Cache-Control %r" % (status, body, headers.get("Cache-Control")))
+            for path in ("/", "/index.html", "/keys.html"):
+                status, headers, body = get(path)
+                if status != 200 or body != page or headers.get("ETag") != '"%s"' % version \
+                        or headers.get("Cache-Control") != "no-cache" or headers.get("Last-Modified"):
+                    fail("%s answers %d, ETag %r, Cache-Control %r, Last-Modified %r, the page %s" % (
+                        path, status, headers.get("ETag"), headers.get("Cache-Control"), headers.get("Last-Modified"),
+                        "as rewritten" if body == page else "not as rewritten"))
+            if get("/", {"If-None-Match": '"%s"' % version})[0] != 304:
+                fail("the page's own entity tag does not get 304")
+            for path, status, cache in (("/v/%s/js/a.js" % version, 200, serve.KEPT_FOR_GOOD),
+                                        ("/v/%s/languages/en.js" % version, 200, serve.KEPT_FOR_GOOD),
+                                        ("/v/%s/style.css" % version, 200, serve.KEPT_FOR_GOOD),
+                                        ("/v/0123456789ab/js/a.js", 200, "no-cache"), ("/js/a.js", 200, "no-cache"),
+                                        ("/v/%s/README.md" % version, 404, None), ("/v/%s/index.html" % version, 404, None),
+                                        ("/v/%s/tools/x.py" % version, 404, None), ("/v/%s/js/../tools/x.py" % version, 404, None),
+                                        ("/v/%s/js/c.js" % version, 404, None), ("/v/XYZ/js/a.js" % (), 404, None)):
+                got, headers, _ = get(path)
+                if got != status or (cache and headers.get("Cache-Control") != cache):
+                    fail("%s answers %d with Cache-Control %r, not %d %r" % (path, got, headers.get("Cache-Control"), status, cache))
+            # A change of a served file: a new version, without a restart, within VERSION_REUSE.
+            stat = (client / "js" / "b.js").stat()
+            os.utime(client / "js" / "b.js", ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
+            time.sleep(serve.VERSION_REUSE + 0.1)
+            newer = get("/version")[2]
+            if newer == version or not re.fullmatch(r"[0-9a-f]{%d}" % serve.VERSION_LENGTH, newer):
+                fail("a file changed, and /version says %r (it was %r)" % (newer, version))
+            status, headers, body = get("/", {"If-None-Match": '"%s"' % version})
+            if status != 200 or 'src="v/%s/js/a.js"' % newer not in body:
+                fail("after a change the page with the old entity tag answers %d, %s" % (
+                    status, "with the new addresses" if 'v/%s/' % newer in body else "without the new addresses"))
+            if get("/v/%s/js/a.js" % version)[1].get("Cache-Control") != "no-cache":
+                fail("after a change an address of the old version is still kept for good")
+        finally:
+            server.terminate()
+            errors = server.communicate(timeout=10)[1].decode("utf-8", "replace")
+        if "Traceback" in errors:
+            fail("raised: %s" % [line for line in errors.splitlines() if line.strip()][-1])
+    return failures
+
+
 class FakeBridge:
     """A stand-in for a WebSocket-TCP bridge: accepts connections on a free local port, notes the first line of
     what each one asks and answers that the WebSocket is open."""
@@ -712,6 +818,7 @@ def main():
     failures += validate_headers()
     failures += validate_theme([sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--theme"])
     failures += validate_file_server()
+    failures += validate_versions()
     failures += validate_server_list()
     failures += validate_ci_jobs()
     if failures:

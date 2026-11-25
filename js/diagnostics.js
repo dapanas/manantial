@@ -4,6 +4,8 @@
 // connection closes, key moments), because a phone or a tablet has no console in sight. It only sends if
 // /config.json carries "log"; on a server that does not offer it, it does nothing.
 // It never logs passwords.
+import { pageVersion } from './version.js';
+
 const sessionTag = Math.random().toString(36).slice(2, 6);
 const pending = [];
 let target;                       // undefined: not known yet; null: off; text: address
@@ -37,4 +39,5 @@ window.addEventListener('unhandledrejection', (e) => {
 window.addEventListener('pagehide', (e) => log(`page leaving (persisted: ${e.persisted})`));
 document.addEventListener('visibilitychange', () => log(`visibility: ${document.visibilityState}`));
 log(`start ${location.origin}${location.pathname} | ${navigator.userAgent} | screen ${screen.width}x${screen.height} dpr ${window.devicePixelRatio}`
-  + ` window ${window.innerWidth}x${window.innerHeight} touch ${navigator.maxTouchPoints}`);
+  + ` window ${window.innerWidth}x${window.innerHeight} touch ${navigator.maxTouchPoints}`
+  + ` | client version ${pageVersion() || 'none'}`);

@@ -737,4 +737,7 @@ export default {
   'party.nameInvalid': 'El nombre de un grupo tiene de 1 a 23 letras, números y signos simples, sin tildes ni eñes.',
   'party.createNoSkill': 'Todavía no puedes crear un grupo: este servidor pide una habilidad que no tienes.',
   'party.joinNoSkill': 'Todavía no puedes entrar a un grupo: este servidor pide una habilidad que no tienes. La invitación se rechazó.',
+  'version.newer': 'Hay una versión nueva. Recarga para usarla; tendrás que entrar de nuevo.',
+  'version.reload': 'Recargar',
+  'version.later': 'Más tarde',
 };

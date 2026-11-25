@@ -1201,7 +1201,7 @@ button.danger:active { background: var(--danger-strong); }
 @media (max-height: 500px) and (min-width: 700px) {
   #cards, #notices:has(.notice.action) ~ #cards { top: calc(8px + var(--safe-top)); }
 }
-#death-card, #trade-request, #party-invitation {
+#death-card, #trade-request, #party-invitation, #new-version {
   pointer-events: auto;
   padding: 10px 12px 12px;
   border: 2px solid var(--highlight);
@@ -1211,11 +1211,11 @@ button.danger:active { background: var(--danger-strong); }
   box-shadow: var(--shadow);
 }
 
-:is(#death-card, #trade-request, #party-invitation) p { margin: 0 0 8px; font-weight: 600; text-align: center; }
-:is(#death-card, #trade-request, #party-invitation) div { display: flex; flex-wrap: wrap; gap: 8px; }
-:is(#death-card, #trade-request, #party-invitation) #party-decline-ignore { flex: 1 1 100%; }
-:is(#death-card, #trade-request, #party-invitation) button { flex: 1 1 0; min-height: 44px; }
-:is(#death-card, #trade-request, #party-invitation) button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
+:is(#death-card, #trade-request, #party-invitation, #new-version) p { margin: 0 0 8px; font-weight: 600; text-align: center; }
+:is(#death-card, #trade-request, #party-invitation, #new-version) div { display: flex; flex-wrap: wrap; gap: 8px; }
+:is(#death-card, #trade-request, #party-invitation, #new-version) #party-decline-ignore { flex: 1 1 100%; }
+:is(#death-card, #trade-request, #party-invitation, #new-version) button { flex: 1 1 0; min-height: 44px; }
+:is(#death-card, #trade-request, #party-invitation, #new-version) button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
 /* The death card's buttons, one per row, and its text always two lines tall: when it asks, "Wait" comes exactly
    where "Respawn" was, under the finger that tapped it, and the "Respawn" that answers goes below. */
 #death-card p { display: grid; place-items: center; min-height: 2.8em; }

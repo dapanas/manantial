@@ -26,6 +26,7 @@ import { IgnoreList } from './ignored.js';
 import { Sound } from './audio.js';
 import { Settings } from './settings.js';
 import { theme, readTheme, rainbow } from './theme.js';
+import { VersionCheck, pageVersion } from './version.js';
 
 const $ = (id) => document.getElementById(id);
 const TILES_ON_SHORT_SIDE = 11;  // how many tiles should be visible along the short side of the screen
@@ -337,6 +338,7 @@ function setUpLogin() {
     const password = $('password').value;
     // What the login tells goes on the login screen and, once it shows, on the game world choice.
     const say = (text) => { setLoginStatus(text); setGameWorldStatus(text); };
+    loggingIn = true;
     try {
       log(`login attempt: ${user}${isNew ? ' (new account)' : ''}`);
       // The server is the one the server choice shows: a form sent before the choice was built waits for it.
@@ -367,6 +369,7 @@ function setUpLogin() {
         setLoginStatus(error.message, true);
       }
     } finally {
+      loggingIn = false;
       $('login-button').disabled = false;
       $('server-choice').disabled = false;
       gameWorldChoice.worlds = [];
@@ -761,6 +764,70 @@ function showScreen(id) {
   for (const screen of ['login-screen', 'game-world-screen', 'selection-screen', 'creation-screen', 'game-screen']) {
     $(screen).hidden = screen !== id;
   }
+  drawNewVersion();
+}
+
+// --- the client version ----------------------------------------------------------------------------------
+// The file server writes the version of the client files into the page (version.js); a version check asks it
+// which one it serves now: at the start, when the page shows again and every few minutes. Another one means an
+// update landed while the page was open. Outside the game the page reloads by itself, once whatever is under
+// way there (a login, entering with a character, a field being typed in) is done; in the game, never by itself:
+// the new version card offers the reload, and "Later" puts it away until yet another version comes.
+// A reload that brought back the page it left (a browser that keeps the page itself) is not tried again for
+// the same version, so the page never reloads in a loop.
+
+const RELOADED_FOR = 'reloadedForVersion';   // sessionStorage: the version the last reload by itself was for
+const RELOAD_RETRY_MS = 10000;               // a reload put off for something under way is tried again after
+const ownVersion = pageVersion();
+let versionCheck = null;
+let otherVersion = null;                     // the version served, when it is not the page's own
+let versionLater = null;                     // the version whose card "Later" put away
+let reloadRetry = null;
+let loggingIn = false;                       // a login sent from the login screen that has not ended
+
+function onOtherVersion(version) {
+  if (version !== otherVersion) log(`client version ${version} served; this page runs ${ownVersion}`);
+  otherVersion = version;
+  if (!$('game-screen').hidden) { drawNewVersion(); return; }
+  if (reloadWaits()) {
+    clearTimeout(reloadRetry);
+    reloadRetry = setTimeout(() => { if (otherVersion) onOtherVersion(otherVersion); }, RELOAD_RETRY_MS);
+    return;
+  }
+  let reloaded = null;
+  try {
+    reloaded = sessionStorage.getItem(RELOADED_FOR);
+    if (reloaded !== version) sessionStorage.setItem(RELOADED_FOR, version);
+  } catch {
+    return;                                  // storage blocked: no way to tell a reload from a loop
+  }
+  if (reloaded === version) return;
+  log(`reloading by itself for client version ${version}`);
+  location.reload();
+}
+
+/** Whether something under way outside the game would be lost to a reload: a login, entering with a
+ *  character, creating or deleting one, a field with text in it that has the focus, a dialog of the screen. */
+function reloadWaits() {
+  const field = document.activeElement;
+  const typing = field && field.matches('input:not([type="checkbox"]):not([type="radio"]), textarea') && field.value !== '';
+  return loggingIn || choosing.busy || creation.busy || gameWorldChoice.busy || changingCharacter || typing
+    || $('news').open || $('license').open;
+}
+
+/** The new version card: while playing, when another version is served and "Later" did not put it away. */
+function drawNewVersion() {
+  $('new-version').hidden = !otherVersion || otherVersion === versionLater || $('game-screen').hidden;
+}
+
+function setUpVersion() {
+  $('new-version-reload').addEventListener('click', () => {
+    log(`reload for client version ${otherVersion}, asked from the game`);
+    location.reload();
+  });
+  $('new-version-later').addEventListener('click', () => { versionLater = otherVersion; drawNewVersion(); });
+  versionCheck = new VersionCheck(ownVersion, { onOther: onOtherVersion });
+  versionCheck.start();
 }
 
 /** What login() returned for an account it did not enter with: the character creation when it has no
@@ -6334,6 +6401,7 @@ function init() {
   setUpStatus();
   setUpSkills();
   setUpQuests();
+  setUpVersion();
   window.addEventListener('resize', resizeCanvas);
   window.addEventListener('orientationchange', resizeCanvas);
   document.addEventListener('visibilitychange', onBackToPage);
@@ -6386,6 +6454,7 @@ const TEST_CONTROLS = {
   tradeRequestCancel: 'trade-request-cancel', tradeLess: 'trade-less', tradeMore: 'trade-more', tradeAll: 'trade-all',
   tradeAdd: 'trade-add', tradeCoins: 'trade-coins-input', tradeCoinsSet: 'trade-coins-set', tradeConfirm: 'trade-confirm',
   tradeAgree: 'trade-agree', tradeCancel: 'trade-cancel', closeTrade: 'close-trade', tradeRequestText: 'trade-request-text',
+  newVersion: 'new-version', newVersionReload: 'new-version-reload', newVersionLater: 'new-version-later',
   keysWindow: 'keys', deathCard: 'death-card', deathRespawn: 'death-respawn', deathConfirm: 'death-confirm',
   deathCancel: 'death-cancel', cards: 'cards', dialogWindow: 'dialog', shopWindow: 'shop', tradeWindow: 'trade',
   chatWindow: 'chat', bagWindow: 'bag', statusWindow: 'status', questsWindow: 'quests', settingsWindow: 'settings',
@@ -6892,7 +6961,13 @@ window.webClient = {
     tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open, news: $('news').open,
     party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden, deathCard: !$('death-card').hidden,
     storage: !$('storage').hidden, skills: !$('skills').hidden, equipment: !$('equipment').hidden,
-    outfits: !$('outfits').hidden }),
+    outfits: !$('outfits').hidden, newVersion: !$('new-version').hidden }),
+  /** The client version: the page's own (null when it was served without one), the one the last version check
+   *  was answered with, and how many answers came. */
+  version: () => ({ own: ownVersion, served: versionCheck ? versionCheck.served : null,
+    checks: versionCheck ? versionCheck.checks : 0 }),
+  /** The time between two version checks, in ms (5 minutes by default); the next check comes after it. */
+  setVersionCheckEvery: (ms) => { if (versionCheck) versionCheck.setEvery(Math.max(100, Number(ms) || 0)); },
   /** The equipment window: whether it is open, its boxes in the order of equipmentBox:N (slot, the item's id or
    *  0, its name, the amount for the ammunition, and whether a two-handed weapon blocks it), the equipment choice
    *  (open, the slot, its items in the order of equipmentChoice:N: inventory slot, item, name; and the line that

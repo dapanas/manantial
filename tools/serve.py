@@ -19,6 +19,16 @@
                     from the hundreds of item XML files; it saves the client asking for them one by one
   /LICENSE, /CREDITS.md -> the client's license and credits, which its license notice shows and links to (the
                     only documents of the client that are served)
+  /version       -> the client version (client_version): a short code of the client's own files, which changes
+                    when any of them does. Never kept by the browser (no-store): a running page asks it to learn
+                    that it is out of date
+  /v/VERSION/PATH -> a versioned address: the client's own code, style sheet or languages (VERSIONED_FILES) at PATH.
+                    The pages are served with their references to those files rewritten to versioned addresses
+                    and with the version in a <meta name="client-version">; so a new version is a new address, and
+                    a browser that keeps files without asking again (WebKit, an app on an iPhone's home screen)
+                    still loads the new ones. An address of the current version may be kept for good
+                    (immutable); one of another version is served all the same (a page loading as the update
+                    lands) but asked again every time
 
 Every rule looks at the request's path once normalised (request_path); a target that is not an absolute path
 gets 400. A connection silent or stalled for TIMEOUT seconds is dropped.
@@ -67,6 +77,7 @@ Uses only the Python 3 standard library.
 import argparse
 import email.utils
 import gzip
+import hashlib
 import json
 import mimetypes
 import os
@@ -115,6 +126,19 @@ mimetypes.add_type("audio/mpeg", ".mp3")
 # Python's caches, nor a stray file (a screenshot, notes, a backup).
 SERVED_FILES = {"": (".html", ".css", ".webmanifest"), "js": (".js",), "languages": (".js",)}
 PUBLIC_DOCUMENTS = {"/LICENSE": "text/plain; charset=utf-8", "/CREDITS.md": "text/markdown; charset=utf-8"}
+# What goes under a versioned address (/v/VERSION/PATH): the client's own code, style sheet and languages, the
+# files a browser may keep without asking again. Not the pages, which are asked again every time and carry the
+# version, nor the game's files and the client data (served with their own revalidation; a change of any of them
+# would otherwise make every device load the whole client again).
+VERSIONED_FILES = {"": (".css",), "js": (".js",), "languages": (".js",)}
+VERSIONED = re.compile(r"/v/([0-9a-f]{1,40})(/.+)")
+# In a page, a reference to one of those files, written relative to the page: an attribute (src, href) or a
+# module's import (from '...', import('...')). It is rewritten to the versioned address.
+VERSIONED_REFERENCE = re.compile(r"""(\b(?:src|href)\s*=\s*|\bfrom\s*|\bimport\s*\(\s*)(["'])(\./)?"""
+                                 r"""((?:js|languages)/[A-Za-z0-9_.-]+\.js|[A-Za-z0-9_.-]+\.css)\2""")
+VERSION_LENGTH = 12
+VERSION_REUSE = 1.0           # seconds a client version worked out is reused before the files are looked at again
+KEPT_FOR_GOOD = "public, max-age=31536000, immutable"
 # Seconds a connection may stay silent while its request is read, or stalled while one write of at most
 # CHUNK bytes goes out, before the server drops it: a slow or silent client cannot hold a thread forever.
 # 60 s for 64 KiB is about 1 KiB/s, below a phone on a poor 2G link; nothing is sent in one larger write.
@@ -129,6 +153,38 @@ def covered(relative, allowed):
     kinds = allowed.get(folder, ())
     return not name.startswith(".") and any(name == kind if not kind.startswith(".") else
                                             name.endswith(kind) and len(name) > len(kind) for kind in kinds)
+
+
+def client_version(folder):
+    """The client version of a client folder: a short code of the path, size and time of change of every file it
+    serves (SERVED_FILES), so that any change to one of them, a new one or one taken away changes it. About forty
+    files looked at, no file read."""
+    digest = hashlib.sha256()
+    for sub in sorted(SERVED_FILES):
+        try:
+            entries = sorted(os.scandir(folder / sub if sub else folder), key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for entry in entries:
+            relative = sub + "/" + entry.name if sub else entry.name
+            try:
+                if not covered(relative, SERVED_FILES) or not entry.is_file():
+                    continue
+                stat = entry.stat()
+            except OSError:
+                continue
+            digest.update(("%s\0%d\0%d\n" % (relative, stat.st_size, stat.st_mtime_ns)).encode())
+    return digest.hexdigest()[:VERSION_LENGTH]
+
+
+def versioned_page(text, version):
+    """A page of the client as it is served: its references to the client's code, style sheet and languages
+    rewritten to versioned addresses, and the version in a <meta name="client-version"> at the top of its head."""
+    text = VERSIONED_REFERENCE.sub(lambda m: "%s%s%sv/%s/%s%s" % (m.group(1), m.group(2), m.group(3) or "", version,
+                                                                    m.group(4), m.group(2)), text)
+    meta = '<meta name="client-version" content="%s">' % version
+    head = re.search(r"<head\b[^>]*>", text, re.I)
+    return text[:head.end()] + "\n" + meta + text[head.end():] if head else meta + "\n" + text
 
 
 def ascii_number(text):
@@ -535,6 +591,16 @@ class Handler(BaseHTTPRequestHandler):
             if with_body:
                 self._send(body)
             return
+        if path == "/version":
+            # What a running page asks to learn whether it is out of date: never kept.
+            body = self.server.client_version().encode()
+            self._headers(200, "text/plain; charset=utf-8", len(body), cache="no-store")
+            if with_body:
+                self._send(body)
+            return
+        if path == "/" or (path.endswith(".html") and covered(path[1:], SERVED_FILES)):
+            self._page(path, with_body)
+            return
         game = self.server.game
         if path == "/manifest.webmanifest" and self.server.manifest is not None:
             self._headers(200, "application/manifest+json", len(self.server.manifest))
@@ -542,7 +608,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(self.server.manifest)
             return
         file = None
-        if game and path == "/game.json":
+        cache = "no-cache"
+        versioned = VERSIONED.fullmatch(path)
+        if versioned:
+            # A versioned address: the client's code, style sheet or languages. Kept for good when it is the
+            # version served now; another version's is served all the same, but asked again.
+            if covered(versioned.group(2)[1:], VERSIONED_FILES):
+                file = inside(self.server.client, versioned.group(2)[1:])
+                if versioned.group(1) == self.server.client_version():
+                    cache = KEPT_FOR_GOOD
+        elif game and path == "/game.json":
             file = inside(game, "game.json")
         elif game and (path.startswith("/game/") or path.startswith("/icons/")):
             # The game's own files (icons, theme stylesheet) live outside the client.
@@ -559,9 +634,9 @@ class Handler(BaseHTTPRequestHandler):
                     break
         elif path in PUBLIC_DOCUMENTS:
             file = inside(self.server.client, path[1:])    # the license and the credits: the notice shows them
-        elif path == "/" or covered(path[1:], SERVED_FILES):
+        elif covered(path[1:], SERVED_FILES):
             # Only what the page uses at run time; not its tools, documents or anything else.
-            file = inside(self.server.client, "index.html" if path == "/" else path[1:])
+            file = inside(self.server.client, path[1:])
         if file is None:
             self._headers(404, "text/plain; charset=utf-8", 0)
             return
@@ -574,7 +649,7 @@ class Handler(BaseHTTPRequestHandler):
         # link of the folder leads to.
         shared = bool(game) and path.startswith("/game/") and path.rsplit("/", 1)[-1] == "news.txt"
         if self.headers.get("If-Modified-Since") == modified:
-            self._headers(304, kind, 0, modified=modified, shared=shared)   # the browser's copy is still good
+            self._headers(304, kind, 0, modified=modified, shared=shared, cache=cache)   # the browser's copy is still good
             return
         # A part of the file (Range): media elements ask for parts, and Safari plays no <audio> from a server
         # that answers them with the whole file. An If-Range that names another version gets the whole file.
@@ -588,9 +663,9 @@ class Handler(BaseHTTPRequestHandler):
         start, end = part or (0, stat.st_size - 1)
         if part:
             self._headers(206, kind, end - start + 1, modified=modified,
-                          content_range="bytes %d-%d/%d" % (start, end, stat.st_size), shared=shared)
+                          content_range="bytes %d-%d/%d" % (start, end, stat.st_size), shared=shared, cache=cache)
         else:
-            self._headers(200, kind, stat.st_size, modified=modified, shared=shared)
+            self._headers(200, kind, stat.st_size, modified=modified, shared=shared, cache=cache)
         if with_body:
             with file.open("rb") as f:
                 f.seek(start)
@@ -602,7 +677,31 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
                     left -= len(chunk)
 
-    def _headers(self, status, kind, length, encoding=None, modified=None, content_range=None, shared=False):
+    def _page(self, path, with_body):
+        """A page of the client (/ is index.html), with its references to the client's files rewritten to
+        versioned addresses and the client version in it (versioned_page). Asked again every time; its entity
+        tag is the version, which covers the page itself, so a page whose modules changed is never answered
+        with 304."""
+        file = inside(self.server.client, "index.html" if path == "/" else path[1:])
+        if file is None:
+            self._headers(404, "text/plain; charset=utf-8", 0)
+            return
+        version = self.server.client_version()
+        tag = '"%s"' % version
+        if tag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+            self._headers(304, "text/html; charset=utf-8", 0, tag=tag)
+            return
+        try:
+            body = versioned_page(file.read_text(encoding="utf-8"), version).encode()
+        except (OSError, UnicodeDecodeError):
+            self._headers(404, "text/plain; charset=utf-8", 0)
+            return
+        self._headers(200, "text/html; charset=utf-8", len(body), tag=tag)
+        if with_body:
+            self._send(body)
+
+    def _headers(self, status, kind, length, encoding=None, modified=None, content_range=None, shared=False,
+                 cache="no-cache", tag=None):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         if status != 304:
@@ -613,14 +712,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Range", content_range)
         if modified:
             self.send_header("Last-Modified", modified)
+        if tag:
+            self.send_header("ETag", tag)
         self.send_header("X-Content-Type-Options", "nosniff")
         if shared:
             self.send_header("Access-Control-Allow-Origin", "*")
         if encoding:
             self.send_header("Content-Encoding", encoding)
-        # Everything is revalidated: a change in the repo shows on reloading the page, and a file that did not
-        # change is answered with 304 instead of being sent again.
-        self.send_header("Cache-Control", "no-cache")
+        # Everything else is revalidated: a change in the repo shows on reloading the page, and a file that did
+        # not change is answered with 304 instead of being sent again. Some browsers keep files all the same
+        # (WebKit did, for a page's modules): hence the versioned addresses, which may be kept for good.
+        self.send_header("Cache-Control", cache)
         self.end_headers()
 
     def log_message(self, format, *args):
@@ -681,6 +783,18 @@ def configure(server, args, data, index):
     server.index_gzip = gzip.compress(index, 6, mtime=0)
     servers = read_servers(args.servers) if getattr(args, "servers", None) else None
     server.client = args.client.resolve()
+    # The client version, worked out again at most every VERSION_REUSE seconds: so a checkout of new files changes
+    # it without restarting, and the forty requests of a page's loading look at the files once.
+    worked_out = {"at": -VERSION_REUSE, "version": None}
+    version_lock = threading.Lock()
+
+    def current_version():
+        with version_lock:
+            if time.monotonic() - worked_out["at"] >= VERSION_REUSE:
+                worked_out["version"] = client_version(server.client)
+                worked_out["at"] = time.monotonic()
+            return worked_out["version"]
+    server.client_version = current_version
     # The game's own files: name, language, texts and icons. The app manifest is also built from them.
     server.game = args.game.resolve() if args.game else None
     server.manifest = None

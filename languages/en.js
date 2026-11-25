@@ -736,4 +736,7 @@ export default {
   'party.nameInvalid': 'A party name has 1 to 23 plain letters, digits and signs, without accents.',
   'party.createNoSkill': 'You cannot start a party yet: this server asks for a skill you do not have.',
   'party.joinNoSkill': 'You cannot join a party yet: this server asks for a skill you do not have. The invitation was declined.',
+  'version.newer': 'There is a new version. Reload to use it; you will log in again.',
+  'version.reload': 'Reload',
+  'version.later': 'Later',
 };
