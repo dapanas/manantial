@@ -81,5 +81,7 @@ update_host="${SMOKE_UPDATE_HOST-${SMOKE_SERVERS_URL:+${SMOKE_SERVERS_URL%/}/gam
 several+=(--test-news)
 [ -z "$update_host" ] || several+=(--update-host "$update_host")
 
+# The page is served from this repository (test-world/README.md): the new version step may change its files'
+# times of change, and only when the folder is named.
 exec python3 "$HERE/../tools/smoke_test.py" --url "${SMOKE_URL:-http://127.0.0.1:8093/}" \
-  --cdp-port "${SMOKE_CDP_PORT:-9333}" "${world[@]}" "${several[@]}" --fight "$@"
+  --cdp-port "${SMOKE_CDP_PORT:-9333}" "${world[@]}" "${several[@]}" --client-folder "$HERE/.." --fight "$@"

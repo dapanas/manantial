@@ -127,9 +127,10 @@ Usage:
                       character, enters with each, deletes one after typing its name, and at the end
                       deletes only the characters it created.
 
-  --client-folder DIR the client folder the page at --url is served from (default: the one this test is in).
-                      The new version step gives js/main.js a new time of change there, twice, as an update
-                      does (its text stays as it is), to see the client version change
+  --client-folder DIR the client folder the page at --url is served from. The new version step gives js/main.js a
+                      new time of change there, a few times, as an update does (its text stays as it is), to see
+                      the client version change; without the option it says SKIP, so that no run touches the
+                      folder of a game in front of players by accident
 
   --servers-url URL   where a second file server serves the same client with a list of two servers
                       (serve.py --servers): the one this test plays on, called --server NAME, and one where
@@ -13076,67 +13077,145 @@ def touch_client(folder, version, url):
                   "(--client-folder)?" % (version, target, url))
 
 
+# The page's version check answered by the test instead of the file server while the tab's sessionStorage holds
+# smokeVersion: a version the file server never serves, to see a reload by itself that brings the same page back.
+FAKE_VERSION = """(() => {
+  const real = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    let fake = null;
+    try { fake = sessionStorage.getItem('smokeVersion'); } catch { /* storage blocked */ }
+    if (fake && String(input) === 'version') return Promise.resolve(new Response(fake, { status: 200 }));
+    return real(input, init);
+  };
+})();"""
+NEVER_SERVED = "0123456789ab"
+
+
+def page_reloaded(tab):
+    """True once the tab marked with window.smokeBeforeReload loaded anew, with the test API ready."""
+    try:
+        return tab.js("!window.smokeBeforeReload && typeof window.webClient === 'object' && !!window.webClient.version()")
+    except (Failure, SystemExit):
+        return False
+
+
+def stays(tab, seconds, what):
+    """Shows the tab again (a visibilitychange, as a phone brought back) and fails if it reloads within seconds."""
+    tab.js("window.smokeBeforeReload = true; document.dispatchEvent(new Event('visibilitychange'))")
+    tab.wait(seconds)
+    if not tab.js("window.smokeBeforeReload === true"):
+        raise Failure("the page reloaded by itself %s" % what)
+
+
+def reloads(tab, what):
+    """Shows the tab again and waits for it to reload by itself; returns the version it then runs."""
+    tab.js("window.smokeBeforeReload = true; document.dispatchEvent(new Event('visibilitychange'))")
+    tab.until("the page to reload by itself %s" % what, lambda: page_reloaded(tab), 15)
+    step_page(tab, args_for_page[0])
+    return tab.read("version()")["own"]
+
+
+args_for_page = [None]
+
+
 def step_new_version(session, args):
-    """The client version: the page points at its own code, style sheet and languages by versioned addresses
-    (kept for good) and loaded every module through them; a change of a file of the client folder
-    (--client-folder) changes the version and the addresses, and the old ones are still served but no longer
-    kept. A page on the login screen that shows again reloads itself into the new version, once. The session
-    played sees it in a version check while playing and shows the new version card, clear of the HUD on a phone,
-    sideways and on a computer, without reloading by itself; "Later" puts it away until another version comes,
-    "Reload" loads the page anew in the new version, and the session logs in again."""
+    """The client version. Changes the time of change of js/main.js in the folder served, so it runs only when that
+    folder is named (--client-folder; test-world/smoke.sh names the repository's own). The page points at the
+    client's code, style sheet and languages by versioned addresses (kept for good) and a fresh page loads every
+    module through them and none by a plain address; a change of a file changes the version and the addresses.
+    On the login screen, untouched, a page shown again reloads itself into another version, once: a reload that
+    brings back a page of the same version (a version check answered by the test) is not tried again. A field
+    that differs from what the page filled it with, or another screen (the character creation or selection of
+    --creation-user's account), keeps it from reloading. In the game the new version card shows, clear of the HUD
+    on a phone, sideways and on a computer, deaf to a tap right after it shows, gone when the file server serves the
+    page's own version again, put away by "Later" until another version comes, and never a reload by itself;
+    "Reload" loads the page anew in the version served, and the session logs in again."""
+    if not args.client_folder:
+        raise Skip("no --client-folder given: the step changes a file's time of change in the folder served, which "
+                   "must be named on purpose (test-world/smoke.sh names its own repository)")
+    args_for_page[0] = args
+    folder = args.client_folder
+    main_js = folder / "js" / "main.js"
+    first_change = main_js.stat()
     version, page, headers = served_version(args.url)
     check_versioned_page(args.url, version, page, headers)
     own = session.read("version()")
     if not own or own.get("own") != version:
         raise Failure("the page played says it runs %r, the file server serves %s" % (own, version))
-    loaded = session.js("performance.getEntriesByType('resource').map((e) => e.name)"
-                        ".filter((n) => n.startsWith(location.origin) && n.endsWith('.js'))")
-    # A module the test itself imports to look inside the page (import('./js/settings.js')) comes by its plain
-    # address, as a second copy: only a module the page loaded by no versioned address at all counts.
-    prefix = "/v/%s/" % version
-    unversioned = [name for name in loaded if prefix not in name
-                   and not any(other.endswith(prefix + name.split("/", 3)[3]) for other in loaded)]
-    if unversioned or not any(name.endswith("/languages/es.js") for name in loaded):
-        raise Failure("modules loaded without the version: %s (of %d)" % (unversioned[:4], len(loaded)))
-    result = ["the page and its %d modules on v/%s/, kept for good, the page asked again" % (len(loaded), version)]
+    result = []
 
-    waiting = Session(args.cdp_port, args.url)
+    waiting = Session(args.cdp_port, args.url, FAKE_VERSION)
     try:
         step_page(waiting, args)
-        waiting.js("window.smokeBeforeReload = true")
-        newer = touch_client(args.client_folder, version, args.url)
+        loaded = waiting.js("performance.getEntriesByType('resource').map((e) => e.name)"
+                            ".filter((n) => n.startsWith(location.origin) && n.endsWith('.js'))")
+        unversioned = [name for name in loaded if "/v/%s/" % version not in name]
+        if unversioned or not any(name.endswith("/languages/es.js") for name in loaded):
+            raise Failure("a fresh page loaded modules by a plain address: %s (of %d)" % (unversioned[:4], len(loaded)))
+        result.append("a fresh page and its %d modules on v/%s/, kept for good, the page asked again" % (len(loaded), version))
+
+        # Once per version: the check answers a version never served; the page reloads, comes back the same, and
+        # must not reload again for it.
+        waiting.js("sessionStorage.setItem('smokeVersion', %s)" % json.dumps(NEVER_SERVED))
+        if reloads(waiting, "for a version the check answered") != version:
+            raise Failure("the page reloaded into %r" % waiting.read("version()"))
+        waiting.until("its first version check", lambda: waiting.read("version()")["served"] == NEVER_SERVED, 5)
+        stays(waiting, 2.5, "a second time for the version it already reloaded for")
+        waiting.js("sessionStorage.removeItem('smokeVersion')")
+        result.append("a reload for a version that brought the same page back not tried again")
+
+        # A field that differs from what the page filled it with, without the focus, keeps the page.
+        newer = touch_client(folder, version, args.url)
         newer_page, newer_headers = served_version(args.url)[1:]
         check_versioned_page(args.url, newer, newer_page, newer_headers)
         status, kept, _ = answer(args.url, "v/%s/js/main.js" % version)
         if status != 200 or "immutable" in kept.get("cache-control", ""):
             raise Failure("an address of the version before answers %d with Cache-Control %r: a page loading as "
                           "the update lands must get the files, and keep none of them" % (status, kept.get("cache-control")))
-        result.append("a file touched: version %s, its addresses served and the old ones no longer kept" % newer)
-        # The page on the login screen shows again: its version check finds the new one and it reloads itself.
-        waiting.js("document.dispatchEvent(new Event('visibilitychange'))")
+        waiting.tap_control("loginPassword")
+        waiting.type("x")
+        waiting.js("document.activeElement.blur()")
+        stays(waiting, 2.5, "with a password typed in the login screen")
+        waiting.tap_control("loginPassword")
+        for kind in ("rawKeyDown", "keyUp"):
+            waiting.cdp.call("Input.dispatchKeyEvent", type=kind, key="Backspace", code="Backspace", windowsVirtualKeyCode=8)
+        waiting.js("document.activeElement.blur()")
+        if reloads(waiting, "on the login screen as it was filled") != newer:
+            raise Failure("the login screen reloaded into %r, not %s" % (waiting.read("version()"), newer))
+        result.append("a file touched: version %s, its addresses served and the old ones no longer kept; the login "
+                      "screen kept while a password was typed, then reloaded itself into it" % newer)
 
-        def reloaded():
-            try:
-                return waiting.js("!window.smokeBeforeReload && typeof window.webClient === 'object' "
-                                  "&& window.webClient.version().own")
-            except (Failure, SystemExit):
-                return False
-        if waiting.until("the page on the login screen to reload itself", reloaded, 15) != newer:
-            raise Failure("the login screen reloaded into version %r, not %s" % (waiting.read("version()"), newer))
-        step_page(waiting, args)
-        waiting.js("window.smokeBeforeReload = true")
-        waiting.js("document.dispatchEvent(new Event('visibilitychange'))")
-        waiting.wait(2.0)
-        if not waiting.js("window.smokeBeforeReload === true"):
-            raise Failure("the page reloaded again, already in the version served")
-        result.append("the login screen reloaded itself into it when shown again, once")
+        # Another screen than the login screen keeps the page too.
+        if args.creation_user and "SMOKE_CREATION_PASSWORD" in os.environ:
+            login_slot(session)
+            submit_login(waiting, "login", args.creation_user, os.environ["SMOKE_CREATION_PASSWORD"])
+            elsewhere = lambda: (lambda w: w.get("characterCreation") or w.get("characterSelection"))(waiting.read("windows()"))
+            waiting.until("the account's characters", lambda: elsewhere() or login_refused(waiting) or in_game(waiting), 60)
+            if not elsewhere():
+                raise Failure("--creation-user's login did not end on its characters: %r" % waiting.read("loginStatus()"))
+            newer = touch_client(folder, newer, args.url)
+            stays(waiting, 2.5, "on the account's characters")
+            if waiting.read("version()")["served"] != newer:
+                raise Failure("no version check while the account's characters showed: %r" % waiting.read("version()"))
+            back = "creationBack" if waiting.read("windows()").get("characterCreation") else "selectionBack"
+            waiting.tap_control(back)
+            waiting.until("the login screen", lambda: waiting.read("windows()")["login"], 5)
+            if reloads(waiting, "back on the login screen") != newer:
+                raise Failure("the login screen reloaded into %r, not %s" % (waiting.read("version()"), newer))
+            result.append("kept on the account's characters, reloaded back on the login screen")
+        else:
+            result.append("the account's characters not tried (no --creation-user)")
     finally:
         waiting.close()
 
     # The session played: a version check every half second, for the test.
     started = session.js("performance.timeOrigin")
     session.js("window.webClient.setVersionCheckEvery(500)")
-    session.until("the new version card", lambda: session.read("windows()").get("newVersion"), 6)
+    session.until("the new version card", lambda: session.read("windows()").get("newVersion"), 6, step=0.02)
+    session.tap_control("newVersionReload")
+    session.wait(1.0)
+    if session.js("performance.timeOrigin") != started or not session.read("windows()").get("newVersion"):
+        raise Failure("a tap on Reload right after the card showed was taken")
     if session.read("version()").get("served") != newer:
         raise Failure("the card shows for version %r, the file server serves %s" % (session.read("version()"), newer))
 
@@ -13154,36 +13233,42 @@ def step_new_version(session, args):
             if box and boxes_overlap(box, card):
                 raise Failure("%s: the new version card covers the HUD's %s" % (screen, control))
     three_screens(session, args, card_clear, "new-version")
-    session.wait(2.0)
-    if session.js("performance.timeOrigin") != started or not in_game(session):
-        raise Failure("the page played reloaded by itself during the game")
+    # The file server back to the page's own version: the card goes.
+    os.utime(main_js, ns=(first_change.st_atime_ns, first_change.st_mtime_ns))
+    session.until("the card to go with the page's own version served again",
+                  lambda: not session.read("windows()").get("newVersion"), 6)
+    if session.read("version()").get("served") != version:
+        raise Failure("the page's own version was not served again: %r" % session.read("version()"))
+    newer = touch_client(folder, version, args.url)
+    session.until("the card for another version", lambda: session.read("windows()").get("newVersion"), 6)
+    session.wait(0.7)
     session.tap_control("newVersionLater")
     session.until("the card to go at Later", lambda: not session.read("windows()").get("newVersion"), 3)
     session.wait(1.5)
     if session.read("windows()").get("newVersion"):
         raise Failure("the card came back for the same version after Later")
-    result.append("in game the card, clear of the HUD on the three screens, no reload in 2 s; Later put it away")
-    newest = touch_client(args.client_folder, newer, args.url)
+    if session.js("performance.timeOrigin") != started or not in_game(session):
+        raise Failure("the page played reloaded by itself during the game")
+    result.append("in game the card, deaf to a tap as it showed, clear of the HUD on the three screens, gone with the "
+                  "page's own version served again, put away by Later; no reload by itself")
+    newest = touch_client(folder, newer, args.url)
     session.until("the card for yet another version", lambda: session.read("windows()").get("newVersion"), 6)
-    if not in_game(session) or session.js("performance.timeOrigin") != started:
-        raise Failure("the page played left the game before Reload was tapped")
+    session.wait(0.7)
     session.js("window.smokeBeforeReload = true")
     session.tap_control("newVersionReload")
-
-    def page_again():
-        try:
-            return session.js("!window.smokeBeforeReload && typeof window.webClient === 'object' "
-                              "&& !window.webClient.ready() && window.webClient.version().own")
-        except (Failure, SystemExit):
-            return False
-    if session.until("the page to load again at Reload", page_again, 15) != newest:
+    session.until("the page to load again at Reload", lambda: page_reloaded(session), 15)
+    if session.read("version()")["own"] != newest:
         raise Failure("Reload loaded version %r, not %s" % (session.read("version()"), newest))
     step_page(session, args)
+    loaded = session.js("performance.getEntriesByType('resource').map((e) => e.name)"
+                        ".filter((n) => n.startsWith(location.origin) && n.endsWith('.js'))")
+    if any("/v/%s/" % newest not in name for name in loaded):
+        raise Failure("the page reloaded loaded modules outside v/%s/: %s" % (newest, loaded[:4]))
     login_slot(session)
     log_in(session, args.user, os.environ["SMOKE_PASSWORD"], args.character)
     in_view(session)
-    result.append("another version brought the card back, and Reload loaded the page in version %s; logged in "
-                  "again" % newest)
+    result.append("another version brought the card back, and Reload loaded the page and its modules in version %s; "
+                  "logged in again" % newest)
     return "; ".join(result)
 
 
@@ -13856,7 +13941,7 @@ STEPS = [
          apart=True),
     Step("game worlds", step_game_worlds, "servers account connection", wants=("second_user",), apart=True),
     Step("password change", step_password_change, "account connection"),
-    Step("new version", step_new_version, "version account"),
+    Step("new version", step_new_version, "version account", wants=("client_folder", "creation_user")),
     Step("health", step_health, "core"),
 ]
 
@@ -14087,9 +14172,9 @@ def main():
     parser.add_argument("--silent-server", metavar="NAME",
                         help="in that list, the name of a server where nothing listens (listed first)")
     parser.add_argument("--screenshots", type=Path)
-    parser.add_argument("--client-folder", type=Path, default=Path(__file__).resolve().parent.parent,
-                        help="the client folder the page at --url is served from, whose files the new version step "
-                        "touches (default: the one this test is in)")
+    parser.add_argument("--client-folder", type=Path,
+                        help="the client folder the page at --url is served from, whose js/main.js the new version "
+                        "step gives a new time of change; without it that step says SKIP")
     parser.add_argument("--only", action="append", default=[], metavar="STEP",
                         help="run this step, the steps it needs and those of the group core; may be repeated")
     parser.add_argument("--group", action="append", default=[], metavar="NAME",
