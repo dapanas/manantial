@@ -15,11 +15,14 @@ narrow phone does without:
 
 - The shortcut bar's places 6 to 12: it shows the first five, and the other seven keep their shortcuts for a
   wide screen. The bag and the skills window add a shortcut only to a place on screen.
-- The bag beside the equipment window or the outfits window: on a narrow phone each takes the other's place.
+- The bag beside the equipment window or the outfits window: on a narrow phone, and on a phone held sideways
+  (too low for both, unless it has a mouse), each takes the other's place.
 - Dragging, which needs a mouse anyway.
 
 What is basic stays on the phone, laid out to fit: the equipment window is a compact grid beside a small figure
-there.
+there, smaller still on the narrowest phones (under 360 px: boxes of 44 px and a 72 px figure, so it fits 320 px).
+Whatever changes the screen (a phone turned, a window resized) decides again what shows: the bar's places, the
+bag beside a window.
 
 
 ## Losing the connection
@@ -832,7 +835,8 @@ were lost on the way while the page loaded).
   server's positions; an item goes in the box of its lowest bit, as the Mana client's `getSlot`). On a narrow
   phone and a phone held sideways the boxes are a compact grid beside a small figure; on a wide screen of some
   height they stand around a larger one, where the Mana client places them. A filled box shows the item's icon
-  (the ammunition's with its amount); an empty one, its slot's name. A two-handed weapon also shows, faded, in
+  (the ammunition's with its amount); an empty one, a short name of its place on the body (`equipment.short.*`,
+  which a game's texts may change for its language; the full name is what a screen reader hears). A two-handed weapon also shows, faded, in
   the shield's box, as there. Tapping a filled box (the faded one too) opens the item card with "Unequip",
   which also takes off the ammunition (the server answers `SMSG_PLAYER_UNEQUIP` with the ammunition's position;
   before, nothing could take arrows off). Tapping an empty box opens the equipment choice under the boxes
@@ -840,13 +844,19 @@ were lost on the way while the page loaded).
   with a tap, or a line that says nothing goes there; tapping the box again closes it. The Mana client has no such
   list: there an item is dragged from the inventory, which a phone cannot do. With a mouse, an item of the bag
   dragged onto the window is equipped (the server picks its slot), and an item dragged out of a box and let go
-  outside the window is unequipped, as there; on a wide screen the bag stays open beside the window (the window
-  on the left, the bag on the right) when either is opened while the other shows. Dead, nothing is equipped or
-  unequipped (the dead-player notice).
+  outside the window is unequipped, as there; on a wide screen with room for both (taller than 500 px, or with a
+  mouse) the bag stays open beside the window (the window on the left, the bag on the right) when either is
+  opened while the other shows. Dead, nothing is equipped or unequipped (the dead-player notice). An equip or
+  unequip of an inventory slot waits for the server's answer, and a moment (350 ms) after it, before another
+  request of that slot goes: a double tap asks once, where the second tap would be refused, or would take off
+  what the first put on once the bag's button turned into "Unequip". A refusal (the item's level, the
+  character's gender) names the item. The item card's buttons take no tap for 300 ms after it opens, as the
+  player menu's; the card goes with the window that opened it (its ✕, `F4`, `O`, another outfit shown).
 - Outfits (`O`, and the equipment window's "Outfits"), as the Mana client's outfit window: 15 outfits, one shown
   at a time (◀ and ▶ go round), each a list of items without repeats and its "Unequip first" (on for a new
   one). "Put on" (or Right Ctrl with `1` to `0`, `-`, `=`, `Backspace`, `Insert` or `Home`, for the outfits 1 to
-  15, from anywhere but a text field) takes off first, when Unequip first is on, everything worn that is not in
+  15, from anywhere but a text field, a dialog, a shop, a trade or the storage window, as the shortcut keys) takes
+  off first, when Unequip first is on, everything worn that is not in
   the outfit, and then equips each of its items the character carries and does not wear, in one burst (the
   server paces neither request). Of a kind of item (the client data's type) an outfit holds more of than can be
   worn at once (one; two rings), it puts on the next ones in line after those worn, as there. An outfit of which
@@ -860,7 +870,8 @@ were lost on the way while the page loaded).
 - Equipment glows, as the Mana client's sprite particles: an item worn whose client data gives it a
   `<particlefx>` (in the item index, `"p"`) shows that effect, travelling with the player, for the local player
   and every player in sight, by what each equipment slot holds (before a replacement hides it, as there); it
-  goes when the item is unequipped or the player leaves the view. In The Mana World's data: the Heart Necklace,
+  goes when the item is unequipped or the player leaves the view. A glow of a player far off screen spawns
+  nothing until it comes near, as a map effect, so what cannot be seen takes none of the 500 particles. In The Mana World's data: the Heart Necklace,
   the Dark Talisman, the Guardian Wings, the Mana Pearl and the four shroom hats.
 - Skills window (`F5`, and a "Skills" button beside "Settings" only when the client data describes skills, as
   the Mana client's window menu): a tab per `<set>` of `skills.xml` (read by its name, as the Mana client does,
@@ -1116,7 +1127,7 @@ The death card is no overlay: while dead the chat and the windows open as always
 | `1` to `0`, `-`, `=` | The shortcuts of the shortcut bar, while they show (the first five on a narrow phone): an item used or worn, or a spell cast. Not over a dialog, a shop, a trade or the storage |
 | `F4` | The equipment window |
 | `O` | The outfits window |
-| Right Ctrl + `1` to `0`, `-`, `=`, `Backspace`, `Insert`, `Home` | Put on the outfits 1 to 15. By the key's place, whatever the layout types there; a computer without a Right Ctrl (most laptops of one maker) has the outfits window's "Put on" |
+| Right Ctrl + `1` to `0`, `-`, `=`, `Backspace`, `Insert`, `Home` | Put on the outfits 1 to 15. Not over a dialog, a shop, a trade or the storage. A Right Ctrl whose release the page missed is let go by the next key pressed without Ctrl. By the key's place, whatever the layout types there; a computer without a Right Ctrl (most laptops of one maker) has the outfits window's "Put on" |
 | Enter | Open the chat with the focus in its field (Enter there sends the line). In a dialog, as Space; on a prompt, it sends the field (or puts the focus in it); in a shop, it presses the button that buys or sells what is selected |
 | Space | Press the dialog's "Next" or "Close", or pick the highlighted option of a choice |
 | Up, Down | In a choice, move the highlight through the options and "Leave" (going round) |
