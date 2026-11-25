@@ -265,19 +265,23 @@ the client data does not have, shown while the quest variable `id` is 1 (`null` 
 `textCodeColors()` gives the ten colors of the text codes `##0` to `##9` as the page resolves their theme
 variables now.
 `license()` describes the license notice (`ready` once filled, its `text`, the `copyright`, the address of the full `license`, the game's `sourceUrl`, the titles of the `credits` boxes and the game's `gameCredits` as `{text, url}`); `windows()` says whether `license` shows, and its controls are `loginLicense`, `settingsLicense`, `closeLicense` and `licenseBody` (its scrolling text). `text(key, values)` gives a text as the page shows it now, in its language and with the game's changes. `walkable(x, y)` says whether a being can stand on a tile of the current map. `controlBox(name)` gives the rectangle a control takes on screen, to check that nothing covers anything, and
-`catalogs(folder, monsters, npcs)` reads the catalogs of a set of client data kept in that folder of the data as entering a game with it would, then looks for those monster and NPC classes all at once: `start` (the `monsters`, `{class: name}`, the `npcs` and the `files` known before looking), `found` (`monsters`: `{class: name or null}`, `npcs`: `{class: how many sprites}`), the `effects`, every catalog file read, in order (`files`), and how many times each file was really asked of the server (`reads`); `null` when the data has no such folder. Its fourth argument: `failOnce`, files that do not arrive the first time they are asked for (`first` is then the look made at once and `found` the one made after the data's wait); `items`, ids whose worn sprite for each gender comes in `pieces` (`{id: {F, M, N}}`); `links`, link targets whose names come in `links`, as read before looking. `feedReconnectionLook({gender, hairStyle, hairColor})` changes what the character list says of the character at the next reconnection; `showAmbientLayers(false)` draws the map without its ambient layers, for a test that compares pixels, and `true` puts them back. `catalogFiles()` gives the catalog files read so far in the game played.
+`catalogs(folder, monsters, npcs)` reads the catalogs of a set of client data kept in that folder of the data as entering a game with it would, then looks for those monster and NPC classes all at once: `start` (the `monsters`, `{class: name}`, the `npcs` and the `files` known before looking), `found` (`monsters`: `{class: name or null}`, `npcs`: `{class: how many sprites}`), the `effects`, every catalog file read, in order (`files`), and how many times each file was really asked of the server (`reads`); `null` when the data has no such folder. Its fourth argument: `failOnce`, files that do not arrive the first time they are asked for (`first` is then the look made at once and `found` the one made after the data's wait); `items`, ids whose worn sprite for each gender comes in `pieces` (`{id: {F, M, N}}`); `links`, link targets whose names come in `links`, as read before looking; `skillSets`, the names of the skill sets read (`null` for one without a name), and
+`skillsRead`, whether a file whose root is `<skills>` was. `feedReconnectionLook({gender, hairStyle, hairColor})` changes what the character list says of the character at the next reconnection; `showAmbientLayers(false)` draws the map without its ambient layers, for a test that compares pixels, and `true` puts them back. `catalogFiles()` gives the catalog files read so far in the game played.
 `focused()` the named control that has the focus (`null` when none of them has it).
 **Its shape does not change when the client is renamed or reorganized:** that is what lets `smoke_test.py` keep
 working as a test after a large change.
 
-For the skills: `skills()` gives whether the skills window is `open`, its `tabs` (names) and the `tab` shown,
-the `rows` of that tab (`id`, `name`, `level`, `description`, `icon`: drawn, `focus`, `active`, `selected`,
-`spell`: the line of its spell or `null`), the skill `points` and their words (`pointsText`), whether the raise
-is on (`canRaise`), and the skills the server listed (`known`: `id`, `level`, `canRaise`, `focus`, `active`).
+For the skills: `skills()` gives the skills window as drawn: whether it is `open`, its `tabs` (names) and the
+`tab` shown, the `rows` of that tab (`id`, `name`, `level`: the number in its words, `description`, `icon`:
+drawn, `active`: marked, `selected`, `spell`: the words of its spell's button or `null`), the skill `points` (the
+server's) and their words (`pointsText`), whether the raise is on (`canRaise`), and the skills the server listed
+(`known`: `id`, `level`, `canRaise`, `focus`, `active`); without a game, an empty window.
 The controls are `skills` (the HUD's button), `closeSkills`, `skillsWindow`, `skillsRaise`, `skillsPoints`,
 `spellLine` and `spellAdd`, and the lists `skillTab`, `skillRow`, `skillShortcut` (the "To the bar" button of a
 skill with a spell) and `spellShortcut` (the button that takes a spell shortcut off); `windows()` says whether
 `skills` is open. `setSkillData(id, {name, description})` gives a skill other texts (null gives back the data's),
-`setSpellLine(text)` writes in the spell field. `shortcuts()` gives a spell shortcut as `{spell, skill, name}`.
+`setSpellLine(text)` writes in the spell field. `skillsDataFrom(folder)` shows the skills of a set of client
+data kept in that folder of the data, read as entering a game with it would (one without `skills.xml` gives the
+fallback), in place of the game's; `null` gives back the game's. `shortcuts()` gives a spell shortcut as `{spell, skill, name}`.
 `player()` carries `jobLevel`, `jobExperience`, `nextJobExperience`, `skillPoints` and `attackRange`. `missiles()` also gives the last 16 missiles `fired` (`from`, `to`, `file`), and `blows()`
 the last 16 blows the client was told of (`from`, or `null`; `to`; `damage`).

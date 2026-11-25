@@ -692,8 +692,9 @@ were lost on the way while the page loaded).
   player joins channel 1 with `@pvp` (GM level 0), an administrator sets a channel with `@charpvp`. The Mana
   client offers "Attack" on any player and ignores those packets; here the player menu offers it only there,
   and elsewhere it does not show. A player is attacked only by that option or by an explicit key, X or Left Ctrl
-  with that player as the target (picked with Q): a tap on a player only opens the player menu, and the "Attack"
-  button of a phone goes only for monsters. An attack on a player that stops being allowed (the map or a channel
+  with that player as the target picked with Q: a tap on a player only opens the player menu, which makes it a
+  target for spells only (marked as any target; X and Left Ctrl leave it alone and go for a monster), and the
+  "Attack" button of a phone goes only for monsters. An attack on a player that stops being allowed (the map or a channel
   changes) stops, also one still on its way to the player (it is not sent on arrival, nor while following the
   player), and a notice says why: the local player is no longer in PvP, or the other is not in its channel.
   While the local player can fight other players (a PvP map, or its channel 1 or more), the PvP sign shows on
@@ -767,7 +768,10 @@ were lost on the way while the page loaded).
   Mana client keeps it until restarted). Below: the skill points and "Raise" for the skill picked, on when the
   server says it can be raised and the points reach its level, which is what the server charges (`pc_skillup`;
   the Mana client asks only for one point): it sends `CMSG_SKILL_LEVELUP_REQUEST`, and the server's
-  `SMSG_PLAYER_SKILL_UP`, points and list come back. A focus skill a script activated (flag 4 of its record:
+  `SMSG_PLAYER_SKILL_UP`, points and list come back. No other raise is asked until that answer comes (or 1.5 s
+  pass, since the server says nothing of a raise it refuses), and never within 0.5 s of the last: a double tap
+  spends once, also on a near server that answers before the second tap. A `<set>` counts only in a file whose
+  root is `<skills>`. A focus skill a script activated (flag 4 of its record:
   `poolskill`, `unpoolskill`) is marked "Active"; the Mana client skips that flag. Without `skills.xml`, the
   Mana client's single skill "basic" in a tab "Skills". The window keeps its points, raise and spells in view
   while the list scrolls; on a phone held sideways the list goes on the left.
@@ -775,18 +779,29 @@ were lost on the way while the page loaded).
   speech bubble) and answers with effects, MP, status effects and script messages, all already shown. Typed in
   the chat it goes as any line. Under the skills, the spell shortcuts: a skill of `skills.xml` with a line of its
   own (`invokeCmd`, as ManaPlus reads it; it always shows, without a level) has a "To the bar" button, and a
-  field takes any line the player writes. On the shortcut bar, a tap or the number key sends it with
-  `<TARGET>` replaced by the target's name (a being picked with a key, a monster attacked, or the player whose
-  player menu was opened while not attacking), or dropped without a target; never sooner than 350 ms after the
-  last chat line, since the server drops a line within 300 ms (a tap too soon does nothing), and only by the
-  player's tap or key. An attack spell (`overrideattack`) shows the weapon the server tells (items 1700 to
-  1707), its status icon (2000, 2001), its reach (`SMSG_PLAYER_ATTACK_RANGE`), and the missile of that item;
-  while attacking, the client follows a monster only as near as the weapon reaches.
+  field takes any line the player writes, except one that starts with `/`: that is a chat command, which the
+  shortcut would send as a line for everyone around (refused with a notice, also from `skills.xml` or from a bar
+  stored before). On the shortcut bar, a tap or the number key sends it with `<TARGET>` replaced by the target's
+  name (a being picked with a key, a monster attacked, or the player whose player menu was opened while not
+  attacking), or dropped without a target. The name goes in as it is written (the server's names may hold two
+  spaces in a row, and one space less is another player); a line that would not fit in a chat line with it (200
+  letters, 400 bytes) is not sent, with a notice, since the chat would cut the name. Never sooner than 350 ms
+  after the last chat line, since the server drops a line within 300 ms (a tap too soon does nothing), and only
+  by the player's tap or key. Spell shortcuts are not dimmed while the player is dead: a dead player may chat.
+  An attack spell (`overrideattack`) shows the weapon the server tells (items 1700 to 1707, in any of the
+  packets that describe the local player, a change of look among them), its status icon (2000, 2001), its reach
+  (`SMSG_PLAYER_ATTACK_RANGE`), and the missile of that item; while attacking, the client follows a monster only as near as the weapon reaches. When the server says the
+  target is in reach but out of its line of fire (`SMSG_PLAYER_MOVE_TO_ATTACK`: a wall between it and a bow), the
+  player comes one tile nearer and attacks again from there; the Mana client ignores it and stands.
 - Skill failures (`SMSG_SKILL_FAILED`): what failed (trade, emote, sit, chat room, party, shout) and why
-  (skill level, MP, HP, memos, too soon, coins, weapon, gems, weight, other), as the Mana client composes them,
-  in a notice and a server line of the chat history; warp, steal and envenom have their own words. The one the
+  (skill level, MP, HP, memos, too soon, coins, weapon, gems, weight, other), composed as the Mana client
+  composes them but in words of this client's own, in a notice and a server line of the chat history; warp,
+  steal and envenom have their own words. The one the
   server sends for an attack too soon carries the trade's number: it says only why. A party being started or
-  an invitation accepted take theirs from the party module.
+  an invitation accepted take theirs from the party module (only the party's: any other failure meanwhile is said
+  as such).
+- A skill's blow (`SMSG_SKILL_DAMAGE`: a monster's poison or self-destruction, `skill.cpp`) is told as an
+  attack's hit, as the Mana client does: the attack, the hit effect and the damage over the one struck.
 - Shops: tapping a shopkeeper opens a window with two tabs, what it sells and what it buys from the bag, with
   icon and price. The player picks an item and how many, and the button says the total before accepting. Tested
   against the server with a test shopkeeper (buy, sell, not enough coins), and also a shop opened from a dialog
@@ -981,7 +996,7 @@ The death card is no overlay: while dead the chat and the windows open as always
 | `H` | Close the windows (not the chat, a dialog or a shop) |
 | `F1` | The keys window |
 | `F2`, `F3` | The status, the bag |
-| `F5` | The skills window (never the browser's reload while playing) |
+| `F5` | The skills window (never the browser's reload while playing, also in a text field) |
 | `F6` | Enlarge or shrink the minimap |
 | `F9` | The settings |
 | `F11` | The party window. A browser goes full screen with this key: while playing the client always cancels that, also from a text field or over a dialog, where the key does nothing (what a real browser then does is for a test by hand; `keys.html` asks for it) |
