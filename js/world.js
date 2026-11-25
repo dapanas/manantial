@@ -188,6 +188,8 @@ const LOOK_SLOTS = { 3: 'legs', 4: 'hat', 5: 'torso', 8: 'shield', 9: 'shoes', 1
   12: 'misc1', 13: 'misc2' };
 const LOOK_HAIR_STYLE = 1, LOOK_WEAPON = 2, LOOK_HAIR_COLOR = 6;
 const ITEM_TYPE_USE = 0;       // tmwa/src/mmo/clif.t.hpp, ItemType::USE
+const EQUIP_ANSWER_MS = 3000;  // how long an equip or unequip waits for the server's answer before another may go
+const EQUIP_SETTLE_MS = 350;   // and after the answer, before another request of the same slot
 
 export class Being {
   constructor(id, type, species, x, y) {
@@ -661,6 +663,7 @@ export class World {
     // The server sends no inventory or equipment list when it would be empty (clif_itemlist, clif_equiplist):
     // what the bag held before must not stay.
     this.inventory.clear();
+    this._equipAsked?.clear();       // answers of the connection before will not come
     this._inventoryChanged();
     this.start();
     this.events.change();
@@ -1087,7 +1090,13 @@ export class World {
       case 'SMSG_PLAYER_EQUIP':
       case 'SMSG_PLAYER_UNEQUIP': {
         const entry = this.inventory.get(p.n('ioff2'));
-        if (p.n('ok') === 0) { this.events.notice(t('notice.notNow')); break; }
+        this._answered(p.n('ioff2'));
+        // Refused: the item's level, the character's gender, a dialog under way. Named when the slot holds one.
+        if (p.n('ok') === 0) {
+          this.events.notice(entry ? t(p.name === 'SMSG_PLAYER_EQUIP' ? 'notice.cannotEquip' : 'notice.cannotUnequip',
+            { item: this.data.item(entry.item).name }) : t('notice.notNow'));
+          break;
+        }
         // "Equip arrows first" was about the weapon before: with other equipment a held key may attack again.
         this.attackRefused = false;
         if (!entry) break;
@@ -1097,6 +1106,7 @@ export class World {
       }
       case 'SMSG_PLAYER_ARROW_EQUIP': {
         const slot = p.n('ioff2');
+        this._answered(slot);
         for (const [i, entry] of this.inventory) {
           if (entry.positions === AMMO_POSITION) entry.equipped = i === slot ? AMMO_POSITION : 0;
         }
@@ -1932,14 +1942,34 @@ export class World {
     this.connection.send('CMSG_PLAYER_INVENTORY_USE', { ioff2: slot, 'unused id': this.localPlayer.id });
   }
 
+  // An equip or unequip asked of a slot waits for the server's answer (SMSG_PLAYER_EQUIP, _UNEQUIP or
+  // _ARROW_EQUIP) before another is asked of it: a second tap before the answer would be refused, and said so.
+  // And a moment after it: the answer turns the bag's "Equip" into "Unequip" under the finger, and the second
+  // tap of a double tap would take off what the first put on. The server says nothing to one it drops (during
+  // a dialog), so the wait ends by itself after a while.
   equipItem(slot) {
-    if (this.localPlayer.dead) return;
+    if (this.localPlayer.dead || this._pending(slot)) return false;
     this.connection.send('CMSG_PLAYER_EQUIP', { ioff2: slot });
+    return true;
   }
 
   unequipItem(slot) {
-    if (this.localPlayer.dead) return;
+    if (this.localPlayer.dead || this._pending(slot)) return false;
     this.connection.send('CMSG_PLAYER_UNEQUIP', { ioff2: slot });
+    return true;
+  }
+
+  /** Whether a request for this slot waits for its answer; if not, marks one as waiting from now. */
+  _pending(slot) {
+    this._equipAsked ||= new Map();
+    const now = performance.now();
+    if (now < (this._equipAsked.get(slot) ?? -Infinity)) return true;
+    this._equipAsked.set(slot, now + EQUIP_ANSWER_MS);
+    return false;
+  }
+
+  _answered(slot) {
+    if (this._equipAsked?.has(slot)) this._equipAsked.set(slot, performance.now() + EQUIP_SETTLE_MS);
   }
 
   /**
@@ -1954,15 +1984,13 @@ export class World {
     if (unequipFirst) {
       for (const [slot, entry] of this.inventory) {
         if (!entry.equipped || items.includes(entry.item)) continue;
-        this.unequipItem(slot);
-        sent++;
+        if (this.unequipItem(slot)) sent++;
       }
     }
     for (const item of items) {
       const found = [...this.inventory].find(([, entry]) => entry.item === item);
       if (!found || found[1].equipped || !(found[1].isEquipment || found[1].positions === AMMO_POSITION)) continue;
-      this.equipItem(found[0]);
-      sent++;
+      if (this.equipItem(found[0])) sent++;
     }
     return sent;
   }

@@ -1626,6 +1626,12 @@ button.link:active { background: var(--surface-pressed); }
   text-align: center; pointer-events: none; }
 .equipment-box .amount { position: absolute; right: 2px; bottom: 0; color: var(--text); font-size: 11px; font-weight: 700;
   text-shadow: 0 0 2px var(--surface-raised), 0 0 2px var(--surface-raised); pointer-events: none; }
+/* The narrowest phones (320 px): a smaller figure and boxes still a finger wide. */
+@media (max-width: 359px) {
+  #equipment-boxes { grid-template-columns: 72px repeat(4, 44px); grid-template-rows: repeat(3, 44px); gap: 5px; }
+  #equipment-boxes .equipment-box { width: 44px; height: 44px; }
+  #equipment-preview { width: 72px; height: 72px; }
+}
 #equipment-choice { margin-top: 10px; padding-top: 8px; border-top: 2px solid var(--border); }
 #equipment-choice-title, #equipment-choice-none { margin: 0 0 6px; font-size: 14px; color: var(--text-secondary); }
 #equipment-choice-items { display: grid; gap: 6px; }
@@ -1688,9 +1694,10 @@ button.link:active { background: var(--surface-pressed); }
 #outfit-adding { margin-top: 10px; padding-top: 8px; border-top: 2px solid var(--border); }
 #outfit-adding-title, #outfit-adding-none { margin: 0 0 6px; font-size: 14px; color: var(--text-secondary); }
 
-/* On a wide screen the bag stays open beside the equipment or the outfits window, to drag from: the window on
-   the left, the bag on the right. */
-@media (min-width: 700px) {
+/* On a wide screen with room for it (not a phone held sideways, unless it has a mouse) the bag stays open beside
+   the equipment or the outfits window, to drag from: the window on the left, the bag on the right. The same
+   condition as main.js's BESIDE_ROOM. */
+@media (min-width: 700px) and (min-height: 501px), (min-width: 700px) and (pointer: fine) {
   #game-screen.beside-bag :is(#equipment, #outfits) { right: auto; width: min(420px, calc(50% - 14px)); margin: 0; }
   #game-screen.beside-bag #bag { left: auto; width: min(560px, calc(100% - 28px - min(420px, calc(50% - 14px)))); margin: 0; }
 }

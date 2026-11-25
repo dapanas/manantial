@@ -39,6 +39,12 @@ export function applyTexts(root = IN_BROWSER ? document : null) {
   document.documentElement.lang = language;
 }
 
+/** Shows the page in a language the client ships, at once, keeping the game's texts (for the test API). */
+export function useLanguage(code) {
+  if (LANGUAGES[code]) language = code;
+  applyTexts();
+}
+
 /** What the game asks for: {language: 'es' | 'en', texts: {key: text}}. Puts the page's texts in place again. */
 export function configureTexts({ language: code, texts } = {}) {
   const requested = code ? code.slice(0, 2).toLowerCase() : null;

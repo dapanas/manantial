@@ -2,7 +2,7 @@
 // Copyright © 2026 Daniel Pérez and contributors
 // Entry point: the login and character creation screens, the drawing loop, touches and the interface over the map.
 import { log, enable } from './diagnostics.js';
-import { t, applyTexts, configureTexts, currentLanguage } from './texts.js';
+import { t, applyTexts, configureTexts, currentLanguage, useLanguage } from './texts.js';
 import {
   login, backToCharacters, startingStats, isRefusal, isCancelled, isNewPassword, MAX_CHARACTERS, NEW_PASSWORD_MIN,
   checkServer, feedGameWorlds, feedUpdateHost,
@@ -34,6 +34,9 @@ const MIN_TOUCH_SIZE = 44;       // minimum side, in screen points, of anything 
 // width style.css lays the page out by (its min-width: 700px). What cannot be placed well on a narrow phone is
 // left to wide screens: the shortcut bar's places beyond the fifth, the bag beside the equipment window.
 const WIDE_SCREEN = matchMedia('(min-width: 700px)');
+// Room for the bag beside the equipment or outfits window: a wide screen that is not a phone held sideways (too
+// low: taller than 500 px, style.css's other threshold) or that has a mouse. The same as style.css's rule.
+const BESIDE_ROOM = matchMedia('(min-width: 700px) and (min-height: 501px), (min-width: 700px) and (pointer: fine)');
 
 // What /config.json says of the deployment: its server list (one server, unless it lists several) and where
 // the diagnostics go. `config` is the server chosen, the one everything after the login screen belongs to:
@@ -1543,7 +1546,7 @@ async function attachEffect(being, file, lasting = false, fleeting = false) {
   const roots = await particles.addEffect(file, x, y, 0, fleeting);
   if (world !== playing) { particles.remove(roots); return []; }
   if (roots.length) {
-    attachedEffects.push({ being, lasting, roots: roots.map((root) => ({ root, dx: root.x - x, dy: root.y - y })) });
+    attachedEffects.push({ being, lasting, file, roots: roots.map((root) => ({ root, dx: root.x - x, dy: root.y - y })) });
   }
   return roots;
 }
@@ -1870,7 +1873,7 @@ function frame(now) {
     updateMissiles();
     particleWork += performance.now() - particlesStart;
     drawStatusIcons(ms);
-    updateGlows(now);
+    updateEquipmentGlows(now);
     draw(ms);
     if (!$('equipment').hidden) drawEquipmentPreview();
     drawMinimap(now);
@@ -2469,6 +2472,7 @@ function drawKeys() {
  *  a shop or an overlay, as the buttons that open them. */
 function toggleWindow(id, draw) {
   if (panelInTheWay()) return false;
+  closeLinkCard();                 // what it offered belonged to the window that opened it
   if (!$(id).hidden) {
     $(id).hidden = true;
     updateButtons();
@@ -2629,6 +2633,7 @@ function storageKeys(e, key) {
 
 function onKeyDown(e) {
   if (!e.ctrlKey) attackHeld = false;       // a release that was missed (the page had lost the focus)
+  if (!e.ctrlKey) rightCtrlHeld = false;    // the same for Right Ctrl
   if ($('license').open || $('news').open) return;   // the license notice and the news notice take the keys (Tab, Escape) while they show
   // F11 is the party window's key and, in a browser, full screen; F5 the skills window's and a reload: while
   // playing neither is the browser's, also where the key does nothing (in a text field, over a dialog or a shop).
@@ -2696,7 +2701,7 @@ function onKeyDown(e) {
   if (e.code === 'ControlRight') { rightCtrlHeld = true; return; }
   if (e.ctrlKey && rightCtrlHeld && Object.hasOwn(OUTFIT_KEYS, e.code)) {
     e.preventDefault();
-    if (!e.repeat && $('overlay').hidden) putOnOutfit(OUTFIT_KEYS[e.code]);
+    if (!e.repeat && !panelInTheWay()) putOnOutfit(OUTFIT_KEYS[e.code]);
     return;
   }
   const key = e.key.toLowerCase();
@@ -3126,7 +3131,7 @@ function updateButtons() {
   $('open-party').hidden = !free || inParty;
   $('party-list').hidden = !free || !inParty;
   placeCards();
-  $('shortcut-bar').hidden = !free || !shortcutBar || !Math.min(shortcutBar.length, shownPlaces());
+  $('shortcut-bar').hidden = !free || !shownLength();
   // The chat log goes over the bar: style.css puts it over one row; a second row (a wide screen too narrow for
   // twelve in one) lifts it by that much more.
   const extra = $('shortcut-bar').hidden ? 0 : Math.max(0, $('shortcut-bar').offsetHeight - 46);
@@ -3218,7 +3223,7 @@ const BESIDE_BAG = ['equipment', 'outfits'];
 
 /** Whether two windows may show together: the bag and one of BESIDE_BAG, on a wide screen. */
 function besideEachOther(a, b) {
-  return WIDE_SCREEN.matches && ((a === 'bag' && BESIDE_BAG.includes(b)) || (b === 'bag' && BESIDE_BAG.includes(a)));
+  return BESIDE_ROOM.matches && ((a === 'bag' && BESIDE_BAG.includes(b)) || (b === 'bag' && BESIDE_BAG.includes(a)));
 }
 
 function openWindow(id, draw) {
@@ -3851,11 +3856,18 @@ function shortcutState(item) {
  *  others keep their shortcuts, and show again on a wide screen. */
 function shownPlaces() { return WIDE_SCREEN.matches ? SHORTCUTS : PHONE_SHORTCUTS; }
 
+/** How many places are drawn: up to the last shortcut among those on screen (0: no bar). */
+function shownLength() {
+  if (!shortcutBar) return 0;
+  let length = Math.min(shortcutBar.length, shownPlaces());
+  while (length && shortcutBar.places[length - 1] === null) length--;
+  return length;
+}
+
 function drawShortcuts() {
   const bar = $('shortcut-bar');
   if (!shortcutBar) return;
-  const states = shortcutBar.places.slice(0, Math.min(shortcutBar.length, shownPlaces()))
-    .map((item) => (item === null ? null : shortcutState(item)));
+  const states = shortcutBar.places.slice(0, shownLength()).map((item) => (item === null ? null : shortcutState(item)));
   const drawn = JSON.stringify([states.map((s) => s && (s.spell ? [s.spell, s.icon] : [s.item, s.amount, s.equipped, s.stacks])),
     currentLanguage()]);
   if (drawn !== shortcutsDrawn) {
@@ -3951,7 +3963,6 @@ function toggleShortcut(item) {
 const PREVIEW_SIZE = 64;           // the equipment window's figure: a 64 x 64 canvas, the local player standing in it
 let equipmentChoice = null;        // the equipment slot whose choice shows, or null
 let equipmentDrawn = '';           // what the boxes and the choice show: they are made anew only when it changes
-let equipmentPreviewDrawn = false; // the local player was drawn in the window's figure
 
 /** What the boxes show now: equipment.js's boxes, each with the item's id. */
 function equipmentState() {
@@ -3991,7 +4002,7 @@ function drawEquipment() {
     } else {
       const label = document.createElement('span');
       label.className = 'equipment-slot-name';
-      label.textContent = slotName(box.slot);
+      label.textContent = t(`equipment.short.${box.slot}`);     // a name short enough for the box
       b.append(label);
       b.setAttribute('aria-label', t('equipment.boxEmpty', { slot: slotName(box.slot) }));
     }
@@ -4053,7 +4064,6 @@ function drawEquipmentPreview() {
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.clearRect(0, 0, preview.width, preview.height);
   const being = world.localPlayer;
-  equipmentPreviewDrawn = !!being.sprite;
   if (!being.sprite) return;
   c.imageSmoothingEnabled = false;
   c.setTransform(1, 0, 0, 1, PREVIEW_FEET.x - being.px, PREVIEW_FEET.y - being.py);
@@ -4072,11 +4082,17 @@ function setUpEquipment() {
   $('equipment-outfits').addEventListener('click', () => openWindow('outfits', drawOutfits));
   $('equipment-preview').width = $('equipment-preview').height = PREVIEW_SIZE;
   // A screen that becomes narrow (a phone turned upright): five places of the bar, and the bag no longer beside.
-  WIDE_SCREEN.addEventListener('change', () => {
+  // A screen that changes (a phone turned, a window resized) may no longer have room for the bag beside a window,
+  // nor show the same places of the bar: what shows is decided again.
+  const changed = () => {
     if (!world) return;
-    if (!WIDE_SCREEN.matches && !$('bag').hidden && BESIDE_BAG.some((id) => !$(id).hidden)) $('bag').hidden = true;
+    if (!BESIDE_ROOM.matches && !$('bag').hidden && BESIDE_BAG.some((id) => !$(id).hidden)) $('bag').hidden = true;
     drawHud();
-  });
+    updateButtons();
+  };
+  WIDE_SCREEN.addEventListener('change', changed);
+  BESIDE_ROOM.addEventListener('change', changed);
+  window.addEventListener('resize', () => { if (world) updateButtons(); });
 }
 
 function openedEquipment() {
@@ -4131,8 +4147,9 @@ function drawOutfits() {
   $('outfit-items').replaceChildren(...outfit.items.map((item) => {
     const held = carriedEntry(item);
     const name = data.item(item).name;
+    const number = outfitShown;
     const b = createSlot(item, 1, () => openLinkCard(String(item), [{ text: t('itemCard.outfitRemove'), run: () => {
-      outfits.remove(outfitShown, item);
+      outfits.remove(number, item);
       closeLinkCard();
       drawOutfits();
     } }]), `${held ? '' : ' missing'}${held && held.equipped ? ' equipped' : ''}`);
@@ -4151,6 +4168,7 @@ function drawOutfits() {
   $('outfit-adding-items').replaceChildren(...adding.map((item) => {
     const name = data.item(item).name;
     const b = createSlot(item, 1, () => { outfits.add(outfitShown, item); drawOutfits(); });
+    b.dataset.item = item;
     b.setAttribute('aria-label', name);
     b.title = name;
     return b;
@@ -4158,6 +4176,7 @@ function drawOutfits() {
 }
 
 function stepOutfit(by) {
+  closeLinkCard();                 // an item card of the outfit before
   outfitShown = ((outfitShown - 1 + by + OUTFITS) % OUTFITS) + 1;
   outfitAdding = false;
   drawOutfits();
@@ -4261,15 +4280,19 @@ function setUpDragging() {
 // --- equipment glows -----------------------------------------------------------------------------------------
 // As the Mana client's sprite particles (being.cpp addSpriteParticles, setSprite): an item a player wears whose
 // client data gives it a <particlefx> shows that effect, travelling with the player, for the local player and
-// every other player in sight; it goes when the item does. By what each equipment slot holds, before any
-// replacement hides it, as there.
+// every player in sight; it goes when the item does. By what each equipment slot holds, before any
+// replacement hides it, as there. A glow of a player far off screen spawns nothing until it comes near, as a
+// map effect: the particles alive are capped, and what cannot be seen must not take them.
 
-const GLOWS_EVERY_MS = 200;        // how often what is worn is compared with the glows shown
-let glowsNextTime = 0;
+const EQUIPMENT_GLOWS_EVERY_MS = 200;   // how often what is worn is compared with the glows shown
+const EQUIPMENT_GLOW_MARGIN = 64;       // map pixels around the screen within which a glow spawns
+let equipmentGlowsNextTime = 0;
 
-function updateGlows(now) {
-  if (now < glowsNextTime) return;
-  glowsNextTime = now + GLOWS_EVERY_MS;
+function updateEquipmentGlows(now) {
+  if (now < equipmentGlowsNextTime) return;
+  equipmentGlowsNextTime = now + EQUIPMENT_GLOWS_EVERY_MS;
+  const x0 = camera.x - EQUIPMENT_GLOW_MARGIN, y0 = camera.y - EQUIPMENT_GLOW_MARGIN;
+  const x1 = camera.x + canvas.width / zoom + EQUIPMENT_GLOW_MARGIN, y1 = camera.y + canvas.height / zoom + EQUIPMENT_GLOW_MARGIN;
   for (const being of world.beings.values()) {
     if (being.type !== 'player') continue;
     const wanted = new Map();
@@ -4277,31 +4300,33 @@ function updateGlows(now) {
       if (!item) continue;
       for (const file of data.item(item).particles || []) wanted.set(`${slot}:${item}:${file}`, { slot, item, file });
     }
-    being.glows ||= new Map();
-    for (const [key, shown] of being.glows) {
+    being.equipmentGlows ||= new Map();
+    for (const [key, shown] of being.equipmentGlows) {
       if (wanted.has(key)) continue;
       shown.cancelled = true;
       for (const root of shown.roots) root.kill();
-      being.glows.delete(key);
+      being.equipmentGlows.delete(key);
     }
+    const near = being.px >= x0 && being.px <= x1 && being.py >= y0 && being.py <= y1;
     for (const [key, glow] of wanted) {
-      if (being.glows.has(key)) continue;
-      const shown = { ...glow, roots: [], cancelled: false };
-      being.glows.set(key, shown);
+      const shown = being.equipmentGlows.get(key);
+      if (shown) { for (const root of shown.roots) root.paused = !near; continue; }
+      const started = { ...glow, roots: [], cancelled: false };
+      being.equipmentGlows.set(key, started);
       const playing = world;
       attachEffect(being, glow.file, true).then((roots) => {
         if (world !== playing) return;
-        if (shown.cancelled) roots.forEach((root) => root.kill());
-        else shown.roots = roots;
+        if (started.cancelled) roots.forEach((root) => root.kill());
+        else started.roots = roots;
       }).catch((error) => log(`equipment glow ${glow.file}: ${error.message}`));
     }
   }
 }
 
-/** A being's equipment glows as the tests read them: [{slot, item, file, shown}]. */
-function testGlows(being) {
-  return [...(being.glows?.values() || [])].map((g) => ({ slot: g.slot, item: g.item, file: g.file,
-    shown: g.roots.some((root) => root.isAlive()) }));
+/** A being's equipment glows as the tests read them: [{slot, item, file, shown, paused}]. */
+function testEquipmentGlows(being) {
+  return [...(being.equipmentGlows?.values() || [])].map((g) => ({ slot: g.slot, item: g.item, file: g.file,
+    shown: g.roots.some((root) => root.isAlive()), paused: g.roots.some((root) => root.paused) }));
 }
 
 // --- shop ------------------------------------------------------------------------------------------------
@@ -5587,6 +5612,8 @@ function onOnlineList(players) {
 // down, and its name: its MonsterPopup). Links of the chat history, a dialog and a quest's text.
 
 let linkCardFor = null;          // what the card shows: {kind: 'item' | 'monster', id}
+const ITEM_CARD_TAPS_AFTER_MS = 300;   // how long the card's buttons take no tap after it opens
+let linkCardOpenedAt = -Infinity;
 let monsterCardTicket = 0;       // the monster card drawn last, so a slow sprite does not draw over the next card
 const MONSTER_CARD_SCALE = 2;    // how much bigger than its sprite the monster card draws the monster
 
@@ -5594,7 +5621,13 @@ const MONSTER_CARD_SCALE = 2;    // how much bigger than its sprite the monster 
  *  item's "Take out of the outfit"); none for a link, whose card is to read only. */
 function openLinkCard(target, actions = []) {
   monsterCardTicket++;
-  $('item-card-actions').replaceChildren(...actions.map((action) => createButton(action.text, action.run)));
+  // Its buttons take no tap for a moment, as the player menu's: a second tap of what opened it may land on one.
+  const opened = performance.now();
+  linkCardOpenedAt = opened;
+  $('item-card-actions').replaceChildren(...actions.map((action) => createButton(action.text, () => {
+    if (performance.now() - opened < ITEM_CARD_TAPS_AFTER_MS) return;
+    action.run();
+  })));
   $('item-card-actions').hidden = !actions.length;             // a monster still loading for the card before draws nothing now
   const monster = /^m(\d+)$/.exec(target);
   const id = Number(monster ? monster[1] : target);
@@ -6383,6 +6416,7 @@ const TEST_LISTS = {
   outfitItem: '#outfit-items button', outfitAddItem: '#outfit-adding-items button', itemCardAction: '#item-card-actions button',
 };
 const testErrors = [];
+let testLanguage = null;             // the language the page had before useLanguage changed it
 const testItemTexts = new Map();     // the data's names and descriptions of items the test API renamed
 window.addEventListener('error', (e) => testErrors.push(String(e.message)));
 window.addEventListener('unhandledrejection', (e) => testErrors.push(String((e.reason && e.reason.message) || e.reason)));
@@ -6538,7 +6572,7 @@ window.webClient = {
       experience: s.experience, statPoints: s.statPoints, sitting: me.sitting, moving: me.isMoving(),
       jobLevel: s.jobLevel, jobExperience: s.jobExperience, nextJobExperience: s.nextJobExperience,
       skillPoints: world.skills.points, attackRange: world.attackRange,
-      statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0, glows: testGlows(me),
+      statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0, equipmentGlows: testEquipmentGlows(me),
       weight: s.weight, maxWeight: s.maxWeight,
       stats: Object.fromEntries(Object.entries(s.stats).map(([name, stat]) => [name, stat.base])) };
   },
@@ -6548,7 +6582,7 @@ window.webClient = {
     sprites: (b.sprite ? 1 : 0) + b.extras.length, nameBox: testCanvasBox(b.nameBox),
     nameColor: b.nameBox ? b.nameColor : null,
     ...(b.type === 'player' ? { ...testLook(b), ...testShown(b), gm: !!b.gm, pvpChannel: world.pvpChannels.get(b.id) || 0,
-      glows: testGlows(b) } : {}), emote: currentEmote(b), speech: testSpeech(b), speechBox: testSpeechBox(b),
+      equipmentGlows: testEquipmentGlows(b) } : {}), emote: currentEmote(b), speech: testSpeech(b), speechBox: testSpeechBox(b),
     statusEffects: testStatusEffects(b) })),
   /** Reads the catalogs of a set of client data kept in `folder` of the data, as entering a game with it would,
    *  then looks for those monster and NPC classes, all at once: {start: what was known before looking, found:
@@ -6874,10 +6908,11 @@ window.webClient = {
       choice: { open: choiceOpen, slot: choiceOpen ? equipmentChoice : null,
         items: choiceOpen ? [...document.querySelectorAll(TEST_LISTS.equipmentChoice)].map((b) => {
           const entry = world.inventory.get(Number(b.dataset.index));
-          return { slot: Number(b.dataset.index), item: entry?.item ?? null, name: entry ? data.item(entry.item).name : null };
+          return { inventorySlot: Number(b.dataset.index), item: entry?.item ?? null, name: entry ? data.item(entry.item).name : null };
         }) : [],
         none: choiceOpen && !$('equipment-choice-none').hidden ? $('equipment-choice-none').textContent : '' },
-      preview: { drawn: open && equipmentPreviewDrawn, checksum: testCanvasChecksum($('equipment-preview')) },
+      // Drawn: its pixels are not those of an empty canvas (whose checksum is 0).
+      preview: { drawn: open && testCanvasChecksum($('equipment-preview')) !== 0, checksum: testCanvasChecksum($('equipment-preview')) },
       beside: $('game-screen').classList.contains('beside-bag'),
     };
   },
@@ -6892,13 +6927,30 @@ window.webClient = {
       open: !$('outfits').hidden, number: outfitShown, unequipFirst: outfit.unequipFirst,
       items: outfit.items.map((item) => { const held = world ? carriedEntry(item) : null;
         return { item, name: data.item(item).name, carried: !!held, worn: !!held && held.equipped }; }),
-      adding: { open: adding, items: adding ? [...document.querySelectorAll(TEST_LISTS.outfitAddItem)].map((b, i) => {
-        const id = wearableCarried().filter((x) => !outfit.items.includes(x))[i];
-        return { item: id, name: data.item(id).name, equipment: true };
+      // Whether each item listed can be worn, from the inventory itself (a piece of equipment, or ammunition).
+      adding: { open: adding, items: adding ? [...document.querySelectorAll(TEST_LISTS.outfitAddItem)].map((b) => {
+        const id = Number(b.dataset.item);
+        return { item: id, name: data.item(id).name, equipment: [...world.inventory.values()]
+          .some((entry) => entry.item === id && (entry.isEquipment || entry.positions === 0x8000)) };
       }) : [] },
       kept: outfits ? new Outfits(`${config.gameHost}:${config.gamePort}`, account?.user ?? '').list() : [],
       server: config ? `${config.gameHost}:${config.gamePort}` : null,
     };
+  },
+  /** How many root particles of effects started on beings from that file are alive (a status effect's, an
+   *  equipment glow's, a level up's…). */
+  effectsAlive: (file) => attachedEffects.filter((a) => a.file === file)
+    .reduce((n, a) => n + a.roots.filter(({ root }) => root.isAlive()).length, 0),
+  /** Shows the page in that language ('es', 'en'), as a game file asking for it would; null puts back the one
+   *  the page started in. */
+  useLanguage: (code) => {
+    testLanguage ??= currentLanguage();
+    useLanguage(code ?? testLanguage);
+    if (code === null) testLanguage = null;
+    equipmentDrawn = '';
+    outfitsDrawn = '';
+    if (world) drawHud();
+    return currentLanguage();
   },
   /** Takes every outfit of this account off the device and out of the session. */
   forgetOutfits: () => { if (outfits) outfits.forget(); outfitsDrawn = ''; drawOutfits(); return true; },
