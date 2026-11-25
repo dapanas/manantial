@@ -278,6 +278,13 @@ class Session:
             self.until("the dialog to take taps", lambda: not self.read("dialog()").get("deaf"), 2, step=0.03)
         self.tap(self.read("controlPoint(%s)" % json.dumps(name)))
 
+    def double_tap(self, name):
+        """Two quick taps on a control, about 0.1 s apart: what a finger does (two tap_control()s, each asking
+        where the control is, may come far apart on a loaded machine)."""
+        point = self.read("controlPoint(%s)" % json.dumps(name))
+        self.tap(point, hold_ms=30)
+        self.tap(point, hold_ms=30)
+
     def click(self, point):
         """A click of the mouse's main button, for a computer's screen (see desktop())."""
         if not point:
@@ -914,10 +921,14 @@ def step_skills_window(session, args):
                   and skills_of(session)["canRaise"], 3)
     raises = sent(session, "CMSG_SKILL_LEVELUP_REQUEST")
     # A double tap raises once: the second tap comes before the server's answer to the first.
-    session.tap_control("skillsRaise", settled=False)
-    session.tap_control("skillsRaise", settled=False)
-    session.until("brawling at level 2 and 4 points", lambda: skill_row(session, SKILL_BRAWLING)["level"] == 2
-                  and skills_of(session)["points"] == 4, 5)
+    session.double_tap("skillsRaise")
+    try:
+        session.until("brawling at level 2 and 4 points", lambda: skill_row(session, SKILL_BRAWLING)["level"] == 2
+                      and skills_of(session)["points"] == 4, 5)
+    except Failure:
+        raise Failure("after a double tap on the raise (%d requests sent) brawling shows as %r, with the points %r and the "
+                      "server's %r" % (sent(session, "CMSG_SKILL_LEVELUP_REQUEST") - raises, skill_row(session, SKILL_BRAWLING),
+                                       skills_of(session)["points"], known_skills(session).get(SKILL_BRAWLING)))
     session.wait(0.5)
     if sent(session, "CMSG_SKILL_LEVELUP_REQUEST") != raises + 1 or skill_row(session, SKILL_BRAWLING)["level"] != 2:
         raise Failure("a double tap on the raise sent %d requests and left brawling at level %d"
@@ -1194,8 +1205,7 @@ def step_spells(session, args):
         script_said(session, "Glow cast on %s." % npc["name"], since)
         session.wait(0.4)
         since, before = len(chat_lines(session)), sent(session, "CMSG_CHAT_MESSAGE")
-        session.tap_control("shortcut:%d" % plain, settled=False)
-        session.tap_control("shortcut:%d" % plain, settled=False)
+        session.double_tap("shortcut:%d" % plain)
         script_said(session, "Glow cast on yourself.", since)
         session.wait(0.6)
         if sent(session, "CMSG_CHAT_MESSAGE") != before + 1:
