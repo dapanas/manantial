@@ -22,6 +22,25 @@ One installation of the client in front of players: the page, its `config.json`,
 data it serves. Whoever deploys decides which servers the page plays on; the player adds none.
 _Avoid_: instance, site, install, hosting
 
+**Client version**:
+A short code the file server works out from the client's own files (each one's path, size and time of change),
+which changes whenever one of them does. The page carries it, and so do the addresses of the client's code,
+style sheet and languages. A page served without it (by another web server) has none, and never asks.
+_Avoid_: version alone (that is the version request a login starts with), build, release, revision
+
+**Versioned address**:
+The address of one of the client's own files with the client version in it, as `v/<client version>/js/main.js`:
+a new client version is a new address, which no browser has kept, so a device that keeps files without asking
+again still gets the new ones. What is served under it may be kept for good.
+_Avoid_: cache-busting URL, fingerprinted URL, hashed URL
+
+**Version check**:
+The page asking the file server which client version it serves now: once at the start, whenever the page shows
+again after being hidden, and every few minutes while it shows. When the answer is another client version than
+the page's own, the page reloads by itself outside the game (once a login or a choice under way ends) and shows
+the new version card in it.
+_Avoid_: update check (the update host is another thing), poll, ping, heartbeat
+
 **Server**:
 One place where the deployment's game is played: a login server with the char and map servers behind it, as the
 deployment lists it, with a name, a short description, its game host and port, its bridge and, if it has them,
@@ -1019,6 +1038,13 @@ The small card that shows over the map while the local player is dead: that it d
 respawn, which asks first when the local player is in a party (a party member may come to help). It leaves
 the map, the chat and the windows in view and in use.
 _Avoid_: death screen, death overlay, death dialog, respawn window
+
+**New version card**:
+The small card that shows over the map, after the others, when a version check finds another client version
+while playing: that there is a new version, with "Reload", which loads the page anew (and so leaves the game),
+and "Later", which puts it away until yet another one comes. Play goes on under it; the client never reloads
+during a game by itself.
+_Avoid_: update banner, update prompt, toast, notification
 
 **Notice**:
 A short message the client shows for a moment and then removes. It may carry one button, and then stays longer.
