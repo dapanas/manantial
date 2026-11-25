@@ -15,7 +15,8 @@ and server risks known today.
 - **The game's folder** (`--game`): `game.json` and what it names. See [the game file](game-file.md) and
   [Theme](theme.md).
 
-There is no build step: the modules are JavaScript that the browser loads as they are. `js/packets.js` is the
+There is no build step: the modules are JavaScript that the browser loads as they are (the development file
+server only rewrites the pages' references to them, see [below](#updates-and-the-browsers-cache)). `js/packets.js` is the
 only generated file; it is regenerated with `tools/packets.py` when the server's protocol changes.
 
 ## The development file server
@@ -33,6 +34,58 @@ file server passes the page's WebSocket connections on to it, so players reach e
 With `--game-host`, only connections that ask for that IP are passed on, whatever the bridge's own allow list
 says. `--public NAME` makes it answer to a public name too, behind a proxy that gives the player's address in
 `CF-Connecting-IP`; that header is believed only then, or from the machine itself. What it serves and what it refuses is in [Testing](testing.md#tools).
+
+## Updates and the browser's cache
+
+A device must run the client that is served now, not one it kept. Revalidation alone (`Cache-Control: no-cache`)
+was not enough: an iPhone, both in Safari and as an app added to the home screen, asked again for the page and the
+game's style sheet on each start but took every module and `style.css` from its cache without asking, and kept
+running the old client after an update, closed and opened again.
+
+So `tools/serve.py` gives the client a **client version** and **versioned addresses**:
+
+- The client version is a short code (12 hexadecimal digits) of the path, size and time of change of every file
+  of the client folder that it serves (the pages, `style.css`, the manifest, `js/` and `languages/`). It is
+  worked out again at most once a second, so a `git checkout` or a copy of new files changes it without
+  restarting the server.
+- The pages (`/`, `index.html` and the development pages) are served with their references to the client's code,
+  style sheet and languages rewritten to `v/<version>/…` (`src` and `href` attributes, and the imports of an inline
+  module), and with `<meta name="client-version" content="<version>">` at the top of the head. A module's own
+  relative imports then resolve under the same prefix, so every module of a new version has a new address. A page
+  is asked again every time (`no-cache`); its entity tag is the version, so it is answered with `304` only while
+  nothing of the client changed.
+- `v/<version>/PATH` serves the client's file at `PATH`, only for `js/*.js`, `languages/*.js` and the style
+  sheets at the folder's top. For the version served now it may be kept for good
+  (`public, max-age=31536000, immutable`); for another version (a page that loads as the update lands) the file
+  of now is served, asked again every time.
+- `version` answers the version served now, never kept (`no-store`).
+
+What does **not** go under the version: the game's own files (`game.json`, the theme's style sheet, icons, news)
+and the client data. They keep their revalidation with `Last-Modified`, which the iPhone did follow for the
+theme's style sheet; putting them under the client version would also make every device load all of the client
+data again whenever any client file changed.
+
+A page that stays open learns of an update by itself (see [What the client does](features.md#a-new-version)): it
+asks `version` at the start, when it shows again and every 5 minutes, reloads by itself outside the game and
+shows the new version card in it. The start line of the diagnostics log says the version each device runs
+(`client version <version>`).
+
+### Behind another web server
+
+The client works as it is from any static web server: the pages then carry no client version, the modules
+load from their plain addresses, and the page never asks `version` (a page without the meta has nothing to
+compare). What is lost is the guarantee above: a device that keeps modules without asking again may run an old
+client after an update. To keep it, a deployment can either
+
+- put the files under a new path at each update and serve the page with it, as `serve.py` does: copy `js/`,
+  `languages/` and `style.css` to `v/<version>/`, write the pages with their references rewritten and the meta,
+  and a `version` file with the version (served `no-store`); the versioned folder may be served with
+  `Cache-Control: public, max-age=31536000, immutable` and the pages with `no-cache`; or
+- run `serve.py` behind the web server for the client's own paths (`/`, `*.html`, `/version`, `/v/`), and serve the
+  rest as it likes.
+
+Without either, serve every client file with `Cache-Control: no-cache` and an `ETag` or `Last-Modified`, which
+is what most browsers follow.
 
 ## Several servers
 

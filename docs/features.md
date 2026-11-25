@@ -68,6 +68,33 @@ Why everything goes through the page's own port: a device that reaches the page 
 port may not reach a second port for the bridge at all (seen with a tablet whose connections to the bridge's port
 were lost on the way while the page loaded).
 
+## A new version
+
+What the client has to deal with: a page that stays open (a phone's tab, an app on the home screen brought back
+after hours) keeps the client it loaded, and some browsers keep the client's files without asking again even when
+the page loads anew. The file server gives every version of the client new addresses
+([Deploying](deploying.md#updates-and-the-browsers-cache)); the page itself (`js/version.js`, "the client version"
+in `js/main.js`) does the rest:
+
+- **The version check.** The page knows the client version it was served with and asks the file server which one
+  it serves now: once at the start, whenever the page shows again (`visibilitychange`, a page brought back by
+  `pageshow`) and every 5 minutes while it shows; one question at a time, never kept by the browser. A page
+  served without a version, or by a server that does not know `version`, never asks.
+- **Outside the game** (the login screen, the game world choice, the character selection and creation) another
+  version reloads the page by itself, but not while something is under way that a reload would lose: a login, entering with
+  a character, creating or deleting one, a change of character, the news notice or the license notice open, or a
+  text field with something typed in it that has the focus. Then it tries again 10 s later. It reloads only once
+  per version (kept in the tab's `sessionStorage`): if the reload brings back the page it left, as a browser
+  that keeps the page itself would, it does not try again, and with that storage blocked it does not reload at all.
+- **In the game** it never reloads by itself. The new version card shows, after the other cards: "There is a new
+  version. Reload to use it; you will log in again." with "Reload", which loads the page anew (the
+  session ends as closing the page would), and "Later", which puts it away until yet another version comes.
+  Play goes on under it, and the windows, the chat and the enlarged minimap cover it as they cover the other cards.
+- **Saying which.** The diagnostics' start line carries `client version <version>` (or `none`), and the log
+  notes the version a check found and each reload.
+
+The Mana client has nothing like it: it is installed, and its updater downloads only the game's data.
+
 ## What it does
 
 - Login and creation of an account. The login form asks only for the user and the password; "I'm new" creates

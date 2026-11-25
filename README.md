@@ -62,8 +62,8 @@ python3 tools/serve.py --data YOUR_CLIENT_DATA --data BASE_CLIENT_DATA --game YO
 - [docs/game-file.md](docs/game-file.md): `game.json`, where the game gives its name, language, texts, icons,
   theme, credits and the address of its source.
 - [docs/theme.md](docs/theme.md): the theme variables, which are all a theme may change.
-- [docs/deploying.md](docs/deploying.md): what to put in front of players, what the license asks of you, and
-  the server risks to know.
+- [docs/deploying.md](docs/deploying.md): what to put in front of players, what the license asks of you, how
+  devices get a new version of the client, and the server risks to know.
 
 ## Testing
 
@@ -106,6 +106,7 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/text-codes.js` | The text codes of a script's text or a chat line (colors, bold, links, key names), read into runs |
 | `js/theme.js` | The theme variables the drawing on the canvas reads, read again when a game's theme loads |
 | `style.css` | The page's look: the theme variables (the neutral look) and every rule, which takes its colors from them |
+| `js/version.js` | The client version the page was served with and the version check that finds a new one |
 | `js/diagnostics.js` | Sends the development server the errors and key moments, for debugging on devices |
 | `index.html`, `manifest.webmanifest` | The page and what lets it be installed as an app |
 | `diagnostics.html`, `keys.html`, `particles.html` | Development pages: connection diagnostics, key probe, particle gallery |

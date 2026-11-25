@@ -316,3 +316,9 @@ data kept in that folder of the data, read as entering a game with it would (one
 fallback), in place of the game's; `null` gives back the game's. `shortcuts()` gives a spell shortcut as `{spell, skill, name}`.
 `player()` carries `jobLevel`, `jobExperience`, `nextJobExperience`, `skillPoints` and `attackRange`. `missiles()` also gives the last 16 missiles `fired` (`from`, `to`, `file`), and `blows()`
 the last 16 blows the client was told of (`from`, or `null`; `to`; `damage`).
+
+For the client version: `version()` gives the version the page was served with (`own`, `null` without one), the
+one the last version check was answered with (`served`) and how many answers came (`checks`);
+`setVersionCheckEvery(ms)` sets the time between two checks (5 minutes by default; 100 ms at least), the next
+one coming after it. `windows()` says whether the new version card shows (`newVersion`); its controls are
+`newVersion`, `newVersionReload` and `newVersionLater`.

@@ -85,6 +85,10 @@ Without these a game built on the base data cannot be played whole.
   client's own (some 100 s), and with a tab in the game every question to the browser waits for a frame of it
   (15 to 50 ms each: some 6000 of them, 140 s in all), so asking once for what a step now asks in several questions
   would shorten it further.
+- **A build step for other web servers.** `serve.py` gives the client versioned addresses as it serves it; a
+  deployment behind another web server gets none, and a device that keeps files without asking again (an
+  iPhone's home screen app) may keep running the old client. A tool that writes the versioned page, the
+  `v/<version>/` folder and the `version` file once would give those the same ([Deploying](docs/deploying.md#updates-and-the-browsers-cache)).
 - **Measures on real phones.** The memory the map chunks take, the sound fallback's decoding and the keys a
   browser keeps for itself were measured only in a headless Chromium.
 
