@@ -80,16 +80,20 @@ in `js/main.js`) does the rest:
   it serves now: once at the start, whenever the page shows again (`visibilitychange`, a page brought back by
   `pageshow`) and every 5 minutes while it shows; one question at a time, never kept by the browser. A page
   served without a version, or by a server that does not know `version`, never asks.
-- **Outside the game** (the login screen, the game world choice, the character selection and creation) another
-  version reloads the page by itself, but not while something is under way that a reload would lose: a login, entering with
-  a character, creating or deleting one, a change of character, the news notice or the license notice open, or a
-  text field with something typed in it that has the focus. Then it tries again 10 s later. It reloads only once
+- **On the login screen with no session** another version reloads the page by itself, as long as nothing there
+  would be lost: the user, the password and "I'm new" as the page filled them when the screen showed (whether
+  the field has the focus or not), nothing on its status line (a refusal, the reason a session ended), no login
+  under way, neither the news notice nor the license notice open. Otherwise it tries again 10 s later. The game
+  world choice, the character selection and the character creation never reload by themselves: the account's
+  session is there; the next login screen, or the game's card, takes the new version. It reloads only once
   per version (kept in the tab's `sessionStorage`): if the reload brings back the page it left, as a browser
   that keeps the page itself would, it does not try again, and with that storage blocked it does not reload at all.
 - **In the game** it never reloads by itself. The new version card shows, after the other cards: "There is a new
   version. Reload to use it; you will log in again." with "Reload", which loads the page anew (the
   session ends as closing the page would), and "Later", which puts it away until yet another version comes.
-  Play goes on under it, and the windows, the chat and the enlarged minimap cover it as they cover the other cards.
+  Its buttons take no tap for 500 ms after it shows, since it comes without the player's doing, under a finger
+  that may be about to tap the map. When the file server serves the page's own version again (an update taken
+  back), the card goes. Play goes on under it, and the windows, the chat and the enlarged minimap cover it as they cover the other cards.
 - **Saying which.** The diagnostics' start line carries `client version <version>` (or `none`), and the log
   notes the version a check found and each reload.
 

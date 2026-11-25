@@ -37,8 +37,8 @@ _Avoid_: cache-busting URL, fingerprinted URL, hashed URL
 **Version check**:
 The page asking the file server which client version it serves now: once at the start, whenever the page shows
 again after being hidden, and every few minutes while it shows. When the answer is another client version than
-the page's own, the page reloads by itself outside the game (once a login or a choice under way ends) and shows
-the new version card in it.
+the page's own, the page reloads by itself on the login screen with no session, as the page filled it, and shows
+the new version card in the game; elsewhere it waits.
 _Avoid_: update check (the update host is another thing), poll, ping, heartbeat
 
 **Server**:
@@ -1042,8 +1042,8 @@ _Avoid_: death screen, death overlay, death dialog, respawn window
 **New version card**:
 The small card that shows over the map, after the others, when a version check finds another client version
 while playing: that there is a new version, with "Reload", which loads the page anew (and so leaves the game),
-and "Later", which puts it away until yet another one comes. Play goes on under it; the client never reloads
-during a game by itself.
+and "Later", which puts it away until yet another one comes. It goes by itself when the page's own version is
+served again. Play goes on under it; the client never reloads during a game by itself.
 _Avoid_: update banner, update prompt, toast, notification
 
 **Notice**:

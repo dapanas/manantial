@@ -318,7 +318,8 @@ fallback), in place of the game's; `null` gives back the game's. `shortcuts()` g
 the last 16 blows the client was told of (`from`, or `null`; `to`; `damage`).
 
 For the client version: `version()` gives the version the page was served with (`own`, `null` without one), the
-one the last version check was answered with (`served`) and how many answers came (`checks`);
+one the last version check was answered with (`served`), how many answers came (`checks`) and whether the new
+version card's buttons still take no tap (`deaf`);
 `setVersionCheckEvery(ms)` sets the time between two checks (5 minutes by default; 100 ms at least), the next
 one coming after it. `windows()` says whether the new version card shows (`newVersion`); its controls are
 `newVersion`, `newVersionReload` and `newVersionLater`.

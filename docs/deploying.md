@@ -56,7 +56,8 @@ So `tools/serve.py` gives the client a **client version** and **versioned addres
   nothing of the client changed.
 - `v/<version>/PATH` serves the client's file at `PATH`, only for `js/*.js`, `languages/*.js` and the style
   sheets at the folder's top. For the version served now it may be kept for good
-  (`public, max-age=31536000, immutable`); for another version (a page that loads as the update lands) the file
+  (`public, max-age=31536000, immutable`), as long as the file has not changed since the version was worked out
+  (one changed within that second is not surely in it, and is asked again); for another version (a page that loads as the update lands) the file
   of now is served, asked again every time.
 - `version` answers the version served now, never kept (`no-store`).
 
@@ -66,8 +67,8 @@ theme's style sheet; putting them under the client version would also make every
 data again whenever any client file changed.
 
 A page that stays open learns of an update by itself (see [What the client does](features.md#a-new-version)): it
-asks `version` at the start, when it shows again and every 5 minutes, reloads by itself outside the game and
-shows the new version card in it. The start line of the diagnostics log says the version each device runs
+asks `version` at the start, when it shows again and every 5 minutes, reloads by itself on an untouched login
+screen and shows the new version card in the game. The start line of the diagnostics log says the version each device runs
 (`client version <version>`).
 
 ### Behind another web server

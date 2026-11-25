@@ -14,7 +14,7 @@ data, and its monsters and items are rows of The Mana World's server data.
 | `game/` | An example of a game folder for `serve.py --game`: `game.json` and a small theme sheet |
 | `install.sh` | Assembles a server folder: The Mana World's configuration and tables, this world's maps and scripts; and `servers.json`, a list of two servers for a second file server |
 | `ci.sh` | Everything below in one script, from nothing: fetches and builds what the world needs at fixed commits, starts it and runs the smoke test ([testing](../docs/testing.md#on-a-machine-with-nothing)) |
-| `smoke.sh` | Runs `tools/smoke_test.py` with the accounts, NPCs and portals of `world.json` |
+| `smoke.sh` | Runs `tools/smoke_test.py` with the accounts, NPCs and portals of `world.json`, and `--client-folder` naming this repository, the folder the test world's page is served from (the new version step changes its files' times of change) |
 
 ## What is in it
 
