@@ -5980,16 +5980,34 @@ def step_trade_pacing(session, args):
                   and len(trade_of(other)["theirs"]["items"]) == 2, 5, step=0.1)
     session.tap_control("tradeCancel")
     wait_both(session, other, "the trade to end", lambda s: trade_of(s) is None, 6)
-    # A request right after another one.
-    pace(session)
-    send_chat(session, "/trade %s" % quoted(other.read("player()")["name"]))
-    session.until("the request to wait", lambda: trade_state(session) == "requested", 6, step=0.1)
-    other.until("the request to show", lambda: trade_state(other) == "asked", 6, step=0.1)
-    session.tap_control("tradeRequestCancel")
-    wait_both(session, other, "the request to end", lambda s: trade_of(s) is None, 6)
-    send_chat(session, "/trade %s" % quoted(other.read("player()")["name"]))
+    # A request right after another one. The second line waits in the chat field, so that it goes out the moment
+    # the first request is cancelled here: typing it then, and waiting for the other player to see the cancel,
+    # took more than the 2 s on a loaded machine, and the second request was rightly let through.
+    line = "/trade %s" % quoted(other.read("player()")["name"])
+    too_soon = session.read("text('trade.tooSoon')")
+    for attempt in range(3):
+        pace(session)
+        send_chat(session, line)
+        first = session.last_chat
+        session.until("the request to wait", lambda: trade_state(session) == "requested", 6, step=0.1)
+        session.tap_control("tradeRequestCancel")
+        session.until("the request to end here", lambda: trade_of(session) is None, 3, step=0.05)
+        # The chat opened, the line written and sent in one go, as fast as the page takes it.
+        session.js("""(() => { if (document.getElementById('chat').hidden) document.getElementById('open-chat').click();
+            window.webClient.setChatInput(%s); document.getElementById('chat-send').click(); })()""" % json.dumps(line))
+        session.last_chat = time.time()
+        if time.time() - first < 1.8:
+            break
+        # Too slow to tell: whatever went out is ended, and it is tried again.
+        session.wait(1.0)
+        if trade_of(session):
+            session.tap_control("tradeRequestCancel")
+        wait_both(session, other, "the request to end", lambda s: trade_of(s) is None, 6)
+    else:
+        raise Failure("three times the second request could not be sent within 1.8 s of the first")
     session.until("a notice that it is too soon", lambda: trade_of(session) is None
-                  and any("momento" in n or "moment" in n for n in session.read("notices()")), 3, step=0.1)
+                  and too_soon in session.read("notices()"), 3, step=0.1)
+    wait_both(session, other, "the request to end", lambda s: trade_of(s) is None, 6)
     session.last_request = time.time()
     return "two items offered at once both went in; a request 2 s after another was told to wait"
 
@@ -7381,6 +7399,11 @@ def choose_for(session, slot, item=None):
         equipment_of(session)["choice"]), 3)
     if not choice["items"]:
         raise Failure("the equipment choice of the %s lists nothing: %r" % (slot, choice))
+    carried = {e["slot"]: e["item"] for e in session.read("inventory()")}
+    for listed in choice["items"]:
+        if carried.get(listed.get("inventorySlot")) != listed["item"]:
+            raise Failure("the choice lists item %r at inventory slot %r, which holds %r" % (
+                listed["item"], listed.get("inventorySlot"), carried.get(listed.get("inventorySlot"))))
     index = 0 if item is None else next((i for i, e in enumerate(choice["items"]) if e["item"] == item), None)
     if index is None:
         raise Failure("the equipment choice of the %s does not list item %d: %r" % (slot, item, choice["items"]))
@@ -7395,8 +7418,15 @@ def choose_for(session, slot, item=None):
 def unequip_from_box(session, slot):
     """Taps a filled box, checks the item card it opens and its Unequip, and waits for the box to empty."""
     held = box(session, slot)
-    session.tap_control("equipmentBox:%d" % EQUIPMENT_BOXES.index(slot))
+    unequips = sent(session, "CMSG_PLAYER_UNEQUIP")
+    # The card's button takes no tap right after the card opens, as the player menu's: a second tap of the box
+    # coming down on it unequips nothing.
+    session.js("""(() => { document.querySelectorAll('#equipment-boxes .equipment-box')[%d].click();
+        document.querySelector('#item-card-actions button')?.click(); })()""" % EQUIPMENT_BOXES.index(slot))
     card = session.until("the item card of the %s" % slot, lambda: (lambda c: c["open"] and c)(item_card(session)), 3)
+    session.wait(0.5)
+    if sent(session, "CMSG_PLAYER_UNEQUIP") != unequips or not box(session, slot)["item"]:
+        raise Failure("a tap on the item card's Unequip as the card opened unequipped the %s" % slot)
     if card["id"] != held["item"]:
         raise Failure("the %s box holds item %d and its card shows %r" % (slot, held["item"], card["id"]))
     if card["buttons"] != [session.read("text('itemCard.unequip')")]:
@@ -7438,6 +7468,31 @@ def equipment_fits(session, what):
     for control in ("closeEquipment", "equipmentOutfits"):
         if not session.read("controlOnTop(%s)" % json.dumps(control)):
             raise Failure("%s: the equipment window's %s is not on top" % (what, control))
+    labels_fit(session, what)
+
+
+def labels_fit(session, what):
+    """Every empty box's name shows whole inside its box."""
+    cut = session.js("""JSON.stringify([...document.querySelectorAll('#equipment-boxes .equipment-slot-name')].filter((l) => {
+        const a = l.getBoundingClientRect(), b = l.parentElement.getBoundingClientRect();
+        return l.scrollWidth > l.clientWidth + 0.5 || l.scrollHeight > l.clientHeight + 0.5
+          || a.left < b.left || a.right > b.right || a.top < b.top || a.bottom > b.bottom;
+      }).map((l) => l.textContent))""")
+    if json.loads(cut):
+        raise Failure("%s: the names of empty boxes do not fit them: %s" % (what, cut))
+
+
+def narrow_phone(session, check, width=320, height=640):
+    """Runs check() on a phone narrower than the usual one (320 px), and puts the usual one back."""
+    session.cdp.call("Emulation.setDeviceMetricsOverride", **dict(PHONE, width=width, height=height))
+    try:
+        session.until("the narrow screen", lambda: session.js("innerWidth") == width, 3)
+        session.frames(3)
+        check()
+    finally:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.until("the screen back", lambda: session.js("innerWidth") == PHONE["width"], 3)
+        session.frames(3)
 
 
 def mouse_drag(session, start, end, steps=8):
@@ -7484,6 +7539,14 @@ def step_equipment_window(session, args):
     if leftover:
         raise Failure("untranslated text in the equipment window: %s" % ", ".join(leftover[:5]))
     equipment_fits(session, "a phone")
+    try:
+        for language in ("es", "en"):
+            session.read("useLanguage(%s)" % json.dumps(language))
+            session.frames(2)
+            labels_fit(session, "a phone in %s" % language)
+            narrow_phone(session, lambda: equipment_fits(session, "a phone 320 px wide in %s" % language))
+    finally:
+        session.read("useLanguage(null)")
 
     # An empty box: what fits it. A two-handed weapon also fills the shield's box, faded.
     choice = choose_for(session, "weapon", items["twoHanded"])
@@ -7547,6 +7610,30 @@ def step_equipment_window(session, args):
             session.js("document.getElementById('equipment').scrollTop = 0")
             session.frames(1)
             equipment_fits(session, what)
+            if what == "a phone":
+                return
+            # The bag: beside the window on a computer, in its place on a phone held sideways.
+            press(session, "F3")
+            session.until("the bag", lambda: session.read("windows()")["bag"], 3)
+            beside = equipment_of(session)["beside"]
+            if beside != (what == "a computer"):
+                raise Failure("%s: the bag %s beside the equipment window" % (what, "shows" if beside else "does not show"))
+            if beside:
+                equipment_fits(session, what + " with the bag beside")
+                choice = session.read("controlBox('equipmentChoice:0')")
+                if not choice or choice["width"] < 200:
+                    raise Failure("%s with the bag beside: the equipment choice is %r wide" % (what, choice and choice["width"]))
+                if boxes_overlap(session.read("controlBox('bagWindow')"), session.read("controlBox('equipmentWindow')")):
+                    raise Failure("%s: the bag covers the equipment window" % what)
+            elif session.read("windows()").get("equipment"):
+                raise Failure("%s: the bag opened beside the equipment window, which has no room" % what)
+            press(session, "F3")
+            session.until("the bag to close", lambda: not session.read("windows()")["bag"], 3)
+            if not beside:
+                press(session, "F4")
+                session.until("the equipment window again", lambda: session.read("windows()").get("equipment"), 3)
+                session.tap_control("equipmentBox:%d" % EQUIPMENT_BOXES.index("weapon"))
+                session.until("the weapon's choice again", lambda: equipment_of(session)["choice"]["open"], 3)
         three_screens(session, args, fits, "equipment")
     finally:
         session.read("stretchWindows(null)")
@@ -7570,13 +7657,47 @@ def step_equipment_window(session, args):
         weapon = session.read("controlPoint('equipmentBox:%d')" % EQUIPMENT_BOXES.index("weapon"))
         mouse_drag(session, weapon, {"x": 720, "y": 120})
         session.until("the dagger dragged out of its box to be unequipped", lambda: not box(session, "weapon")["item"], 5)
+        # A card the window opened goes with it.
+        session.click(session.read("controlPoint('equipmentBox:%d')" % EQUIPMENT_BOXES.index("torso")))
+        session.until("the shirt's item card", lambda: item_card(session)["open"], 3)
         press(session, "F4")
         session.until("F4 to close the equipment window", lambda: not session.read("windows()").get("equipment"), 3)
+        if item_card(session)["open"]:
+            raise Failure("F4 closed the equipment window and left its item card with Unequip")
         if not session.read("windows()")["bag"]:
             raise Failure("closing the equipment window closed the bag beside it")
-        press(session, "F3")
+        # Turned into a phone, the bag beside goes; turned back, nothing is left of it.
+        press(session, "F4")
+        session.until("the equipment window beside the bag", lambda: equipment_of(session)["beside"], 3)
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.until("the screen of a phone", lambda: session.js("innerWidth") == PHONE["width"], 3)
+        session.frames(3)
+        if session.read("windows()")["bag"] or equipment_of(session)["beside"] or session.js(
+                "document.getElementById('game-screen').classList.contains('beside-bag')"):
+            raise Failure("on turning to a narrow phone the bag stays beside the equipment window")
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **DESKTOP)
+        session.until("the computer's screen again", lambda: session.js("innerWidth") == DESKTOP["width"], 3)
+        session.frames(3)
+        close_equipment(session)
     finally:
         session.desktop(False)
+    # Two quick taps on Equip ask once, and the server's refusal names the item.
+    select_in_bag(session, items["oneHanded"])
+    equips = sent(session, "CMSG_PLAYER_EQUIP")
+    session.double_tap("bagButton:0")
+    session.until("the dagger equipped", lambda: any(e["item"] == items["oneHanded"] and e["equipped"]
+                                                       for e in session.read("inventory()")), 5)
+    session.wait(0.8)
+    if sent(session, "CMSG_PLAYER_EQUIP") != equips + 1:
+        raise Failure("two quick taps on Equip asked %d times" % (sent(session, "CMSG_PLAYER_EQUIP") - equips))
+    not_now = session.read("text('notice.notNow')")
+    if any(not_now in n for n in session.read("notices()")):
+        raise Failure("two quick taps on Equip said %r" % not_now)
+    dagger = next(e for e in session.read("inventory()") if e["item"] == items["oneHanded"])
+    name = dagger["name"]
+    session.read("receivePacket('SMSG_PLAYER_EQUIP', {ioff2: %d, epos: 0, ok: 0})" % dagger["slot"])
+    session.until("a refusal that names the item", lambda: any(name in n for n in session.read("notices()")), 3)
+    close_bag(session)
     results.append("on a computer F4 opened it beside the bag; a dagger dragged in was equipped and dragged out unequipped")
     close_bag(session)
     close_equipment(session)
@@ -7686,12 +7807,31 @@ def step_outfits(session, args):
         right_ctrl(session, "2")
         expected = sorted(set(first) - {items["twoHanded"]} | set(second))
         session.until("outfit 2 put on over outfit 1", lambda: worn_items(session) == expected, 8)
-        # An outfit of nothing carried (13: Backspace) sends nothing.
+        # An outfit of nothing carried (13: Backspace) sends nothing, and says so.
         before = sent_by_shortcuts(session)
         right_ctrl(session, "Backspace")
-        session.wait(1.0)
+        nothing = session.read("text('outfits.nothing', {n: 13})")
+        session.until("the notice of an empty outfit", lambda: nothing in session.read("notices()"), 3)
+        session.wait(0.5)
         if sent_by_shortcuts(session) != before:
             raise Failure("an empty outfit sent a request")
+        # Over a dialog the keys put no outfit on, as the shortcut keys do nothing there.
+        keeper = find_being(session, args.outfitter)
+        tap_being(session, keeper["id"], lambda: len(session.read("dialog()")["buttons"]) >= 2, "the outfitter's menu")
+        right_ctrl(session, "1")
+        session.wait(1.0)
+        if sent_by_shortcuts(session) != before:
+            raise Failure("Right Ctrl + 1 put an outfit on over a dialog")
+        close_dialog(session)
+        # A Right Ctrl whose release never came (the page lost the focus) is let go by the next key without Ctrl.
+        call = lambda kind, **k: session.cdp.call("Input.dispatchKeyEvent", type=kind, **k)
+        call("rawKeyDown", key="Control", code="ControlRight", windowsVirtualKeyCode=17, location=2, modifiers=2)
+        press(session, "h")
+        call("rawKeyDown", key="1", code="Digit1", windowsVirtualKeyCode=49, modifiers=2)
+        call("keyUp", key="1", code="Digit1", windowsVirtualKeyCode=49, modifiers=2)
+        session.wait(1.0)
+        if sent_by_shortcuts(session) != before:
+            raise Failure("a Right Ctrl let go long ago still put an outfit on")
         # In the chat field Right Ctrl + 1 is no outfit.
         open_chat(session)
         session.tap_control("chatInput")
@@ -7714,10 +7854,20 @@ def step_outfits(session, args):
     session.until("outfit 1 after outfit 15", lambda: outfits_of(session)["number"] == 1, 2)
     outfit_number(session, 2)
     index = [i["item"] for i in outfits_of(session)["items"]].index(items["headGlow"])
+    # A card left open goes when another outfit is shown: what it offered was the outfit before's.
+    session.tap_control("outfitItem:%d" % index)
+    session.until("the item card of an outfit's item", lambda: item_card(session)["open"], 3)
+    session.js("document.getElementById('outfit-next').click()")
+    session.until("outfit 3", lambda: outfits_of(session)["number"] == 3, 2)
+    if item_card(session)["open"]:
+        raise Failure("the item card of outfit 2's item stays open over outfit 3")
+    session.js("document.getElementById('outfit-previous').click()")
+    session.until("outfit 2 again", lambda: outfits_of(session)["number"] == 2, 2)
     session.tap_control("outfitItem:%d" % index)
     card = session.until("the item card of an outfit's item", lambda: (lambda c: c["open"] and c)(item_card(session)), 3)
     if card["buttons"] != [session.read("text('itemCard.outfitRemove')")]:
         raise Failure("the item card of an outfit's item offers %r" % card["buttons"])
+    session.wait(0.4)                    # its button takes no tap right after it opens
     session.tap_control("itemCardAction:0")
     session.until("the item out of outfit 2", lambda: [i["item"] for i in outfits_of(session)["items"]] == [items["oneHanded"]], 3)
 
@@ -7754,9 +7904,21 @@ def step_outfits(session, args):
         raise Failure("after loading the page again the outfits are %r, not %r" % (outfits_of(session)["kept"], kept))
     results.append("the numbers go round; an item taken out by its card; fits the three screens; kept for the "
                    "account and server only, and there after loading the page again")
-    session.read("forgetOutfits()")
+    # Nothing of an outfit carried: it says so and sends nothing.
     close_outfits(session)
     undress(session, args, items)
+    open_outfits(session)
+    outfit_number(session, 2)
+    before = sent_by_shortcuts(session)
+    session.tap_control("outfitPutOn")
+    nothing = session.read("text('outfits.nothing', {n: 2})")
+    session.until("the notice that nothing of outfit 2 is carried", lambda: nothing in session.read("notices()"), 3)
+    session.wait(0.5)
+    if sent_by_shortcuts(session) != before:
+        raise Failure("an outfit of which nothing is carried sent a request")
+    results.append("an outfit of which nothing is carried said %r and sent nothing" % nothing)
+    session.read("forgetOutfits()")
+    close_outfits(session)
     return "; ".join(results)
 
 
@@ -7869,7 +8031,25 @@ def step_twelve_shortcuts(session, args):
     placed("a phone, after the changes", 5)
     results.append("held sideways the twelve in one row; upright the first five, the rest kept, and a new one went "
                    "to an empty place of the five, never to one out of sight")
-    for line in lines + ["#smoke12"]:
+    # Shortcuts only beyond the fifth place: a narrow phone shows no bar at all, not five empty outlines, and a
+    # wide screen shows it again as soon as the screen turns.
+    for line in lines[:5] + ["#smoke12"]:
+        remove_spell_shortcut(session, line)
+    close_skills(session)
+    if not any(shortcuts(session)[5:]) or any(shortcuts(session)[:5]):
+        raise Failure("the bar should hold shortcuts only beyond the fifth place: %r" % shortcuts(session))
+    if session.read("controlBox('shortcut:0')") or session.js("!document.getElementById('shortcut-bar').hidden"):
+        raise Failure("a narrow phone draws the bar with no shortcut it shows")
+    session.desktop(True)
+    try:
+        if not session.read("controlBox('shortcut:5')"):
+            raise Failure("turned into a wide screen, the bar does not show its sixth place")
+    finally:
+        session.desktop(False)
+    if session.js("!document.getElementById('shortcut-bar').hidden"):
+        raise Failure("turned back into a narrow phone, the bar still shows")
+    results.append("with shortcuts only beyond the fifth, no bar on a narrow phone and the bar again on turning wide")
+    for line in lines:
         remove_spell_shortcut(session, line)
     close_skills(session)
     toggle_shortcut_in_bag(session, SHIRT, "remove")
@@ -7880,7 +8060,13 @@ def step_twelve_shortcuts(session, args):
 
 
 def glows_of(entry):
-    return {g["item"]: g["shown"] for g in entry.get("glows") or []}
+    return {g["item"]: g["shown"] for g in entry.get("equipmentGlows") or []}
+
+
+def glow_file(session, item):
+    """The particle effect file the client data gives an item (its equipment glow)."""
+    return session.js("JSON.stringify(webClientDebug.data.item(%d).particles)" % item) and \
+        json.loads(session.js("JSON.stringify(webClientDebug.data.item(%d).particles)" % item))[0]
 
 
 def step_equipment_glows(session, args):
@@ -7899,10 +8085,21 @@ def step_equipment_glows(session, args):
     wear(session, items["headGlow"], True)
     session.until("the hat's glow on the local player", lambda: glows_of(session.read("player()")).get(items["headGlow"]), 6)
     other.until("the second player to see the hat's glow too", lambda: glows_of(being(other, me["name"])).get(items["headGlow"]), 6)
+    # The necklace's effect never ends by itself: only taking it off ends its particles.
+    necklace = glow_file(session, items["glow"])
+    if not session.read("effectsAlive(%s)" % json.dumps(necklace)):
+        raise Failure("no particle of %s alive while the necklace is worn" % necklace)
+    session.wait(3.0)
+    if not session.read("effectsAlive(%s)" % json.dumps(necklace)):
+        raise Failure("the necklace's glow (%s) ended by itself: it cannot show that unequipping ends it" % necklace)
     wear(other, items["glow"], False)
     session.until("the glow to go with the necklace", lambda: not glows_of(being(session, them)).get(items["glow"]), 6)
+    session.until("the necklace's particles to end", lambda: not session.read("effectsAlive(%s)" % json.dumps(necklace)), 4)
+    hat = glow_file(session, items["headGlow"])
     wear(session, items["headGlow"], False)
     session.until("the hat's glow to go", lambda: not glows_of(session.read("player()")).get(items["headGlow"]), 6)
+    session.until("the hat's particles to end on both", lambda: not session.read("effectsAlive(%s)" % json.dumps(hat))
+                  and not other.read("effectsAlive(%s)" % json.dumps(hat)), 4)
     for player in (session, other):
         undress(player, args, items)
     return "a necklace's glow on the second player and a hat's on the local player, each seen by both; both gone when unequipped"
