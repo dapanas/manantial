@@ -513,6 +513,17 @@ def validate_versions():
                     status, "with the new addresses" if 'v/%s/' % newer in body else "without the new addresses"))
             if get("/v/%s/js/a.js" % version)[1].get("Cache-Control") != "no-cache":
                 fail("after a change an address of the old version is still kept for good")
+            # A file whose time of change is past the moment the version was worked out (changed while the files
+            # were looked at, or a clock ahead) may not be in it: served under the version, never kept for good.
+            stat = (client / "js" / "a.js").stat()
+            os.utime(client / "js" / "a.js", ns=(stat.st_atime_ns, time.time_ns() + 3_600_000_000_000))
+            time.sleep(serve.VERSION_REUSE + 0.1)
+            latest = get("/version")[2]
+            for path, cache in (("/v/%s/js/a.js" % latest, "no-cache"), ("/v/%s/js/b.js" % latest, serve.KEPT_FOR_GOOD)):
+                got = get(path)[1].get("Cache-Control")
+                if got != cache:
+                    fail("%s (%s) is served with Cache-Control %r, not %r" % (
+                        path, "changed after the version" if "a.js" in path else "older than the version", got, cache))
         finally:
             server.terminate()
             errors = server.communicate(timeout=10)[1].decode("utf-8", "replace")

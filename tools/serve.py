@@ -23,6 +23,7 @@
                     when any of them does. Never kept by the browser (no-store): a running page asks it to learn
                     that it is out of date
   /v/VERSION/PATH -> a versioned address: the client's own code, style sheet or languages (VERSIONED_FILES) at PATH.
+                    (Kept for good only when the file has not changed since the version was worked out.)
                     The pages are served with their references to those files rewritten to versioned addresses
                     and with the version in a <meta name="client-version">; so a new version is a new address, and
                     a browser that keeps files without asking again (WebKit, an app on an iPhone's home screen)
@@ -615,7 +616,9 @@ class Handler(BaseHTTPRequestHandler):
             # version served now; another version's is served all the same, but asked again.
             if covered(versioned.group(2)[1:], VERSIONED_FILES):
                 file = inside(self.server.client, versioned.group(2)[1:])
-                if versioned.group(1) == self.server.client_version():
+                version, looked = self.server.version_and_time()
+                # Only a file that has not changed since the version was worked out is surely of that version.
+                if file and versioned.group(1) == version and file.stat().st_mtime_ns < looked:
                     cache = KEPT_FOR_GOOD
         elif game and path == "/game.json":
             file = inside(game, "game.json")
@@ -785,16 +788,20 @@ def configure(server, args, data, index):
     server.client = args.client.resolve()
     # The client version, worked out again at most every VERSION_REUSE seconds: so a checkout of new files changes
     # it without restarting, and the forty requests of a page's loading look at the files once.
-    worked_out = {"at": -VERSION_REUSE, "version": None}
+    # Beside it, the time (of the files' clock) the files were looked at: a file changed since then may not be in
+    # the version yet, and is not kept for good under it.
+    worked_out = {"at": -VERSION_REUSE, "version": None, "looked": 0}
     version_lock = threading.Lock()
 
-    def current_version():
+    def version_and_time():
         with version_lock:
             if time.monotonic() - worked_out["at"] >= VERSION_REUSE:
+                worked_out["looked"] = time.time_ns()
                 worked_out["version"] = client_version(server.client)
                 worked_out["at"] = time.monotonic()
-            return worked_out["version"]
-    server.client_version = current_version
+            return worked_out["version"], worked_out["looked"]
+    server.version_and_time = version_and_time
+    server.client_version = lambda: version_and_time()[0]
     # The game's own files: name, language, texts and icons. The app manifest is also built from them.
     server.game = args.game.resolve() if args.game else None
     server.manifest = None

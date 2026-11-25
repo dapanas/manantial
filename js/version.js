@@ -5,7 +5,7 @@
 // languages under versioned addresses (v/<version>/js/main.js…), so a new version is loaded at new addresses that
 // no browser has kept. A page that stays open asks the file server, now and then, which version it serves now
 // (`version`, never kept by the browser); when it is another, the caller decides what to do (main.js: reload by
-// itself outside the game, the new version card in it).
+// itself on the login screen, the new version card in the game).
 // A page served by another web server, without that meta, has no version and never asks.
 
 export const VERSION_CHECK_MS = 5 * 60 * 1000;   // between two checks while the page shows
@@ -20,14 +20,14 @@ export function pageVersion(doc = globalThis.document) {
 
 /**
  * Asks the file server which client version it serves: at start(), whenever the page shows again (visibility,
- * a page brought back from the browser's memory), and every `every` ms while it shows. onOther(version) is
- * called after each check whose answer is not the page's own version. One question at a time; a server that
+ * a page brought back from the browser's memory), and every `every` ms while it shows. onAnswer(version) is
+ * called with each answer, the page's own version or another. One question at a time; a server that
  * does not know `version` (a 404) ends the checks.
  */
 export class VersionCheck {
-  constructor(own, { onOther, every = VERSION_CHECK_MS, fetcher = (...a) => fetch(...a), address = 'version' } = {}) {
+  constructor(own, { onAnswer, every = VERSION_CHECK_MS, fetcher = (...a) => fetch(...a), address = 'version' } = {}) {
     this.own = own;
-    this.onOther = onOther;
+    this.onAnswer = onAnswer;
     this.every = every;
     this.fetcher = fetcher;
     this.address = address;
@@ -75,7 +75,7 @@ export class VersionCheck {
     if (!text || !VERSION_FORM.test(text)) return;
     this.checks++;
     this.served = text;
-    if (text !== this.own && this.onOther) this.onOther(text);
+    if (this.onAnswer) this.onAnswer(text);
   }
 
   stop() {

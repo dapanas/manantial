@@ -764,34 +764,53 @@ function showScreen(id) {
   for (const screen of ['login-screen', 'game-world-screen', 'selection-screen', 'creation-screen', 'game-screen']) {
     $(screen).hidden = screen !== id;
   }
+  if (id === 'login-screen') loginFilled = loginFields();    // as the page leaves it: what a reload would not lose
   drawNewVersion();
 }
 
 // --- the client version ----------------------------------------------------------------------------------
 // The file server writes the version of the client files into the page (version.js); a version check asks it
 // which one it serves now: at the start, when the page shows again and every few minutes. Another one means an
-// update landed while the page was open. Outside the game the page reloads by itself, once whatever is under
-// way there (a login, entering with a character, a field being typed in) is done; in the game, never by itself:
-// the new version card offers the reload, and "Later" puts it away until yet another version comes.
+// update landed while the page was open. The page reloads by itself only on the login screen with no session,
+// as the page filled it (a field changed, a status line such as the reason of a lost connection, a dialog of
+// the screen or a login under way keep it, and it tries again later); never on the game world choice, the
+// characters or in the game. In the game the new version card offers the reload, and "Later" puts it away until
+// yet another version comes. When the file server serves the page's own version again, the card goes.
 // A reload that brought back the page it left (a browser that keeps the page itself) is not tried again for
 // the same version, so the page never reloads in a loop.
 
 const RELOADED_FOR = 'reloadedForVersion';   // sessionStorage: the version the last reload by itself was for
 const RELOAD_RETRY_MS = 10000;               // a reload put off for something under way is tried again after
+const NEW_VERSION_TAPS_AFTER_MS = 500;       // the card's buttons take no tap for this long after it shows
 const ownVersion = pageVersion();
 let versionCheck = null;
 let otherVersion = null;                     // the version served, when it is not the page's own
 let versionLater = null;                     // the version whose card "Later" put away
+let newVersionShownAt = -Infinity;
 let reloadRetry = null;
 let loggingIn = false;                       // a login sent from the login screen that has not ended
+let loginFilled = null;                      // the login form's fields as the page filled them
 
-function onOtherVersion(version) {
+/** The login form's fields: the user, the password and "I'm new". */
+function loginFields() {
+  return JSON.stringify([$('user').value, $('password').value, $('new-account').checked]);
+}
+
+function onVersionAnswer(version) {
+  if (version === ownVersion) {
+    if (otherVersion) log(`client version ${version} served again, this page's own`);
+    otherVersion = null;
+    clearTimeout(reloadRetry);
+    drawNewVersion();
+    return;
+  }
   if (version !== otherVersion) log(`client version ${version} served; this page runs ${ownVersion}`);
   otherVersion = version;
-  if (!$('game-screen').hidden) { drawNewVersion(); return; }
+  drawNewVersion();
+  if ($('login-screen').hidden) return;      // the next check, or the next login screen
   if (reloadWaits()) {
     clearTimeout(reloadRetry);
-    reloadRetry = setTimeout(() => { if (otherVersion) onOtherVersion(otherVersion); }, RELOAD_RETRY_MS);
+    reloadRetry = setTimeout(() => { if (otherVersion) onVersionAnswer(otherVersion); }, RELOAD_RETRY_MS);
     return;
   }
   let reloaded = null;
@@ -806,27 +825,35 @@ function onOtherVersion(version) {
   location.reload();
 }
 
-/** Whether something under way outside the game would be lost to a reload: a login, entering with a
- *  character, creating or deleting one, a field with text in it that has the focus, a dialog of the screen. */
+/** Whether the login screen holds something a reload would lose: a login under way, a field that is not as the
+ *  page filled it, a line on its status (a refusal, the reason of a lost connection), the news or the license. */
 function reloadWaits() {
-  const field = document.activeElement;
-  const typing = field && field.matches('input:not([type="checkbox"]):not([type="radio"]), textarea') && field.value !== '';
-  return loggingIn || choosing.busy || creation.busy || gameWorldChoice.busy || changingCharacter || typing
-    || $('news').open || $('license').open;
+  return loggingIn || loginFilled === null || loginFields() !== loginFilled
+    || $('login-status').textContent !== '' || $('news').open || $('license').open;
 }
 
-/** The new version card: while playing, when another version is served and "Later" did not put it away. */
+/** The new version card: while playing, when another version is served and "Later" did not put it away. Its
+ *  buttons take no tap for a moment after it shows: it comes without the player's doing, under a finger. */
 function drawNewVersion() {
-  $('new-version').hidden = !otherVersion || otherVersion === versionLater || $('game-screen').hidden;
+  const hidden = !otherVersion || otherVersion === versionLater || $('game-screen').hidden;
+  if (!hidden && $('new-version').hidden) newVersionShownAt = performance.now();
+  $('new-version').hidden = hidden;
 }
+
+function newVersionDeaf() { return performance.now() - newVersionShownAt < NEW_VERSION_TAPS_AFTER_MS; }
 
 function setUpVersion() {
   $('new-version-reload').addEventListener('click', () => {
+    if (newVersionDeaf()) return;
     log(`reload for client version ${otherVersion}, asked from the game`);
     location.reload();
   });
-  $('new-version-later').addEventListener('click', () => { versionLater = otherVersion; drawNewVersion(); });
-  versionCheck = new VersionCheck(ownVersion, { onOther: onOtherVersion });
+  $('new-version-later').addEventListener('click', () => {
+    if (newVersionDeaf()) return;
+    versionLater = otherVersion;
+    drawNewVersion();
+  });
+  versionCheck = new VersionCheck(ownVersion, { onAnswer: onVersionAnswer });
   versionCheck.start();
 }
 
@@ -6371,6 +6398,7 @@ function init() {
   // Until it is there the form cannot be sent: the person sees which server a password goes to before it goes.
   $('login-button').disabled = true;
   serversReady = Promise.all([configReady, gameReady]).then(() => {
+    if (!$('login-screen').hidden && loginFilled === null) loginFilled = loginFields();
     buildServerChoice();
     checkServers();
     $('login-button').disabled = false;
@@ -6965,7 +6993,7 @@ window.webClient = {
   /** The client version: the page's own (null when it was served without one), the one the last version check
    *  was answered with, and how many answers came. */
   version: () => ({ own: ownVersion, served: versionCheck ? versionCheck.served : null,
-    checks: versionCheck ? versionCheck.checks : 0 }),
+    checks: versionCheck ? versionCheck.checks : 0, deaf: !$('new-version').hidden && newVersionDeaf() }),
   /** The time between two version checks, in ms (5 minutes by default); the next check comes after it. */
   setVersionCheckEvery: (ms) => { if (versionCheck) versionCheck.setEvery(Math.max(100, Number(ms) || 0)); },
   /** The equipment window: whether it is open, its boxes in the order of equipmentBox:N (slot, the item's id or
