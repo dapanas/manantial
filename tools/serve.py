@@ -524,8 +524,9 @@ class Handler(BaseHTTPRequestHandler):
         """A line of the file server's own about this connection: to the errors with --verbose, beside every
         request, and to the --log file, among the client's lines, so that both are read on one clock."""
         if self.server.verbose:
-            # Under the lock: two connections' lines must not run into each other.
-            with self.server.lock:
+            # Under a lock of its own: two connections' lines must not run into each other, and a stalled
+            # stderr must not hold up the --log file's writers.
+            with self.server.stderr_lock:
                 sys.stderr.write("%s %s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), player_address(self), text))
         if self.server.log is not None:
             self._write_log(text)
@@ -938,7 +939,8 @@ def configure(server, args, data, index):
     server.public = args.public.lower() or None
     server.verbose = args.verbose
     server.log = args.log
-    server.lock = threading.Lock()
+    server.lock = threading.Lock()          # the --log file
+    server.stderr_lock = threading.Lock()   # the lines of --verbose to the errors
     server.passes_made = 0        # WebSocket connections passed on so far: each one's number in the log
     if args.log:
         server.config["log"] = server.public_config["log"] = "log"
