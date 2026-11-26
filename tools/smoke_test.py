@@ -161,11 +161,13 @@ import json
 import os
 import random
 import re
+import select
 import shlex
 import socket
 import struct
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -10590,6 +10592,204 @@ def step_cancelled_login(session, args):
         other.close()
 
 
+
+# --- held connections ---------------------------------------------------------------------------------------
+HOLD = 20.0                  # s a held handshake is kept back: longer than the 12 s a connection has to open
+HELD_LOGIN_WITHIN = 10.0     # s a login may take with its char and its map connection held once each
+
+
+class HoldingRelay:
+    """For step_held_connections: a relay on a free local port in front of the file server. The page is opened
+    through it, so every request of the page and every WebSocket it opens (to the file server's pass-through)
+    go through it, and it passes each connection on as it is. While armed, it holds back the first WebSocket
+    handshake for each destination (the /IP/port its path ends with) that arm() names: that handshake reaches
+    the file server only HOLD seconds later, or at once when the browser gives the connection up, which is what
+    a phone's held handshakes did at the bridge. What it saw: seen, [(destination, held)] in order."""
+
+    def __init__(self, url):
+        address = urllib.parse.urlparse(url)
+        self.upstream = (address.hostname, address.port or 80)
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(64)
+        self.url = "http://127.0.0.1:%d%s" % (self.listener.getsockname()[1], address.path or "/")
+        self.lock = threading.Lock()
+        self.which = None            # while armed: destination -> whether its first handshake is held
+        self.held = set()            # the destinations held since armed
+        self.seen = []
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def arm(self, which):
+        with self.lock:
+            self.which, self.held = which, set()
+
+    def disarm(self):
+        with self.lock:
+            self.which = None
+
+    def close(self):
+        self.disarm()
+        try:
+            self.listener.close()
+        except OSError:
+            pass
+
+    def _accept(self):
+        while True:
+            try:
+                client, _ = self.listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._relay, args=(client,), daemon=True).start()
+
+    def _relay(self, client):
+        upstream = None
+        try:
+            client.settimeout(30)
+            head = b""
+            while b"\r\n\r\n" not in head and len(head) < 65536:
+                chunk = client.recv(65536)
+                if not chunk:
+                    break
+                head += chunk
+            if not head:
+                return
+            first = head.split(b"\r\n", 1)[0].decode("latin-1")
+            destination = None
+            if b"\r\nupgrade: websocket" in head.lower():
+                found = re.search(r"(/[0-9.]+/[0-9]+) HTTP/", first)
+                destination = found.group(1) if found else first
+            held = False
+            with self.lock:
+                if destination and self.which and destination not in self.held and self.which(destination):
+                    self.held.add(destination)
+                    held = True
+                if destination:
+                    self.seen.append((destination, held))
+            given_up = False
+            if held:
+                # A browser sends nothing more before the handshake is answered: what can come is its giving up.
+                client.settimeout(None)
+                if select.select([client], [], [], HOLD)[0]:
+                    try:
+                        given_up = not client.recv(4096)
+                    except OSError:
+                        given_up = True
+            upstream = socket.create_connection(self.upstream, timeout=10)
+            upstream.sendall(head)
+            if given_up:
+                return
+            client.settimeout(None)
+            upstream.settimeout(None)
+            while True:
+                ready, _, _ = select.select([client, upstream], [], [], 600)
+                if not ready:
+                    return
+                for source in ready:
+                    data = source.recv(65536)
+                    if not data:
+                        return
+                    (upstream if source is client else client).sendall(data)
+        except OSError:
+            pass
+        finally:
+            for each in (client, upstream):
+                if each is not None:
+                    try:
+                        each.close()
+                    except OSError:
+                        pass
+
+
+def held_connections(session):
+    """The test API's heldConnections(); a client without it fails here, in words."""
+    if not session.js("typeof window.webClient.heldConnections === 'function'"):
+        raise Failure("the client tells no held connections (the test API has no heldConnections())")
+    return session.read("heldConnections()")
+
+
+def step_held_connections(session, args):
+    """Handshakes held on the way, as a phone's were: a connection that stays opening until the client gives it
+    up, while the servers answer at once whatever reaches them. The second account, in a tab of its own, plays
+    through a relay in front of the file server (HoldingRelay) that holds the first handshake of a login's char
+    connection and of its map connection for longer than a connection has to open (12 s): the client must give
+    each up and open it again by itself, so the login reaches the game well within those 12 s, without an error
+    and saying so in its log. Then the connection is lost and the reconnection's login connection is held: it
+    comes back at its first attempt."""
+    if not args.second_user:
+        raise Skip("no second player given (--second-user)")
+    password = os.environ["SMOKE_SECOND_PASSWORD"]
+    relay = HoldingRelay(args.url)
+    other = None
+    result = []
+    try:
+        other = Session(args.cdp_port, relay.url)
+        step_page(other, args)
+        config = json.loads(other.js("fetch('config.json', {cache: 'no-store'}).then((r) => r.text())"))
+        login = "/%s/%d" % (config.get("gameHost") or "127.0.0.1", config.get("gamePort") or 6901)
+        # The account and its character are made first if the world does not have them yet, with nothing held.
+        login_slot(session)
+        log_in(other, args.second_user, password, args.second_character or args.second_user)
+        other.js("document.getElementById('log-out').click()")
+        other.until("the login screen after logging out", lambda: other.read("windows()")["login"], 10)
+
+        relay.arm(lambda destination: destination != login)
+        seen = len(relay.seen)
+        login_slot(session)
+        started = time.time()
+        submit_login(other, "login", args.second_user, password)
+        other.until("the login with its char and map connections held to end",
+                    lambda: in_game(other) or login_refused(other) or at_creation(other), 40)
+        took = time.time() - started
+        relay.disarm()
+        if not in_game(other):
+            raise Failure("with its char and map connections held, the login did not reach the game (%.1f s): %r"
+                          % (took, other.read("loginStatus()")["text"]))
+        if took > HELD_LOGIN_WITHIN:
+            raise Failure("with its char and map connections held, the login took %.1f s (at most %.0f s)"
+                          % (took, HELD_LOGIN_WITHIN))
+        handshakes = relay.seen[seen:]
+        opened = [destination for destination, held in handshakes if held]
+        if len(opened) != 2 or any([d for d, _ in handshakes].count(d) < 2 for d in opened):
+            raise Failure("the relay did not hold the char and the map connection once each and see each opened "
+                          "again: %r" % handshakes)
+        told = held_connections(other)
+        if sorted(entry["connection"] for entry in told) != ["char", "map"]:
+            raise Failure("the client tells these held connections: %r (one char and one map)" % told)
+        other.wait(1.0)
+        if not other.read("state()")["connected"] or other.read("errors()"):
+            raise Failure("after the held connections the game is not connected, or has errors: %r"
+                          % other.read("errors()"))
+        result.append("a login whose char and map handshakes were held for %.0f s reached the game in %.1f s, "
+                      "each connection opened again after %s ms" % (HOLD, took, "/".join(str(e["after"]) for e in told)))
+
+        # The reconnection takes the same way: its login connection held.
+        other.until("the player to stand still", lambda: not other.read("player()")["moving"], 6)
+        login_slot(session)
+        relay.arm(lambda destination: destination == login)
+        started = time.time()
+        other.js("window.webClient.dropConnection()")
+        attempts = back_in_game(other, "with the reconnection's login connection held")
+        took = time.time() - started
+        relay.disarm()
+        if not any(held for destination, held in relay.seen if destination == login):
+            raise Failure("the relay never held the reconnection's login connection: %r" % relay.seen[-6:])
+        if attempts != 1:
+            raise Failure("with its login connection held, the reconnection came back at attempt %d, not the first"
+                          % attempts)
+        if [e["connection"] for e in held_connections(other)][len(told):] != ["login"]:
+            raise Failure("the client tells these held connections after the reconnection: %r"
+                          % held_connections(other)[len(told):])
+        plays_again(other, "after a reconnection with its login connection held")
+        result.append("a reconnection whose login handshake was held came back at its first attempt in %.1f s"
+                      % took)
+        other.js("document.getElementById('log-out').click()")
+        return "; ".join(result)
+    finally:
+        relay.close()
+        if other:
+            other.close()
+
 def step_password_change(session, args):
     """Changing the password, from the character selection (the Mana client has it there too): the current
     password and the new one twice, with the rules of a new account, refused on the screen when they do not
@@ -13935,6 +14135,7 @@ STEPS = [
     Step("license notice", step_license, "windows"),
     Step("connection lost", step_connection_lost, "connection", wants=("shopkeeper",)),
     Step("cancelled login", step_cancelled_login, "connection account", wants=("second_user",), apart=True),
+    Step("held connections", step_held_connections, "connection account", wants=("second_user",), apart=True),
     Step("news", step_news, "news account connection", wants=("second_user", "servers_url", "update_host"), apart=True),
     Step("one server", step_one_server, "servers account"),
     Step("server list", step_server_list, "servers account connection", wants=("servers_url", "second_user"),
