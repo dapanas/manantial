@@ -13362,9 +13362,12 @@ def step_new_version(session, args):
     on a phone, sideways and on a computer, deaf to a tap right after it shows, gone when the file server serves the
     page's own version again, put away by "Later" until another version comes, and never a reload by itself. Found
     as the connection is lost (a page back from the background, the network down), the card shows over the
-    overlay and takes a tap, on the three screens, without covering the overlay's buttons; "Later" leaves the
-    reconnection going on behind it, which brings the player back. "Reload", tapped over the overlay, loads the
-    page anew in the version served, and the session logs in again."""
+    overlay and takes a tap, on the three screens, without covering the overlay's lines and buttons (also with a
+    longer text), whose text, made taller than the screen, can be scrolled to; "Later" leaves the reconnection
+    going on behind it, which brings the player back. Coming while the overlay already shows, it leaves the
+    overlay's buttons deaf for a moment. Over another overlay (a map that fails to load) with a trade request's
+    card shown, it shows alone, clear of the overlay's lines; "Reload", tapped there, loads the page anew in the
+    version served, and the session logs in again."""
     if not args.client_folder:
         raise Skip("no --client-folder given: the step changes a file's time of change in the folder served, which "
                    "must be named on purpose (test-world/smoke.sh names its own repository)")
@@ -13503,18 +13506,19 @@ def step_new_version(session, args):
                       and connection(session)["status"] != "connected", 8, step=0.1)
         session.wait(0.7)
 
-    def card_over_overlay(screen):
+    def card_over_overlay(screen, lost=True):
         session.frames(2)
-        if connection(session)["status"] == "connected" or not session.read("windows()")["overlay"]:
-            raise Failure("%s: the overlay went while the network was down: %r" % (screen, connection(session)))
+        if not session.read("windows()")["overlay"] or lost and connection(session)["status"] == "connected":
+            raise Failure("%s: the overlay went: %r" % (screen, connection(session)))
         for control in ("newVersionReload", "newVersionLater"):
             if not session.read("controlOnTop(%s)" % json.dumps(control)):
-                raise Failure("%s: the overlay of the lost connection lies over the new version card's %s"
-                              % (screen, control))
+                raise Failure("%s: the overlay lies over the new version card's %s" % (screen, control))
         for control in ("overlayButton", "overlaySecondButton"):
             if session.read("controlOnTop(%s)" % json.dumps(control)) is False:
                 raise Failure("%s: the new version card lies over the overlay's %s" % (screen, control))
-        # A game's longer text (three lines here) leaves the overlay's lines and buttons in view too.
+        # A game's longer text (three lines here), with another card shown too, leaves the overlay's
+        # lines and buttons in view; and an overlay's text taller than the screen can be scrolled to, from its
+        # first line to its buttons. All in one go: the overlay's text is written anew every second.
         text = session.js("document.getElementById('new-version-text').textContent")
         try:
             session.js("document.getElementById('new-version-text').textContent = %s" % json.dumps(" ".join([text] * 3)))
@@ -13529,6 +13533,27 @@ def step_new_version(session, args):
             })()""")
             if covered:
                 raise Failure("%s: the new version card, with a longer text, covers the overlay's %s" % (screen, covered))
+            unreachable = session.js("""(() => {
+              const overlay = document.getElementById('overlay'), line = document.getElementById('overlay-text');
+              const kept = line.textContent;
+              line.textContent = Array(60).fill(kept).join(' ');
+              const reached = (element, where) => {
+                element.scrollIntoView({ block: where, inline: 'nearest' });
+                const b = element.getBoundingClientRect();
+                const y = where === 'start' ? b.top + 6 : b.bottom - 6, x = b.left + b.width / 2;
+                const top = y >= 0 && y < innerHeight ? document.elementFromPoint(x, y) : null;
+                return !!top && (top === element || element.contains(top));
+              };
+              const missed = [['overlay-text', 'start'], ['overlay-button', 'end']]
+                .filter(([id, where]) => !document.getElementById(id).hidden && !reached(document.getElementById(id), where))
+                .map(([id]) => id);
+              line.textContent = kept;
+              overlay.scrollTop = 0;
+              return missed;
+            })()""")
+            if unreachable:
+                raise Failure("%s: with an overlay's text taller than the screen, the overlay's %s cannot be "
+                              "brought into view" % (screen, unreachable))
         finally:
             session.js("document.getElementById('new-version-text').textContent = %s" % json.dumps(text))
     network(True)
@@ -13548,17 +13573,47 @@ def step_new_version(session, args):
     back_in_game(session, "after Later on the new version card")
     if session.js("performance.timeOrigin") != started:
         raise Failure("the page reloaded by itself at Later, with the connection lost")
-    result.append("the card found with the connection lost, over the overlay and usable on the three screens, the "
-                  "overlay's button free; Later leaving the reconnection to bring the player back")
+    result.append("the card found with the connection lost, over the overlay and "
+                  "usable on the three screens, the overlay's lines and buttons clear of it and reachable with a "
+                  "text taller than the screen; Later leaving the reconnection to bring the player back")
 
-    # Again, and now "Reload" from over the overlay.
+    # The card comes while the overlay already shows: the overlay's lines and buttons move, so for a moment they
+    # take no tap either ("Try now" tapped then starts no attempt), and then they do.
     network(True)
+    try:
+        session.js("window.webClient.dropConnection()")
+        session.until("the second attempt's wait, with the network down",
+                      lambda: (lambda c: c["status"] == "waiting" and c["attempt"] == 2)(connection(session)), 15, step=0.1)
+        newer = touch_client(folder, newer, args.url)
+        session.until("the new version card over the overlay", lambda: session.read("windows()").get("newVersion"),
+                      6, step=0.02)
+        before = connection(session)
+        session.tap_control("overlayButton")
+        session.wait(0.3)
+        after = connection(session)
+        if after["attempt"] != before["attempt"] or after["status"] != "waiting":
+            raise Failure("a tap on the overlay's %r right as the card moved it was taken: %r, then %r"
+                          % (before["text"], before, after))
+        session.wait(0.5)
+        session.tap_control("overlayButton")
+        session.until("the tap on Try now once the overlay settled",
+                      lambda: connection(session)["attempt"] > before["attempt"], 3, step=0.05)
+    finally:
+        network(False)
+    back_in_game(session, "after Try now under the new version card")
+    result.append("the overlay's buttons deaf for a moment as the card came over them, then taken")
+
+    # Another overlay than the connection's (a map that fails to load: its button reloads too) with another card
+    # shown, a trade request: the card shows alone over the overlay, not pushed down onto its lines by the other
+    # card; and "Reload" from there.
     newest = touch_client(folder, newer, args.url)
-    session.js("window.webClient.dropConnection()")
-    session.js("document.dispatchEvent(new Event('visibilitychange'))")
-    lost_with_card("a second time")
-    if not session.read("controlOnTop('newVersionReload')"):
-        raise Failure("the overlay of the lost connection lies over the new version card's Reload")
+    feed(session, "SMSG_TRADE_REQUEST", {"char name": "A Rather Long Name Here"})
+    session.until("the trade request's card", lambda: session.read("windows()")["tradeRequest"], 3)
+    feed(session, "SMSG_PLAYER_WARP", {"map name": "no-such-map.gat", "x": 1, "y": 1})
+    session.until("the overlay of a map that failed to load, and the new version card",
+                  lambda: (lambda w: w["overlay"] and w.get("newVersion"))(session.read("windows()")), 8, step=0.1)
+    session.wait(0.7)
+    three_screens(session, args, lambda screen: card_over_overlay(screen, lost=False), "new-version-map-error")
     session.js("window.smokeBeforeReload = true")
     session.tap_control("newVersionReload")
     session.until("the page to load again at Reload", lambda: page_reloaded(session), 15)
@@ -13572,7 +13627,8 @@ def step_new_version(session, args):
     login_slot(session)
     log_in(session, args.user, os.environ["SMOKE_PASSWORD"], args.character)
     in_view(session)
-    result.append("another version brought the card back, and Reload loaded the page and its modules in version %s; "
+    result.append("over a map's failed load with a trade request's card, the card alone over the overlay on the "
+                  "three screens; Reload loaded the page and its modules in version %s; "
                   "logged in again" % newest)
     return "; ".join(result)
 
