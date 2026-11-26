@@ -2,6 +2,7 @@
 // Copyright © 2026 Daniel Pérez and contributors
 // Entry point: the login and character creation screens, the drawing loop, touches and the interface over the map.
 import { log, enable } from './diagnostics.js';
+
 import { t, applyTexts, configureTexts, currentLanguage, useLanguage } from './texts.js';
 import {
   login, backToCharacters, startingStats, isRefusal, isCancelled, isNewPassword, MAX_CHARACTERS, NEW_PASSWORD_MIN,
@@ -16,7 +17,7 @@ import { parseTextCodes, chatRuns } from './text-codes.js';
 import { linkItemNames } from './item-links.js';
 import { KeptWhispers } from './whispers.js';
 import { NewsRead, fetchNews, gameNewsFile, ownNewsFile, hostNewsFile, linkAddress, newsRows, newsMark } from './news.js';
-import { build } from './net.js';
+import { build, heldConnections, tellHeldConnections } from './net.js';
 import { Particles } from './particles.js';
 import { loadSprite, Sprite } from './sprites.js';
 import { ShortcutBar, SHORTCUTS, PHONE_SHORTCUTS, SHORTCUT_KEYS, isChatCommand } from './shortcuts.js';
@@ -27,6 +28,8 @@ import { Sound } from './audio.js';
 import { Settings } from './settings.js';
 import { theme, readTheme, rainbow } from './theme.js';
 import { VersionCheck, pageVersion } from './version.js';
+
+tellHeldConnections(log);      // a held connection opened again goes to the diagnostics log
 
 const $ = (id) => document.getElementById(id);
 const TILES_ON_SHORT_SIDE = 11;  // how many tiles should be visible along the short side of the screen
@@ -7438,6 +7441,9 @@ window.webClient = {
     detail: $('overlay').hidden ? '' : $('overlay-detail').textContent,
     error: !$('overlay').hidden && $('overlay-detail').classList.contains('error'), comebacks: reconnection.comebacks,
     earlierSessions }),
+  /** The held connections this page opened again, oldest first (at most 20): which one (login, char or map),
+   *  after how many ms of opening it was given up, and when (the page's clock, ms). */
+  heldConnections: () => heldConnections.map((entry) => ({ ...entry })),
   /** Loses the connection to the map server as the network would: closes the socket underneath, or with
    *  silently, leaves it open and lets nothing more arrive or leave (a phone that lost the network). */
   dropConnection: (silently = false) => {

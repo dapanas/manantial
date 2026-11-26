@@ -10,7 +10,16 @@ for (const [name, p] of Object.entries(PACKETS)) BY_ID.set(p.id, { name, ...p })
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8');
-const OPEN_TIMEOUT = 12000;   // ms for a connection to open before it is given up as lost
+const OPEN_TIMEOUT = 12000;   // ms in all for a connection to open before it is given up as lost
+const HELD_OPEN = 3500;       // ms a connection may stay opening before it is taken as held and opened again
+
+// The held connections of this page, newest last (at most HELD_KEPT): {connection, after, at}, for the test API.
+const HELD_KEPT = 20;
+export const heldConnections = [];
+let onHeld = null;
+
+/** Who is told, in a line of words, of each held connection opened again (the diagnostics log); null: nobody. */
+export function tellHeldConnections(tell) { onHeld = tell; }
 
 /** 3-byte position: 10 bits of x, 10 of y, 4 of direction. */
 export function buildPos1(x, y, dir = 0) {
@@ -146,33 +155,66 @@ export class Connection {
     this.lost = { sent: [], received: [] };   // for tests: names of packets lost on the way, each way
   }
 
+  /**
+   * Opens the connection. A destination that does not answer can leave the browser waiting for over a minute
+   * without a word, so it is given up after OPEN_TIMEOUT. Within that time, a connection still opening after
+   * HELD_OPEN is a held connection: its handshake held somewhere on the way (seen from a phone now and then: it
+   * reached the bridge only when the client gave the connection up, while the servers answered at once whatever
+   * reached them). It is closed and a fresh one opened in its place, the last of them with all the time left. Nothing travels before a connection opens, so whatever the caller
+   * sends next (the login ids) is the same for a fresh one.
+   */
   open() {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(this.url);
-      ws.binaryType = 'arraybuffer';
-      this.ws = ws;
-      // A destination that does not answer can leave the browser waiting for over a minute without a word.
-      const timeout = setTimeout(() => {
-        reject(new Error(t('error.noResponse', { where: t(`connection.${this.label}`) })));
-        try { ws.close(); } catch { /* already closed */ }
-      }, OPEN_TIMEOUT);
-      ws.onopen = () => { clearTimeout(timeout); this.lastReceived = performance.now(); resolve(this); };
-      ws.onerror = () => {
-        clearTimeout(timeout);
-        reject(new Error(t('error.cannotConnect', { where: t(`connection.${this.label}`) })));
+      const started = performance.now();
+      const where = () => t(`connection.${this.label}`);
+      const attempt = () => {
+        const ws = new WebSocket(this.url);
+        ws.binaryType = 'arraybuffer';
+        this.ws = ws;
+        const left = OPEN_TIMEOUT - (performance.now() - started);
+        const last = left < 2 * HELD_OPEN;
+        const timer = setTimeout(() => {
+          if (this.closed || this.ws !== ws) return;
+          if (last) {
+            reject(new Error(t('error.noResponse', { where: where() })));
+            try { ws.close(); } catch { /* already closed */ }
+            return;
+          }
+          // Given up quietly: whatever it does from now on is nobody's business.
+          ws.onopen = ws.onerror = ws.onclose = ws.onmessage = null;
+          try { ws.close(); } catch { /* already closed */ }
+          const after = Math.round(performance.now() - started);
+          heldConnections.push({ connection: this.label, after, at: Math.round(performance.now()) });
+          if (heldConnections.length > HELD_KEPT) heldConnections.shift();
+          const line = `${this.label}: open held ${after} ms, opening again`;
+          console.warn(line);
+          if (onHeld) { try { onHeld(line); } catch { /* telling must never break the connection */ } }
+          attempt();
+        }, last ? left : HELD_OPEN);
+        ws.onopen = () => { clearTimeout(timer); this.lastReceived = performance.now(); resolve(this); };
+        ws.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error(t('error.cannotConnect', { where: where() })));
+        };
+        this._listen(ws);
       };
-      ws.onmessage = (e) => this._received(new Uint8Array(e.data));
-      ws.onclose = (event) => {
-        if (this.silent) return;     // its close is lost on the way like everything else
-        this.closeInfo = { code: event.code, clean: event.wasClean, byClient: this.closed };
-        this.closed = true;
-        for (const w of this.waiters.splice(0)) {
-          clearTimeout(w.timer);
-          w.reject(new Error(t('error.closed', { where: t(`connection.${this.label}`) })));
-        }
-        if (this.onClose) this.onClose();
-      };
+      attempt();
     });
+  }
+
+  /** What an open socket does with what arrives and with its close. */
+  _listen(ws) {
+    ws.onmessage = (e) => this._received(new Uint8Array(e.data));
+    ws.onclose = (event) => {
+      if (this.silent) return;     // its close is lost on the way like everything else
+      this.closeInfo = { code: event.code, clean: event.wasClean, byClient: this.closed };
+      this.closed = true;
+      for (const w of this.waiters.splice(0)) {
+        clearTimeout(w.timer);
+        w.reject(new Error(t('error.closed', { where: t(`connection.${this.label}`) })));
+      }
+      if (this.onClose) this.onClose();
+    };
   }
 
   send(name, values, tail) {
