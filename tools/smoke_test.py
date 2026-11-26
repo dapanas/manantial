@@ -10610,10 +10610,18 @@ class HoldingStandIn:
     def __init__(self, url):
         address = urllib.parse.urlparse(url)
         self.upstream = (address.hostname, address.port or 80)
+        # On the file server's own address when it is one of this machine's: a browser in a container of its own
+        # reaches the file server there but not this machine's 127.0.0.1. Else on 127.0.0.1.
         self.listener = socket.socket()
-        self.listener.bind(("127.0.0.1", 0))
+        try:
+            self.listener.bind((address.hostname, 0))
+        except OSError:
+            self.listener.close()
+            self.listener = socket.socket()
+            self.listener.bind(("127.0.0.1", 0))
         self.listener.listen(64)
-        self.url = "http://127.0.0.1:%d%s" % (self.listener.getsockname()[1], address.path or "/")
+        host, port = self.listener.getsockname()[:2]
+        self.url = "http://%s:%d%s" % (host, port, address.path or "/")
         self.lock = threading.Lock()
         self.which = None            # while armed: destination -> whether its first handshake is held
         self.held = set()            # the destinations held since armed
