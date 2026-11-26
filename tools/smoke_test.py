@@ -10769,6 +10769,8 @@ def step_held_connections(session, args):
         relay.arm(lambda destination: destination == login)
         started = time.time()
         other.js("window.webClient.dropConnection()")
+        other.until("the client to notice the lost connection", lambda: connection(other)["status"] != "connected",
+                    5, step=0.05)
         attempts = back_in_game(other, "with the reconnection's login connection held")
         took = time.time() - started
         relay.disarm()
