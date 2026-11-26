@@ -14022,7 +14022,7 @@ GROUPS = {
     "skills": "skills and magic: the skills window, raising a skill, focus skills, job level, spells typed and on the shortcut bar, an attack spell, skill failures",
     "storage": "the storage: opened by a chest and by a banker, storing and retrieving, the search, refusals, what closes it, hostile lists, the three screens",
     "sound": "sound effects, music, the unlock, the sound fallback and the settings' switches",
-    "connection": "lost connections and reconnections",
+    "connection": "lost connections and reconnections, held connections",
     "theme": "the neutral look, the theme reaching the canvas, changes of the screen",
     "news": "the news: the news notice at a login, the link question, reading it again, files that fail, the update host, a reconnection, the three screens",
     "servers": "the server list: one server, several, server checks, the pass-through, the game world choice",

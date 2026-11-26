@@ -163,7 +163,9 @@ round, the overlay's `text` and `detail` and whether it shows them as an `error`
 that succeeded) and `earlierSessions` (times an attempt met an earlier session and waited it out);
 `dropConnection()` closes the socket underneath as the network would, and `dropConnection(true)` leaves it open
 but lets nothing more arrive or leave, as a phone that lost the network. The overlay's buttons are
-`overlayButton` and `overlaySecondButton`.
+`overlayButton` and `overlaySecondButton`. `heldConnections()` lists the held connections the page opened again,
+oldest first (at most 20): `connection` (`login`, `char` or `map`), `after` (ms it had been opening when it was
+given up) and `at` (the page's clock, ms).
 For the characters: `characterSelection()` describes the character selection (`open`, its `characters` in the
 order of `characterCard:N` with `name`, `level`, `number`, `selected` and `preview` {`ready`, `checksum`}, the
 index `selected`, the name of the one being deleted (`deleting`) and whether the typed name lets it go

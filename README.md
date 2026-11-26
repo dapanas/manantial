@@ -15,7 +15,7 @@ file server takes with `--game`: a name, texts, icons and a theme (see [the game
 It plays: login and account creation, several characters, walking by touch and by keyboard, NPC dialogs and
 shops, storage, quests, the equipment window and outfits, skills and spells (typed or on the shortcut bar), fighting monsters and other players, dying with the game still in view, trade, parties
 (with their members on the minimap), chat with tabs, whispers, item links and emotes, sound, and coming back by itself after a
-lost connection. [docs/features.md](docs/features.md) describes each feature.
+lost connection (also opening again by itself a connection whose handshake is held on the way). [docs/features.md](docs/features.md) describes each feature.
 
 It does not do everything the Mana client does: the bag's search and bars, among others. [ROADMAP.md](ROADMAP.md) lists
 what is missing by priority, and [docs/mana-comparison.md](docs/mana-comparison.md) compares the two clients

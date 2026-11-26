@@ -194,6 +194,22 @@ when the screen appears and once more when the person presses "Check again": one
 four at a time at most, closed at once, no timer. It does not count against the login server's one login every
 5 s per address. Whoever reaches the page can make it ask; so can anyone who reaches the bridge.
 
+With `--verbose` (to its errors) and with `--log` (to that file, among the client's lines, so both are read on
+one clock) it writes the pass-through log: for each WebSocket connection it passes on, a line when its handshake
+arrives and one when it ends:
+
+```
+… pass-through 12 /192.0.2.10/6122 asked at 13:34:22.458: request 1 of its connection, made 0.002 s before; bridge reached in 1 ms
+… pass-through 12 closed by the browser at 13:34:22.473, after 0.015 s: 0 B up, 0 B down
+```
+
+The time is to the millisecond; "request N of its connection, made S s before" tells whether the browser sent
+the handshake on a connection it had opened long before (S large), or opened the connection only then; "bridge
+reached" how long the bridge took ("bridge not reached" when it could not be). The end says who closed it (the
+browser, the bridge, ten minutes of silence, or an error) and the bytes each way after the handshake. With the
+client's own line for a held connection ("open held …, opening again") a late connection shows whether its
+handshake was late reaching the file server or beyond it.
+
 It is a development server: one thread per connection and no TLS; nothing limits how many connections it
 passes to the bridge, and a silent one is kept for ten minutes. `POST /log` (with `--log`) takes lines from
 anyone who reaches the port, up to 2 MiB in all, after which it writes no more: a file for a test session, not
