@@ -50,16 +50,19 @@ What the client does (`js/reconnection.js`, `World.probe()`, "lost connection an
   The chat history and the shortcut bar survive; the map, beings and inventory come again from the server
   (the inventory is emptied first: the server sends no list when it would be empty). A character that was
   dead comes back alive at its save point, as the server saves it on leaving (`pc_makesavestatus`).
-- **Held connections.** Any connection to the login, char or map server (a login from the login screen, a
-  reconnection, a change of character, a server check) that is still opening 3.5 s after it was asked for is
-  closed and opened again by the client, twice at most, within the same 12 s a connection always had to open
-  (the last one gets what is left, 5 s); only then does the login say that the server did not answer in time.
+- **Held connections.** A connection to the login, char or map server (a login from the login screen, a
+  reconnection, a change of character) that is still opening 3.5 s after it was asked for is closed and opened
+  again by the client, once, within the same 12 s a connection always had to open: the fresh one gets all that
+  is left (8.5 s), so a handshake that is only slow still gets through; only then does the login say that the
+  server did not answer in time. A server check opens one connection only, in its own 5 s.
   Seen from a phone now and then: a handshake that reached the bridge only at the moment the client gave the
   connection up, while the servers answered at once whatever reached them, cost a login 12 s and an error, and
   some seconds of "entering" when it ended sooner. Nothing travels on a connection before it opens, so the fresh
-  one carries the same login ids: the char server keeps the login server's ids until a connection presents them
-  (`0x0065`, `tmwa/src/char/char.cpp`, the `auth_fifo` entry is spent there) and the map server's are spent
-  only when the map server asks the char server about a connection that presented them (`0x2afc`). Each one
+  one carries the same login ids: each server spends them only when a connection presents them. The char server
+  keeps the login server's ids until a connection sends `0x0065` (`tmwa/src/char/char.cpp`, its `auth_fifo`
+  entry is spent there); for the map server the char server's entry is spent when the map server asks about a
+  connection (`0x2afc`), which it does only after that connection sent `0x0072`, and the map server's own
+  `auth_fifo` entry is spent on `0x0072` too (`tmwa/src/map/clif.cpp`, `clif_parse_WantToConnection`). Each one
   opened again goes to the diagnostics log ("char: open held 3502 ms, opening again"), and the file server's
   pass-through log says when each handshake reached it ([Deploying](deploying.md#what-the-file-server-passes-on-and-to-whom)).
 - **Earlier session.** If the server still holds the account in the game, it refuses the entry with

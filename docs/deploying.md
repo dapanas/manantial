@@ -190,8 +190,8 @@ give `--game-host`, or a server list, on any file server others can reach.
 
 **A server check costs the server little, and tells little.** With several servers the login screen asks each
 login server for its version (the request every login starts with, answered to anyone, account or not) once
-when the screen appears and once more when the person presses "Check again": one short connection per server,
-four at a time at most, closed at once, no timer. It does not count against the login server's one login every
+when the screen appears and once more when the person presses "Check again": one short connection per server
+(never opened again when it is held, as a login's may be: a check has its own 5 s), four at a time at most, closed at once, no timer. It does not count against the login server's one login every
 5 s per address. Whoever reaches the page can make it ask; so can anyone who reaches the bridge.
 
 With `--verbose` (to its errors) and with `--log` (to that file, among the client's lines, so both are read on
