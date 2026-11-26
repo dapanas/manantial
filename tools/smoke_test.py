@@ -10596,10 +10596,11 @@ def step_cancelled_login(session, args):
 # --- held connections ---------------------------------------------------------------------------------------
 HOLD = 20.0                  # s a held handshake is kept back: longer than the 12 s a connection has to open
 HELD_LOGIN_WITHIN = 10.0     # s a login may take with its char and its map connection held once each
+ALL_HELD_FAIL = (11.5, 15.0) # s a login with every char handshake held must fail within (12 s and the login's part)
 
 
-class HoldingRelay:
-    """For step_held_connections: a relay on a free local port in front of the file server. The page is opened
+class HoldingStandIn:
+    """For step_held_connections: a stand-in for the way to the file server, on a free local port in front of it. The page is opened
     through it, so every request of the page and every WebSocket it opens (to the file server's pass-through)
     go through it, and it passes each connection on as it is. While armed, it holds back the first WebSocket
     handshake for each destination (the /IP/port its path ends with) that arm() names: that handshake reaches
@@ -10616,12 +10617,14 @@ class HoldingRelay:
         self.lock = threading.Lock()
         self.which = None            # while armed: destination -> whether its first handshake is held
         self.held = set()            # the destinations held since armed
+        self.every = False           # every handshake held, not only the first for each destination
         self.seen = []
         threading.Thread(target=self._accept, daemon=True).start()
 
-    def arm(self, which):
+    def arm(self, which, every=False):
+        """Holds the first handshake for each destination `which` takes, or with every, all of them."""
         with self.lock:
-            self.which, self.held = which, set()
+            self.which, self.held, self.every = which, set(), every
 
     def disarm(self):
         with self.lock:
@@ -10640,9 +10643,9 @@ class HoldingRelay:
                 client, _ = self.listener.accept()
             except OSError:
                 return
-            threading.Thread(target=self._relay, args=(client,), daemon=True).start()
+            threading.Thread(target=self._pass, args=(client,), daemon=True).start()
 
-    def _relay(self, client):
+    def _pass(self, client):
         upstream = None
         try:
             client.settimeout(30)
@@ -10661,7 +10664,8 @@ class HoldingRelay:
                 destination = found.group(1) if found else first
             held = False
             with self.lock:
-                if destination and self.which and destination not in self.held and self.which(destination):
+                if destination and self.which and (self.every or destination not in self.held) \
+                        and self.which(destination):
                     self.held.add(destination)
                     held = True
                 if destination:
@@ -10711,7 +10715,7 @@ def held_connections(session):
 def step_held_connections(session, args):
     """Handshakes held on the way, as a phone's were: a connection that stays opening until the client gives it
     up, while the servers answer at once whatever reaches them. The second account, in a tab of its own, plays
-    through a relay in front of the file server (HoldingRelay) that holds the first handshake of a login's char
+    through a stand-in in front of the file server (HoldingStandIn) that holds the first handshake of a login's char
     connection and of its map connection for longer than a connection has to open (12 s): the client must give
     each up and open it again by itself, so the login reaches the game well within those 12 s, without an error
     and saying so in its log. Then the connection is lost and the reconnection's login connection is held: it
@@ -10719,11 +10723,11 @@ def step_held_connections(session, args):
     if not args.second_user:
         raise Skip("no second player given (--second-user)")
     password = os.environ["SMOKE_SECOND_PASSWORD"]
-    relay = HoldingRelay(args.url)
+    stand_in = HoldingStandIn(args.url)
     other = None
     result = []
     try:
-        other = Session(args.cdp_port, relay.url)
+        other = Session(args.cdp_port, stand_in.url)
         step_page(other, args)
         config = json.loads(other.js("fetch('config.json', {cache: 'no-store'}).then((r) => r.text())"))
         login = "/%s/%d" % (config.get("gameHost") or "127.0.0.1", config.get("gamePort") or 6901)
@@ -10733,25 +10737,25 @@ def step_held_connections(session, args):
         other.js("document.getElementById('log-out').click()")
         other.until("the login screen after logging out", lambda: other.read("windows()")["login"], 10)
 
-        relay.arm(lambda destination: destination != login)
-        seen = len(relay.seen)
+        stand_in.arm(lambda destination: destination != login)
+        seen = len(stand_in.seen)
         login_slot(session)
         started = time.time()
         submit_login(other, "login", args.second_user, password)
         other.until("the login with its char and map connections held to end",
                     lambda: in_game(other) or login_refused(other) or at_creation(other), 40)
         took = time.time() - started
-        relay.disarm()
+        stand_in.disarm()
         if not in_game(other):
             raise Failure("with its char and map connections held, the login did not reach the game (%.1f s): %r"
                           % (took, other.read("loginStatus()")["text"]))
         if took > HELD_LOGIN_WITHIN:
             raise Failure("with its char and map connections held, the login took %.1f s (at most %.0f s)"
                           % (took, HELD_LOGIN_WITHIN))
-        handshakes = relay.seen[seen:]
+        handshakes = stand_in.seen[seen:]
         opened = [destination for destination, held in handshakes if held]
         if len(opened) != 2 or any([d for d, _ in handshakes].count(d) < 2 for d in opened):
-            raise Failure("the relay did not hold the char and the map connection once each and see each opened "
+            raise Failure("the stand-in did not hold the char and the map connection once each and see each opened "
                           "again: %r" % handshakes)
         told = held_connections(other)
         if sorted(entry["connection"] for entry in told) != ["char", "map"]:
@@ -10766,16 +10770,16 @@ def step_held_connections(session, args):
         # The reconnection takes the same way: its login connection held.
         other.until("the player to stand still", lambda: not other.read("player()")["moving"], 6)
         login_slot(session)
-        relay.arm(lambda destination: destination == login)
+        stand_in.arm(lambda destination: destination == login)
         started = time.time()
         other.js("window.webClient.dropConnection()")
         other.until("the client to notice the lost connection", lambda: connection(other)["status"] != "connected",
                     5, step=0.05)
         attempts = back_in_game(other, "with the reconnection's login connection held")
         took = time.time() - started
-        relay.disarm()
-        if not any(held for destination, held in relay.seen if destination == login):
-            raise Failure("the relay never held the reconnection's login connection: %r" % relay.seen[-6:])
+        stand_in.disarm()
+        if not any(held for destination, held in stand_in.seen if destination == login):
+            raise Failure("the stand-in never held the reconnection's login connection: %r" % stand_in.seen[-6:])
         if attempts != 1:
             raise Failure("with its login connection held, the reconnection came back at attempt %d, not the first"
                           % attempts)
@@ -10785,10 +10789,36 @@ def step_held_connections(session, args):
         plays_again(other, "after a reconnection with its login connection held")
         result.append("a reconnection whose login handshake was held came back at its first attempt in %.1f s"
                       % took)
+
+        # Every handshake to the char server held: one connection opened again, and the error in words when the
+        # time a connection has to open is up; no endless opening again.
         other.js("document.getElementById('log-out').click()")
+        other.until("the login screen after logging out", lambda: other.read("windows()")["login"], 10)
+        char = next((destination for destination, held in stand_in.seen[seen:] if held), None)
+        before = len(held_connections(other))
+        login_slot(session)
+        stand_in.arm(lambda destination: destination == char, every=True)
+        started = time.time()
+        submit_login(other, "login", args.second_user, password)
+        other.until("the login with every char handshake held to fail", lambda: login_refused(other) or in_game(other),
+                    HOLD + 10)
+        took = time.time() - started
+        stand_in.disarm()
+        if in_game(other):
+            raise Failure("with every char handshake held the login reached the game")
+        told = [e["connection"] for e in held_connections(other)][before:]
+        words = other.read("loginStatus()")["text"]
+        if not ALL_HELD_FAIL[0] <= took <= ALL_HELD_FAIL[1]:
+            raise Failure("with every char handshake held the login failed after %.1f s (%r), not at about 12 s"
+                          % (took, words))
+        if told != ["char"]:
+            raise Failure("with every char handshake held the client told these held connections: %r (one char)" % told)
+        if not words:
+            raise Failure("with every char handshake held the login failed without words")
+        result.append("with every char handshake held: one opened again, and %r after %.1f s" % (words, took))
         return "; ".join(result)
     finally:
-        relay.close()
+        stand_in.close()
         if other:
             other.close()
 
