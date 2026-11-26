@@ -106,6 +106,11 @@ in `js/main.js`) does the rest:
   Its buttons take no tap for 500 ms after it shows, since it comes without the player's doing, under a finger
   that may be about to tap the map. When the file server serves the page's own version again (an update taken
   back), the card goes. Play goes on under it, and the windows, the chat and the enlarged minimap cover it as they cover the other cards.
+  It is the one card the overlay does not cover: a page back from the background may find, at the same moment,
+  another version and the connection lost. The card then shows over the overlay, the overlay's lines and
+  buttons go to the bottom of the screen, clear of it, and the other cards stay hidden under the overlay.
+  "Reload" mends both (the new version, and a login from the login screen); "Later" puts the card away and
+  the reconnection goes on behind it as before.
 - **Saying which.** The diagnostics' start line carries `client version <version>` (or `none`), and the log
   notes the version a check found and each reload.
 
