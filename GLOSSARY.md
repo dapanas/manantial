@@ -1057,8 +1057,8 @@ The small card that shows over the map, after the others, when a version check f
 while playing: that there is a new version, with "Reload", which loads the page anew (and so leaves the game),
 and "Later", which puts it away until yet another one comes. It goes by itself when the page's own version is
 served again. Play goes on under it; the client never reloads during a game by itself. It is the one card that
-shows over the overlay (a lost connection found as the page comes back, say): "Reload" mends both, and "Later"
-leaves the reconnection going on behind it.
+shows over the overlay, as its first part (a lost connection found as the page comes back, say): "Reload"
+mends both, and "Later" leaves the reconnection going on behind it.
 _Avoid_: update banner, update prompt, toast, notification
 
 **Notice**:

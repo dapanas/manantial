@@ -53,8 +53,9 @@ What the client does (`js/reconnection.js`, `World.probe()`, "lost connection an
 - **Held connections.** A connection to the login, char or map server (a login from the login screen, a
   reconnection, a change of character) that is still opening 3.5 s after it was asked for is closed and opened
   again by the client, once, within the same 12 s a connection always had to open: the fresh one gets all that
-  is left (8.5 s), so a handshake that is only slow still gets through; only then does the login say that the
-  server did not answer in time. A server check opens one connection only, in its own 5 s.
+  is left (8.5 s), so a handshake that is only slow still gets through if it takes up to about 8.5 s; only then
+  does the login say that the server did not answer in time. One that takes between about 8.5 and 12 s, which
+  opened before, now fails: the price, accepted, of not losing a login to a held handshake. A server check opens one connection only, in its own 5 s.
   Seen from a phone now and then: a handshake that reached the bridge only at the moment the client gave the
   connection up, while the servers answered at once whatever reached them, cost a login 12 s and an error, and
   some seconds of "entering" when it ended sooner. Nothing travels on a connection before it opens, so the fresh
@@ -110,10 +111,11 @@ in `js/main.js`) does the rest:
   that may be about to tap the map. When the file server serves the page's own version again (an update taken
   back), the card goes. Play goes on under it, and the windows, the chat and the enlarged minimap cover it as they cover the other cards.
   It is the one card the overlay does not cover: a page back from the background may find, at the same moment,
-  another version and the connection lost. The card then shows over the overlay, the overlay's lines and
-  buttons go to the bottom of the screen, clear of it, and the other cards stay hidden under the overlay.
-  "Reload" mends both (the new version, and a login from the login screen); "Later" puts the card away and
-  the reconnection goes on behind it as before.
+  another version and the connection lost. While both show, the card is the overlay's first part, over its
+  lines and buttons, and the other cards stay under the overlay. "Reload" mends both (the new version, and a
+  login from the login screen); "Later" puts the card away and the reconnection goes on behind it as before.
+  The card going in or out moves the overlay's lines, so its buttons take no tap for 500 ms then, as the card's
+  own. The overlay is centred while it fits and scrolls from its top when it does not.
 - **Saying which.** The diagnostics' start line carries `client version <version>` (or `none`), and the log
   notes the version a check found and each reload.
 
