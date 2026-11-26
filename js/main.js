@@ -855,7 +855,9 @@ function placeNewVersion() {
   const card = $('new-version');
   const inOverlay = !card.hidden && !$('overlay').hidden;
   if ((card.parentElement === $('overlay')) === inOverlay) return;
+  const focused = card.contains(document.activeElement) ? document.activeElement : null;
   if (inOverlay) $('overlay').prepend(card); else $('cards').append(card);
+  if (focused) focused.focus({ preventScroll: true });   // a move takes the focus away: a keyboard keeps its place
   if (!$('overlay').hidden) overlayShiftedAt = performance.now();
   if (!card.hidden) newVersionShownAt = performance.now();
 }
