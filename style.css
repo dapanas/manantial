@@ -1201,13 +1201,6 @@ button.danger:active { background: var(--danger-strong); }
 @media (max-height: 500px) and (min-width: 700px) {
   #cards, #notices:has(.notice.action) ~ #cards { top: calc(8px + var(--safe-top)); }
 }
-/* The overlay (a lost connection, a reconnection) covers the cards, but not the new version card: found as the
-   connection is lost (a page back from the background), its "Reload" mends both, and its "Later" leaves the
-   reconnection going on behind. While the overlay shows, of the cards only that one shows, over it, and the
-   overlay's lines and buttons go to the bottom, clear of it whatever the length of its text. */
-#game-screen:has(> #overlay:not([hidden])) #cards { z-index: 11; }
-#game-screen:has(> #overlay:not([hidden])) #cards > :not(#new-version) { visibility: hidden; }
-#game-screen:has(#new-version:not([hidden])) > #overlay { align-content: end; padding-bottom: calc(24px + var(--safe-bottom)); }
 #death-card, #trade-request, #party-invitation, #new-version {
   pointer-events: auto;
   padding: 10px 12px 12px;
@@ -1401,11 +1394,13 @@ button.danger:active { background: var(--danger-strong); }
 #overlay {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-content: center;
-  justify-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 16px;
   padding: 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--overlay-cover);
   color: var(--text-on-overlay);
   text-align: center;
@@ -1414,6 +1409,15 @@ button.danger:active { background: var(--danger-strong); }
 }
 
 #overlay p { margin: 0; max-width: 34em; }
+/* Centred while it fits; when it does not, it starts at the top and scrolls (auto margins give way, where
+   centring would put its first lines out of reach). */
+#overlay > :first-child { margin-top: auto; }
+#overlay > :last-child { margin-bottom: auto; }
+/* The new version card, while the overlay shows, is its first part (main.js, placeNewVersion): found as the
+   connection is lost (a page back from the background), its "Reload" mends both, and its "Later" leaves the
+   reconnection going on behind. As it is among the cards. */
+#overlay > #new-version { width: 100%; max-width: 420px; flex: none; font-size: 1rem; }
+#overlay > #new-version p { margin: 0 0 8px; max-width: none; }
 #overlay-detail { font-size: 15px; color: color-mix(in srgb, var(--text-on-overlay) 80%, transparent); min-height: 1.4em; }
 #overlay-detail.error { color: var(--danger-on-overlay-soft); }
 #overlay-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }

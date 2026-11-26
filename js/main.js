@@ -789,6 +789,7 @@ let versionCheck = null;
 let otherVersion = null;                     // the version served, when it is not the page's own
 let versionLater = null;                     // the version whose card "Later" put away
 let newVersionShownAt = -Infinity;
+let overlayShiftedAt = -Infinity;           // when the new version card last went into the overlay or out of it
 let reloadRetry = null;
 let loggingIn = false;                       // a login sent from the login screen that has not ended
 let loginFilled = null;                      // the login form's fields as the page filled them
@@ -840,9 +841,26 @@ function drawNewVersion() {
   const hidden = !otherVersion || otherVersion === versionLater || $('game-screen').hidden;
   if (!hidden && $('new-version').hidden) newVersionShownAt = performance.now();
   $('new-version').hidden = hidden;
+  placeNewVersion();
 }
 
 function newVersionDeaf() { return performance.now() - newVersionShownAt < NEW_VERSION_TAPS_AFTER_MS; }
+
+/** The new version card goes into the overlay, as its first part, while both show, and back among the cards
+ *  otherwise: the overlay covers the cards, but not this one (a page back from the background may find another
+ *  version and the connection lost at once; its Reload mends both). The other cards stay under the overlay, and
+ *  the overlay's lines make room for the card. Whatever the move shifts under a finger takes no tap for a
+ *  moment: the card, and the overlay's buttons. */
+function placeNewVersion() {
+  const card = $('new-version');
+  const inOverlay = !card.hidden && !$('overlay').hidden;
+  if ((card.parentElement === $('overlay')) === inOverlay) return;
+  if (inOverlay) $('overlay').prepend(card); else $('cards').append(card);
+  if (!$('overlay').hidden) overlayShiftedAt = performance.now();
+  if (!card.hidden) newVersionShownAt = performance.now();
+}
+
+function overlayDeaf() { return performance.now() - overlayShiftedAt < NEW_VERSION_TAPS_AFTER_MS; }
 
 function setUpVersion() {
   $('new-version-reload').addEventListener('click', () => {
@@ -855,6 +873,8 @@ function setUpVersion() {
     versionLater = otherVersion;
     drawNewVersion();
   });
+  // The overlay shows and goes from many places: the card follows it.
+  new MutationObserver(placeNewVersion).observe($('overlay'), { attributes: true, attributeFilter: ['hidden'] });
   versionCheck = new VersionCheck(ownVersion, { onAnswer: onVersionAnswer });
   versionCheck.start();
 }
@@ -6115,10 +6135,10 @@ function showOverlay(text, buttonText, action, { detail = '', error = false, sec
   $('overlay-detail').classList.toggle('error', error);
   $('overlay-button').hidden = !buttonText;
   $('overlay-button').textContent = buttonText || '';
-  $('overlay-button').onclick = action;
+  $('overlay-button').onclick = action && (() => { if (!overlayDeaf()) action(); });
   $('overlay-second-button').hidden = !second;
   $('overlay-second-button').textContent = second ? second.text : '';
-  $('overlay-second-button').onclick = second ? second.action : null;
+  $('overlay-second-button').onclick = second ? () => { if (!overlayDeaf()) second.action(); } : null;
   $('overlay').hidden = false;
 }
 
