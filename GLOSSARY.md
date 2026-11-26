@@ -13,6 +13,19 @@ The relay that carries the browser's WebSocket connections to the TCP ports of a
 servers. Each server of the server list names its own.
 _Avoid_: proxy, gateway, tunnel
 
+**Pass-through**:
+The file server passing a page's WebSocket connections on, as they are, to a server's bridge, so that the page
+and the game reach the player through one port. Each one gets a number in the file server's log.
+_Avoid_: proxy (that is what the bridge is not called either), forwarding, tunnel
+
+**Held connection**:
+A connection to the login, char or map server that is still opening a few seconds after the client asked for it:
+its handshake held somewhere on the way (the browser, the network, a server in front), not refused. The client
+closes it and opens a fresh one by itself, within the time a connection has to open, and says that the server
+did not answer only when that time is up. Nothing travels on a held connection, so the fresh one carries the
+same login ids.
+_Avoid_: stuck, hung, stalled (a stall is the walk's), timeout (that is the client giving up)
+
 **Game host**:
 The address of a server's login, char and map servers as its bridge reaches them.
 _Avoid_: target, server address
