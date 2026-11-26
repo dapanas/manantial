@@ -805,6 +805,93 @@ def validate_server_list():
     return failures
 
 
+
+# A line of the pass-through log (serve.py, with --log or --verbose): what follows the time and the address.
+PASS_ASKED = re.compile(r"pass-through (\d+) (/[0-9.]+/[0-9]+) asked at \d\d:\d\d:\d\d\.\d{3}: request (\d+) of its "
+                        r"connection, made ([0-9.]+) s before; bridge reached in (\d+) ms$")
+PASS_CLOSED = re.compile(r"pass-through (\d+) closed by the (browser|bridge) at \d\d:\d\d:\d\d\.\d{3}, after "
+                         r"([0-9.]+) s: (\d+) B up, (\d+) B down$")
+PASS_UNREACHED = re.compile(r"pass-through (\d+) (/[0-9.]+/[0-9]+) asked at \d\d:\d\d:\d\d\.\d{3}: request (\d+) of "
+                            r"its connection, made ([0-9.]+) s before; bridge not reached \(.+\)$")
+
+
+def validate_pass_through_log():
+    """tools/serve.py writes, with --log FILE and with --verbose, a line when each WebSocket connection it passes on
+    to a bridge is asked for (its number, its destination, when, the how-manyth request of its HTTP connection,
+    how long that connection was made before, how long the bridge took) and one when it closes (who closed it,
+    after how long, the bytes each way); a bridge that cannot be reached gets one line that says so. Without
+    either option, nothing is written."""
+    failures = 0
+
+    def fail(text):
+        nonlocal failures
+        failures += 1
+        print("FAIL: tools/serve.py: %s" % text)
+
+    with tempfile.TemporaryDirectory() as temp:
+        temp = Path(temp)
+        (temp / "data").mkdir()
+        bridge = FakeBridge()
+        try:
+            log = temp / "client.log"
+            server, port = started(["--data", str(temp / "data"), "--game-host", "127.0.0.1",
+                                    "--bridge", "127.0.0.1:%d" % bridge.port, "--log", str(log), "--verbose"])
+            try:
+                for _ in range(2):
+                    if upgrade(port, "/127.0.0.1/6901") != 101:
+                        fail("a WebSocket for /127.0.0.1/6901 was not passed on to the bridge")
+                time.sleep(0.3)
+            finally:
+                errors = stopped(server)
+            written = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+            # Each line of the file: the time, the address and via=, then the text.
+            texts = [line.split(" ", 3)[3] for line in written if len(line.split(" ", 3)) == 4]
+            asked = [PASS_ASKED.match(text) for text in texts if text.startswith("pass-through ") and " asked " in text]
+            closed = [PASS_CLOSED.match(text) for text in texts if text.startswith("pass-through ") and " closed " in text]
+            if len(asked) != 2 or not all(asked) or len(closed) != 2 or not all(closed):
+                fail("with --log, two WebSockets passed on wrote %r, not a line asked and a line closed for each" % texts)
+            else:
+                numbers = [m.group(1) for m in asked]
+                if len(set(numbers)) != 2 or sorted(numbers) != sorted(m.group(1) for m in closed):
+                    fail("the pass-through lines do not number each connection once: %r" % texts)
+                if any(m.group(3) != "1" for m in asked):
+                    fail("a WebSocket asked on a connection of its own is not told as its request 1: %r" % texts)
+                answer = len(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n")    # FakeBridge's
+                if any((m.group(4), m.group(5)) != ("0", str(answer)) for m in closed):
+                    fail("the pass-through lines count %r bytes up and down, not 0 and the bridge's answer (%d)" % (
+                        [(m.group(4), m.group(5)) for m in closed], answer))
+            if sum(1 for line in errors.splitlines() if PASS_ASKED.search(line) or PASS_CLOSED.search(line)) != 4:
+                fail("with --verbose, the pass-through lines are not written to the errors: %r" % errors[-400:])
+            if "Traceback" in errors:
+                fail("it raised while writing the pass-through log")
+
+            # A bridge that cannot be reached: one line that says so.
+            log.unlink(missing_ok=True)
+            server, port = started(["--data", str(temp / "data"), "--game-host", "127.0.0.1",
+                                    "--bridge", "127.0.0.1:%d" % free_port(), "--log", str(log)])
+            try:
+                if upgrade(port, "/127.0.0.1/6901") != 502:
+                    fail("a WebSocket for a bridge that cannot be reached was not answered 502")
+            finally:
+                errors = stopped(server)
+            texts = [line.split(" ", 3)[3] for line in (log.read_text(encoding="utf-8").splitlines() if log.is_file() else [])]
+            if len(texts) != 1 or not PASS_UNREACHED.match(texts[0]):
+                fail("a bridge that cannot be reached wrote %r, not one line that says so" % texts)
+
+            # Neither option: nothing written.
+            server, port = started(["--data", str(temp / "data"), "--game-host", "127.0.0.1",
+                                    "--bridge", "127.0.0.1:%d" % bridge.port])
+            try:
+                upgrade(port, "/127.0.0.1/6901")
+                time.sleep(0.2)
+            finally:
+                errors = stopped(server)
+            if "pass-through" in errors:
+                fail("without --verbose, the pass-through lines are written: %r" % errors[-200:])
+        finally:
+            bridge.close()
+    return failures
+
 def main():
     failures = 0
     modules = sorted((CLIENT / "js").glob("*.js"))
@@ -831,6 +918,7 @@ def main():
     failures += validate_file_server()
     failures += validate_versions()
     failures += validate_server_list()
+    failures += validate_pass_through_log()
     failures += validate_ci_jobs()
     if failures:
         return 1

@@ -55,6 +55,11 @@ WebSocket-TCP bridge, and /config.json tells the client that the bridge is right
 a single port. With --game-host too, only paths that name that IP are passed. This pass keeps one thread per
 connection, with no limit on how many nor on how long a silent one lasts (10 minutes without a byte): it is a
 development server, and a public game wants a web server in front.
+With --verbose (to the errors) and with --log (to that file, among the client's lines) each connection passed on
+writes the pass-through log: a line when its handshake arrives (its number, the destination, the time to the
+millisecond, which request of its HTTP connection it was and how long after that connection was made, how long
+the bridge took, or that it could not be reached) and one when it ends (who closed it, after how long, the bytes
+each way). A connection that opened late shows there whether it was late reaching this server or beyond it.
 With --servers FILE, in place of --game-host, --game-port, --bridge and --bridge-port, the page offers a list of
 servers of the same game. FILE is a JSON list of objects (see read_servers): "name" and "description", "gameHost"
 (the IPv4 address its game servers announce) and "gamePort" (its login server's, 6901 when absent), "bridge" (IP:PORT
@@ -145,6 +150,8 @@ KEPT_FOR_GOOD = "public, max-age=31536000, immutable"
 # 60 s for 64 KiB is about 1 KiB/s, below a phone on a poor 2G link; nothing is sent in one larger write.
 TIMEOUT = 60
 CHUNK = 65536
+PASS_SILENCE = 600            # seconds a WebSocket passed on to a bridge may stay silent before it is dropped
+LOG_LIMIT = 2 * 1024 * 1024   # bytes the --log file may reach; past them nothing more is written
 MAX_DIGITS = 18                                       # a number read from a request: below 2**63
 
 
@@ -186,6 +193,12 @@ def versioned_page(text, version):
     meta = '<meta name="client-version" content="%s">' % version
     head = re.search(r"<head\b[^>]*>", text, re.I)
     return text[:head.end()] + "\n" + meta + text[head.end():] if head else meta + "\n" + text
+
+
+def clock():
+    """The time of day to the millisecond, for the pass-through log (the log's own lines go to the second)."""
+    now = time.time()
+    return "%s.%03d" % (time.strftime("%H:%M:%S", time.localtime(now)), int(now * 1000) % 1000)
 
 
 def ascii_number(text):
@@ -494,14 +507,37 @@ class Handler(BaseHTTPRequestHandler):
             self._headers(405, "text/plain; charset=utf-8", 0)
             return
         text = self.rfile.read(length).decode("utf-8", "replace")
-        text = "".join(c if c.isprintable() else " " for c in text)
+        self._write_log("".join(c if c.isprintable() else " " for c in text))
+        self._headers(204, "text/plain; charset=utf-8", 0)
+
+    def _write_log(self, text):
+        """Appends a line to the --log file while it is under LOG_LIMIT bytes: when, who, by which name, the text."""
+        file = self.server.log
         with self.server.lock:
-            if not file.exists() or file.stat().st_size < 2 * 1024 * 1024:
+            if not file.exists() or file.stat().st_size < LOG_LIMIT:
                 with file.open("a", encoding="utf-8") as f:
                     via = "".join(c for c in (self.headers.get("Host") or "?")[:80] if c.isprintable() and c != " ")
                     f.write("%s %s via=%s %s\n"
                             % (time.strftime("%Y-%m-%dT%H:%M:%S"), player_address(self), via, text))
-        self._headers(204, "text/plain; charset=utf-8", 0)
+
+    def _note(self, text):
+        """A line of the file server's own about this connection: to the errors with --verbose, beside every
+        request, and to the --log file, among the client's lines, so that both are read on one clock."""
+        if self.server.verbose:
+            sys.stderr.write("%s %s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), player_address(self), text))
+        if self.server.log is not None:
+            self._write_log(text)
+
+    def setup(self):
+        super().setup()
+        self.made = time.monotonic()      # when this HTTP connection was taken
+        self.requests = 0                 # the requests it carried before the one being handled
+
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        finally:
+            self.requests += 1
 
     def _to_bridge(self, address, target):
         """Passes this WebSocket connection, as it is, to the WebSocket-TCP bridge at `address`: so the game
@@ -511,30 +547,50 @@ class Handler(BaseHTTPRequestHandler):
         # machine, and a cookie, a credential or what a proxy in front adds is none of its business.
         passed = [(name, value) for name, value in self.headers.items()
                   if name.lower() in BRIDGE_HEADERS or name.lower().startswith("sec-websocket-")]
+        # The pass-through log (with --verbose or --log): when the handshake got here, on which request of its
+        # HTTP connection and how long after that connection was made, how long the bridge took, and how it
+        # ended. So a connection that is late tells whether it was late reaching this server or beyond it.
+        with self.server.lock:
+            self.server.passes_made += 1
+            number = self.server.passes_made
+        asked, at = time.monotonic(), clock()
+        told = "pass-through %d %s asked at %s: request %d of its connection, made %.3f s before" % (
+            number, target, at, self.requests + 1, asked - self.made)
         try:
             bridge = socket.create_connection(address, timeout=5)
-        except OSError:
+        except OSError as error:
+            self._note("%s; bridge not reached (%s)" % (told, error.strerror or error.__class__.__name__))
             self._headers(502, "text/plain; charset=utf-8", 0)
             return
+        self._note("%s; bridge reached in %d ms" % (told, round((time.monotonic() - asked) * 1000)))
         self.close_connection = True
         client = self.connection
+        up = down = 0
+        ending = "dropped after %d s of silence" % PASS_SILENCE
         try:
             bridge.settimeout(None)
             request = "GET %s HTTP/1.1\r\n%s\r\n" % (target, "".join("%s: %s\r\n" % pair for pair in passed))
             bridge.sendall(request.encode("iso-8859-1"))
             while True:
-                ready, _, _ = select.select([client, bridge], [], [], 600)
+                ready, _, _ = select.select([client, bridge], [], [], PASS_SILENCE)
                 if not ready:
                     break
                 for source in ready:
                     data = source.recv(65536)
                     if not data:
+                        ending = "closed by the %s" % ("browser" if source is client else "bridge")
                         return
                     (bridge if source is client else client).sendall(data)
-        except OSError:
-            pass
+                    if source is client:
+                        up += len(data)
+                    else:
+                        down += len(data)
+        except OSError as error:
+            ending = "broken (%s)" % (error.strerror or error.__class__.__name__)
         finally:
             bridge.close()
+            self._note("pass-through %d %s at %s, after %.3f s: %d B up, %d B down" % (
+                number, ending, clock(), time.monotonic() - asked, up, down))
 
     def _send(self, body):
         """Writes a body in parts of at most CHUNK bytes, each within TIMEOUT (see TIMEOUT)."""
@@ -754,9 +810,10 @@ def parse_args(argv=None):
     ap.add_argument("--servers", type=Path, metavar="FILE",
                     help="a JSON list of servers of the same game for the page to offer, each with its game "
                     "host, port and bridge; in place of --game-host, --game-port, --bridge and --bridge-port")
-    ap.add_argument("--verbose", action="store_true", help="write every request")
+    ap.add_argument("--verbose", action="store_true", help="write every request, and the pass-through log")
     ap.add_argument("--index", action="store_true", help="write the item index and exit")
-    ap.add_argument("--log", type=Path, help="file where the diagnostics the client sends are written")
+    ap.add_argument("--log", type=Path, help="file where the diagnostics the client sends are written, with the "
+                    "pass-through log")
     ap.add_argument("--no-trade", action="store_true",
                     help="turn trading between players off in the client: no trade in the player menu, requests declined")
     args = ap.parse_args(argv)
@@ -879,6 +936,7 @@ def configure(server, args, data, index):
     server.verbose = args.verbose
     server.log = args.log
     server.lock = threading.Lock()
+    server.passes_made = 0        # WebSocket connections passed on so far: each one's number in the log
     if args.log:
         server.config["log"] = server.public_config["log"] = "log"
 
