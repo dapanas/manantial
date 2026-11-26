@@ -13598,10 +13598,16 @@ def step_new_version(session, args):
         session.tap_control("overlayButton")
         session.until("the tap on Try now once the overlay settled",
                       lambda: connection(session)["attempt"] > before["attempt"], 3, step=0.05)
+        # The keyboard's focus on the card's Later stays there as the card goes back among the cards.
+        session.js("document.getElementById('new-version-later').focus()")
     finally:
         network(False)
     back_in_game(session, "after Try now under the new version card")
-    result.append("the overlay's buttons deaf for a moment as the card came over them, then taken")
+    focused = session.js("document.activeElement && document.activeElement.id")
+    if focused != "new-version-later":
+        raise Failure("the focus on the card's Later was lost as the card left the overlay: now on %r" % (focused or "the page"))
+    result.append("the overlay's buttons deaf for a moment as the card came over them, then taken; the focus on "
+                  "Later kept as the card left the overlay")
 
     # Another overlay than the connection's (a map that fails to load: its button reloads too) with another card
     # shown, a trade request: the card shows alone over the overlay, not pushed down onto its lines by the other
