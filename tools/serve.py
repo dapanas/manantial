@@ -58,8 +58,8 @@ development server, and a public game wants a web server in front.
 With --verbose (to the errors) and with --log (to that file, among the client's lines) each connection passed on
 writes the pass-through log: a line when its handshake arrives (its number, the destination, the time to the
 millisecond, which request of its HTTP connection it was and how long after that connection was made, how long
-the bridge took, or that it could not be reached) and one when it ends (who closed it, after how long, the bytes
-each way). A connection that opened late shows there whether it was late reaching this server or beyond it.
+the bridge took, or that it could not be reached) and one when it ends (who closed it, ten minutes of silence, or an
+error; after how long; the bytes each way). A connection that opened late shows there whether it was late reaching this server or beyond it.
 With --servers FILE, in place of --game-host, --game-port, --bridge and --bridge-port, the page offers a list of
 servers of the same game. FILE is a JSON list of objects (see read_servers): "name" and "description", "gameHost"
 (the IPv4 address its game servers announce) and "gamePort" (its login server's, 6901 when absent), "bridge" (IP:PORT
@@ -524,7 +524,9 @@ class Handler(BaseHTTPRequestHandler):
         """A line of the file server's own about this connection: to the errors with --verbose, beside every
         request, and to the --log file, among the client's lines, so that both are read on one clock."""
         if self.server.verbose:
-            sys.stderr.write("%s %s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), player_address(self), text))
+            # Under the lock: two connections' lines must not run into each other.
+            with self.server.lock:
+                sys.stderr.write("%s %s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), player_address(self), text))
         if self.server.log is not None:
             self._write_log(text)
 
@@ -566,7 +568,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         client = self.connection
         up = down = 0
-        ending = "dropped after %d s of silence" % PASS_SILENCE
+        ending = "ended by an error of the file server"     # unless the loop below says how it ended
         try:
             bridge.settimeout(None)
             request = "GET %s HTTP/1.1\r\n%s\r\n" % (target, "".join("%s: %s\r\n" % pair for pair in passed))
@@ -574,6 +576,7 @@ class Handler(BaseHTTPRequestHandler):
             while True:
                 ready, _, _ = select.select([client, bridge], [], [], PASS_SILENCE)
                 if not ready:
+                    ending = "dropped after %d s of silence" % PASS_SILENCE
                     break
                 for source in ready:
                     data = source.recv(65536)
