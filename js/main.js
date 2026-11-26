@@ -2,7 +2,6 @@
 // Copyright © 2026 Daniel Pérez and contributors
 // Entry point: the login and character creation screens, the drawing loop, touches and the interface over the map.
 import { log, enable } from './diagnostics.js';
-
 import { t, applyTexts, configureTexts, currentLanguage, useLanguage } from './texts.js';
 import {
   login, backToCharacters, startingStats, isRefusal, isCancelled, isNewPassword, MAX_CHARACTERS, NEW_PASSWORD_MIN,

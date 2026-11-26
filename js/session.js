@@ -187,7 +187,7 @@ export async function checkServer(server, ms = SERVER_CHECK_WAIT) {
   let timer;
   const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('late')), ms); });
   const asked = (async () => {
-    await connection.open();
+    await connection.open({ heldAfter: null });     // one connection, as the check's time is its own
     // Given up on while it opened (the time ran out): closed already, nothing is asked and nothing waited for.
     if (connection.closed) throw new Error('late');
     connection.send('CMSG_SERVER_VERSION_REQUEST');

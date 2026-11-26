@@ -11,7 +11,7 @@ for (const [name, p] of Object.entries(PACKETS)) BY_ID.set(p.id, { name, ...p })
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8');
 const OPEN_TIMEOUT = 12000;   // ms in all for a connection to open before it is given up as lost
-const HELD_OPEN = 3500;       // ms a connection may stay opening before it is taken as held and opened again
+const HELD_OPEN = 3500;       // ms a connection may stay opening before it is taken as held and opened again, once
 
 // The held connections of this page, newest last (at most HELD_KEPT): {connection, after, at}, for the test API.
 const HELD_KEPT = 20;
@@ -158,21 +158,23 @@ export class Connection {
   /**
    * Opens the connection. A destination that does not answer can leave the browser waiting for over a minute
    * without a word, so it is given up after OPEN_TIMEOUT. Within that time, a connection still opening after
-   * HELD_OPEN is a held connection: its handshake held somewhere on the way (seen from a phone now and then: it
-   * reached the bridge only when the client gave the connection up, while the servers answered at once whatever
-   * reached them). It is closed and a fresh one opened in its place, the last of them with all the time left. Nothing travels before a connection opens, so whatever the caller
-   * sends next (the login ids) is the same for a fresh one.
+   * heldAfter ms (HELD_OPEN unless told otherwise) is a held connection: its handshake held somewhere on the way
+   * (seen from a phone now and then: it reached the bridge only when the client gave the connection up, while the
+   * servers answered at once whatever reached them). It is closed and one fresh connection opened in its place,
+   * once, with all the time that is left; so a handshake that is only slow still has most of the time. With
+   * heldAfter null nothing is opened again (a server check: one connection, and a time of its own). Nothing
+   * travels before a connection opens, so whatever the caller sends next (the login ids) is the same for the
+   * fresh one.
    */
-  open() {
+  open({ heldAfter = HELD_OPEN } = {}) {
     return new Promise((resolve, reject) => {
       const started = performance.now();
       const where = () => t(`connection.${this.label}`);
-      const attempt = () => {
+      const attempt = (last) => {
         const ws = new WebSocket(this.url);
         ws.binaryType = 'arraybuffer';
         this.ws = ws;
         const left = OPEN_TIMEOUT - (performance.now() - started);
-        const last = left < 2 * HELD_OPEN;
         const timer = setTimeout(() => {
           if (this.closed || this.ws !== ws) return;
           if (last) {
@@ -189,8 +191,9 @@ export class Connection {
           const line = `${this.label}: open held ${after} ms, opening again`;
           console.warn(line);
           if (onHeld) { try { onHeld(line); } catch { /* telling must never break the connection */ } }
-          attempt();
-        }, last ? left : HELD_OPEN);
+          // A socket that cannot even be made (a page going away) must still settle the promise.
+          try { attempt(true); } catch (error) { reject(error); }
+        }, last ? left : heldAfter);
         ws.onopen = () => { clearTimeout(timer); this.lastReceived = performance.now(); resolve(this); };
         ws.onerror = () => {
           clearTimeout(timer);
@@ -198,7 +201,7 @@ export class Connection {
         };
         this._listen(ws);
       };
-      attempt();
+      attempt(heldAfter === null || heldAfter >= OPEN_TIMEOUT);
     });
   }
 
