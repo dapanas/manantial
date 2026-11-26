@@ -115,7 +115,8 @@ in `js/main.js`) does the rest:
   lines and buttons, and the other cards stay under the overlay. "Reload" mends both (the new version, and a
   login from the login screen); "Later" puts the card away and the reconnection goes on behind it as before.
   The card going in or out moves the overlay's lines, so its buttons take no tap for 500 ms then, as the card's
-  own. The overlay is centred while it fits and scrolls from its top when it does not.
+  own. The overlay is centred while it fits and scrolls from its top when it does not, clear of a phone's safe
+  areas; the card keeps the keyboard's focus as it moves.
 - **Saying which.** The diagnostics' start line carries `client version <version>` (or `none`), and the log
   notes the version a check found and each reload.
 
