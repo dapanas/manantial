@@ -371,7 +371,8 @@ _Avoid_: category, tree, school (that is a kind of magic, which is one skill)
 
 **Skill points**:
 What a character has left to spend on raising skills. Raising a skill costs as many points as its level, and
-only skills the server says can be raised (the focus skills, in The Mana World) take them.
+only skills the server says can be raised (the focus skills, in The Mana World) take them. The skills window
+says the cost of the skill picked on its raise button.
 _Avoid_: stat points (those raise stats), job points
 
 **Focus skill**:
@@ -380,9 +381,10 @@ deactivates it, and the server says which are active. The skills window marks th
 _Avoid_: pool skill (except in the server's names), stance, passive, buff
 
 **Skills window**:
-The window of the local player's skills, as the Mana client's: a tab per skill set, each skill the character has
-with its icon, name, level and the description of the level it reached, the skill points and the button that
-raises the skill picked; and below, the spell shortcuts. `F5` opens it; its button shows only when the client data
+The window of the local player's skills, as the Mana client's: a tab per skill set, in one row that scrolls
+sideways when they do not fit, each skill the character has with its icon, name, level and the description of
+the level it reached, the job level, the skill points and the button that raises the skill picked, which says
+what that costs; and below, the spell shortcuts. `F5` opens it; its button shows only when the client data
 describes skills.
 _Avoid_: skill dialog, skill tree, abilities window, spell book
 
@@ -656,6 +658,12 @@ _Avoid_: chat log (that is the few recent lines shown over the map), backlog, sc
 **Chat log**:
 The most recent chat lines shown over the map for a moment while the chat window is closed, of every chat tab.
 _Avoid_: chat history, feed
+
+**Chat note**:
+The line right above the chat field that says why the line just written was not sent: the tab it was written
+in was closed, or the party it was for is gone. It stays until the player types or sends again, or opens
+another tab.
+_Avoid_: notice (that is the short message that goes by itself), error, warning, toast
 
 **Announcement**:
 A message the server sends to every player of the server or of one map: an administrator's broadcast or a
@@ -957,8 +965,8 @@ The window that shows the inventory.
 The window of the local player's equipment, as the Mana client's: the local player drawn in the middle and an
 equipment box per equipment slot around it. `F4` and the HUD's button open it. A filled box tapped opens the
 item card with "Unequip"; an empty one, the equipment choice. On a wide screen with room for both (not a phone
-held sideways, unless it has a mouse) the bag can stay open beside it, and with a mouse an item dragged from the
-bag onto it is equipped.
+held sideways, unless it has a mouse) the bag can stay open beside it, and an item dragged from the bag onto it
+is equipped.
 _Avoid_: character window, paper doll, gear window, inventory (that is the items carried)
 
 **Equipment box**:
@@ -972,10 +980,19 @@ slot, each equipped with a tap, or a line that says there are none.
 _Avoid_: picker, dropdown, selector
 
 **Dragging**:
-On a computer, holding the mouse's button on an item and letting it go elsewhere, as in the Mana client: from the
-bag onto the equipment window, to equip it; onto the outfits window, to add it to the outfit shown; and an item
-of an equipment box let go outside the equipment window, to unequip it. A phone has none: taps do all of it.
+Taking an item with the mouse's button held, or with a finger after a hold, and letting it go elsewhere, as in
+the Mana client: from the bag onto the equipment window, to equip it; onto the outfits window, to add it to the
+outfit shown; onto a place of the shortcut bar, which shows every place on screen while an item is dragged, to
+put it there; and an item of an equipment box let go outside the equipment window, to unequip it. By finger
+only on a wide screen with room for the bag beside the equipment window (a tablet), where a finger that moves
+at once still scrolls; a phone has none: taps do all of it.
 _Avoid_: drag and drop, DnD, moving
+
+**Hold**:
+A finger kept still on an item of the bag or an equipment box for a moment (a third of a second) before it
+moves: on a screen with room for dragging, that lifts the item to be dragged. Without the hold, the finger
+scrolls or taps as always.
+_Avoid_: long press (that is the browser's own menu), press and hold, touch and drag
 
 **Outfit**:
 A set of equipment the player saved under a number, 1 to 15, as the Mana client's: a list of items. To put it on
@@ -1009,6 +1026,14 @@ equipped without opening the bag, or a spell cast without typing it. It shows th
 shortcut: on a wide screen all twelve, in a row; on a narrow phone only the first five, and the other seven keep
 their shortcuts for a wide screen.
 _Avoid_: quick bar, hotbar, toolbar, quick slots
+
+**Place choice**:
+Where an item or a spell asked onto the shortcut bar goes, chosen by the player: the windows step aside and the
+bar shows every place on screen, the empty ones too, under a line that names what is being placed. A tap on a
+place, or its number key, puts it there, in place of whatever that place held; Escape, "Cancel" or a tap
+anywhere else puts nothing. Either way the windows come back as they were. Dragging an item onto a place is the
+same choice made in one gesture.
+_Avoid_: pick mode, placement mode, slot selection
 
 **Shortcut**:
 An item, or a spell's line (a spell shortcut), set to one place of the shortcut bar. An item's stays set when
