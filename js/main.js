@@ -4485,9 +4485,12 @@ const HOLD_SLOP_PX = 10;           // a finger that moves farther before that is
 let drag = null;                   // {from: 'bag' | 'equipment', inventorySlot, item, x, y, pointerId, touch, held,
                                    //  timer, ghost}
 let dragEndedAt = -Infinity;
+const DRAG_CLICK_MS = 100;         // a click this soon after a drag's release is the release's own
 
 function onDragStart(e) {
-  if (!world || drag || !e.isPrimary) return;
+  if (!world || !e.isPrimary) return;
+  // A drag whose pointer was never let go here (it went up outside the page, or the browser lost it) ends.
+  if (drag) stopDragging();
   const touch = e.pointerType !== 'mouse';
   if (touch ? !BESIDE_ROOM.matches : e.button !== 0) return;
   const bagSlot = e.target.closest?.('#bag-slots button');
@@ -4573,9 +4576,10 @@ function onDragEnd(e) {
 
 function setUpDragging() {
   $('game-screen').addEventListener('pointerdown', onDragStart);
-  // The click that ends a drag is the drag's: it selects nothing and opens nothing.
+  // The click that ends a drag is the drag's: it selects nothing and opens nothing. It comes right after the
+  // release; a tap a moment later is the player's own.
   $('game-screen').addEventListener('click', (e) => {
-    if (performance.now() - dragEndedAt < 300) { e.stopPropagation(); e.preventDefault(); dragEndedAt = -Infinity; }
+    if (performance.now() - dragEndedAt < DRAG_CLICK_MS) { e.stopPropagation(); e.preventDefault(); dragEndedAt = -Infinity; }
   }, true);
   // A finger that lifted an item drags it: the page does not scroll under it, and its long touch opens no menu.
   window.addEventListener('touchmove', (e) => { if (drag && drag.touch && drag.held) e.preventDefault(); }, { passive: false });
