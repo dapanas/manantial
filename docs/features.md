@@ -876,7 +876,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   item there, in place of whatever that place held (which leaves the bar); Cancel, Escape or a tap anywhere else
   puts nothing, and the tap does nothing else (no walk). Either way the windows come back as they were, the bag
   with its item selected, and the keyboard's focus goes back to the button it was on; at the start it goes to the
-  first place, so Tab and Enter choose too. A dialog, the chat or a window that opens meanwhile ends it, putting
+  first place, so Tab and Enter choose too (Enter and Space choose the place with the focus also when the choice
+  began by a tap). While it shows, a filled place is heard as one whose shortcut would be replaced; a screen that
+  turns (to a narrow phone) redraws the places it offers, and the keys of the places no longer shown choose none. A dialog, the chat or a window that opens meanwhile ends it, putting
   nothing. The same choice comes from the skills window's "To the bar" and its written spells; and an item
   dragged from the bag (or an equipment box) onto a place goes there in one gesture: on a wide screen the bar
   shows every place while an item is dragged, over the windows, above the highest one open.
@@ -916,8 +918,10 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   tablet nothing else does, since the HUD's buttons hide while a window is open. With a mouse a press that moves
   6 px drags. With a finger, only where the bag has that room: a hold (the finger still for 350 ms on an item of
   the bag or a filled box) lifts the item, which then follows the finger, and the page does not scroll under it;
-  a finger that moves more than 10 px before that scrolls, as always, and lifts nothing. A phone, upright or
-  held sideways, has no dragging. Dead, nothing is equipped or unequipped (the dead-player notice). An equip or
+  a finger that moves more than 10 px before that scrolls, as always, and lifts nothing, and a finger lifted where
+  it was put down is a slow tap, which selects the item or opens its card as any tap. Only the bag's items and
+  the equipment boxes hold a touch's moves back (once an item is lifted): scrolling anywhere else never waits for
+  the page's script. A phone, upright or held sideways, has no dragging. Dead, nothing is equipped or unequipped (the dead-player notice). An equip or
   unequip of an inventory slot waits for the server's answer, and a moment (350 ms) after it, before another
   request of that slot goes: a double tap asks once, where the second tap would be refused, or would take off
   what the first put on once the bag's button turned into "Unequip". A refusal (the item's level, the

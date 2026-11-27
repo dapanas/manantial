@@ -106,4 +106,6 @@ They are described in [docs/deploying.md](docs/deploying.md): "[Known limits](do
 Not checked: the attack animations specific to each weapon (bow, spear) and the pieces of the `misc1` and
 `misc2` equipment positions. On real devices: Right Ctrl with a number on a computer's browser (a page may take
 it, but a browser or a system could keep it), dragging with a touchpad, and dragging by finger on a tablet (a hold
-that lifts the item and a finger that scrolls are told apart in a headless browser's emulated touch only).
+that lifts the item and a finger that scrolls are told apart in a headless browser's emulated touch only; a real
+finger trembles, and one that wanders less than 10 px in its first 350 ms still lifts the item, which wants a
+check by hand: that a scroll begun slowly is not taken for a hold, and that a hold is not lost to a tremor).
