@@ -524,7 +524,9 @@ What a dialog gave to or took from the character, listed in the dialog as it hap
 _Avoid_: rewards, prizes, loot
 
 **Shop**:
-An NPC's offer of items to buy, together with the prices it pays for the player's items.
+An NPC's offer of items to buy, together with the prices it pays for the player's items. A purchase or a sale
+the player asked for is **pending** until the server answers it (or a few seconds pass): meanwhile the shop's
+button says so and asks for nothing more.
 _Avoid_: store, market, trade (a trade is between two players)
 
 **Trade**:
