@@ -369,6 +369,8 @@ export default {
   'shop.sellCount': 'Vender {n} por {total}',
   'shop.buyCount': 'Comprar {n} por {total}',
   'shop.short': 'Te faltan {total}',
+  'shop.buying': 'Comprando…',
+  'shop.selling': 'Vendiendo…',
   'shop.price': '{name}, {total}',
   'shop.error.1': 'No te alcanzan las monedas.',
   'shop.error.2': 'Es demasiado peso para llevar.',

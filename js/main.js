@@ -4671,8 +4671,11 @@ function sellable(shop) {
   return [...shop.prices].filter(([index]) => world.inventory.has(index) && !world.inventory.get(index).equipped);
 }
 
-function drawShop() {
+/** Draws the shop. answer, when the server has just answered a purchase or a sale: {done: 'buy' | 'sell' | null},
+ *  done when it went through, and the amount goes back to 1 (as the Mana client's BuyDialog and SellDialog). */
+function drawShop(answer = null) {
   const shop = world.shop;
+  if (answer?.done) shopSelection.amount = 1;
   const box = $('shop');
   if (!shop) {
     if (!box.hidden) { box.hidden = true; updateButtons(); }
@@ -4738,12 +4741,18 @@ function drawShop() {
   $('shop-less').onclick = () => { shopSelection.amount = amount - 1; drawShop(); };
   $('shop-more').onclick = () => { shopSelection.amount = amount + 1; drawShop(); };
   $('shop-max').onclick = () => { shopSelection.amount = chosen.limit; drawShop(); };
-  const button = selling
-    ? createButton(t('shop.sellCount', { n: amount, total: coins(total) }), () => world.shopSell(chosen.key, amount))
-    : createButton(chosen.limit < 1 ? t('shop.short', { total: coins(chosen.price - owned) })
-      : t('shop.buyCount', { n: amount, total: coins(total) }),
-      () => world.shopBuy(chosen.key, amount));
-  button.disabled = chosen.limit < 1;
+  // While a purchase or a sale is pending the button takes no tap, and until the server answers it says so.
+  const waiting = shop.pending && !shop.answered;
+  const ask = () => {
+    if (!(selling ? world.shopSell(chosen.key, amount) : world.shopBuy(chosen.key, amount))) return;
+    drawShop();
+  };
+  const button = createButton(waiting ? t(shop.pending === 'sell' ? 'shop.selling' : 'shop.buying')
+    : selling ? t('shop.sellCount', { n: amount, total: coins(total) })
+      : chosen.limit < 1 ? t('shop.short', { total: coins(chosen.price - owned) })
+        : t('shop.buyCount', { n: amount, total: coins(total) }), ask);
+  button.disabled = (!selling && chosen.limit < 1) || Boolean(shop.pending);
+  if (waiting) button.setAttribute('aria-busy', 'true');
   $('shop-buttons').replaceChildren(button);
 }
 

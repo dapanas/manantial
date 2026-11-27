@@ -190,6 +190,11 @@ const LOOK_HAIR_STYLE = 1, LOOK_WEAPON = 2, LOOK_HAIR_COLOR = 6;
 const ITEM_TYPE_USE = 0;       // tmwa/src/mmo/clif.t.hpp, ItemType::USE
 const EQUIP_ANSWER_MS = 3000;  // how long an equip or unequip waits for the server's answer before another may go
 const EQUIP_SETTLE_MS = 350;   // and after the answer, before another request of the same slot
+// A purchase or a sale is pending until the server's answer (it answers every one: clif_parse_NpcBuyListSend and
+// clif_parse_NpcSellListSend), and for a moment after it, so that the second tap of a double tap asks nothing.
+// One never answered (lost on the way) is given up after SHOP_ANSWER_MS.
+const SHOP_ANSWER_MS = 5000;
+const SHOP_SETTLE_MS = 350;
 
 export class Being {
   constructor(id, type, species, x, y) {
@@ -495,7 +500,8 @@ export class World {
     this.attacking = false;        // the local player is attacking its target
     this.activeNpc = null;         // id of the NPC whose dialog is open
     // Open shop: {npc, mode: 'choose' | 'buy' | 'sell', offer: [{item, price}],
-    // prices: Map(inventory slot -> what the shopkeeper pays per unit)}
+    // prices: Map(inventory slot -> what the shopkeeper pays per unit), pending: 'buy' | 'sell' | null while a
+    // purchase or a sale waits (see SHOP_ANSWER_MS), answered: whether the server has answered it}
     this.shop = null;
     this.attackRange = 1;          // tiles from which the weapon worn reaches (the server reports it)
     // Fighting between players (tmwa/src/map/battle.cpp, battle_check_target; pc.cpp, pc_iskiller). pvpMap: the
@@ -1329,7 +1335,8 @@ export class World {
           this.dialogClose();
           this.events.dialog({ type: 'end' });
         }
-        this.shop = { npc: p.n('block id'), mode: 'choose', offer: [], prices: new Map() };
+        clearTimeout(this._shopTimer);   // a new shop: nothing of the one before waits
+        this.shop = { npc: p.n('block id'), mode: 'choose', offer: [], prices: new Map(), pending: null, answered: false };
         this.events.shop();
         break;
       case 'SMSG_NPC_BUY':
@@ -1345,13 +1352,16 @@ export class World {
         this.events.shop();
         break;
       case 'SMSG_NPC_BUY_RESPONSE':
+        this._shopAnswered('buy');
         if (p.n('fail') !== 0) this.events.notice(t(BUY_FAILURES.includes(p.n('fail')) ? `shop.error.${p.n('fail')}` : 'shop.error.buy'));
-        this.events.shop();
+        this.events.shop({ done: p.n('fail') === 0 ? 'buy' : null });
         break;
       case 'SMSG_NPC_SELL_RESPONSE':
+        this._shopAnswered('sell');
         if (p.n('fail') !== 0) this.events.notice(t(SELL_FAILURES.includes(p.n('fail')) ? `shop.sellError.${p.n('fail')}` : 'shop.error.sell'));
         // The inventory changed: the shopkeeper is asked for the list again, with what is left to sell.
         else if (this.shop && this.shop.mode === 'sell') this.shopRequest('sell');
+        this.events.shop({ done: p.n('fail') === 0 ? 'sell' : null });
         break;
       case 'SMSG_PLAYER_WARP':
         // From here on what comes waits for relocate() (which may run within this call, for the same map).
@@ -2039,19 +2049,45 @@ export class World {
     this.connection.send('CMSG_NPC_BUY_SELL_REQUEST', { 'block id': this.shop.npc, type });
   }
 
+  /** Buys; nothing while a purchase or a sale is pending. Returns whether the request went. */
   shopBuy(item, amount) {
-    if (!this.shop || amount < 1) return;
+    if (!this.shop || amount < 1 || this.shop.pending) return false;
     this.trade.withdrawPending();        // the server refuses to sell to a player with a trade request pending
     this.connection.send('CMSG_NPC_BUY_REQUEST', {}, uint16Pair(amount, item));
+    this._shopWait('buy', false, SHOP_ANSWER_MS);
+    return true;
   }
 
+  /** Sells; nothing while a purchase or a sale is pending. Returns whether the request went. */
   shopSell(slot, amount) {
-    if (!this.shop || amount < 1) return;
+    if (!this.shop || amount < 1 || this.shop.pending) return false;
     this.trade.withdrawPending();
     this.connection.send('CMSG_NPC_SELL_REQUEST', {}, uint16Pair(slot, amount));
+    this._shopWait('sell', false, SHOP_ANSWER_MS);
+    return true;
+  }
+
+  /** Marks a purchase or a sale as pending for `ms`, and the interface is told when it ends. */
+  _shopWait(mode, answered, ms) {
+    const shop = this.shop;
+    clearTimeout(this._shopTimer);
+    shop.pending = mode;
+    shop.answered = answered;
+    this._shopTimer = setTimeout(() => {
+      if (this.shop !== shop) return;
+      shop.pending = null;
+      shop.answered = false;
+      this.events.shop();
+    }, ms);
+  }
+
+  /** The server answered a purchase or a sale: it stays pending a moment more (SHOP_SETTLE_MS). */
+  _shopAnswered(mode) {
+    if (this.shop?.pending === mode && !this.shop.answered) this._shopWait(mode, true, SHOP_SETTLE_MS);
   }
 
   shopClose() {
+    clearTimeout(this._shopTimer);
     this.shop = null;
     this.events.shop();
   }

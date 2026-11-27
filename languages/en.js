@@ -368,6 +368,8 @@ export default {
   'shop.sellCount': 'Sell {n} for {total}',
   'shop.buyCount': 'Buy {n} for {total}',
   'shop.short': 'You are {total} short',
+  'shop.buying': 'Buying…',
+  'shop.selling': 'Selling…',
   'shop.price': '{name}, {total}',
   'shop.error.1': 'You do not have enough coins.',
   'shop.error.2': 'That is too much weight to carry.',
