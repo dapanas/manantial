@@ -7349,11 +7349,24 @@ window.webClient = {
   /** Whether a being can stand on a tile of the current map. */
   walkable: (x, y) => world.map.walkable(x, y),
   beingPoint: (id) => { const b = world.beings.get(id); return b ? testScreenPoint(b.px, b.py - 14) : null; },
+  /** The middle of the part of a named control that shows (CSS pixels): a control partly scrolled out of a row
+   *  that scrolls (a tab of the skills window) is tapped where a finger would, on the part in view. */
   controlPoint: (name) => {
     const element = testElement(name);
     if (!testVisible(element)) return null;
     const box = element.getBoundingClientRect();
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    let left = Math.max(0, box.left), top = Math.max(0, box.top);
+    let right = Math.min(innerWidth, box.right), bottom = Math.min(innerHeight, box.bottom);
+    for (let up = element.parentElement; up && up !== document.body; up = up.parentElement) {
+      const style = getComputedStyle(up);
+      if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+      const clip = up.getBoundingClientRect();
+      left = Math.max(left, clip.left); right = Math.min(right, clip.right);
+      top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom);
+    }
+    // Nothing of it in view: its middle, as before (a test that taps it fails on what is there).
+    if (right <= left || bottom <= top) return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    return { x: (left + right) / 2, y: (top + bottom) / 2 };
   },
   /** The rectangle a named control takes on screen (CSS pixels), or null if it does not show. */
   controlBox: (name) => {

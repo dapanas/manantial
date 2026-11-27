@@ -6,6 +6,9 @@ What a test, or a person at the browser's console, can ask the running client. T
 `window.webClient` (at the end of `js/main.js`) describes the game in plain terms (`player()`, `beings()`,
 `dialog()`, `shop()`, `chat()`, `windows()`) and says where each thing is on screen (`tilePoint`, `beingPoint`,
 `controlPoint`), so that a test can read the state and touch like a player without knowing the internal names.
+`controlPoint(name)` is the middle of the part of the control that shows: a control partly scrolled out of a row or
+a list that scrolls (a tab of the skills window, with a game's longer names on a phone) is tapped on the part in view,
+as a finger would; `controlBox(name)` stays its whole rectangle.
 For the chat: `chat()` gives the players ignored (`ignored`), the history of every tab (`lines`: kind, speaker, recipient, text, the
 `tab` it belongs to, `{kind: general | party | whisper, name}`, its `links` to items and monsters, `{target, label}`, and, for a
 whisper sent, whether it was delivered), who the next line goes to (`recipient`, `toParty`), the open `tab`, every tab of the
