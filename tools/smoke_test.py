@@ -7977,6 +7977,16 @@ def outfit_number(session, number):
     raise Failure("the outfits window never showed outfit %d" % number)
 
 
+EQUIP_SETTLE = 0.5    # seconds: the client asks nothing more of an inventory slot for 350 ms after the server's
+                      # answer (js/world.js EQUIP_SETTLE_MS), so an outfit put on right after another, on the same
+                      # slots, sends nothing; a player's next key comes later than a test's
+
+
+def equipment_settled(session):
+    """Waits until the client takes requests for the slots the last outfit changed."""
+    session.wait(EQUIP_SETTLE)
+
+
 def right_ctrl(session, key):
     """Right Ctrl held with a key: what the Mana client puts outfits on with."""
     named = {"Backspace": ("Backspace", 8), "Insert": ("Insert", 45), "Home": ("Home", 36), "-": ("Minus", 189),
@@ -8035,6 +8045,7 @@ def step_outfits(session, args):
     # Put on by its button: what is not in it comes off first.
     session.tap_control("outfitPutOn")
     session.until("outfit 2 to be worn alone", lambda: worn_items(session) == second, 8)
+    equipment_settled(session)
     results.append("outfit 1 made of what was worn, outfit 2 of two items added; Put on left only outfit 2 worn")
 
     # Right Ctrl + 1 on a computer, the window closed.
@@ -8043,6 +8054,7 @@ def step_outfits(session, args):
     try:
         right_ctrl(session, "1")
         session.until("Right Ctrl + 1 to put outfit 1 on", lambda: worn_items(session) == first, 8)
+        equipment_settled(session)
         if session.read("windows()").get("outfits"):
             raise Failure("Right Ctrl + 1 opened the outfits window")
         # Without "Unequip first", outfit 2 only replaces what takes its slots.
@@ -8053,9 +8065,16 @@ def step_outfits(session, args):
         session.until("outfit 2 not to unequip first", lambda: not outfits_of(session)["unequipFirst"], 2)
         press(session, "o")
         session.until("O to close the outfits window", lambda: not session.read("windows()").get("outfits"), 3)
+        equips = sent(session, "CMSG_PLAYER_EQUIP")
         right_ctrl(session, "2")
         expected = sorted(set(first) - {items["twoHanded"]} | set(second))
-        session.until("outfit 2 put on over outfit 1", lambda: worn_items(session) == expected, 8)
+        try:
+            session.until("outfit 2 put on over outfit 1", lambda: worn_items(session) == expected, 8)
+        except Failure as failure:
+            raise Failure("%s: outfit 1 was %r, outfit 2 %r; worn now %r, not %r; carried %r" % (
+                failure, first, second, worn_items(session), expected,
+                sorted(e["item"] for e in session.read("inventory()"))) + "; %d equips sent, notices %r, kept %r" % (
+                sent(session, "CMSG_PLAYER_EQUIP") - equips, session.read("notices()"), outfits_of(session)["kept"]))
         # An outfit of nothing carried (13: Backspace) sends nothing, and says so.
         before = sent_by_shortcuts(session)
         right_ctrl(session, "Backspace")
