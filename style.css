@@ -946,6 +946,18 @@ button.danger:active { background: var(--danger-strong); }
 
 #chat-form { display: flex; gap: 6px; }
 
+/* Why the line written was not sent, right above the field, until the player types or sends again. */
+#chat-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-small);
+  background: var(--warning-surface);
+  color: var(--warning-text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
 #chat-form input {
   flex: 1;
   min-width: 0;

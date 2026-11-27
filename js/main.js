@@ -1519,6 +1519,7 @@ function leaveGame() {
   keptWhispers = null;
   closeLinkCard();
   heldLine = null;
+  showChatNote(null);
   onlineShown = false;
   playerMenuFor = null;
   partyKickFor = null;
@@ -5403,7 +5404,7 @@ const chatTabs = {
 };
 let keptWhispers = null;         // the account's kept whispers (whispers.js)
 let heldLine = null;             // the tab the next line was being written for went (the party ended, the whisper
-                                 // tab was closed): that line is not sent elsewhere, but held once with this notice
+                                 // tab was closed): that line is not sent elsewhere, but held once with this chat note
 let onlineShown = false;         // the chat window shows who is online in place of the history
 
 /** The tabs in the strip's order: [{key, kind: 'general' | 'party' | 'whisper', name}]. The party tab shows
@@ -5428,12 +5429,21 @@ function ensureWhisperTab(name) {
   return key;
 }
 
+/** The chat note: why the line written was not sent, right above the chat field, where the player looks; it
+ *  stays until the player types or sends again, or opens another tab (showChatNote(null)). A notice would go by
+ *  itself at the top of the screen, unseen. */
+function showChatNote(text) {
+  $('chat-note').textContent = text || '';
+  $('chat-note').hidden = !text;
+}
+
 /** Opens a tab: its lines show, its mark goes, and the next lines go to whom it says. */
 function openChatTab(key) {
   if (!chatTabList().some((tab) => tab.key === key)) key = 'general';
   chatTabs.open = key;
   chatTabs.unread.delete(key);
   heldLine = null;
+  showChatNote(null);
   if (onlineShown) showOnline(false);
   drawChatBar(true);
   if (!$('chat').hidden) drawChatHistory(true);
@@ -6091,15 +6101,16 @@ function onChatFieldKey(e) {
 function submitChat(typed) {
   const text = typed.trim();
   if (!text) return true;
+  showChatNote(null);
   const toParty = chatTabs.open === 'party';
   if (heldLine && !/^[/@]/.test(text)) {
-    showNotice(t(heldLine));
+    showChatNote(t(heldLine));
     heldLine = null;
     return false;
   }
   if (toParty && !world.party.current && !/^[/@]/.test(text)) {
-    showNotice(t('party.notInParty'));
     if (!world.offline) openChatTab('general');
+    showChatNote(t('party.notInParty'));
     drawChatBar();
     return false;
   }
@@ -6382,7 +6393,7 @@ function setUpChat() {
   $('chat-input').addEventListener('keydown', onChatFieldKey);
   $('chat-emotes').addEventListener('click', () => showEmotes($('emote-picker').hidden));
   $('close-emotes').addEventListener('click', () => showEmotes(false));
-  $('chat-input').addEventListener('input', () => { recall = null; });
+  $('chat-input').addEventListener('input', () => { recall = null; showChatNote(null); });
   $('close-chat-online').addEventListener('click', () => showOnline(false));
   const choose = (e) => {
     const li = e.target instanceof Element && e.target.closest('li[data-name]');
@@ -6479,7 +6490,7 @@ const TEST_CONTROLS = {
   shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', overlayButton: 'overlay-button',
   settings: 'open-settings', closeSettings: 'close-settings', settingSound: 'setting-sound',
   settingMusic: 'setting-music-input', settingEffects: 'setting-effects-input', settingNames: 'setting-names',
-  settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs',
+  settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs', chatNote: 'chat-note',
   chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
   creationName: 'creation-name', creationPreviousStyle: 'creation-previous-style', creationNextStyle: 'creation-next-style',
   creationCreate: 'creation-create', creationBack: 'creation-back', bagShortcut: 'bag-shortcut',
@@ -6934,6 +6945,7 @@ window.webClient = {
     return {
       open: !$('chat').hidden, recipient: chatRecipient(), toParty: chatTabs.open === 'party', input: $('chat-input').value,
       typing: document.activeElement === $('chat-input'),
+      note: $('chat-note').hidden ? '' : $('chat-note').textContent,
       tab: tabOf(chatTabs.open),
       tabs: chatTabList().map((tab) => {
         const box = $('chat-tabs').querySelector(`[data-key="${CSS.escape(tab.key)}"]`);
