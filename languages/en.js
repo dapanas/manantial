@@ -244,8 +244,10 @@ export default {
   'shortcuts.out': 'No {name} left.',
   'shortcuts.remove': 'Remove shortcut',
   'shortcuts.removed': 'Shortcut removed: {name}',
-  'shortcuts.full': 'The shortcut bar is full ({n}). Remove a shortcut first.',
   'shortcuts.spell': 'Shortcut {n}: spell {line}',
+  'shortcuts.choose': 'Choose a place on the bar for {name}',
+  'shortcuts.cancel': 'Cancel',
+  'shortcuts.emptyPlace': 'Place {n}, empty',
 
   'status.title': 'Status',
   'status.close': 'Close the status',

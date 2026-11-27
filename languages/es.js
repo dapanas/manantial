@@ -245,8 +245,10 @@ export default {
   'shortcuts.out': 'No te queda {name}.',
   'shortcuts.remove': 'Quitar atajo',
   'shortcuts.removed': 'Atajo quitado: {name}',
-  'shortcuts.full': 'La barra de atajos está llena ({n}). Quita un atajo primero.',
   'shortcuts.spell': 'Atajo {n}: hechizo {line}',
+  'shortcuts.choose': 'Elige un lugar de la barra para {name}',
+  'shortcuts.cancel': 'Cancelar',
+  'shortcuts.emptyPlace': 'Lugar {n}, vacío',
 
   'status.title': 'Estado',
   'status.close': 'Cerrar el estado',

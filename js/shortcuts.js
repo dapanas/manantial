@@ -60,12 +60,14 @@ export class ShortcutBar {
     return length;
   }
 
-  /** Puts an item (its id), or a spell ({spell, skill}), on the first empty place of the first `among` places (the
-   *  ones on screen). Returns false if it was there already, none of those is empty, or a spell has no line. */
-  add(item, among = SHORTCUTS) {
-    const shortcut = typeof item === 'object' ? spellOf(item) : item;
-    const place = this.places.slice(0, among).indexOf(null);
-    if (!shortcut || this.has(shortcut) || place < 0) return false;
+  /** Puts an item (its id), or a spell ({spell, skill}), on the place the player chose, in place of whatever it
+   *  held; one that was on another place leaves it, empty. Returns false for a place out of the bar, or a spell
+   *  without a line. */
+  put(item, place) {
+    const shortcut = item && typeof item === 'object' ? spellOf(item) : item;
+    if (!shortcut || !Number.isInteger(place) || place < 0 || place >= SHORTCUTS) return false;
+    const was = this.places.findIndex((held) => same(held, shortcut));
+    if (was >= 0) this.places[was] = null;
     this.places[place] = shortcut;
     this._save();
     return true;

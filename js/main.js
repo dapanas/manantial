@@ -1520,6 +1520,8 @@ function leaveGame() {
   closeLinkCard();
   heldLine = null;
   showChatNote(null);
+  placeChoice = null;
+  $('place-choice').hidden = true;
   onlineShown = false;
   playerMenuFor = null;
   partyKickFor = null;
@@ -2799,6 +2801,7 @@ function onKeyDown(e) {
     return;
   }
   if (e.metaKey || e.altKey) return;
+  if (!e.ctrlKey && placeChoiceKeys(e, e.key.toLowerCase())) { e.preventDefault(); return; }
   // Enter and Space on a button reached with Tab press that button, as on any page.
   if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof Element
     && e.target.closest('button, [role="button"]') && e.target.matches(':focus-visible')) return;
@@ -3250,7 +3253,13 @@ function updateButtons() {
   $('open-party').hidden = !free || inParty;
   $('party-list').hidden = !free || !inParty;
   placeCards();
-  $('shortcut-bar').hidden = !free || !shownLength();
+  placeChoiceTakenOver();
+  $('game-screen').classList.toggle('choosing-place', !!placeChoice);
+  $('shortcut-bar').hidden = placeChoice ? false : !free || !shownLength();
+  // The place choice's line goes over the bar, however many rows it has.
+  if (placeChoice && !placeChoice.dragging) {
+    $('place-choice-card').style.bottom = `${Math.max(0, innerHeight - $('shortcut-bar').getBoundingClientRect().top + 8)}px`;
+  }
   // The chat log goes over the bar: style.css puts it over one row; a second row (a wide screen too narrow for
   // twelve in one) lifts it by that much more.
   const extra = $('shortcut-bar').hidden ? 0 : Math.max(0, $('shortcut-bar').offsetHeight - 46);
@@ -3940,7 +3949,7 @@ function markSkillTabs() {
 function toggleSpellShortcut(spell) {
   if (!shortcutBar) return;
   if (shortcutBar.has(spell)) shortcutBar.remove(spell);
-  else if (!shortcutBar.add(spell, shownPlaces())) showNotice(t('shortcuts.full', { n: shownPlaces() }));
+  else { startPlaceChoice(spell); return; }
   drawHud();
   drawSkills();
 }
@@ -3952,10 +3961,8 @@ function addWrittenSpell() {
   // A chat command would go out as a line for everyone around: the chat field is where it runs.
   if (isChatCommand(line)) { showNotice(t('spells.command')); return; }
   if (shortcutBar.has({ spell: line })) { showNotice(t('spells.already')); return; }
-  if (!shortcutBar.add({ spell: line, skill: null }, shownPlaces())) { showNotice(t('shortcuts.full', { n: shownPlaces() })); return; }
-  $('spell-line').value = '';
-  drawHud();
-  drawSkills();
+  // Once placed, the field is emptied for the next one; a choice cancelled leaves the line written.
+  startPlaceChoice({ spell: line, skill: null }, () => { $('spell-line').value = ''; });
 }
 
 function setUpSkills() {
@@ -4019,12 +4026,23 @@ function shownLength() {
 function drawShortcuts() {
   const bar = $('shortcut-bar');
   if (!shortcutBar) return;
-  const states = shortcutBar.places.slice(0, shownLength()).map((item) => (item === null ? null : shortcutState(item)));
+  // While a place is chosen, every place on screen shows, and each one takes the shortcut.
+  const choosing = placeChoice ? (placeChoice.dragging ? 'dragging' : 'choosing') : '';
+  const states = shortcutBar.places.slice(0, choosing ? shownPlaces() : shownLength())
+    .map((item) => (item === null ? null : shortcutState(item)));
   const drawn = JSON.stringify([states.map((s) => s && (s.spell ? [s.spell, s.icon] : [s.item, s.amount, s.equipped, s.stacks])),
-    currentLanguage()]);
+    currentLanguage(), choosing]);
   if (drawn !== shortcutsDrawn) {
     shortcutsDrawn = drawn;
     bar.replaceChildren(...states.map((state, place) => {
+      if (!state && choosing) {
+        const b = createButton('', () => endPlaceChoice(place), 'shortcut empty');
+        b.dataset.place = place;
+        b.dataset.key = SHORTCUT_KEYS[place];
+        b.setAttribute('aria-label', t('shortcuts.emptyPlace', { n: place + 1 }));
+        b.dataset.number = place + 1;
+        return b;
+      }
       if (!state) {
         // An empty place before a shortcut: it only keeps the later ones where they were.
         const gap = document.createElement('div');
@@ -4036,7 +4054,7 @@ function drawShortcuts() {
       }
       if (state.spell) {
         // A spell: the icon of the skill that gave it, or else its first word.
-        const b = createButton('', () => triggerShortcut(place), 'shortcut spell');
+        const b = createButton('', () => (placeChoice ? endPlaceChoice(place) : triggerShortcut(place)), 'shortcut spell');
         if (state.icon) b.append(createSkillIcon(state.icon));
         else {
           const word = document.createElement('span');
@@ -4051,7 +4069,7 @@ function drawShortcuts() {
         b.addEventListener('contextmenu', (e) => e.preventDefault());
         return b;
       }
-      const b = createButton('', () => triggerShortcut(place),
+      const b = createButton('', () => (placeChoice ? endPlaceChoice(place) : triggerShortcut(place)),
         `shortcut${state.amount ? '' : ' out'}${state.equipped ? ' equipped' : ''}`);
       b.append(createIcon(state.item));
       // The amount, for what stacks; and always a 0 for what ran out.
@@ -4096,11 +4114,84 @@ function removeShortcut(item) {
   drawHud();
 }
 
-/** The bag's shortcut button: puts the item on the first empty place of the shortcut bar, or removes it if it is there. */
+/** The bag's shortcut button: the place choice for the item, or removes it if it is on the bar. */
 function toggleShortcut(item) {
   if (shortcutBar.has(item)) shortcutBar.remove(item);
-  else if (!shortcutBar.add(item, shownPlaces())) showNotice(t('shortcuts.full', { n: shownPlaces() }));
+  else { startPlaceChoice(item); return; }
   drawHud();
+}
+
+// --- place choice -------------------------------------------------------------------------------------------
+// Where an item or a spell asked onto the shortcut bar goes is the player's choice, as dragging it onto a place of
+// the Mana client's shortcut window is: the windows step aside, the bar shows every place on screen, the empty
+// ones too, under a line that names what is placed, and a tap on a place or its number key puts it there, in
+// place of whatever it held. Escape, Cancel or a tap anywhere else puts nothing. Either way the windows come back
+// as they were, and the keyboard's focus to where it was. While an item is dragged the bar shows the same way,
+// over the windows, without the line (dragging, below).
+
+let placeChoice = null;    // {shortcut, done, reopen: the windows to show again, focus: the id that had the focus}
+                           // or, while an item is dragged, {shortcut, dragging: true}
+
+/** What a shortcut is called on the place choice's line: an item's name, or a spell's line as the bar names it. */
+function shortcutName(shortcut) {
+  return typeof shortcut === 'object' ? shortcut.spell.split('<TARGET>').join(t('spells.target')) : data.item(shortcut).name;
+}
+
+/** Asks the player where an item (its id) or a spell ({spell, skill}) goes; done() runs once it is placed. */
+function startPlaceChoice(shortcut, done = null) {
+  if (!shortcutBar || !world) return;
+  const reopen = WINDOWS.filter((id) => !$(id).hidden);
+  const focus = document.activeElement && document.activeElement !== document.body ? document.activeElement.id || null : null;
+  closeLinkCard();
+  for (const id of WINDOWS) $(id).hidden = true;
+  placeChoice = { shortcut, done, reopen, focus };
+  $('place-choice-text').textContent = t('shortcuts.choose', { name: shortcutName(shortcut) });
+  $('place-choice').hidden = false;
+  drawShortcuts();
+  updateButtons();
+  $('shortcut-bar').querySelector('[data-place]')?.focus({ preventScroll: true });
+}
+
+/** Ends the place choice: the shortcut goes to `place`, or nowhere with null; the windows come back. */
+function endPlaceChoice(place) {
+  const choice = placeChoice;
+  if (!choice || choice.dragging) return;
+  placeChoice = null;
+  $('place-choice').hidden = true;
+  if (place !== null && shortcutBar.put(choice.shortcut, place) && choice.done) choice.done();
+  if (!panelInTheWay() && $('chat').hidden) for (const id of choice.reopen) $(id).hidden = false;
+  drawHud();
+  updateButtons();
+  if (!$('skills').hidden) drawSkills();
+  if (choice.focus && $(choice.focus) && !$(choice.focus).closest('[hidden]')) $(choice.focus).focus({ preventScroll: true });
+}
+
+/** A place choice that something else took over (a dialog, the chat, a window opened by key) ends, putting nothing
+ *  and opening nothing again. */
+function placeChoiceTakenOver() {
+  if (!placeChoice || placeChoice.dragging) return;
+  const taken = !$('dialog').hidden || !$('chat').hidden || !$('shop').hidden || !$('trade').hidden
+    || !$('storage').hidden || !$('overlay').hidden || WINDOWS.some((id) => !$(id).hidden);
+  if (!taken) return;
+  placeChoice = null;
+  $('place-choice').hidden = true;
+  drawShortcuts();
+}
+
+/** The keys of the place choice: a number key, - or = puts the shortcut on that place, Escape puts it nowhere.
+ *  Returns whether the key was the choice's. */
+function placeChoiceKeys(e, key) {
+  if (!placeChoice || placeChoice.dragging) return false;
+  if (key === 'escape') { if (!e.repeat) endPlaceChoice(null); return true; }
+  const place = SHORTCUT_KEYS.indexOf(key);
+  if (place >= 0 && place < shownPlaces()) { if (!e.repeat) endPlaceChoice(place); return true; }
+  return false;
+}
+
+function setUpPlaceChoice() {
+  $('place-choice-cancel').addEventListener('click', () => endPlaceChoice(null));
+  // A tap anywhere but the bar and the line: nothing is placed, and the tap does nothing else (no walk).
+  $('place-choice').addEventListener('click', (e) => { if (e.target === $('place-choice')) endPlaceChoice(null); });
 }
 
 // --- equipment window --------------------------------------------------------------------------------------
@@ -6486,6 +6577,7 @@ function init() {
   setUpEquipment();
   setUpOutfits();
   setUpDragging();
+  setUpPlaceChoice();
   setUpShop();
   setUpTrade();
   setUpStorage();
@@ -6526,7 +6618,7 @@ const TEST_CONTROLS = {
   settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs', chatNote: 'chat-note',
   chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
   creationName: 'creation-name', creationPreviousStyle: 'creation-previous-style', creationNextStyle: 'creation-next-style',
-  creationCreate: 'creation-create', creationBack: 'creation-back', bagShortcut: 'bag-shortcut',
+  creationCreate: 'creation-create', creationBack: 'creation-back', bagShortcut: 'bag-shortcut', placeChoice: 'place-choice-card', placeChoiceCancel: 'place-choice-cancel',
   noticeButton: 'notice-button', closeKeys: 'close-keys', overlaySecondButton: 'overlay-second-button',
   changeCharacter: 'change-character', logOut: 'log-out', loginLicense: 'login-license',
   settingsLicense: 'settings-license', closeLicense: 'close-license', licenseBody: 'license-body',
@@ -6856,6 +6948,12 @@ window.webClient = {
   /** The shortcut bar: always one entry per place, in the order of shortcut:N, null for an empty place. Per
    *  shortcut its item and name, how many the character has (0: it ran out and the shortcut stays), whether
    *  one is equipped, and whether a tap uses the item (true) or equips and unequips it (false). */
+  /** The place choice: whether it shows (open, also while an item is dragged, then with dragging true), what is
+   *  being placed (name), how many places it offers (places: those on screen) and its line (text, '' while
+   *  dragging). */
+  placeChoice: () => ({ open: !!placeChoice, dragging: !!placeChoice?.dragging,
+    name: placeChoice ? shortcutName(placeChoice.shortcut) : '', places: placeChoice ? shownPlaces() : 0,
+    text: placeChoice && !placeChoice.dragging ? $('place-choice-text').textContent : '' }),
   shortcuts: () => (shortcutBar ? shortcutBar.places : new Array(SHORTCUTS).fill(null)).map((item) => {
     if (item === null) return null;
     const s = shortcutState(item);

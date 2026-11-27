@@ -7053,8 +7053,8 @@ def shortcut_of(session, item):
 
 
 def shortcut_items(session):
-    """The item of each place of the shortcut bar, None for an empty place."""
-    return [s and s["item"] for s in shortcuts(session)]
+    """The item of each place of the shortcut bar, None for an empty place or a spell."""
+    return [s and s.get("item") for s in shortcuts(session)]
 
 
 def sent_by_shortcuts(session):
@@ -8414,8 +8414,12 @@ def step_place_choice(session, args):
     session.desktop(True)
     try:
         select_in_bag(session, SHIRT)
+        # Reached as Tab reaches it: after a key, the focus put on it shows (:focus-visible), and Enter presses it.
+        press(session, "Shift")
         session.js("document.getElementById('bag-shortcut').focus()")
-        press(session, "Enter")
+        for kind in ("keyDown", "keyUp"):      # with the character it types, which is what presses a button
+            session.cdp.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13,
+                             **({"text": "\r"} if kind == "keyDown" else {}))
         choice = session.until("Enter on the bag's button to start the place choice",
                                lambda: (lambda c: c["open"] and c)(place_choice(session)), 3)
         first = session.js("document.activeElement.closest('#shortcut-bar') ? document.activeElement.dataset.place : null")
