@@ -4489,8 +4489,11 @@ def step_party(session, args):
             if (dot["x"], dot["y"]) != (there["x"], there["y"]) or not dot["seen"]:
                 raise Failure("the party dot of %s is at (%r, %r), not at (%d, %d)" % (there["name"], dot["x"], dot["y"], there["x"], there["y"]))
         full = other.read("player()")
-        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": them["id"], "hp": full["maxHp"] // 4, "max hp": full["maxHp"]})
-        session.until("the party list to follow an HP change", lambda: abs(party_of(session)["list"]["rows"][0]["hp"] - 25) <= 1, 3)
+        # A quarter of the other's HP, as a whole number: with a small maximum it is not quite 25 %.
+        quarter = full["maxHp"] // 4
+        feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": them["id"], "hp": quarter, "max hp": full["maxHp"]})
+        session.until("the party list to follow an HP change",
+                      lambda: abs(party_of(session)["list"]["rows"][0]["hp"] - 100 * quarter / full["maxHp"]) <= 1, 3)
         feed(session, "SMSG_PARTY_UPDATE_HP", {"account id": them["id"], "hp": full["hp"], "max hp": full["maxHp"]})
         # A trade request while in a party: its card covers neither the party list nor anything else of the HUD.
         feed(session, "SMSG_TRADE_REQUEST", {"char name": "A Rather Long Name Here"})
