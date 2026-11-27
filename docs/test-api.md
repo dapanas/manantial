@@ -126,8 +126,10 @@ focus (`inputFocused`), its `lines` as drawn (each a `separator` or its `text`, 
 `text`, the text `code` that colors it, 0 to 9 or `null`, the `color` it is drawn with and whether it is drawn
 `bold`), every element its text holds (`elements`, their tag names), whether each line was made once and kept as others came (`linesKept`), the option `highlighted` in a choice (an index of `buttons`, or `null`) and the
 number keys the options show (`optionKeys`, empty where they show none); `setDialogInput(value)` types into the
-field. `shop()` gives its `mode`, the `items` of the current tab, the one `selected` (index or `null`) and the
-`facts` its detail shows; in `bag()` the `selected` entry carries its `facts` too, each as `{name, value,
+field. `shop()` gives its `mode`, the `items` of the current tab, the one `selected` (index or `null`), the
+`amount` its detail says (`null` with nothing selected), its `confirm` button (`text`, `disabled`, and `busy`
+while a purchase or a sale waits for the server's answer; `null` when there is none) and the `facts` its detail
+shows; in `bag()` the `selected` entry carries its `facts` too, each as `{name, value,
 text}` (`name` the client data's attribute, or `effect`, or `weight`).
 For the items: `inventory()` gives each entry's `slot`, `item`, `name`, `amount`, whether it is `equipped`,
 whether its main button uses it (`usable`) or equips and unequips it (`equipment`); `bag()` describes the bag

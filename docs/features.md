@@ -995,9 +995,14 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - A skill's blow (`SMSG_SKILL_DAMAGE`: a monster's poison or self-destruction, `skill.cpp`) is told as an
   attack's hit, as the Mana client does: the attack, the hit effect and the damage over the one struck.
 - Shops: tapping a shopkeeper opens a window with two tabs, what it sells and what it buys from the bag, with
-  icon and price. The player picks an item and how many, and the button says the total before accepting. Tested
-  against the server with a test shopkeeper (buy, sell, not enough coins), and also a shop opened from a dialog
-  with the `shop` command.
+  icon and price. The player picks an item and how many, and the button says the total before accepting. A
+  purchase or a sale is pending until the server answers it (it answers every one), and for 350 ms after: the
+  button is disabled meanwhile and, until the answer, says "Buying…" or "Selling…" (`aria-busy`), so a double
+  tap or a second Enter asks nothing more. One never answered is given up after 5 s; closing the shop, a death
+  and a lost connection end it too. After one that went through, the amount goes back to 1, as in the Mana
+  client's buy and sell dialogs; after a refusal it stays, with the notice that says why. Tested against the
+  server with a test shopkeeper (buy, sell, not enough coins, a double tap on Buy and on Sell asking once, the
+  server's answer lost), and also a shop opened from a dialog with the `shop` command.
 - Text codes in an NPC's lines, painted as the Mana client's `BrowserBox` paints them (`js/text-codes.js`,
   from `gui/widgets/browserbox.cpp`): `##0` to `##9` color what follows until the next code, each from a theme
   variable of its own (`--text-code-0` to `--text-code-9`: the Mana client's black, red, green, blue, orange,
