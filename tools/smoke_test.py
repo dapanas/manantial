@@ -7028,6 +7028,36 @@ def step_shop(session, args):
     said.append("with the answer lost, the button said %r, disabled and busy, took a tap and Enter without sending, "
                 "and came back %.1f s later" % (buying, waited))
 
+    # The pending button on the three screens, with the request itself lost (nothing is bought): whole, on top and
+    # inside the shop window. A purchase given up meanwhile is asked again, and lost again.
+    def pending_shown(what):
+        if not shop()["confirm"]["busy"]:
+            session.tap_control("shopConfirm:0")
+            session.until("the button saying it is buying (%s)" % what, lambda: shop()["confirm"]["busy"], 2, step=0.03)
+        if shop()["confirm"]["text"] != buying or not shop()["confirm"]["disabled"]:
+            raise Failure("on %s the pending purchase's button is %r" % (what, shop()["confirm"]))
+        box, window = session.read("controlBox('shopConfirm:0')"), session.read("controlBox('shopWindow')")
+        if not box or not session.read("controlOnTop('shopConfirm:0')"):
+            raise Failure("on %s the pending purchase's button does not show on top: %r" % (what, box))
+        if (box["x"] < window["x"] - 0.5 or box["x"] + box["width"] > window["x"] + window["width"] + 0.5
+                or box["y"] < window["y"] - 0.5 or box["y"] + box["height"] > window["y"] + window["height"] + 0.5):
+            raise Failure("on %s the pending purchase's button sticks out of the shop: %r in %r" % (what, box, window))
+        if session.js("(() => { const b = document.querySelector('#shop-buttons button'); "
+                      "return b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1; })()"):
+            raise Failure("on %s the pending purchase's text does not fit its button" % what)
+
+    session.js("window.webClient.loseMapPackets(['CMSG_NPC_BUY_REQUEST'], [])")
+    try:
+        session.tap_control("shopConfirm:0")
+        session.until("the button saying it is buying", lambda: shop()["confirm"]["busy"], 2, step=0.03)
+        three_screens(session, args, pending_shown, "shop-buying")
+        session.until("the button back after the lost purchase", lambda: not shop()["confirm"]["disabled"], 8)
+    finally:
+        session.js("window.webClient.loseMapPackets()")
+    if owned(session, bought["item"]) != start + 3:
+        raise Failure("a purchase whose request was lost changed the bag: %d of %s" % (owned(session, bought["item"]), bought["name"]))
+    said.append("the pending button whole and on top on a phone, sideways and on a computer")
+
     # Selling back, first one with the server's answer lost: the button says it is selling.
     session.tap_control("shopSellTab")
     selling = lambda: shop().get("mode") == "sell" and shop().get("items")
