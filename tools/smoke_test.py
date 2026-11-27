@@ -7689,7 +7689,19 @@ def step_touch_dragging(session, args):
             raise Failure("a finger moved at once from the bag onto the equipment window equipped the shirt")
         touch_drag(session, bag_point(session, SHIRT), session.read("controlPoint('equipmentPreview')"))
         session.until("the shirt dragged onto the window by finger to be equipped", worn, 5)
-        results.append("on a tablet the bag opened beside the equipment window from its button; after a hold the shirt "
+        # A slow tap (the finger still a little longer than a hold, then lifted where it was) is a tap: on an item of
+        # the bag it selects it, on a filled box it opens the item card.
+        other = next(e for e in session.read("bag()")["items"] if e["item"] != SHIRT)
+        session.tap(bag_point(session, other["item"]), hold_ms=420)
+        session.until("a slow tap to select an item of the bag", lambda: (session.read("bag()")["selected"] or {}).get("item")
+                      == other["item"], 3)
+        session.tap(torso(), hold_ms=420)
+        session.until("a slow tap on the shirt's box to open its item card", lambda: item_card(session)["open"], 3)
+        if drag_ghost(session):
+            raise Failure("a slow tap left an item lifted")
+        close_item_card(session)
+        results.append("on a tablet the bag opened beside the equipment window from its button; slow taps selected an "
+                       "item and opened the shirt's card; after a hold the shirt "
                        "was dragged out of its box, unequipped, and back from the bag, equipped; a finger that moved "
                        "at once did neither")
         shown = []
@@ -8419,10 +8431,34 @@ def step_place_choice(session, args):
     close_bag(session)
     results.append("Cancel, a tap on the map (no walk) and Escape put nothing and brought the bag back")
 
-    # A filled place: the spell written takes the shirt's place, and the shirt leaves the bar.
+    # Enter on the place that has the focus, the choice begun by a tap (the focus not shown): it chooses that place,
+    # and the chat stays closed.
+    start("Enter")
+    for kind in ("keyDown", "keyUp"):
+        session.cdp.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13,
+                         **({"text": "\r"} if kind == "keyDown" else {}))
+    session.until("Enter to choose the place with the focus", lambda: not place_choice(session)["open"], 3)
+    if shortcut_items(session)[0] != SHIRT or session.read("windows()")["chat"]:
+        raise Failure("Enter on the first place put the shirt at %r, the chat open: %r" % (
+            shortcut_items(session), session.read("windows()")["chat"]))
+    toggle_shortcut_in_bag(session, SHIRT, "remove")
+    close_bag(session)
+    results.append("Enter on the first place, the choice begun by a tap, put the shirt there and opened no chat")
+
+    # A filled place: the spell written takes the shirt's place, and the shirt leaves the bar. While it is chosen,
+    # a screen reader hears that the shirt's place would be replaced.
     toggle_shortcut_in_bag(session, SHIRT, "add", place=1)
     close_bag(session)
-    add_written_spell(session, line, place=1)
+    open_skills(session)
+    session.js("window.webClient.setSpellLine(%s)" % json.dumps(line))
+    session.js("document.getElementById('spell-add').scrollIntoView({block: 'nearest'})")
+    session.tap_control("spellAdd")
+    session.until("the place choice for the spell", lambda: place_choice(session)["open"], 3)
+    heard = session.js("document.querySelector('#shortcut-bar [data-place=\"1\"]').getAttribute('aria-label')")
+    wanted = page_text(session, "shortcuts.replace", {"n": 2, "name": name})
+    if heard != wanted:
+        raise Failure("the shirt's place during the place choice is heard as %r, not %r" % (heard, wanted))
+    choose_place(session, 1)
     if not skills_of(session)["open"]:
         raise Failure("the skills window did not come back after the place choice")
     close_skills(session)
@@ -8447,6 +8483,20 @@ def step_place_choice(session, args):
             raise Failure("on a computer the place choice offers %r places with the focus on place %r" % (choice["places"], first))
         if args.screenshots:
             session.screenshot(args.screenshots / "desktop-place-choice.png")
+        # The screen turned to a narrow phone meanwhile: five places, and the key 7 chooses none.
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.until("the screen of a phone", lambda: session.js("innerWidth") == PHONE["width"], 3)
+        session.frames(3)
+        if place_choice(session)["places"] != 5 or session.read("controlBox('shortcut:5')") \
+                or not session.read("controlBox('shortcut:4')"):
+            raise Failure("turned into a narrow phone, the place choice offers %r places" % place_choice(session)["places"])
+        press_key(session, "7")
+        session.wait(0.3)
+        if not place_choice(session)["open"] or shortcut_of(session, SHIRT):
+            raise Failure("on a narrow phone the key 7 put the shirt in a place not shown: %r" % shortcut_items(session))
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **DESKTOP)
+        session.until("the computer's screen again", lambda: session.js("innerWidth") == DESKTOP["width"], 3)
+        session.frames(3)
         press_key(session, "7")
         session.until("the key 7 to choose the seventh place", lambda: not place_choice(session)["open"], 3)
         if shortcut_items(session)[6] != SHIRT:
@@ -8456,8 +8506,8 @@ def step_place_choice(session, args):
         close_bag(session)
     finally:
         session.desktop(False)
-    results.append("on a computer twelve places, the focus on the first, the key 7 chose the seventh and the focus "
-                   "went back to the bag's button")
+    results.append("on a computer twelve places, the focus on the first; turned into a phone five, the key 7 choosing "
+                   "none; back on the computer the key 7 chose the seventh and the focus went back to the bag's button")
     remove_spell_shortcut(session, line)
     close_skills(session)
     toggle_shortcut_in_bag(session, SHIRT, "remove")
