@@ -136,6 +136,10 @@ and unequips it. `shortcut:N` is the place N (from 0), wherever it is drawn, whe
 drawn empty; a place that is not drawn has no box. `notices()` gives only their texts; the first notice on
 screen is the control `notice`, and the button a notice may carry (the one that removes a shortcut whose item
 ran out) is the control `noticeButton`. The items of `shop()` say whether each is `usable`.
+`placeChoice()` describes the place choice: whether it shows (`open`; also while an item is dragged, and then
+`dragging` is true), the `name` of what is placed, how many `places` it offers (those on screen) and its line
+(`text`, `''` while dragging); while it shows, every place on screen is drawn, and `shortcut:N` taps one. Its
+controls are `placeChoice` (the line with its button) and `placeChoiceCancel`.
 For the equipment: `equipment()` gives whether the equipment window is `open`, its `boxes` in the order of
 `equipmentBox:N` (`slot`: `head`, `necklace`, `torso`, `gloves`, `weapon`, `shield`, `ring1`, `ring2`, `legs`, `feet`
 or `ammunition`; the `item` in it or 0, its `name`, the `amount` of the ammunition, and whether a two-handed weapon
@@ -147,7 +151,8 @@ gives whether the outfits window is `open`, the `number` shown, its `items` in t
 `outfitAddItem:N`), the outfits `kept` in the browser's storage for this account (`number`, `items`,
 `unequipFirst`) and the `server` they are kept under; `forgetOutfits()` takes them all away. The item card's
 buttons are `itemCardAction:N` (Unequip, or "Take out of the outfit"). Controls: `equipment` (the HUD's button),
-`equipmentWindow`, `closeEquipment`, `equipmentPreview`, `equipmentOutfits`, `outfitsWindow`, `closeOutfits`,
+`equipmentWindow`, `closeEquipment`, `equipmentPreview`, `equipmentOutfits`, `equipmentBag` and `outfitsBag` (the
+windows' "Bag", shown where the bag fits beside them), `outfitsWindow`, `closeOutfits`,
 `outfitPrevious`, `outfitNext`, `outfitUnequipFirst`, `outfitPutOn`, `outfitAdd`, `outfitTakeWorn`; `windows()` says
 whether `equipment` and `outfits` show. `player()` and, for players, `beings()` carry their `equipmentGlows`
 (`slot`, `item`, the effect `file`, whether its particles are `shown`, and `paused` while the player is far off
@@ -155,7 +160,8 @@ screen); `effectsAlive(file)` counts the root particles alive of the effects sta
 The `adding` list's `equipment` is read from the inventory itself. `useLanguage(code)` shows the page in `es` or
 `en` (`null` puts back the one it started in).
 For the keys: each entry of `beings()` says whether it is the `target` and whether the local player is attacking
-it (`attacked`); `chat()` says whether its field has the focus (`typing`); `keys()` gives the rows of the keys
+it (`attacked`); `chat()` says whether its field has the focus (`typing`) and what the chat note says (`note`,
+`''` when it does not show; the control `chatNote`); `keys()` gives the rows of the keys
 window (`keys`, as written there, and `action`), and `closeKeys` is its close control.
 For the connection: `connection()` gives its `status` (`connected`, `waiting` for the next attempt, `trying`,
 `given up`, or `kicked` when another session took the account), the `attempt` of `attempts` in the current
@@ -307,12 +313,14 @@ working as a test after a large change.
 For the skills: `skills()` gives the skills window as drawn: whether it is `open`, its `tabs` (names) and the
 `tab` shown, the `rows` of that tab (`id`, `name`, `level`: the number in its words, `description`, `icon`:
 drawn, `active`: marked, `selected`, `spell`: the words of its spell's button or `null`), the skill `points` (the
-server's) and their words (`pointsText`), whether the raise is on (`canRaise`), and the skills the server listed
+server's) and their words (`pointsText`), the job level's words (`jobText`), the raise button's words with
+its cost (`raiseText`), whether the raise is on (`canRaise`), and the skills the server listed
 (`known`: `id`, `level`, `canRaise`, `focus`, `active`); without a game, an empty window.
-The controls are `skills` (the HUD's button), `closeSkills`, `skillsWindow`, `skillsRaise`, `skillsPoints`,
+The controls are `skills` (the HUD's button), `closeSkills`, `skillsWindow`, `skillsRaise`, `skillsPoints`, `skillsTabs` (the row of tabs),
 `spellLine` and `spellAdd`, and the lists `skillTab`, `skillRow`, `skillShortcut` (the "To the bar" button of a
 skill with a spell) and `spellShortcut` (the button that takes a spell shortcut off); `windows()` says whether
 `skills` is open. `setSkillData(id, {name, description})` gives a skill other texts (null gives back the data's),
+`setSkillSetNames(names)` gives the skill sets other names, in order (null gives back the data's),
 `setSpellLine(text)` writes in the spell field. `skillsDataFrom(folder)` shows the skills of a set of client
 data kept in that folder of the data, read as entering a game with it would (one without `skills.xml` gives the
 fallback), in place of the game's; `null` gives back the game's. `shortcuts()` gives a spell shortcut as `{spell, skill, name}`.

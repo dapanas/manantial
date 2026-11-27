@@ -14,10 +14,11 @@ A design rule: what cannot be placed well and usably on a narrow phone (a phone 
 narrow phone does without:
 
 - The shortcut bar's places 6 to 12: it shows the first five, and the other seven keep their shortcuts for a
-  wide screen. The bag and the skills window add a shortcut only to a place on screen.
+  wide screen. The place choice offers only the places on screen.
 - The bag beside the equipment window or the outfits window: on a narrow phone, and on a phone held sideways
   (too low for both, unless it has a mouse), each takes the other's place.
-- Dragging, which needs a mouse anyway.
+- Dragging: with a finger only where the bag has room beside the equipment window (a tablet); there is nothing
+  to drag onto on a phone, where taps do all of it and a finger that moves scrolls.
 
 What is basic stays on the phone, laid out to fit: the equipment window is a compact grid beside a small figure
 there, smaller still on the narrowest phones (under 360 px: boxes of 44 px and a 72 px figure, so it fits 320 px).
@@ -512,8 +513,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   after, going round, outside a text field (in the field they are typed); with the chat closed they open it on
   that tab, without the focus in the field. A whisper tab's ✕ closes it with its lines, and the next whisper
   with that player opens it again. A line being written when its whisper tab is closed is not said to whom the
-  tab before speaks: the next send gives a notice and leaves it in the field once, as a line written for a party
-  that ended. The general tab cannot be closed, and the party tab goes with the party (its
+  tab before speaks: the next send leaves it in the field once, with the chat note right above the field saying
+  why, as for a line written for a party that ended. The chat note stays until the player types or sends again,
+  or opens another tab; a notice at the top of the screen went by itself where nobody was looking. The general tab cannot be closed, and the party tab goes with the party (its
   lines too, as the Mana client deletes it), but stays through a lost connection while it is open, until the
   server tells the party again. The tab strip replaces the recipient buttons and the party button of earlier
   versions.
@@ -626,7 +628,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   party tab and over the map, has no speech bubble, and an ignored player's is dropped. The open party tab
   lasts through a lost connection, after which the server tells the party again. A line written for the party
   is never said to everyone instead: when the player was kicked while writing (the party tab goes, the general
-  tab opens) or the party is not there yet, the line stays in the field and a notice says there is no party.
+  tab opens) or the party is not there yet, the line stays in the field and the chat note says there is no party.
   What happens to the party (started, joined, a member joining, leaving or kicked, the sharing changed) is said
   in a notice and kept as a line of the chat history; the party the server tells on entering the game is no
   news. Leaving and kicking reach every member as the same packet: who is taken out without having asked reads
@@ -866,8 +868,18 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   narrow phone the first 5 (the others keep their shortcuts, and show on a wide screen). It shows only while it
   has a shortcut on screen and no window is open; a wide screen too narrow for twelve beside the action buttons
   gives it a second row, over the first, and the chat log goes over both. An item gets there from the bag: with
-  an item that can be used or equipped selected, "Add shortcut" puts it on the first empty place on screen, and
-  for an item that is on the bar the same button removes it.
+  an item that can be used or equipped selected, "Add shortcut" starts the place choice, and for an item that is
+  on the bar the same button removes it.
+  The place choice (where the Mana client has the player drag the item onto a place of its shortcut window): the
+  windows step aside, the map dims, and the bar shows every place on screen, the empty ones too (with their
+  number), under a line that names what is placed and a "Cancel". A tap on a place, or its number key, puts the
+  item there, in place of whatever that place held (which leaves the bar); Cancel, Escape or a tap anywhere else
+  puts nothing, and the tap does nothing else (no walk). Either way the windows come back as they were, the bag
+  with its item selected, and the keyboard's focus goes back to the button it was on; at the start it goes to the
+  first place, so Tab and Enter choose too. A dialog, the chat or a window that opens meanwhile ends it, putting
+  nothing. The same choice comes from the skills window's "To the bar" and its written spells; and an item
+  dragged from the bag (or an equipment box) onto a place goes there in one gesture: on a wide screen the bar
+  shows every place while an item is dragged, over the windows, above the highest one open.
   As in the Mana client, a shortcut belongs to its place: removing one leaves that place empty, and the
   others keep their place and their key. An empty place is drawn, as an outline that does nothing, only
   before a shortcut; the empty places after the last shortcut are not drawn. Tapping a
@@ -896,11 +908,16 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   before, nothing could take arrows off). Tapping an empty box opens the equipment choice under the boxes
   (beside them, held sideways): every item carried and not worn that goes there, with its icon and name, equipped
   with a tap, or a line that says nothing goes there; tapping the box again closes it. The Mana client has no such
-  list: there an item is dragged from the inventory, which a phone cannot do. With a mouse, an item of the bag
-  dragged onto the window is equipped (the server picks its slot), and an item dragged out of a box and let go
-  outside the window is unequipped, as there; on a wide screen with room for both (taller than 500 px, or with a
-  mouse) the bag stays open beside the window (the window on the left, the bag on the right) when either is
-  opened while the other shows. Dead, nothing is equipped or unequipped (the dead-player notice). An equip or
+  list: there an item is dragged from the inventory, which a phone cannot do. An item of the bag dragged onto the
+  window is equipped (the server picks its slot), and an item dragged out of a box and let go outside the window
+  is unequipped, as there; on a wide screen with room for both (taller than 500 px, or with a mouse) the bag
+  stays open beside the window (the window on the left, the bag on the right) when either is opened while the
+  other shows, and the window's "Bag" button (only there, and while the bag is closed) opens it beside: on a
+  tablet nothing else does, since the HUD's buttons hide while a window is open. With a mouse a press that moves
+  6 px drags. With a finger, only where the bag has that room: a hold (the finger still for 350 ms on an item of
+  the bag or a filled box) lifts the item, which then follows the finger, and the page does not scroll under it;
+  a finger that moves more than 10 px before that scrolls, as always, and lifts nothing. A phone, upright or
+  held sideways, has no dragging. Dead, nothing is equipped or unequipped (the dead-player notice). An equip or
   unequip of an inventory slot waits for the server's answer, and a moment (350 ms) after it, before another
   request of that slot goes: a double tap asks once, where the second tap would be refused, or would take off
   what the first put on once the bag's button turned into "Unequip". A refusal (the item's level, the
@@ -915,8 +932,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   server paces neither request). Of a kind of item (the client data's type) an outfit holds more of than can be
   worn at once (one; two rings), it puts on the next ones in line after those worn, as there. An outfit of which
   nothing is carried says so and sends nothing. Items come in by "Add" (the items carried that can be worn and
-  are not in it, one tap each), by "Take what I wear" (the outfit becomes what is worn now) and, with a mouse,
-  by dragging from the bag onto the window; one goes out from its item card ("Take out of the outfit"). Items not
+  are not in it, one tap each), by "Take what I wear" (the outfit becomes what is worn now) and by dragging from
+  the bag onto the window (with a mouse, or a finger after a hold where the bag has room beside it; the window's
+  "Bag" opens it there); one goes out from its item card ("Take out of the outfit"). Items not
   carried show dimmed, worn ones marked. The outfits are kept in the browser's storage for one account of one
   server (`js/outfits.js`, key `outfits:HOST:PORT:USER`), as the kept whispers are; an outfit with no items is
   not kept, as there. The Mana client's Right Alt with a number (copy that outfit into the one shown) is not
@@ -929,12 +947,15 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   the Dark Talisman, the Guardian Wings, the Mana Pearl and the four shroom hats.
 - Skills window (`F5`, and a "Skills" button beside "Settings" only when the client data describes skills, as
   the Mana client's window menu): a tab per `<set>` of `skills.xml` (read by its name, as the Mana client does,
-  and also when `settings.xml` names it, following its `<include>`s like any catalog), each skill the server
+  and also when `settings.xml` names it, following its `<include>`s like any catalog), in one row that scrolls
+  sideways when they do not fit (a game's longer names, a narrow phone), keeping the tab shown in view and fading
+  a side with more tabs out of view; each skill the server
   lists (`SMSG_PLAYER_SKILLS`, records of 37 bytes) with its icon, name, "Lvl N" and the description of the
   highest `<skill level>` reached (or the first written). A skill the server stops listing goes at once (the
-  Mana client keeps it until restarted). Below: the skill points and "Raise" for the skill picked, on when the
-  server says it can be raised and the points reach its level, which is what the server charges (`pc_skillup`;
-  the Mana client asks only for one point): it sends `CMSG_SKILL_LEVELUP_REQUEST`, and the server's
+  Mana client keeps it until restarted). Below: the job level (the status window has it too), the skill points
+  and "Raise" for the skill picked, which says what raising it costs ("Raise · 2 points") whenever the server
+  says it can be raised, also while the points do not reach; it is on when they reach its level, which is what
+  the server charges (`pc_skillup`; the Mana client asks only for one point): it sends `CMSG_SKILL_LEVELUP_REQUEST`, and the server's
   `SMSG_PLAYER_SKILL_UP`, points and list come back. No other raise is asked until that answer comes (or 1.5 s
   pass, since the server says nothing of a raise it refuses), and never within 0.5 s of the last: a double tap
   spends once, also on a near server that answers before the second tap. A `<set>` counts only in a file whose

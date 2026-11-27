@@ -29,6 +29,11 @@ Without these a game built on the base data cannot be played whole.
 
 ## 2. What makes playing more comfortable
 
+- **Moving shortcuts on the bar.** The Mana client drags a shortcut from one place to another and off the bar;
+  here a shortcut changes place by being put again where the player chooses (the place choice, or an item dragged
+  from the bag), and leaves from the bag or the skills window (`gui/shortcutcontainer.cpp`,
+  `itemshortcutcontainer.cpp` `mouseDragged`, `mouseReleased`).
+
 - **Following another player.** Neither client has it; on a phone, where walking is tapping, a "follow" in the
   player menu would save many taps. It needs no packet beyond the walk.
 - **Parties, the rest.** Passing the leadership on (tmwAthena has it only as an administrator's command); a
@@ -100,4 +105,5 @@ They are described in [docs/deploying.md](docs/deploying.md): "[Known limits](do
 
 Not checked: the attack animations specific to each weapon (bow, spear) and the pieces of the `misc1` and
 `misc2` equipment positions. On real devices: Right Ctrl with a number on a computer's browser (a page may take
-it, but a browser or a system could keep it), and dragging with a touchpad.
+it, but a browser or a system could keep it), dragging with a touchpad, and dragging by finger on a tablet (a hold
+that lifts the item and a finger that scrolls are told apart in a headless browser's emulated touch only).
