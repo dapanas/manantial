@@ -859,6 +859,7 @@ def cast_on(name=None):
 # The names of a game's four skill sets, in Spanish, the last made longer: they take two rows on a phone
 # unless the row scrolls.
 LONG_SET_NAMES = ["Básico", "Magia", "Concentración", "Hechizos y encantamientos"]
+GAME_SET_NAMES = ["Básico", "Magia", "Concentración", "Hechizos"]     # a game's own, as they are
 
 
 def skills_of(session):
@@ -1043,12 +1044,30 @@ def step_skills_window(session, args):
         # The tabs in one row, in Spanish with a game's longer names of the sets: the row scrolls sideways, and the
         # tab shown is in view.
         session.read("useLanguage('es')")
+        # A game's four sets, as named in Spanish: on a phone the last one shows only in part, and a tap on that part
+        # (the edge of the row, where its fade is) picks it.
+        try:
+            session.js("window.webClient.setSkillSetNames(%s)" % json.dumps(GAME_SET_NAMES))
+            session.tap_control("skillTab:0")
+            session.until("the first tab", lambda: skills_of(session)["tab"] == 0, 3)
+            session.frames(3)
+            strip = session.read("controlBox('skillsTabs')")
+            last = session.read("controlBox('skillTab:3')")
+            if last["x"] + last["width"] > strip["x"] + strip["width"] + 1:
+                session.tap({"x": strip["x"] + strip["width"] - 8, "y": strip["y"] + strip["height"] / 2})
+                session.until("a tap on the part of %r that shows to pick it" % GAME_SET_NAMES[3],
+                              lambda: skills_of(session)["tab"] == 3, 3)
+                session.tap_control("skillTab:0")
+                session.until("the first tab again", lambda: skills_of(session)["tab"] == 0, 3)
+            session.tap_control("skillTab:3")
+            session.until("the tab %r tapped as the test taps" % GAME_SET_NAMES[3], lambda: skills_of(session)["tab"] == 3, 3)
+        except Failure:
+            session.js("window.webClient.setSkillSetNames(null)")
+            session.read("useLanguage(null)")
+            raise
         session.js("window.webClient.setSkillSetNames(%s)" % json.dumps(LONG_SET_NAMES))
         try:
-            # The finger scrolls the row to the last tab first, as a player's would.
-            session.js("document.querySelectorAll('#skills-tabs button')[%d].scrollIntoView({block: 'nearest', inline: 'nearest'})"
-                       % (len(LONG_SET_NAMES) - 1))
-            session.frames(2)
+            # The last tab, partly out of the row's view: a tap on the part that shows picks it and scrolls it into view.
             session.tap_control("skillTab:%d" % (len(LONG_SET_NAMES) - 1))
             session.until("the last tab", lambda: skills_of(session)["tab"] == len(LONG_SET_NAMES) - 1, 3)
             session.frames(3)
