@@ -856,6 +856,11 @@ def cast_on(name=None):
     return TEACHER_TEXTS["castOn"].format(name=name or TEACHER_TEXTS["yourself"])
 
 
+# The names of a game's skill sets, in Spanish, longer than the test world's: four that take two rows on a phone
+# unless the row scrolls.
+LONG_SET_NAMES = ["Básico", "Magia", "Concentración", "Hechizos", "Habilidades especiales"]
+
+
 def skills_of(session):
     return session.read("skills()")
 
@@ -962,6 +967,13 @@ def step_skills_window(session, args):
     session.tap_control("skillRow:%d" % [r["id"] for r in focus["rows"]].index(SKILL_BRAWLING))
     session.until("brawling picked and raisable", lambda: (skill_row(session, SKILL_BRAWLING) or {}).get("selected")
                   and skills_of(session)["canRaise"], 3)
+    # What the raise costs is on its button, and the job level beside the skill points.
+    if skills_of(session)["raiseText"] != page_text(session, "skills.raiseCost", {"n": 1}):
+        raise Failure("the raise of brawling at level 1 reads %r, not %r" % (
+            skills_of(session)["raiseText"], page_text(session, "skills.raiseCost", {"n": 1})))
+    job = page_text(session, "skills.jobLevel", {"n": session.read("player()")["jobLevel"]})
+    if skills_of(session)["jobText"] != job:
+        raise Failure("the skills window says %r for the job level, not %r" % (skills_of(session)["jobText"], job))
     raises = sent(session, "CMSG_SKILL_LEVELUP_REQUEST")
     # A double tap raises once: the second tap comes before the server's answer to the first.
     session.double_tap("skillsRaise")
@@ -986,8 +998,11 @@ def step_skills_window(session, args):
         raise Failure("a double tap and a tap sent %d requests, not 2" % (sent(session, "CMSG_SKILL_LEVELUP_REQUEST") - raises))
     if skills_of(session)["canRaise"]:
         raise Failure("brawling at level 3 with 2 points has the raise on (the server asks for 3)")
+    if skills_of(session)["raiseText"] != page_text(session, "skills.raiseCost", {"n": 3}):
+        raise Failure("the raise of brawling at level 3, off for want of points, reads %r, not its cost of 3"
+                      % skills_of(session)["raiseText"])
     said.append("brawling raised twice (a double tap sent one request), the points from 5 to 4 to 2, its description that of "
-                "level 2, then no raise for want of points")
+                "level 2, then no raise for want of points; the raise said its cost (1, then 3) and the window the job level")
 
     close_skills(session)
     teacher(session, args, FOCUS, lambda: known_skills(session).get(SKILL_BRAWLING, {}).get("active"), "brawling active")
@@ -1025,6 +1040,26 @@ def step_skills_window(session, args):
                 raise Failure("%s: a skill with long texts sticks out of the window: %r in %r" % (what, row, window))
         finally:
             session.js("window.webClient.setSkillData(%d, null)" % SKILL_SPEED)
+        # The tabs in one row, in Spanish with a game's longer names of the sets: the row scrolls sideways, and the
+        # tab shown is in view.
+        session.read("useLanguage('es')")
+        session.js("window.webClient.setSkillSetNames(%s)" % json.dumps(LONG_SET_NAMES))
+        try:
+            session.tap_control("skillTab:%d" % (len(LONG_SET_NAMES) - 1))
+            session.until("the last tab", lambda: skills_of(session)["tab"] == len(LONG_SET_NAMES) - 1, 3)
+            session.frames(3)
+            tabs = [session.read("controlBox('skillTab:%d')" % n) for n in range(len(LONG_SET_NAMES))]
+            strip = session.read("controlBox('skillsTabs')")
+            if len({round(b["y"]) for b in tabs if b}) != 1 or not all(tabs):
+                raise Failure("%s: the tabs %r take more than one row: %r" % (what, LONG_SET_NAMES, tabs))
+            shown = tabs[-1]
+            if shown["x"] < strip["x"] - 0.5 or shown["x"] + shown["width"] > strip["x"] + strip["width"] + 0.5:
+                raise Failure("%s: the tab shown is out of the row's view: %r in %r" % (what, shown, strip))
+            skills_fit(session, what + ", in Spanish with long names of the sets")
+        finally:
+            session.js("window.webClient.setSkillSetNames(null)")
+            session.read("useLanguage(null)")
+            session.tap_control("skillTab:%d" % skills_of(session)["tabs"].index(tab_name("focus")))
 
     sideways = dict(PHONE, width=PHONE["height"], height=PHONE["width"])
     screen("a phone")
@@ -1129,14 +1164,17 @@ def spell_shortcuts(session):
     return [s for s in shortcuts(session) if s and s.get("spell")]
 
 
-def add_written_spell(session, line):
-    """Writes a spell's line in the skills window and adds it; returns the notices said meanwhile."""
+def add_written_spell(session, line, place=None):
+    """Writes a spell's line in the skills window and adds it, to `place` or the first empty place the place choice
+    shows, when the choice comes (a line refused brings none); returns the notices said meanwhile."""
     open_skills(session)
     before = session.read("notices()")
     session.js("window.webClient.setSpellLine(%s)" % json.dumps(line))
     session.js("document.getElementById('spell-add').scrollIntoView({block: 'nearest'})")   # under many spell shortcuts
     session.tap_control("spellAdd")
     session.wait(0.4)
+    if place_choice(session)["open"]:
+        choose_place(session, place)
     return new_notices(session, before, 0)
 
 
@@ -1235,9 +1273,11 @@ def step_spells(session, args):
         if [r["name"] for r in spells["rows"]] != [taught("glow"), taught("dart")] or any(r["level"] for r in spells["rows"]):
             raise Failure("the tab Spells shows %r" % spells["rows"])
         session.tap_control("skillShortcut:0")
+        choose_place(session)
         session.until("the glow on the shortcut bar", lambda: [s["spell"] for s in spell_shortcuts(session)] == [taught("glowWords") + " <TARGET>"], 3)
         session.js("window.webClient.setSpellLine('  %s  ')" % taught("glowWords"))
         session.tap_control("spellAdd")
+        choose_place(session)
         session.until("the line written on the shortcut bar", lambda: [s["spell"] for s in spell_shortcuts(session)]
                       == [taught("glowWords") + " <TARGET>", taught("glowWords")], 3)
         close_skills(session)
@@ -1449,6 +1489,7 @@ def step_spell_on_player(session, args):
         open_skills(session)
         spells = skill_tab(session, tab_name("spells"))
         session.tap_control("skillShortcut:%d" % [r["name"] for r in spells["rows"]].index(taught("glow")))
+        choose_place(session)
         session.until("the glow on the shortcut bar", lambda: any(s["spell"] == glow for s in spell_shortcuts(session)), 3)
         close_skills(session)
         press(session, "Shift")      # no target left from before
@@ -2404,6 +2445,7 @@ def step_death(session, args):
         session.until("the bag's shortcut button", lambda: session.read("bag()")["shortcut"] == "add", 3)
         added = session.read("bag()")["selected"]["item"]
         session.tap_control("bagShortcut")
+        choose_place(session)
         session.until("the shortcut on the bar", lambda: any(session.read("shortcuts()")), 3)
         session.tap_control("closeBag")
         session.until("the bag to close", lambda: not session.read("bag()")["open"], 4)
@@ -3640,11 +3682,20 @@ def step_chat_tabs(session, args):
     said = session.read("packetsSent()").get("CMSG_CHAT_MESSAGE", 0)
     session.wait(CHAT_EVERY)
     session.tap_control("chatSend")
-    noticed(session, session.read("text('chat.tabClosedHeld')"), "a line of a whisper tab closed")
+    chat_noted(session, session.read("text('chat.tabClosedHeld')"), "a line of a whisper tab closed")
     session.wait(0.5)
     if session.read("chat()")["input"] != held or session.read("packetsSent()").get("CMSG_CHAT_MESSAGE", 0) != said:
         raise Failure("a line written in a whisper tab closed was sent to everyone, or left the field")
+    # The note stays by the field, longer than a notice lasts, until the player types.
+    session.wait(NOTICE_SECONDS + 1)
+    if session.read("chat()")["note"] != session.read("text('chat.tabClosedHeld')"):
+        raise Failure("the chat note went by itself: %r" % session.read("chat()")["note"])
+    session.tap_control("chatInput")
+    session.until("the focus in the chat field", lambda: session.read("chat()")["typing"], 2)
+    session.type("!")
+    session.until("typing to take the chat note away", lambda: not session.read("chat()")["note"], 2)
     session.js("window.webClient.setChatInput('')")
+    session.js("document.activeElement.blur()")
     again = "%s otra vez" % token()
     open_tab(other, "whisper", me)
     send_chat(other, again)
@@ -4052,6 +4103,23 @@ def noticed(session, text, what, timeout=5):
     except Failure as failure:
         said = [line["text"] for line in chat_lines(session) if line["kind"] == "info"][-4:]
         raise Failure("%s; the notices now: %r; the client's last lines in the chat: %r" % (failure, session.read("notices()"), said))
+
+
+NOTICE_SECONDS = 3.5       # what a notice without a button lasts on screen, and a little more (js/main.js NOTICE_MS)
+
+
+def chat_noted(session, text, what, timeout=3):
+    """The chat note says `text`: right above the chat field, inside the chat window, on top."""
+    session.until("the chat note %r (%s)" % (text, what), lambda: session.read("chat()")["note"] == text, timeout, step=0.05)
+    note, field = session.read("controlBox('chatNote')"), session.read("controlBox('chatInput')")
+    chat = session.read("controlBox('chatWindow')")
+    if not note or not field or not session.read("controlOnTop('chatNote')"):
+        raise Failure("the chat note (%s) does not show on top: %r" % (what, note))
+    if note["y"] + note["height"] > field["y"] + 0.5 or field["y"] - (note["y"] + note["height"]) > 24 \
+            or note["x"] < chat["x"] - 0.5 or note["x"] + note["width"] > chat["x"] + chat["width"] + 0.5:
+        raise Failure("the chat note (%s) is not right above the chat field: %r, the field %r" % (what, note, field))
+    if text in session.read("notices()"):
+        raise Failure("the chat note (%s) also went up as a notice" % what)
 
 
 def told(session, text, what, timeout=5):
@@ -4525,7 +4593,7 @@ def step_party(session, args):
         told(other, text(other, "party.removed", party=mine["name"]), "being kicked")
         told(session, text(session, "party.memberKicked", name=them["name"]), "the kick")
         other.tap_control("chatSend")
-        noticed(other, text(other, "party.notInParty"), "a line for a party the player is no longer in")
+        chat_noted(other, text(other, "party.notInParty"), "a line for a party the player is no longer in")
         other.wait(0.8)
         if other.read("chat()")["input"] != unsent or other.read("packetsSent()").get("CMSG_CHAT_MESSAGE", 0) != said_before \
                 or any(l["text"] == unsent for l in chat_lines(session)):
@@ -7019,8 +7087,26 @@ def close_bag(session):
     session.wait(0.3)
 
 
-def toggle_shortcut_in_bag(session, item, expected):
-    """Selects the item in the bag and taps the bag's shortcut button, which must offer `expected` (add, remove)."""
+def place_choice(session):
+    return session.read("placeChoice()")
+
+
+def choose_place(session, place=None):
+    """Waits for the place choice and taps a place of the shortcut bar: `place`, or the first empty one it shows.
+    Returns the place."""
+    choice = session.until("the place choice", lambda: (lambda c: c["open"] and c)(place_choice(session)), 3)
+    if place is None:
+        place = next((n for n, s in enumerate(shortcuts(session)[:choice["places"]]) if s is None), None)
+        if place is None:
+            raise Failure("the place choice shows %d places and none is empty: %r" % (choice["places"], shortcuts(session)))
+    session.tap_control("shortcut:%d" % place)
+    session.until("the place choice to end", lambda: not place_choice(session)["open"], 3)
+    return place
+
+
+def toggle_shortcut_in_bag(session, item, expected, place=None):
+    """Selects the item in the bag and taps the bag's shortcut button, which must offer `expected` (add, remove).
+    Adding, the place choice follows: `place`, or the first empty place it shows."""
     bag = select_in_bag(session, item)
     if bag["shortcut"] != expected:
         raise Failure("for the item %d the bag offers the shortcut button %r, not %r" % (item, bag["shortcut"], expected))
@@ -7028,6 +7114,8 @@ def toggle_shortcut_in_bag(session, item, expected):
     if not point or not (0 < point["x"] < PHONE["width"] and 0 < point["y"] < PHONE["height"]):
         raise Failure("the bag's shortcut button is not on a phone's screen: %r" % (point,))
     session.tap_control("bagShortcut")
+    if expected == "add":
+        choose_place(session, place)
     session.until("the shortcut bar to %s the item" % expected,
                   lambda: (shortcut_of(session, item) is not None) == (expected == "add"), 4)
 
@@ -7517,6 +7605,153 @@ def mouse_drag(session, start, end, steps=8):
                      buttons=0, clickCount=1)
 
 
+TABLET = {"width": 1024, "height": 768, "deviceScaleFactor": 2, "mobile": True}   # a tablet: touch, room for two windows
+HOLD = 0.5            # seconds a finger stays still to lift an item: more than the client's hold
+
+
+def drag_ghost(session):
+    return session.js("!!document.getElementById('drag-ghost')")
+
+
+def touch_drag(session, start, end, hold=HOLD, steps=8, during=None):
+    """A finger put on `start`, kept still for `hold` seconds, moved to `end` and lifted there. `end` may be a
+    function, asked once the finger has begun to move (for a place that shows only while an item is dragged);
+    during(), if given, is called with the finger at `end`, before it is lifted."""
+    def points(point):
+        return [{"x": point["x"], "y": point["y"], "id": 1, "radiusX": 8, "radiusY": 8, "force": 1}]
+    session.cdp.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=points(start))
+    session.wait(hold)
+    at = dict(start)
+    if callable(end):
+        for k in range(1, 4):
+            at = {"x": start["x"], "y": start["y"] - 6 * k}
+            session.cdp.call("Input.dispatchTouchEvent", type="touchMove", touchPoints=points(at))
+            session.wait(0.03)
+        end = end()
+        if not end:
+            session.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+            raise Failure("nothing to drag onto: the place is not on screen while an item is dragged")
+    for k in range(1, steps + 1):
+        session.cdp.call("Input.dispatchTouchEvent", type="touchMove", touchPoints=points(
+            {"x": at["x"] + (end["x"] - at["x"]) * k / steps, "y": at["y"] + (end["y"] - at["y"]) * k / steps}))
+        session.wait(0.03)
+    if during:
+        during()
+    session.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+    session.wait(0.1)
+
+
+def step_touch_dragging(session, args):
+    """Dragging by finger on a tablet, where the bag stays open beside the equipment window (opened by the window's
+    own bag button): a hold on an item lifts it, and it is dragged as with a mouse: the shirt out of its box,
+    unequipped; from the bag onto the window, equipped; from the bag onto the sixth place of the shortcut bar, which
+    shows every place while an item is dragged. A finger that moves at once lifts nothing. A narrow phone has no
+    dragging: a hold and a move there lift nothing and show no bar. And with a mouse, an item dragged onto a place
+    of the bar goes there."""
+    if shortcut_of(session, SHIRT):
+        toggle_shortcut_in_bag(session, SHIRT, "remove")
+    close_bag(session)
+    wear(session, SHIRT, True)
+    results = []
+    worn = lambda: any(e["item"] == SHIRT and e["equipped"] for e in session.read("inventory()"))
+    torso = lambda: session.read("controlPoint('equipmentBox:%d')" % EQUIPMENT_BOXES.index("torso"))
+    session.cdp.call("Emulation.setDeviceMetricsOverride", **TABLET)
+    try:
+        session.until("a tablet's screen", lambda: session.js("innerWidth") == TABLET["width"], 3)
+        session.frames(3)
+        clear_windows(session)
+        session.tap_control("equipment")
+        session.until("the equipment window", lambda: session.read("windows()").get("equipment"), 4)
+        session.tap_control("equipmentBag")
+        session.until("the bag beside the equipment window", lambda: equipment_of(session)["beside"]
+                      and session.read("windows()")["bag"], 4)
+        session.wait(0.3)
+        if args.screenshots:
+            session.screenshot(args.screenshots / "tablet-beside.png")
+        # A finger that moves at once lifts nothing.
+        touch_drag(session, torso(), {"x": TABLET["width"] / 2, "y": 100}, hold=0.05)
+        session.wait(0.8)
+        if not worn():
+            raise Failure("a finger moved at once from the shirt's box unequipped it")
+        lifted = []
+        touch_drag(session, torso(), {"x": TABLET["width"] / 2, "y": 100}, during=lambda: lifted.append(drag_ghost(session)))
+        if lifted != [True]:
+            raise Failure("a hold on the shirt's box lifted nothing: no item follows the finger")
+        session.until("the shirt dragged out of its box by finger to be unequipped", lambda: not worn(), 5)
+        touch_drag(session, bag_point(session, SHIRT), session.read("controlPoint('equipmentPreview')"), hold=0.05)
+        session.wait(0.8)
+        if worn():
+            raise Failure("a finger moved at once from the bag onto the equipment window equipped the shirt")
+        touch_drag(session, bag_point(session, SHIRT), session.read("controlPoint('equipmentPreview')"))
+        session.until("the shirt dragged onto the window by finger to be equipped", worn, 5)
+        results.append("on a tablet the bag opened beside the equipment window from its button; after a hold the shirt "
+                       "was dragged out of its box, unequipped, and back from the bag, equipped; a finger that moved "
+                       "at once did neither")
+        shown = []
+        touch_drag(session, bag_point(session, SHIRT), lambda: session.read("controlPoint('shortcut:5')"),
+                   during=lambda: shown.append(place_choice(session)))
+        session.until("the shirt dragged onto the sixth place", lambda: shortcut_items(session)[5] == SHIRT, 3)
+        if not shown or not shown[0]["dragging"] or shown[0]["places"] != 12:
+            raise Failure("while the shirt was dragged the bar showed %r" % shown)
+        if session.read("controlBox('shortcut:0')") or not session.read("windows()")["bag"]:
+            raise Failure("after the drag the bar still shows over the windows, or the bag went")
+        results.append("dragged by finger onto the sixth place of the bar, which showed its twelve places meanwhile")
+        clear_windows(session)
+    finally:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.until("the screen of a phone", lambda: session.js("innerWidth") == PHONE["width"], 3)
+        session.frames(3)
+    toggle_shortcut_in_bag(session, SHIRT, "remove")
+    # A narrow phone: a hold and a move lift nothing.
+    seen = []
+    touch_drag(session, bag_point(session, SHIRT), {"x": PHONE["width"] / 2, "y": 120},
+               during=lambda: seen.append((drag_ghost(session), place_choice(session)["open"])))
+    session.wait(0.5)
+    if seen != [(False, False)] or not worn() or shortcut_of(session, SHIRT):
+        raise Failure("on a narrow phone a hold and a move on the bag lifted the item or showed the bar: %r" % seen)
+    close_bag(session)
+    results.append("a narrow phone lifted nothing after a hold")
+    # A mouse: onto the third place.
+    session.desktop(True)
+    try:
+        select_in_bag(session, SHIRT)
+        start = bag_point(session, SHIRT)
+        session.cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=start["x"], y=start["y"], button="none", buttons=0)
+        session.cdp.call("Input.dispatchMouseEvent", type="mousePressed", x=start["x"], y=start["y"], button="left",
+                         buttons=1, clickCount=1)
+        for k in range(1, 4):
+            session.wait(0.03)
+            session.cdp.call("Input.dispatchMouseEvent", type="mouseMoved", button="left", buttons=1,
+                             x=start["x"], y=start["y"] - 5 * k)
+        place = session.read("controlPoint('shortcut:2')")
+        if not place:
+            session.cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=start["x"], y=start["y"], button="left",
+                             buttons=0, clickCount=1)
+            raise Failure("with a mouse the bar does not show while an item is dragged")
+        mouse_drag_on(session, {"x": start["x"], "y": start["y"] - 15}, place)
+        session.until("the shirt dragged by mouse onto the third place", lambda: shortcut_items(session)[2] == SHIRT, 3)
+        close_bag(session)
+    finally:
+        session.desktop(False)
+    results.append("with a mouse onto the third place")
+    toggle_shortcut_in_bag(session, SHIRT, "remove")
+    close_bag(session)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(results)
+
+
+def mouse_drag_on(session, at, end, steps=8):
+    """Goes on with a mouse drag already begun at `at`: moves to `end` and lets the button go there."""
+    for k in range(1, steps + 1):
+        session.wait(0.03)
+        session.cdp.call("Input.dispatchMouseEvent", type="mouseMoved", button="left", buttons=1,
+                         x=at["x"] + (end["x"] - at["x"]) * k / steps, y=at["y"] + (end["y"] - at["y"]) * k / steps)
+    session.wait(0.05)
+    session.cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=end["x"], y=end["y"], button="left",
+                     buttons=0, clickCount=1)
+
+
 def bag_point(session, item):
     index = next((i for i, entry in enumerate(session.read("bag()")["items"]) if entry["item"] == item), None)
     if index is None:
@@ -7938,9 +8173,10 @@ def close_outfits(session):
 
 def step_twelve_shortcuts(session, args):
     """Twelve places on a wide screen, as the Mana client's; five on a narrow phone, which keeps the other seven
-    for a wide screen. On a computer the bar fills the twelve in order and refuses a thirteenth, shows them in one
-    row with their keys (1 to 0, - and =), and = toggles the shirt in the twelfth; held sideways a phone shows the
-    twelve in one row too; upright, only the first five, clear of the other controls, and the bag adds no sixth."""
+    for a wide screen. On a computer the bar fills the twelve, a thirteenth takes the place chosen in place of what
+    it held, the places show in one row with their keys (1 to 0, - and =), and = toggles the shirt in the twelfth;
+    held sideways a phone shows the twelve in one row too; upright, only the first five, clear of the other
+    controls, and the place choice offers only those five."""
     lines = ["#smoke%d" % n for n in range(1, 12)]
     for line in lines + ["#smoke12", "#smoke13"]:       # what a run that failed half way left
         remove_spell_shortcut(session, line)
@@ -7980,15 +8216,31 @@ def step_twelve_shortcuts(session, args):
         close_skills(session)
         select_in_bag(session, SHIRT)
         session.tap_control("bagShortcut")
+        choose_place(session)
         session.until("the shirt on the bar", lambda: shortcut_of(session, SHIRT), 4)
         close_bag(session)
         held = [s and (s.get("spell") or s.get("item")) for s in shortcuts(session)]
         if held != lines + [SHIRT]:
             raise Failure("the twelve places hold %r" % held)
-        full = add_written_spell(session, "#smoke12")
+        # A thirteenth: the choice offers the twelve, all filled, and the one chosen takes the new shortcut.
+        add_written_spell(session, "#smoke12", place=0)
         close_skills(session)
-        if not any("12" in notice for notice in full):
-            raise Failure("a thirteenth shortcut was not refused with the bar's size: %r" % full)
+        held = [s and (s.get("spell") or s.get("item")) for s in shortcuts(session)]
+        if held != ["#smoke12"] + lines[1:] + [SHIRT]:
+            raise Failure("a thirteenth shortcut put in the first place left the bar as %r" % held)
+        # And by the keyboard: the first line again, by the key 1.
+        open_skills(session)
+        session.js("window.webClient.setSpellLine(%s)" % json.dumps(lines[0]))
+        session.tap_control("spellAdd")
+        session.until("the place choice", lambda: place_choice(session)["open"], 3)
+        if place_choice(session)["places"] != 12:
+            raise Failure("on a computer the place choice offers %r places, not 12" % place_choice(session)["places"])
+        press_key(session, "1")
+        session.until("the key 1 to choose the first place", lambda: not place_choice(session)["open"], 3)
+        close_skills(session)
+        held = [s and (s.get("spell") or s.get("item")) for s in shortcuts(session)]
+        if held != lines + [SHIRT]:
+            raise Failure("the first line put back by the key 1 left the bar as %r" % held)
         placed("a computer", 12)
         keys = session.js("[...document.querySelectorAll('#shortcut-bar [data-place]')].map((b) => b.dataset.key)")
         if keys != list("1234567890-="):
@@ -8004,7 +8256,7 @@ def step_twelve_shortcuts(session, args):
     finally:
         session.desktop(False)
     results.append("on a computer eleven spell shortcuts and the shirt filled the twelve places in one row, a "
-                   "thirteenth was refused, and = toggled the shirt")
+                   "thirteenth took the first place chosen by a tap and the key 1 put the first back, and = toggled the shirt")
     sideways = dict(PHONE, width=PHONE["height"], height=PHONE["width"])
     session.cdp.call("Emulation.setDeviceMetricsOverride", **sideways)
     try:
@@ -8022,23 +8274,31 @@ def step_twelve_shortcuts(session, args):
         session.screenshot(args.screenshots / "phone-twelve-shortcuts.png")
     if [s and (s.get("spell") or s.get("item")) for s in shortcuts(session)] != lines + [SHIRT]:
         raise Failure("a narrow phone lost the places it does not show: %r" % shortcuts(session))
-    # Upright, the bag finds the five places it shows full: it adds nothing to the seven it does not show.
+    # Upright, the place choice offers the five places the phone shows, never one of the seven it does not.
     remove_spell_shortcut(session, lines[2])
     close_skills(session)
     remove_spell_shortcut(session, lines[7])
     close_skills(session)
-    notices = add_written_spell(session, "#smoke12")
+    add_written_spell(session, "#smoke12")
     close_skills(session)
     held = [s and (s.get("spell") or s.get("item")) for s in shortcuts(session)]
     if held[2] != "#smoke12" or held[7] is not None:
         raise Failure("on a phone a new shortcut went to %r, not to the empty third place" % held)
-    notices = add_written_spell(session, "#smoke13")
+    open_skills(session)
+    session.js("window.webClient.setSpellLine('#smoke13')")
+    session.tap_control("spellAdd")
+    choice = session.until("the place choice", lambda: (lambda c: c["open"] and c)(place_choice(session)), 3)
+    if choice["places"] != 5 or not session.read("controlBox('shortcut:4')") or session.read("controlBox('shortcut:5')"):
+        raise Failure("on a phone the place choice offers %r places (the fifth on screen: %r, the sixth: %r)" % (
+            choice["places"], session.read("controlBox('shortcut:4')"), session.read("controlBox('shortcut:5')")))
+    session.tap_control("placeChoiceCancel")
+    session.until("Cancel to end the place choice", lambda: not place_choice(session)["open"], 3)
     close_skills(session)
-    if not any("5" in notice for notice in notices) or "#smoke13" in [s and s.get("spell") for s in shortcuts(session)]:
-        raise Failure("on a phone a shortcut went to a place it does not show, or was refused without the five: %r" % notices)
+    if "#smoke13" in [s and s.get("spell") for s in shortcuts(session)]:
+        raise Failure("a place choice cancelled put the shortcut on the bar: %r" % shortcuts(session))
     placed("a phone, after the changes", 5)
-    results.append("held sideways the twelve in one row; upright the first five, the rest kept, and a new one went "
-                   "to an empty place of the five, never to one out of sight")
+    results.append("held sideways the twelve in one row; upright the first five, the rest kept, and the place choice "
+                   "offered only those five")
     # Shortcuts only beyond the fifth place: a narrow phone shows no bar at all, not five empty outlines, and a
     # wide screen shows it again as soon as the screen turns.
     for line in lines[:5] + ["#smoke12"]:
@@ -8064,6 +8324,117 @@ def step_twelve_shortcuts(session, args):
     close_bag(session)
     if shortcuts(session) != [None] * 12:
         raise Failure("the bar is not empty again: %r" % shortcuts(session))
+    return "; ".join(results)
+
+
+def step_place_choice(session, args):
+    """The place choice: the bag's "Add shortcut" puts the bag aside and shows every place of the bar the screen
+    shows, the empty ones too, under a line that names the item; a tap on a place puts it there and brings the bag
+    back. Cancel, a tap elsewhere (which walks nowhere) and Escape put nothing; a filled place takes the new
+    shortcut in place of its own. On a computer the number keys choose, the first place has the keyboard's focus
+    and the focus goes back to the bag's button. A spell written in the skills window goes where it is put too."""
+    line = "#smokeplace"
+    remove_spell_shortcut(session, line)
+    close_skills(session)
+    if shortcut_of(session, SHIRT):
+        toggle_shortcut_in_bag(session, SHIRT, "remove")
+    close_bag(session)
+    results = []
+
+    def start(what):
+        select_in_bag(session, SHIRT)
+        session.tap_control("bagShortcut")
+        return session.until("the place choice for %s" % what, lambda: (lambda c: c["open"] and c)(place_choice(session)), 3)
+
+    choice = start("the shirt")
+    name = next(i["name"] for i in session.read("inventory()") if i["item"] == SHIRT)
+    if session.read("windows()")["bag"]:
+        raise Failure("the place choice left the bag open over the bar")
+    if choice["places"] != 5 or name not in choice["text"]:
+        raise Failure("on a phone the place choice is %r: not five places, or not naming %s" % (choice, name))
+    boxes = [session.read("controlBox('shortcut:%d')" % n) for n in range(6)]
+    if not all(boxes[:5]) or boxes[5]:
+        raise Failure("on a phone the place choice shows the places %r" % [n + 1 for n, b in enumerate(boxes) if b])
+    for n in range(5):
+        if not session.read("controlOnTop('shortcut:%d')" % n):
+            raise Failure("place %d is covered during the place choice" % (n + 1))
+    for control in ("placeChoice", "placeChoiceCancel"):
+        if not session.read("controlOnTop(%s)" % json.dumps(control)):
+            raise Failure("the place choice's %s does not show on top" % control)
+    if boxes_overlap(session.read("controlBox('placeChoice')"), boxes[0]):
+        raise Failure("the place choice's line covers the bar")
+    if args.screenshots:
+        session.screenshot(args.screenshots / "phone-place-choice.png")
+    session.tap_control("shortcut:3")
+    session.until("the place choice to end", lambda: not place_choice(session)["open"], 3)
+    if shortcut_items(session)[:5] != [None, None, None, SHIRT, None]:
+        raise Failure("the shirt went to %r, not to the fourth place tapped" % shortcut_items(session))
+    if not session.read("windows()")["bag"] or (session.read("bag()")["selected"] or {}).get("item") != SHIRT:
+        raise Failure("the bag did not come back with the shirt selected after the place choice")
+    results.append("on a phone the bag stepped aside for the five places and the line naming the shirt; a tap on "
+                   "the fourth put it there and brought the bag back")
+
+    # Put nothing: Cancel, a tap on the map (which walks nowhere) and Escape.
+    toggle_shortcut_in_bag(session, SHIRT, "remove")
+    for how in ("Cancel", "a tap on the map", "Escape"):
+        start(how)
+        walks = sent(session, "CMSG_PLAYER_CHANGE_DEST")
+        if how == "Cancel":
+            session.tap_control("placeChoiceCancel")
+        elif how == "Escape":
+            press(session, "Escape")
+        else:
+            session.tap({"x": PHONE["width"] / 2, "y": PHONE["height"] * 0.3})
+        session.until("%s to end the place choice" % how, lambda: not place_choice(session)["open"], 3)
+        session.wait(0.5)
+        if shortcut_of(session, SHIRT) or sent(session, "CMSG_PLAYER_CHANGE_DEST") != walks:
+            raise Failure("%s put the shirt on the bar, or walked: %r" % (how, shortcut_items(session)))
+        if not session.read("windows()")["bag"]:
+            raise Failure("%s did not bring the bag back" % how)
+    close_bag(session)
+    results.append("Cancel, a tap on the map (no walk) and Escape put nothing and brought the bag back")
+
+    # A filled place: the spell written takes the shirt's place, and the shirt leaves the bar.
+    toggle_shortcut_in_bag(session, SHIRT, "add", place=1)
+    close_bag(session)
+    add_written_spell(session, line, place=1)
+    if not skills_of(session)["open"]:
+        raise Failure("the skills window did not come back after the place choice")
+    close_skills(session)
+    if shortcut_of(session, SHIRT) or (shortcuts(session)[1] or {}).get("spell") != line:
+        raise Failure("the spell put in the shirt's place left the bar as %r" % shortcuts(session))
+    results.append("a spell written put in the shirt's place took it, and the skills window came back")
+
+    # On a computer: the twelve places, the focus on the first, a number key chooses, the focus back on the button.
+    session.desktop(True)
+    try:
+        select_in_bag(session, SHIRT)
+        session.js("document.getElementById('bag-shortcut').focus()")
+        press(session, "Enter")
+        choice = session.until("Enter on the bag's button to start the place choice",
+                               lambda: (lambda c: c["open"] and c)(place_choice(session)), 3)
+        first = session.js("document.activeElement.closest('#shortcut-bar') ? document.activeElement.dataset.place : null")
+        if choice["places"] != 12 or first != "0":
+            raise Failure("on a computer the place choice offers %r places with the focus on place %r" % (choice["places"], first))
+        if args.screenshots:
+            session.screenshot(args.screenshots / "desktop-place-choice.png")
+        press_key(session, "7")
+        session.until("the key 7 to choose the seventh place", lambda: not place_choice(session)["open"], 3)
+        if shortcut_items(session)[6] != SHIRT:
+            raise Failure("the key 7 put the shirt at %r" % shortcut_items(session))
+        if session.read("focused()") != "bagShortcut":
+            raise Failure("after the place choice the focus is on %r, not on the bag's button" % session.read("focused()"))
+        close_bag(session)
+    finally:
+        session.desktop(False)
+    results.append("on a computer twelve places, the focus on the first, the key 7 chose the seventh and the focus "
+                   "went back to the bag's button")
+    remove_spell_shortcut(session, line)
+    close_skills(session)
+    toggle_shortcut_in_bag(session, SHIRT, "remove")
+    close_bag(session)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
     return "; ".join(results)
 
 
@@ -14292,8 +14663,10 @@ STEPS = [
     Step("item facts", step_item_facts, "items", option="shopkeeper"),
     Step("shortcut bar", step_shortcuts, "items keys", wants=("shopkeeper",)),
     Step("twelve shortcuts", step_twelve_shortcuts, "items keys skills"),
+    Step("place choice", step_place_choice, "items keys skills"),
     Step("equipment window", step_equipment_window, "equipment items windows keys", option="outfitter"),
     Step("outfits", step_outfits, "equipment items keys", option="outfitter"),
+    Step("touch dragging", step_touch_dragging, "equipment items windows"),
     Step("storage", step_storage, "storage items dialog", wants=("storage_chest", "banker", "unstorable_item")),
     Step("storage fed", step_storage_fed, "storage windows connection", wants=("storage_chest",)),
     Step("skills window", step_skills_window, "skills windows", option="teacher"),
