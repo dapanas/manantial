@@ -4155,6 +4155,7 @@ function startPlaceChoice(shortcut, done = null) {
   for (const id of WINDOWS) $(id).hidden = true;
   placeChoice = { shortcut, done, reopen, focus };
   $('place-choice-text').textContent = t('shortcuts.choose', { name: shortcutName(shortcut) });
+  $('place-choice-text').title = $('place-choice-text').textContent;
   $('place-choice').hidden = false;
   drawShortcuts();
   updateButtons();

@@ -690,7 +690,9 @@ button.danger:active { background: var(--danger-strong); }
   background: var(--overlay-panel);
   color: var(--text-on-overlay);
 }
-#place-choice-text { flex: 1 1 auto; min-width: 0; margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* A long spell's line: two lines of it, the rest cut (the whole line is the element's title). */
+#place-choice-text { flex: 1 1 auto; min-width: 0; margin: 0; font-weight: 600; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 #place-choice-cancel { flex: none; min-height: 44px; padding: 0 14px; background: color-mix(in srgb, var(--text-on-overlay) 16%, transparent); }
 #game-screen.choosing-place #shortcut-bar { z-index: 8; }
 #game-screen.choosing-place .shortcut.empty { background: var(--overlay-hud);
