@@ -7701,7 +7701,8 @@ def step_touch_dragging(session, args):
         if session.read("controlBox('shortcut:0')") or not session.read("windows()")["bag"]:
             raise Failure("after the drag the bar still shows over the windows, or the bag went")
         results.append("dragged by finger onto the sixth place of the bar, which showed its twelve places meanwhile")
-        clear_windows(session)
+        close_bag(session)
+        close_equipment(session)
     finally:
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         session.until("the screen of a phone", lambda: session.js("innerWidth") == PHONE["width"], 3)
@@ -7735,9 +7736,9 @@ def step_touch_dragging(session, args):
             raise Failure("with a mouse the bar does not show while an item is dragged")
         mouse_drag_on(session, {"x": start["x"], "y": start["y"] - 15}, place)
         session.until("the shirt dragged by mouse onto the third place", lambda: shortcut_items(session)[2] == SHIRT, 3)
-        close_bag(session)
     finally:
         session.desktop(False)
+    close_bag(session)
     results.append("with a mouse onto the third place")
     toggle_shortcut_in_bag(session, SHIRT, "remove")
     close_bag(session)

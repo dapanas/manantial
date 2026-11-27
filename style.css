@@ -1665,8 +1665,13 @@ button.link:active { background: var(--surface-pressed); }
 #equipment { max-width: 420px; }
 #equipment header { gap: 8px; }
 #equipment header h2 { flex: 1 1 auto; margin: 0; }
-#equipment-outfits { min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text);
+#equipment-outfits, #equipment-bag, #outfits-bag { min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text);
   border: 2px solid var(--border); font-size: 14px; }
+/* The bag beside the window, opened from it: the button goes before the others of the header. */
+#outfits header { gap: 8px; }
+#outfits header h2 { flex: 1 1 auto; margin: 0; }
+/* What a finger holds to drag is not text to select, nor a picture for the browser's own menu. */
+#bag-slots button, .equipment-box { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 #equipment-boxes {
   display: grid;
   grid-template-columns: 96px repeat(4, 48px);

@@ -3248,6 +3248,8 @@ function updateButtons() {
   }
   const beside = !$('bag').hidden && BESIDE_BAG.some((id) => !$(id).hidden);
   $('game-screen').classList.toggle('beside-bag', beside);
+  $('equipment-bag').hidden = !BESIDE_ROOM.matches || !$('bag').hidden;
+  $('outfits-bag').hidden = !BESIDE_ROOM.matches || !$('bag').hidden;
   // The party's place of the HUD: the party list while in a party, else the button of the party window.
   const inParty = !!world && !!world.party.current;
   $('open-party').hidden = !free || inParty;
@@ -3256,6 +3258,13 @@ function updateButtons() {
   placeChoiceTakenOver();
   $('game-screen').classList.toggle('choosing-place', !!placeChoice);
   $('shortcut-bar').hidden = placeChoice ? false : !free || !shownLength();
+  // While an item is dragged the bar goes over the windows open, not on them: in the map above the highest one.
+  const bar = $('shortcut-bar');
+  bar.style.bottom = '';
+  if (placeChoice?.dragging) {
+    const top = Math.min(...WINDOWS.filter((id) => !$(id).hidden).map((id) => $(id).getBoundingClientRect().top));
+    if (Number.isFinite(top) && bar.getBoundingClientRect().bottom > top) bar.style.bottom = `${Math.max(0, innerHeight - top + 8)}px`;
+  }
   // The place choice's line goes over the bar, however many rows it has.
   if (placeChoice && !placeChoice.dragging) {
     $('place-choice-card').style.bottom = `${Math.max(0, innerHeight - $('shortcut-bar').getBoundingClientRect().top + 8)}px`;
@@ -4459,52 +4468,101 @@ function setUpOutfits() {
 }
 
 // --- dragging ------------------------------------------------------------------------------------------------
-// On a computer, as the Mana client's (gui/dragndrop.h and the windows' handleDrop): an item of the bag dragged
-// onto the equipment window is equipped, onto the outfits window added to the outfit shown; an item dragged out
-// of an equipment box and let go outside the equipment window is unequipped. Only with a mouse: a finger that
-// moves scrolls a list. What moves is a copy of the item's icon; the tap that ends a drag selects nothing.
+// As the Mana client's (gui/dragndrop.h and the windows' handleDrop): an item of the bag dragged onto the equipment
+// window is equipped, onto the outfits window added to the outfit shown; an item dragged out of an equipment box
+// and let go outside the equipment window is unequipped; and an item dragged onto a place of the shortcut bar is
+// put there, as the place choice would (the bar shows every place on screen over the windows meanwhile, on a wide
+// screen). With a mouse, a press that moves a few pixels drags. With a finger, only where the bag has room beside
+// the equipment window (a tablet): a hold, the finger kept still a moment, lifts the item, and a finger that moves
+// at once scrolls as always; once lifted, the page does not scroll under it. A narrow phone, or one held sideways,
+// has no dragging: there taps do all of it. What moves is a copy of the item's icon; the tap that ends a drag
+// selects nothing.
 
-const DRAG_AFTER_PX = 6;           // how far the pointer must move, button held, before a press becomes a drag
-let drag = null;                   // {from: 'bag' | 'equipment', inventorySlot, item, x, y, ghost}
+const DRAG_AFTER_PX = 6;           // how far the mouse must move, button held, before a press becomes a drag
+const LIFT_MS = 350;               // a finger kept still this long on an item lifts it
+const HOLD_SLOP_PX = 10;           // a finger that moves farther before that is scrolling: it lifts nothing
+let drag = null;                   // {from: 'bag' | 'equipment', inventorySlot, item, x, y, pointerId, touch, held,
+                                   //  timer, ghost}
 let dragEndedAt = -Infinity;
 
 function onDragStart(e) {
-  if (e.pointerType !== 'mouse' || e.button !== 0 || !world) return;
+  if (!world || drag || !e.isPrimary) return;
+  const touch = e.pointerType !== 'mouse';
+  if (touch ? !BESIDE_ROOM.matches : e.button !== 0) return;
   const bagSlot = e.target.closest?.('#bag-slots button');
   const box = e.target.closest?.('#equipment-boxes .equipment-box.filled');
   if (!bagSlot && !box) return;
   const found = bagSlot ? Number(bagSlot.dataset.index) : equipmentState().find((b) => b.slot === box.dataset.slot)?.inventorySlot;
   const entry = world.inventory.get(found);
   if (!entry) return;
-  drag = { from: bagSlot ? 'bag' : 'equipment', inventorySlot: found, item: entry.item, x: e.clientX, y: e.clientY, ghost: null };
+  drag = { from: bagSlot ? 'bag' : 'equipment', inventorySlot: found, item: entry.item, x: e.clientX, y: e.clientY,
+    pointerId: e.pointerId, touch, held: !touch, timer: null, ghost: null };
+  if (touch) {
+    const lifted = drag;
+    drag.timer = setTimeout(() => { if (drag === lifted) { drag.held = true; lift(drag.x, drag.y); } }, LIFT_MS);
+  }
   window.addEventListener('pointermove', onDragMove);
-  window.addEventListener('pointerup', onDragEnd, { once: true });
+  window.addEventListener('pointerup', onDragEnd);
+  window.addEventListener('pointercancel', stopDragging);
+}
+
+/** The item leaves its place: its icon follows the pointer, and the shortcut bar shows its places to take it. */
+function lift(x, y) {
+  drag.ghost = createIcon(drag.item);
+  drag.ghost.id = 'drag-ghost';
+  drag.ghost.style.left = `${x}px`;
+  drag.ghost.style.top = `${y}px`;
+  document.body.append(drag.ghost);
+  const entry = world.inventory.get(drag.inventorySlot);
+  if (shortcutBar && WIDE_SCREEN.matches && entry && (drag.from === 'equipment' || mainAction(drag.inventorySlot) || shortcutBar.has(entry.item))) {
+    placeChoice = { shortcut: entry.item, dragging: true };
+    drawShortcuts();
+  }
 }
 
 function onDragMove(e) {
-  if (!drag) return;
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  if (!drag.held) {
+    // A finger that moves before the hold is up scrolls: no drag.
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > HOLD_SLOP_PX) stopDragging();
+    return;
+  }
   if (!drag.ghost) {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAG_AFTER_PX) return;
-    drag.ghost = createIcon(drag.item);
-    drag.ghost.id = 'drag-ghost';
-    document.body.append(drag.ghost);
+    lift(e.clientX, e.clientY);
   }
   drag.ghost.style.left = `${e.clientX}px`;
   drag.ghost.style.top = `${e.clientY}px`;
 }
 
-function onDragEnd(e) {
+/** Ends a drag without letting the item go anywhere; returns the drag that was. */
+function stopDragging() {
   window.removeEventListener('pointermove', onDragMove);
+  window.removeEventListener('pointerup', onDragEnd);
+  window.removeEventListener('pointercancel', stopDragging);
   const dragged = drag;
   drag = null;
-  if (!dragged || !dragged.ghost) return;
-  dragged.ghost.remove();
-  dragEndedAt = performance.now();
-  const under = document.elementFromPoint(e.clientX, e.clientY);
+  if (!dragged) return null;
+  clearTimeout(dragged.timer);
+  if (dragged.ghost) { dragged.ghost.remove(); dragEndedAt = performance.now(); }
+  if (placeChoice?.dragging) { placeChoice = null; drawShortcuts(); }
+  return dragged;
+}
+
+function onDragEnd(e) {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const under = drag.ghost ? document.elementFromPoint(e.clientX, e.clientY) : null;
+  // Asked before the bar goes back to what it shows without a drag, which draws its places anew.
+  const place = placeChoice?.dragging ? under?.closest('#shortcut-bar [data-place]') : null;
+  const dragged = stopDragging();
+  if (!dragged.ghost) return;
   const into = (id) => !!under && !$(id).hidden && $(id).contains(under);
   const entry = world.inventory.get(dragged.inventorySlot);
   if (!entry || entry.item !== dragged.item) return;
-  if (dragged.from === 'bag') {
+  if (place) {
+    shortcutBar.put(entry.item, Number(place.dataset.place));
+    drawHud();
+  } else if (dragged.from === 'bag') {
     if (into('equipment') && wearable(entry) && !entry.equipped && !deadRefusal()) world.equipItem(dragged.inventorySlot);
     else if (into('outfits') && wearable(entry)) { outfits.add(outfitShown, entry.item); drawOutfits(); }
   } else if (!into('equipment') && entry.equipped && !deadRefusal()) {
@@ -4518,6 +4576,12 @@ function setUpDragging() {
   $('game-screen').addEventListener('click', (e) => {
     if (performance.now() - dragEndedAt < 300) { e.stopPropagation(); e.preventDefault(); dragEndedAt = -Infinity; }
   }, true);
+  // A finger that lifted an item drags it: the page does not scroll under it, and its long touch opens no menu.
+  window.addEventListener('touchmove', (e) => { if (drag && drag.touch && drag.held) e.preventDefault(); }, { passive: false });
+  $('game-screen').addEventListener('contextmenu', (e) => { if (drag && drag.touch) e.preventDefault(); });
+  // The bag beside the equipment or the outfits window, from that window, where there is room for both: on a
+  // tablet nothing else opens it there (the HUD's bag button hides while a window is open).
+  for (const id of ['equipment-bag', 'outfits-bag']) $(id).addEventListener('click', () => openWindow('bag', drawBag));
 }
 
 // --- equipment glows -----------------------------------------------------------------------------------------
@@ -6618,7 +6682,7 @@ const TEST_CONTROLS = {
   settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs', chatNote: 'chat-note',
   chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
   creationName: 'creation-name', creationPreviousStyle: 'creation-previous-style', creationNextStyle: 'creation-next-style',
-  creationCreate: 'creation-create', creationBack: 'creation-back', bagShortcut: 'bag-shortcut', placeChoice: 'place-choice-card', placeChoiceCancel: 'place-choice-cancel',
+  creationCreate: 'creation-create', creationBack: 'creation-back', bagShortcut: 'bag-shortcut', equipmentBag: 'equipment-bag', outfitsBag: 'outfits-bag', placeChoice: 'place-choice-card', placeChoiceCancel: 'place-choice-cancel',
   noticeButton: 'notice-button', closeKeys: 'close-keys', overlaySecondButton: 'overlay-second-button',
   changeCharacter: 'change-character', logOut: 'log-out', loginLicense: 'login-license',
   settingsLicense: 'settings-license', closeLicense: 'close-license', licenseBody: 'license-body',
