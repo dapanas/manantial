@@ -997,9 +997,12 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - Shops: tapping a shopkeeper opens a window with two tabs, what it sells and what it buys from the bag, with
   icon and price. The player picks an item and how many, and the button says the total before accepting. A
   purchase or a sale is pending until the server answers it (it answers every one), and for 350 ms after: the
-  button is disabled meanwhile and, until the answer, says "Buying…" or "Selling…" (`aria-busy`), so a double
-  tap or a second Enter asks nothing more. One never answered is given up after 5 s; closing the shop, a death
-  and a lost connection end it too. After one that went through, the amount goes back to 1, as in the Mana
+  button is off meanwhile and, until the answer, says "Buying…" or "Selling…" (`aria-busy`), so a double tap
+  or a second Enter asks nothing more. It is the same button from one drawing to the next, marked off
+  (`aria-disabled`) rather than disabled, so the focus a keyboard or a screen reader gave it stays. One never
+  answered is given up after 5 s; closing the shop, a death and a lost connection end it too. The server
+  answers in order, so an answer that comes after the 5 s is still matched to its own request: it releases
+  neither a request asked after it nor a shop opened again. After one that went through, the amount goes back to 1, as in the Mana
   client's buy and sell dialogs; after a refusal it stays, with the notice that says why. Tested against the
   server with a test shopkeeper (buy, sell, not enough coins, a double tap on Buy and on Sell asking once, the
   server's answer lost), and also a shop opened from a dialog with the `shop` command.
