@@ -2715,7 +2715,7 @@ function shopKeys(e, key) {
   }
   if (key === 'enter') {
     const confirm = $('shop-buttons').querySelector('button');
-    if (confirm && !confirm.disabled && !e.repeat) confirm.click();
+    if (confirm && confirm.getAttribute('aria-disabled') !== 'true' && !e.repeat) confirm.click();
     return true;
   }
   return /^[1-9]$/.test(key);
@@ -4741,19 +4741,27 @@ function drawShop(answer = null) {
   $('shop-less').onclick = () => { shopSelection.amount = amount - 1; drawShop(); };
   $('shop-more').onclick = () => { shopSelection.amount = amount + 1; drawShop(); };
   $('shop-max').onclick = () => { shopSelection.amount = chosen.limit; drawShop(); };
-  // While a purchase or a sale is pending the button takes no tap, and until the server answers it says so.
+  // While a purchase or a sale is pending the button takes no tap, and until the server answers it says so. The
+  // same button is kept from one drawing to the next, and marked off rather than disabled, so the focus a
+  // keyboard or a screen reader gave it stays on it.
   const waiting = shop.pending && !shop.answered;
-  const ask = () => {
-    if (!(selling ? world.shopSell(chosen.key, amount) : world.shopBuy(chosen.key, amount))) return;
-    drawShop();
-  };
-  const button = createButton(waiting ? t(shop.pending === 'sell' ? 'shop.selling' : 'shop.buying')
+  const off = (!selling && chosen.limit < 1) || Boolean(shop.pending);
+  let button = $('shop-buttons').querySelector('button');
+  if (!button) {
+    button = createButton('', null);
+    $('shop-buttons').replaceChildren(button);
+  }
+  button.textContent = waiting ? t(shop.pending === 'sell' ? 'shop.selling' : 'shop.buying')
     : selling ? t('shop.sellCount', { n: amount, total: coins(total) })
       : chosen.limit < 1 ? t('shop.short', { total: coins(chosen.price - owned) })
-        : t('shop.buyCount', { n: amount, total: coins(total) }), ask);
-  button.disabled = (!selling && chosen.limit < 1) || Boolean(shop.pending);
+        : t('shop.buyCount', { n: amount, total: coins(total) });
+  button.setAttribute('aria-disabled', String(off));
   if (waiting) button.setAttribute('aria-busy', 'true');
-  $('shop-buttons').replaceChildren(button);
+  else button.removeAttribute('aria-busy');
+  button.onclick = () => {
+    if (off || !(selling ? world.shopSell(chosen.key, amount) : world.shopBuy(chosen.key, amount))) return;
+    drawShop();
+  };
 }
 
 function setUpShop() {

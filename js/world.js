@@ -190,9 +190,10 @@ const LOOK_HAIR_STYLE = 1, LOOK_WEAPON = 2, LOOK_HAIR_COLOR = 6;
 const ITEM_TYPE_USE = 0;       // tmwa/src/mmo/clif.t.hpp, ItemType::USE
 const EQUIP_ANSWER_MS = 3000;  // how long an equip or unequip waits for the server's answer before another may go
 const EQUIP_SETTLE_MS = 350;   // and after the answer, before another request of the same slot
-// A purchase or a sale is pending until the server's answer (it answers every one: clif_parse_NpcBuyListSend and
-// clif_parse_NpcSellListSend), and for a moment after it, so that the second tap of a double tap asks nothing.
-// One never answered (lost on the way) is given up after SHOP_ANSWER_MS.
+// A purchase or a sale is pending until the server's answer (it answers every one, in order:
+// clif_parse_NpcBuyListSend and clif_parse_NpcSellListSend), and for a moment after it, so that the second tap
+// of a double tap asks nothing. One not answered in SHOP_ANSWER_MS is given up; its answer, if it comes later,
+// is still its own (World._shopAsked), not the next request's.
 const SHOP_ANSWER_MS = 5000;
 const SHOP_SETTLE_MS = 350;
 
@@ -503,6 +504,8 @@ export class World {
     // prices: Map(inventory slot -> what the shopkeeper pays per unit), pending: 'buy' | 'sell' | null while a
     // purchase or a sale waits (see SHOP_ANSWER_MS), answered: whether the server has answered it}
     this.shop = null;
+    // Purchases and sales in flight, oldest first ({shop, mode}): each answer is matched to its own request.
+    this._shopAsked = [];
     this.attackRange = 1;          // tiles from which the weapon worn reaches (the server reports it)
     // Fighting between players (tmwa/src/map/battle.cpp, battle_check_target; pc.cpp, pc_iskiller). pvpMap: the
     // server said this map is a PvP map (SMSG_PVP_MAP_MODE, sent only on entering one, so every map change starts
@@ -635,6 +638,7 @@ export class World {
     this.trade.drop();
     this.party.drop();
     this.storage.drop();           // the server closes and saves it with the session (map_quit)
+    this._shopAsked = [];          // their answers will not come
     this.events.disconnected({ takenOver: TAKEN_OVER.includes(this.problem), code: this.problem });
   }
 
@@ -1351,18 +1355,20 @@ export class World {
         this.shop.prices = new Map(p.records().map((r) => [r.n('ioff2'), r.n('actual price')]));
         this.events.shop();
         break;
-      case 'SMSG_NPC_BUY_RESPONSE':
-        this._shopAnswered('buy');
+      case 'SMSG_NPC_BUY_RESPONSE': {
+        const mine = this._shopAnswered('buy');
         if (p.n('fail') !== 0) this.events.notice(t(BUY_FAILURES.includes(p.n('fail')) ? `shop.error.${p.n('fail')}` : 'shop.error.buy'));
-        this.events.shop({ done: p.n('fail') === 0 ? 'buy' : null });
+        this.events.shop({ done: mine && p.n('fail') === 0 ? 'buy' : null });
         break;
-      case 'SMSG_NPC_SELL_RESPONSE':
-        this._shopAnswered('sell');
+      }
+      case 'SMSG_NPC_SELL_RESPONSE': {
+        const mine = this._shopAnswered('sell');
         if (p.n('fail') !== 0) this.events.notice(t(SELL_FAILURES.includes(p.n('fail')) ? `shop.sellError.${p.n('fail')}` : 'shop.error.sell'));
         // The inventory changed: the shopkeeper is asked for the list again, with what is left to sell.
         else if (this.shop && this.shop.mode === 'sell') this.shopRequest('sell');
-        this.events.shop({ done: p.n('fail') === 0 ? 'sell' : null });
+        this.events.shop({ done: mine && p.n('fail') === 0 ? 'sell' : null });
         break;
+      }
       case 'SMSG_PLAYER_WARP':
         // From here on what comes waits for relocate() (which may run within this call, for the same map).
         this._held = [];
@@ -2054,7 +2060,7 @@ export class World {
     if (!this.shop || amount < 1 || this.shop.pending) return false;
     this.trade.withdrawPending();        // the server refuses to sell to a player with a trade request pending
     this.connection.send('CMSG_NPC_BUY_REQUEST', {}, uint16Pair(amount, item));
-    this._shopWait('buy', false, SHOP_ANSWER_MS);
+    this._shopAsk('buy');
     return true;
   }
 
@@ -2063,7 +2069,7 @@ export class World {
     if (!this.shop || amount < 1 || this.shop.pending) return false;
     this.trade.withdrawPending();
     this.connection.send('CMSG_NPC_SELL_REQUEST', {}, uint16Pair(slot, amount));
-    this._shopWait('sell', false, SHOP_ANSWER_MS);
+    this._shopAsk('sell');
     return true;
   }
 
@@ -2081,9 +2087,24 @@ export class World {
     }, ms);
   }
 
-  /** The server answered a purchase or a sale: it stays pending a moment more (SHOP_SETTLE_MS). */
+  /** A purchase or a sale went: it is in flight until its answer, and pending until then or SHOP_ANSWER_MS. */
+  _shopAsk(mode) {
+    this._shopAsked.push({ shop: this.shop, mode });
+    this._shopWait(mode, false, SHOP_ANSWER_MS);
+  }
+
+  /** The server answered the oldest purchase (or sale) in flight. If that was the last one the open shop asked
+   *  for and it still waits, it stays pending a moment more (SHOP_SETTLE_MS); one asked after a request given up
+   *  goes on waiting for its own answer. Returns whether the answer belongs to the open shop. */
   _shopAnswered(mode) {
-    if (this.shop?.pending === mode && !this.shop.answered) this._shopWait(mode, true, SHOP_SETTLE_MS);
+    const index = this._shopAsked.findIndex((asked) => asked.mode === mode);
+    if (index < 0) return false;
+    const [asked] = this._shopAsked.splice(index, 1);
+    const shop = this.shop;
+    if (!shop || asked.shop !== shop) return false;
+    const more = this._shopAsked.some((other) => other.shop === shop);
+    if (!more && shop.pending === mode && !shop.answered) this._shopWait(mode, true, SHOP_SETTLE_MS);
+    return true;
   }
 
   shopClose() {

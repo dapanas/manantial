@@ -1364,7 +1364,8 @@ button.danger:active { background: var(--danger-strong); }
 #shop-amount { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 #shop-amount button { min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
 #shop-count { min-width: 2.5em; font-size: 18px; font-weight: 700; text-align: center; }
-#shop-buttons button:disabled { opacity: 0.5; }
+/* A button off keeps the focus a keyboard or a screen reader gave it: it is marked so, not disabled. */
+#shop-buttons button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 #dialog-text { font-size: 17px; line-height: 1.45; max-height: 40vh; overflow: auto; }
 #dialog-text p { margin: 0 0 8px; }
 #dialog-text hr, .quest hr { width: 100%; margin: 0 0 8px; border: 0; border-top: 1px solid var(--border); }
