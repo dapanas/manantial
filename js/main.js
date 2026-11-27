@@ -7116,7 +7116,9 @@ window.webClient = {
   /** Types into the dialog's input field (number or text prompts). */
   setDialogInput: (value) => { if ($('dialog-input')) $('dialog-input').value = String(value); },
   /** The open shop. items are what the current tab lists, in the order of shopItem:N: the offer, or when
-   *  selling, what the shopkeeper buys from the inventory. */
+   *  selling, what the shopkeeper buys from the inventory. amount: how many the detail says (null with nothing
+   *  selected); confirm: the button that buys or sells, its text, whether it is disabled and whether it is busy
+   *  (a purchase or a sale pending). */
   shop: () => {
     if (!world.shop) return null;
     const list = world.shop.mode === 'sell'
@@ -7126,7 +7128,11 @@ window.webClient = {
     const chosen = selected < 0 ? null : list[selected];
     const facts = chosen && testVisible($('shop-item-facts')) ? itemFacts(chosen.item) : [];
     const shown = [...$('shop-item-facts').children].map((li) => li.textContent);
+    const confirm = $('shop-buttons').querySelector('button');
     return { mode: world.shop.mode, selected: selected < 0 ? null : selected,
+      amount: chosen ? Number($('shop-count').textContent) : null,
+      confirm: confirm ? { text: confirm.textContent, disabled: confirm.disabled,
+        busy: confirm.getAttribute('aria-busy') === 'true' } : null,
       facts: facts.filter((f, i) => shown[i] === f.text),
       items: list.map((o) => ({ item: o.item, name: data.item(o.item).name, price: o.price,
         usable: data.item(o.item).type === 'usable' })) };

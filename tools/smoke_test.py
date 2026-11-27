@@ -6955,35 +6955,137 @@ def step_dialog_keys(session, args):
 
 
 def step_shop(session, args):
+    """Buys from the shopkeeper and sells back, by touch. A double tap on the button asks once: the second tap
+    comes while the purchase (or the sale) is pending, before the server's answer to the first, and the amount
+    goes back to 1 after it. With the server's answer lost on the way the button says it is waiting, takes no
+    tap and no Enter, and is back after a few seconds. The bag ends as it began."""
     keeper = find_being(session, args.shopkeeper)
     tap_being(session, keeper["id"], lambda: session.read("windows()")["shop"], "the shop window")
     items = session.until("the list of things for sale", lambda: session.read("shop()")["items"], 6)
     coins = session.read("player()")["coins"]
-    cheapest = min(range(len(items)), key=lambda i: items[i]["price"])
-    if items[cheapest]["price"] > coins:
+    # Something that stacks, so that two of it can be sold back from one slot: a usable item if there is one.
+    usable = [i for i in range(len(items)) if items[i]["usable"]] or list(range(len(items)))
+    cheapest = min(usable, key=lambda i: items[i]["price"])
+    bought, price = items[cheapest], items[cheapest]["price"]
+    if 3 * price > coins:
         session.tap_control("closeShop")
         return "shop opened with %d items; nothing bought (the player has %d coins)" % (len(items), coins)
+    start = owned(session, bought["item"])
+    shop = lambda: session.read("shop()") or {}
     session.tap_control("shopItem:%d" % cheapest)
-    session.wait(0.4)
-    session.tap_control("shopConfirm:0")
-    session.until("the coins to go down", lambda: session.read("player()")["coins"] == coins - items[cheapest]["price"], 6)
-    bought = items[cheapest]
-    if not any(i["item"] == bought["item"] for i in session.read("inventory()")):
-        raise Failure("the bought item is not in the bag")
-    session.tap_control("shopSellTab")
-    selling = lambda: session.read("shop()")["mode"] == "sell" and session.read("shop()")["items"]
-    offers = session.until("the sell list", selling, 6)
-    mine = next((i for i, offer in enumerate(offers) if offer["item"] == bought["item"]), None)
-    if mine is None:
-        raise Failure("the sell list does not offer to buy back the item just bought")
+    session.until("%s selected, one of it" % bought["name"], lambda: shop().get("amount") == 1, 3)
+    session.tap_control("shopMore")
+    session.until("an amount of 2", lambda: shop().get("amount") == 2, 3)
+    said = []
+
+    # A double tap on "Buy 2": one request, two bought, and the amount back to 1.
+    buys = sent(session, "CMSG_NPC_BUY_REQUEST")
+    session.double_tap("shopConfirm:0")
+    try:
+        session.until("two of %s bought" % bought["name"], lambda: owned(session, bought["item"]) >= start + 2
+                      and session.read("player()")["coins"] <= coins - 2 * price, 6)
+    except Failure:
+        raise Failure("after a double tap on Buy 2 the bag has %d of %s (%d before), %d requests sent" % (
+            owned(session, bought["item"]), bought["name"], start, sent(session, "CMSG_NPC_BUY_REQUEST") - buys))
+    session.wait(0.6)
+    if (sent(session, "CMSG_NPC_BUY_REQUEST") != buys + 1 or owned(session, bought["item"]) != start + 2
+            or session.read("player()")["coins"] != coins - 2 * price):
+        raise Failure("a double tap on Buy 2 sent %d requests, bought %d and took %d coins" % (
+            sent(session, "CMSG_NPC_BUY_REQUEST") - buys, owned(session, bought["item"]) - start,
+            coins - session.read("player()")["coins"]))
+    once = page_text(session, "shop.buyCount", {"n": 1, "total": page_text(session, "coin", {"n": price})})
+    try:
+        session.until("the amount back to 1 and the button on", lambda: shop().get("amount") == 1
+                      and not shop()["confirm"]["disabled"] and shop()["confirm"]["text"] == once, 3)
+    except Failure:
+        raise Failure("after the purchase the shop shows the amount %r and the button %r, not 1 and %r" % (
+            shop().get("amount"), shop().get("confirm"), once))
+    said.append("a double tap on Buy 2 sent one request and bought 2, the amount back to 1")
+
+    # The server's answer lost: the purchase stays pending, the button says so and asks nothing more.
     coins = session.read("player()")["coins"]
-    session.tap_control("shopItem:%d" % mine)
-    session.wait(0.4)
-    session.tap_control("shopConfirm:0")
-    session.until("the coins to go up", lambda: session.read("player()")["coins"] == coins + offers[mine]["price"], 6)
+    buys = sent(session, "CMSG_NPC_BUY_REQUEST")
+    session.js("window.webClient.loseMapPackets([], ['SMSG_NPC_BUY_RESPONSE'])")
+    try:
+        session.tap_control("shopConfirm:0")
+        buying = page_text(session, "shop.buying")
+        session.until("the button saying it is buying", lambda: shop()["confirm"]["text"] == buying, 2, step=0.03)
+        if not shop()["confirm"]["disabled"] or not shop()["confirm"]["busy"]:
+            raise Failure("the button of a pending purchase is %r: not disabled and busy" % shop()["confirm"])
+        session.tap_control("shopConfirm:0")
+        press(session, "Enter")
+        session.wait(0.4)
+        if sent(session, "CMSG_NPC_BUY_REQUEST") != buys + 1:
+            raise Failure("a tap and Enter on the pending purchase's button sent %d more requests"
+                          % (sent(session, "CMSG_NPC_BUY_REQUEST") - buys - 1))
+        began = time.time()
+        session.until("the button back after the unanswered purchase", lambda: not shop()["confirm"]["disabled"]
+                      and not shop()["confirm"]["busy"], 8)
+        waited = time.time() - began
+    finally:
+        session.js("window.webClient.loseMapPackets()")
+    session.until("the third one in the bag", lambda: owned(session, bought["item"]) == start + 3, 4)
+    said.append("with the answer lost, the button said %r, disabled and busy, took a tap and Enter without sending, "
+                "and came back %.1f s later" % (buying, waited))
+
+    # Selling back, first one with the server's answer lost: the button says it is selling.
+    session.tap_control("shopSellTab")
+    selling = lambda: shop().get("mode") == "sell" and shop().get("items")
+
+    def pick_mine(what):
+        offers = session.until(what, selling, 6)
+        mine = next((i for i, offer in enumerate(offers) if offer["item"] == bought["item"]), None)
+        if mine is None:
+            raise Failure("the sell list does not offer to buy back %s" % bought["name"])
+        if shop().get("selected") != mine:
+            session.tap_control("shopItem:%d" % mine)
+        session.until("%s selected to sell, one of it" % bought["name"],
+                      lambda: shop().get("selected") == mine and shop().get("amount") == 1, 3)
+        return offers[mine]["price"]
+
+    paid = pick_mine("the sell list")
+    sells = sent(session, "CMSG_NPC_SELL_REQUEST")
+    session.js("window.webClient.loseMapPackets([], ['SMSG_NPC_SELL_RESPONSE'])")
+    try:
+        session.tap_control("shopConfirm:0")
+        selling_text = page_text(session, "shop.selling")
+        session.until("the button saying it is selling", lambda: shop()["confirm"]["text"] == selling_text, 2, step=0.03)
+        if not shop()["confirm"]["disabled"] or not shop()["confirm"]["busy"]:
+            raise Failure("the button of a pending sale is %r: not disabled and busy" % shop()["confirm"])
+        session.tap_control("shopConfirm:0")
+        session.until("one sold", lambda: owned(session, bought["item"]) == start + 2, 4)
+        session.wait(0.3)
+        if sent(session, "CMSG_NPC_SELL_REQUEST") != sells + 1:
+            raise Failure("a pending sale and a tap on its button sent %d requests"
+                          % (sent(session, "CMSG_NPC_SELL_REQUEST") - sells))
+        session.until("the button back after the unanswered sale", lambda: not shop()["confirm"]["busy"], 8)
+    finally:
+        session.js("window.webClient.loseMapPackets()")
+    said.append("selling with the answer lost, the button said %r and a tap sent nothing" % selling_text)
+
+    # Then a double tap on "Sell 2": one request, two sold.
+    session.tap_control("shopSellTab")        # the list again, since the answer that asks for it was lost
+    paid = pick_mine("the sell list again")
+    session.tap_control("shopMore")
+    session.until("an amount of 2 to sell", lambda: shop().get("amount") == 2, 3)
+    coins = session.read("player()")["coins"]
+    sells = sent(session, "CMSG_NPC_SELL_REQUEST")
+    session.double_tap("shopConfirm:0")
+    try:
+        session.until("two of %s sold" % bought["name"], lambda: owned(session, bought["item"]) <= start, 6)
+    except Failure:
+        raise Failure("after a double tap on Sell 2 the bag has %d of %s, %d requests sent" % (
+            owned(session, bought["item"]), bought["name"], sent(session, "CMSG_NPC_SELL_REQUEST") - sells))
+    session.wait(0.6)
+    if (sent(session, "CMSG_NPC_SELL_REQUEST") != sells + 1 or owned(session, bought["item"]) != start
+            or session.read("player()")["coins"] != coins + 2 * paid):
+        raise Failure("a double tap on Sell 2 sent %d requests, sold %d and paid %d coins" % (
+            sent(session, "CMSG_NPC_SELL_REQUEST") - sells, start + 2 - owned(session, bought["item"]),
+            session.read("player()")["coins"] - coins))
+    said.append("a double tap on Sell 2 sent one request and sold 2")
     session.tap_control("closeShop")
     session.until("the shop to close", lambda: not session.read("windows()")["shop"], 4)
-    return "bought %s for %d coins and sold it back for %d" % (bought["name"], bought["price"], offers[mine]["price"])
+    return "%s (%d coins each, %d back): %s" % (bought["name"], price, paid, "; ".join(said))
 
 
 def item_index(session):
