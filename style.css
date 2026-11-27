@@ -1078,9 +1078,33 @@ button.danger:active { background: var(--danger-strong); }
 .stat button { min-width: 64px; min-height: 44px; padding: 0 10px; }
 /* --- skills: a tab per skill set, a row per skill (icon, name and description, level), the points and the
    raise; under them the spell shortcuts and the field for another one --- */
-#skills-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
-#skills-tabs button { min-height: 40px; padding: 0 12px; background: var(--surface-raised); color: var(--text);
-  border: 2px solid var(--border); font-size: 14px; }
+/* The tabs in one row, which scrolls sideways when they do not fit (a game's longer names, a narrow phone), as
+   the chat tabs do; a side with more tabs out of view fades. */
+#skills-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 2px 0 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+#skills-tabs::-webkit-scrollbar { display: none; }
+#skills-tabs.more-right {
+  -webkit-mask-image: linear-gradient(to right, currentColor calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, currentColor calc(100% - 28px), transparent);
+}
+#skills-tabs.more-left {
+  -webkit-mask-image: linear-gradient(to left, currentColor calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to left, currentColor calc(100% - 28px), transparent);
+}
+#skills-tabs.more-left.more-right {
+  -webkit-mask-image: linear-gradient(to right, transparent, currentColor 28px, currentColor calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, transparent, currentColor 28px, currentColor calc(100% - 28px), transparent);
+}
+#skills-tabs button { flex: none; min-height: 40px; padding: 0 12px; background: var(--surface-raised); color: var(--text);
+  border: 2px solid var(--border); font-size: 14px; white-space: nowrap; }
 #skills-tabs button[aria-selected="true"] { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
 /* The window keeps its points, its raise and its spells in view: the list of skills scrolls between them. */
 #skills { display: flex; flex-direction: column; overflow: hidden; }
@@ -1103,9 +1127,11 @@ button.danger:active { background: var(--danger-strong); }
   color: var(--text-on-accent); font-size: 12px; font-weight: 700; }
 .skill-shortcut { flex: 0 0 auto; max-width: 34%; min-height: 44px; padding: 0 10px; font-size: 13px; overflow-wrap: anywhere; }
 .skill-shortcut[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); border: 2px solid var(--accent); }
-#skills-footer { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
-#skills-points { flex: 1 1 auto; margin: 0; font-weight: 700; color: var(--accent-strong); }
-#skills-raise { min-width: 96px; min-height: 44px; }
+#skills-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
+#skills-numbers { flex: 1 1 auto; min-width: 0; }
+#skills-job { margin: 0; color: var(--text-secondary); font-size: 14px; }
+#skills-points { margin: 0; font-weight: 700; color: var(--accent-strong); }
+#skills-raise { flex: none; min-width: 96px; min-height: 44px; padding: 0 14px; }
 #skills-raise:disabled { opacity: 0.5; }
 #spells { margin-top: 12px; padding-top: 8px; border-top: 2px solid var(--border); }
 /* Up to twelve spell shortcuts: their list scrolls, and the field for another stays in view. */

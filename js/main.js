@@ -2540,7 +2540,7 @@ const KEY_ACTIONS = {
   f4: () => toggleWindow('equipment', openedEquipment),
   o: () => toggleWindow('outfits', drawOutfits),
   // F5 is the skills window's key and, in a browser, a reload: while playing it is never the browser's.
-  f5: () => { toggleWindow('skills', drawSkills); return true; },
+  f5: () => { toggleWindow('skills', openedSkills); return true; },
   f9: () => toggleWindow('settings', drawSettings),
   f11: () => toggleWindow('party', drawPartyWindow),
   f6: () => { if ($('minimap').hidden) return false; $('minimap').click(); return true; },
@@ -3775,6 +3775,7 @@ function mainAction(slot) {
 
 const skillsShown = { tab: 0, picked: new Map(), drawn: '' };   // the tab shown, the skill picked in each, what was drawn
 const testSkillTexts = new Map();    // the test API's names and descriptions in place of the data's
+let testSkillSetNames = null;        // the test API's names of the skill sets in place of the data's
 let testRealSkills = null;           // the game's skills while the test API shows another data's
 const FALLBACK_SKILL = 1;            // the Mana client's skill without skills.xml (loadSkills, for tmwAthena)
 
@@ -3784,7 +3785,8 @@ function skillsDescribed() { return !!data && data.skillsRead && data.skillSets.
 /** The tabs of the skills window: [{name, ids}]. */
 function skillTabs() {
   if (!data.skillsRead || !data.skillSets.length) return [{ name: t('skills.fallbackTab'), ids: [FALLBACK_SKILL] }];
-  return data.skillSets.map((set, i) => ({ name: set.name || t('skills.setName', { n: i + 1 }), ids: set.skills }));
+  return data.skillSets.map((set, i) => ({ name: testSkillSetNames?.[i] || set.name || t('skills.setName', { n: i + 1 }),
+    ids: set.skills }));
 }
 
 /** The rows of a tab: the skills the server lists, and the spells of the data; each with what it shows. */
@@ -3844,6 +3846,7 @@ function drawSkills() {
       b.setAttribute('aria-selected', String(i === skillsShown.tab));
       return b;
     }));
+    showSkillTab();
     $('skills-empty').hidden = rows.length > 0;
     $('skills-empty').textContent = t('skills.empty');
     $('skills-list').replaceChildren(...rows.map((row) => {
@@ -3896,12 +3899,41 @@ function drawSkills() {
     }));
     $('spell-none').hidden = spells.length > 0;
   }
+  $('skills-job').textContent = t('skills.jobLevel', { n: world.status.jobLevel });
   $('skills-points').textContent = t('skills.points', { n: world.skills.points });
   const raise = $('skills-raise');
   raise.disabled = picked === null || !world.skills.canRaise(picked);
   const known = picked !== null ? world.skills.known.get(picked) : null;
+  // A skill the server lets raise says what that costs (its level), also while the points do not reach.
+  const raisable = !!known && known.canRaise && known.level > 0;
+  raise.textContent = raisable ? t('skills.raiseCost', { n: known.level }) : t('skills.raise');
   raise.setAttribute('aria-label', known ? t('skills.raiseNamed', { name: rows.find((row) => row.id === picked).name, n: known.level })
     : t('skills.raise'));
+}
+
+/** The skills window just opened: drawn, with the tab shown in view. */
+function openedSkills() {
+  drawSkills();
+  showSkillTab();
+}
+
+/** Keeps the tab shown in view in the row of tabs, and marks the sides with more tabs out of view. */
+function showSkillTab() {
+  const strip = $('skills-tabs');
+  const shown = strip.children[skillsShown.tab];
+  if (shown && strip.clientWidth) {
+    const row = strip.getBoundingClientRect();
+    const tab = shown.getBoundingClientRect();
+    if (tab.left < row.left) strip.scrollLeft -= Math.ceil(row.left - tab.left);
+    else if (tab.right > row.right) strip.scrollLeft += Math.ceil(tab.right - row.right);
+  }
+  markSkillTabs();
+}
+
+function markSkillTabs() {
+  const strip = $('skills-tabs');
+  strip.classList.toggle('more-left', strip.scrollLeft > 1);
+  strip.classList.toggle('more-right', strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
 }
 
 /** Puts a spell on the shortcut bar, or takes it off if it is there. */
@@ -3927,7 +3959,8 @@ function addWrittenSpell() {
 }
 
 function setUpSkills() {
-  $('open-skills').addEventListener('click', () => { if (world && !panelInTheWay()) openWindow('skills', drawSkills); });
+  $('skills-tabs').addEventListener('scroll', markSkillTabs, { passive: true });
+  $('open-skills').addEventListener('click', () => { if (world && !panelInTheWay()) openWindow('skills', openedSkills); });
   $('close-skills').addEventListener('click', () => { $('skills').hidden = true; updateButtons(); });
   $('skills-raise').addEventListener('click', () => {
     const picked = skillsShown.picked.get(skillsShown.tab);
@@ -6525,7 +6558,7 @@ const TEST_CONTROLS = {
   storageUsed: 'storage-used', storagePick: 'storage-pick', storageLess: 'storage-less', storageMore: 'storage-more',
   storageCount: 'storage-count',
   storageAll: 'storage-all', storageMove: 'storage-move',
-  skills: 'open-skills', closeSkills: 'close-skills', skillsWindow: 'skills', skillsRaise: 'skills-raise',
+  skills: 'open-skills', closeSkills: 'close-skills', skillsWindow: 'skills', skillsRaise: 'skills-raise', skillsTabs: 'skills-tabs',
   skillsPoints: 'skills-points', spellLine: 'spell-line', spellAdd: 'spell-add',
   equipment: 'open-equipment', closeEquipment: 'close-equipment', equipmentWindow: 'equipment',
   equipmentPreview: 'equipment-preview', equipmentOutfits: 'equipment-outfits', outfitsWindow: 'outfits',
@@ -6847,9 +6880,16 @@ window.webClient = {
     });
     return { open: !$('skills').hidden, tabs: tabs.map((b) => b.textContent),
       tab: Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true')), rows,
-      points: world ? world.skills.points : 0, pointsText: $('skills-points').textContent, canRaise: !$('skills-raise').disabled,
+      points: world ? world.skills.points : 0, pointsText: $('skills-points').textContent, jobText: $('skills-job').textContent,
+      raiseText: $('skills-raise').textContent, canRaise: !$('skills-raise').disabled,
       known: world ? [...world.skills.known.values()].map((k) => ({ id: k.id, level: k.level, canRaise: k.canRaise,
         focus: world.skills.isFocus(k), active: world.skills.isActive(k) })) : [] };
+  },
+  /** Gives the skill sets other names, in order (a game's, longer), to test how the row of tabs holds them; null
+   *  gives back the data's. */
+  setSkillSetNames: (names) => {
+    testSkillSetNames = Array.isArray(names) ? names.map(String) : null;
+    drawSkills();
   },
   /** Gives a skill another name and description, {name, description}, to test how the window holds long texts;
    *  null gives back the data's. */

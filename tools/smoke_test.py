@@ -856,9 +856,9 @@ def cast_on(name=None):
     return TEACHER_TEXTS["castOn"].format(name=name or TEACHER_TEXTS["yourself"])
 
 
-# The names of a game's skill sets, in Spanish, longer than the test world's: four that take two rows on a phone
+# The names of a game's four skill sets, in Spanish, the last made longer: they take two rows on a phone
 # unless the row scrolls.
-LONG_SET_NAMES = ["Básico", "Magia", "Concentración", "Hechizos", "Habilidades especiales"]
+LONG_SET_NAMES = ["Básico", "Magia", "Concentración", "Hechizos y encantamientos"]
 
 
 def skills_of(session):
@@ -915,7 +915,7 @@ def skills_fit(session, what):
     width, height = session.js("innerWidth"), session.js("innerHeight")
     if not box or box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > width + 0.5 or box["y"] + box["height"] > height + 0.5:
         raise Failure("%s: the skills window is not inside the screen: %r in %d x %d" % (what, box, width, height))
-    for control in ("closeSkills", "skillTab:0", "skillRow:0", "skillsRaise"):
+    for control in ("closeSkills", "skillTab:%d" % skills_of(session)["tab"], "skillRow:0", "skillsRaise"):
         there = session.read("controlBox(%s)" % json.dumps(control))
         if not there or not session.read("controlOnTop(%s)" % json.dumps(control)):
             raise Failure("%s: the skills window's %s does not show on top: %r" % (what, control, there))
@@ -1045,6 +1045,10 @@ def step_skills_window(session, args):
         session.read("useLanguage('es')")
         session.js("window.webClient.setSkillSetNames(%s)" % json.dumps(LONG_SET_NAMES))
         try:
+            # The finger scrolls the row to the last tab first, as a player's would.
+            session.js("document.querySelectorAll('#skills-tabs button')[%d].scrollIntoView({block: 'nearest', inline: 'nearest'})"
+                       % (len(LONG_SET_NAMES) - 1))
+            session.frames(2)
             session.tap_control("skillTab:%d" % (len(LONG_SET_NAMES) - 1))
             session.until("the last tab", lambda: skills_of(session)["tab"] == len(LONG_SET_NAMES) - 1, 3)
             session.frames(3)
@@ -1053,7 +1057,8 @@ def step_skills_window(session, args):
             if len({round(b["y"]) for b in tabs if b}) != 1 or not all(tabs):
                 raise Failure("%s: the tabs %r take more than one row: %r" % (what, LONG_SET_NAMES, tabs))
             shown = tabs[-1]
-            if shown["x"] < strip["x"] - 0.5 or shown["x"] + shown["width"] > strip["x"] + strip["width"] + 0.5:
+            # A pixel of leeway: the row scrolls by whole pixels.
+            if shown["x"] < strip["x"] - 1 or shown["x"] + shown["width"] > strip["x"] + strip["width"] + 1:
                 raise Failure("%s: the tab shown is out of the row's view: %r in %r" % (what, shown, strip))
             skills_fit(session, what + ", in Spanish with long names of the sets")
         finally:
