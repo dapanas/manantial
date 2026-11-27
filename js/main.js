@@ -6706,7 +6706,7 @@ const TEST_CONTROLS = {
   bag: 'open-bag', closeBag: 'close-bag', status: 'player-card', hpBar: 'hp-bar', mpBar: 'mp-bar', experienceBar: 'experience-bar', closeStatus: 'close-status', statusIcons: 'status-icons',
   quests: 'open-quests', closeQuests: 'close-quests', chat: 'open-chat', sit: 'action-sit',
   attack: 'action-attack', pickUp: 'action-pick-up', minimap: 'minimap', closeShop: 'close-shop',
-  shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', overlayButton: 'overlay-button',
+  shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', shopLess: 'shop-less', overlayButton: 'overlay-button',
   settings: 'open-settings', closeSettings: 'close-settings', settingSound: 'setting-sound',
   settingMusic: 'setting-music-input', settingEffects: 'setting-effects-input', settingNames: 'setting-names',
   settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs', chatNote: 'chat-note',
@@ -7126,8 +7126,8 @@ window.webClient = {
   setDialogInput: (value) => { if ($('dialog-input')) $('dialog-input').value = String(value); },
   /** The open shop. items are what the current tab lists, in the order of shopItem:N: the offer, or when
    *  selling, what the shopkeeper buys from the inventory. amount: how many the detail says (null with nothing
-   *  selected); confirm: the button that buys or sells, its text, whether it is disabled and whether it is busy
-   *  (a purchase or a sale pending). */
+   *  selected); confirm: the button that buys or sells, its text, whether it is disabled (or marked so) and busy
+   *  (a purchase or a sale pending), whether it has the focus and whether its text fits it. */
   shop: () => {
     if (!world.shop) return null;
     const list = world.shop.mode === 'sell'
@@ -7140,8 +7140,10 @@ window.webClient = {
     const confirm = $('shop-buttons').querySelector('button');
     return { mode: world.shop.mode, selected: selected < 0 ? null : selected,
       amount: chosen ? Number($('shop-count').textContent) : null,
-      confirm: confirm ? { text: confirm.textContent, disabled: confirm.disabled,
-        busy: confirm.getAttribute('aria-busy') === 'true' } : null,
+      confirm: confirm ? { text: confirm.textContent,
+        disabled: confirm.disabled || confirm.getAttribute('aria-disabled') === 'true',
+        busy: confirm.getAttribute('aria-busy') === 'true', focused: document.activeElement === confirm,
+        fits: confirm.scrollWidth <= confirm.clientWidth + 1 && confirm.scrollHeight <= confirm.clientHeight + 1 } : null,
       facts: facts.filter((f, i) => shown[i] === f.text),
       items: list.map((o) => ({ item: o.item, name: data.item(o.item).name, price: o.price,
         usable: data.item(o.item).type === 'usable' })) };
