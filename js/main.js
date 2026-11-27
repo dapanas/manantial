@@ -4073,7 +4073,8 @@ function drawShortcuts() {
         }
         b.dataset.place = place;
         b.dataset.key = SHORTCUT_KEYS[place];
-        b.setAttribute('aria-label', t('shortcuts.spell', { n: place + 1, line: state.name }));
+        b.setAttribute('aria-label', choosing ? t('shortcuts.replace', { n: place + 1, name: state.name })
+          : t('shortcuts.spell', { n: place + 1, line: state.name }));
         b.title = state.name;
         b.addEventListener('contextmenu', (e) => e.preventDefault());
         return b;
@@ -4091,7 +4092,8 @@ function drawShortcuts() {
       if (state.equipped) b.dataset.label = t('bag.equipped');
       b.dataset.place = place;
       b.dataset.key = SHORTCUT_KEYS[place];
-      b.setAttribute('aria-label', t('shortcuts.shortcut', { n: place + 1, name: state.name, amount: state.amount })
+      b.setAttribute('aria-label', choosing ? t('shortcuts.replace', { n: place + 1, name: state.name })
+        : t('shortcuts.shortcut', { n: place + 1, name: state.name, amount: state.amount })
         + (state.equipped ? `, ${t('bag.equipped')}` : ''));
       // A long touch is no gesture here: without this, a phone would answer it with its own menu.
       b.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -4193,6 +4195,13 @@ function placeChoiceTakenOver() {
 function placeChoiceKeys(e, key) {
   if (!placeChoice || placeChoice.dragging) return false;
   if (key === 'escape') { if (!e.repeat) endPlaceChoice(null); return true; }
+  // Enter and Space on the place with the focus choose it, whether or not the focus shows (a choice begun by a tap
+  // puts it on the first place).
+  const focused = document.activeElement?.closest?.('#shortcut-bar [data-place]');
+  if ((key === 'enter' || key === ' ') && focused) {
+    if (!e.repeat) endPlaceChoice(Number(focused.dataset.place));
+    return true;
+  }
   const place = SHORTCUT_KEYS.indexOf(key);
   if (place >= 0 && place < shownPlaces()) { if (!e.repeat) endPlaceChoice(place); return true; }
   return false;
@@ -4539,8 +4548,9 @@ function onDragMove(e) {
   drag.ghost.style.top = `${e.clientY}px`;
 }
 
-/** Ends a drag without letting the item go anywhere; returns the drag that was. */
-function stopDragging() {
+/** Ends a drag without letting the item go anywhere; returns the drag that was. tap: it was a slow tap, whose
+ *  click is the player's. */
+function stopDragging(tap = false) {
   window.removeEventListener('pointermove', onDragMove);
   window.removeEventListener('pointerup', onDragEnd);
   window.removeEventListener('pointercancel', stopDragging);
@@ -4548,13 +4558,15 @@ function stopDragging() {
   drag = null;
   if (!dragged) return null;
   clearTimeout(dragged.timer);
-  if (dragged.ghost) { dragged.ghost.remove(); dragEndedAt = performance.now(); }
+  if (dragged.ghost) { dragged.ghost.remove(); if (tap !== true) dragEndedAt = performance.now(); }
   if (placeChoice?.dragging) { placeChoice = null; drawShortcuts(); }
   return dragged;
 }
 
 function onDragEnd(e) {
   if (!drag || e.pointerId !== drag.pointerId) return;
+  // A finger lifted where it was put down was a slow tap: the tap's click goes on (it selects, it opens the card).
+  if (drag.touch && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAG_AFTER_PX) { stopDragging(true); return; }
   const under = drag.ghost ? document.elementFromPoint(e.clientX, e.clientY) : null;
   // Asked before the bar goes back to what it shows without a drag, which draws its places anew.
   const place = placeChoice?.dragging ? under?.closest('#shortcut-bar [data-place]') : null;
@@ -4582,7 +4594,11 @@ function setUpDragging() {
     if (performance.now() - dragEndedAt < DRAG_CLICK_MS) { e.stopPropagation(); e.preventDefault(); dragEndedAt = -Infinity; }
   }, true);
   // A finger that lifted an item drags it: the page does not scroll under it, and its long touch opens no menu.
-  window.addEventListener('touchmove', (e) => { if (drag && drag.touch && drag.held) e.preventDefault(); }, { passive: false });
+  // Not passive only where a drag starts (a touch's moves go to where it began), so that scrolling anywhere else
+  // never waits for a script; those two hold their items, which are drawn anew inside them.
+  for (const id of ['bag-slots', 'equipment-boxes']) {
+    $(id).addEventListener('touchmove', (e) => { if (drag && drag.touch && drag.held) e.preventDefault(); }, { passive: false });
+  }
   $('game-screen').addEventListener('contextmenu', (e) => { if (drag && drag.touch) e.preventDefault(); });
   // The bag beside the equipment or the outfits window, from that window, where there is room for both: on a
   // tablet nothing else opens it there (the HUD's bag button hides while a window is open).

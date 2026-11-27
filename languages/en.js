@@ -248,6 +248,7 @@ export default {
   'shortcuts.choose': 'Choose a place on the bar for {name}',
   'shortcuts.cancel': 'Cancel',
   'shortcuts.emptyPlace': 'Place {n}, empty',
+  'shortcuts.replace': 'Place {n}: {name}, to be replaced',
 
   'status.title': 'Status',
   'status.close': 'Close the status',

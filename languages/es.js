@@ -249,6 +249,7 @@ export default {
   'shortcuts.choose': 'Elige un lugar de la barra para {name}',
   'shortcuts.cancel': 'Cancelar',
   'shortcuts.emptyPlace': 'Lugar {n}, vacío',
+  'shortcuts.replace': 'Lugar {n}: {name}, se reemplaza',
 
   'status.title': 'Estado',
   'status.close': 'Cerrar el estado',
