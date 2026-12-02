@@ -54,6 +54,7 @@ let viewedMap = null;            // while the test API's viewMap draws another m
 // {being, roots: [{root, dx, dy}], lasting}: effects that travel with a being. A lasting one (a status effect's)
 // has no end of its own: it is switched off when its being leaves the world.
 const attachedEffects = [];
+const testEffectsStarted = [];    // for the test API: the last effects started on beings, {being, file, rotation}
 let canvas = null;
 let ctx = null;
 let zoom = 2;                    // real pixels per art pixel
@@ -1660,7 +1661,7 @@ async function onEffect(being, number, blow = false) {
 
 /** Starts an effect file on a being, travelling with it; returns its root particles (none if the game ended or
  *  changed while the file loaded). fleeting: started by a blow (Particles.addEffect). */
-async function attachEffect(being, file, lasting = false, fleeting = false) {
+async function attachEffect(being, file, lasting = false, fleeting = false, rotation = 0) {
   if (!particles) particles = new Particles(resources);
   const playing = world;
   const x = being.px, y = being.py - TILE / 2;
@@ -1668,6 +1669,8 @@ async function attachEffect(being, file, lasting = false, fleeting = false) {
   if (world !== playing) { particles.remove(roots); return []; }
   if (roots.length) {
     attachedEffects.push({ being, lasting, file, roots: roots.map((root) => ({ root, dx: root.x - x, dy: root.y - y })) });
+    testEffectsStarted.push({ being: being.id, file, rotation });
+    if (testEffectsStarted.length > 32) testEffectsStarted.shift();
   }
   return roots;
 }
@@ -7329,10 +7332,9 @@ window.webClient = {
    *  equipment glow's, a level up's…). */
   effectsAlive: (file) => attachedEffects.filter((a) => a.file === file)
     .reduce((n, a) => n + a.roots.filter(({ root }) => root.isAlive()).length, 0),
-  /** The effects from that file started on beings and still alive: [{being: its id, rotation: the degrees it was
-   *  turned by (an attack effect, to where its attacker faces), roots: how many of its root particles live}]. */
-  effectsPlaying: (file) => attachedEffects.filter((a) => a.file === file).map((a) => ({ being: a.being.id,
-    rotation: a.rotation ?? 0, roots: a.roots.filter(({ root }) => root.isAlive()).length })).filter((a) => a.roots),
+  /** The last 32 effects started on beings, oldest first: [{being: its id, file, rotation: the degrees it was
+   *  turned by (an attack effect, to where its attacker faces)}]. */
+  effectsStarted: () => testEffectsStarted.slice(),
   /** Shows the page in that language ('es', 'en'), as a game file asking for it would; null puts back the one
    *  the page started in. */
   useLanguage: (code) => {

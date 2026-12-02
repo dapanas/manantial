@@ -9710,7 +9710,7 @@ ATTACK_EFFECT_ROTATION = {"down": 0, "left": 90, "up": 180, "right": 270}
 def step_monster_attacks(session, args):
     """A monster's blow plays what its attack 1 in the client data names, as the Mana client (monsterdb.cpp reads
     each <attack>; being.cpp handleAttack and setAction play attack 1, the only one a tmwAthena blow can be): the
-    attack action of its sprite (attack_bow for the V0id Soldier, drawn with a player's sprites; attack when the
+    attack action of its sprites (attack_bow for the V0id Soldier, drawn with a player's sprites; attack when the
     attack names none, also for a sprite that has attack_distance), back to standing once it ends; its missile;
     its attack effect on the attacker, turned to where it faces (the Fire Goblin's fire breath); and its hit and
     critical hit effects on the one struck (Brainblow's). The monsters are fake ones of the base data put beside
@@ -9752,7 +9752,7 @@ def step_monster_attacks(session, args):
         if arrow["from"] != FAKE_MONSTER or not arrow["file"].endswith("arrow.particle.xml"):
             raise Failure("the V0id Soldier fired %r" % arrow)
         session.until("the V0id Soldier back to standing", lambda: (fake() or {}).get("action") == "stand", 3)
-        said.append("the V0id Soldier played attack_bow on its %d sprites, fired %s and stood again"
+        said.append("the V0id Soldier (%d sprites) played attack_bow, fired %s and stood again"
                     % (playing["sprites"], arrow["file"].split("/")[-1]))
 
         # An attack that names attack, by a sprite that also has attack_distance: attack 1 is the only one played.
@@ -9766,13 +9766,15 @@ def step_monster_attacks(session, args):
         said.append("Mister Prickel played attack, not its sprite's attack_distance")
 
         # The attack effect: on the attacker at each blow, turned to where it faces.
+        started = lambda: session.read("effectsStarted()")
         turned = {}
         for dx, dy in ((3, 0), (-3, 0), (0, -2), (0, 2)):
             put(ATTACK_EFFECT_SPECIES, dx, dy)
+            before = len(started())
             blow(0)
             effect = session.until("the Fire Goblin's fire breath from %+d,%+d" % (dx, dy), lambda: next(
-                (e for e in session.read("effectsPlaying(%s)" % json.dumps(ATTACK_EFFECT_FILE))
-                 if e["being"] == FAKE_MONSTER), None), 3, step=0.03)
+                (e for e in started()[before:] if e["being"] == FAKE_MONSTER and e["file"] == ATTACK_EFFECT_FILE),
+                None), 3, step=0.03)
             facing = fake()["dir"]
             if effect["rotation"] != ATTACK_EFFECT_ROTATION[facing]:
                 raise Failure("the Fire Goblin facing %s breathes fire turned by %r degrees, not %d"
@@ -9780,17 +9782,18 @@ def step_monster_attacks(session, args):
             turned[facing] = effect["rotation"]
             if fake()["action"] not in ("attack", "stand"):
                 raise Failure("the Fire Goblin, whose attack names no action, plays %r" % fake()["action"])
-            session.until("the fire breath to end", lambda: not session.read(
-                "effectsPlaying(%s)" % json.dumps(ATTACK_EFFECT_FILE)), 4)
+        if len(turned) != 4:
+            raise Failure("the Fire Goblin faced only %s from four sides" % ", ".join(turned))
         said.append("the Fire Goblin's fire breath turned %s" % ", ".join(
-            "%d facing %s" % (turned[d], d) for d in ("down", "left", "up", "right") if d in turned))
+            "%d facing %s" % (turned[d], d) for d in ("down", "left", "up", "right")))
 
         # The hit effect and the critical hit effect the attack names, on the one struck.
         put(HIT_EFFECTS_SPECIES, 1, 0)
         for damage_type, file in zip((0, 10), HIT_EFFECT_FILES):
+            before = len(started())
             blow(1, damage_type)
             session.until("%s on the player" % file.split("/")[-1], lambda: any(
-                e["being"] == me["id"] for e in session.read("effectsPlaying(%s)" % json.dumps(file))), 3, step=0.03)
+                e["being"] == me["id"] and e["file"] == file for e in started()[before:]), 3, step=0.03)
         said.append("Brainblow's hit and critical hit effects (%s) on the player"
                     % ", ".join(f.split("/")[-1] for f in HIT_EFFECT_FILES))
     finally:
