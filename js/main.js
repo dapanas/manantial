@@ -54,7 +54,8 @@ let viewedMap = null;            // while the test API's viewMap draws another m
 // {being, roots: [{root, dx, dy}], lasting}: effects that travel with a being. A lasting one (a status effect's)
 // has no end of its own: it is switched off when its being leaves the world.
 const attachedEffects = [];
-const testEffectsStarted = [];    // for the test API: the last effects started on beings, {being, file, rotation}
+const testEffectsStarted = [];    // for the test API: the last effects started on beings, {n, being, file, rotation}
+let testEffectsCount = 0;         // how many were started: the n of the next one
 let canvas = null;
 let ctx = null;
 let zoom = 2;                    // real pixels per art pixel
@@ -1671,7 +1672,7 @@ async function attachEffect(being, file, lasting = false, fleeting = false, rota
   if (world !== playing) { particles.remove(roots); return []; }
   if (roots.length) {
     attachedEffects.push({ being, lasting, file, roots: roots.map((root) => ({ root, dx: root.x - x, dy: root.y - y })) });
-    testEffectsStarted.push({ being: being.id, file, rotation });
+    testEffectsStarted.push({ n: testEffectsCount++, being: being.id, file, rotation });
     if (testEffectsStarted.length > 32) testEffectsStarted.shift();
   }
   return roots;
@@ -7334,8 +7335,8 @@ window.webClient = {
    *  equipment glow's, a level up's…). */
   effectsAlive: (file) => attachedEffects.filter((a) => a.file === file)
     .reduce((n, a) => n + a.roots.filter(({ root }) => root.isAlive()).length, 0),
-  /** The last 32 effects started on beings, oldest first: [{being: its id, file, rotation: the degrees it was
-   *  turned by (an attack effect, to where its attacker faces)}]. */
+  /** The last 32 effects started on beings, oldest first: [{n: how many were started before it, being: its id,
+   *  file, rotation: the degrees it was turned by (an attack effect, to where its attacker faces)}]. */
   effectsStarted: () => testEffectsStarted.slice(),
   /** Shows the page in that language ('es', 'en'), as a game file asking for it would; null puts back the one
    *  the page started in. */

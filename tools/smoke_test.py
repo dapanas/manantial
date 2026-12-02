@@ -9769,14 +9769,17 @@ def step_monster_attacks(session, args):
         said.append("Mister Prickel played attack, not its sprite's attack_distance")
 
         # The attack effect: on the attacker at each blow, turned to where it faces.
+        # Read by their running number: the list keeps 32, and a full one stays as long when one more starts.
         started = lambda: session.read("effectsStarted()")
+        since = lambda n: [e for e in started() if e["n"] >= n]
+        count = lambda: (started() or [{"n": -1}])[-1]["n"] + 1
         turned = {}
         for dx, dy in ((3, 0), (-3, 0), (0, -2), (0, 2)):
             put(ATTACK_EFFECT_SPECIES, dx, dy)
-            before = len(started())
+            before = count()
             blow(0)
             effect = session.until("the Fire Goblin's fire breath from %+d,%+d" % (dx, dy), lambda: next(
-                (e for e in started()[before:] if e["being"] == FAKE_MONSTER and e["file"] == ATTACK_EFFECT_FILE),
+                (e for e in since(before) if e["being"] == FAKE_MONSTER and e["file"] == ATTACK_EFFECT_FILE),
                 None), 3, step=0.03)
             facing = fake()["dir"]
             if effect["rotation"] != ATTACK_EFFECT_ROTATION[facing]:
@@ -9796,10 +9799,10 @@ def step_monster_attacks(session, args):
         # The hit effect and the critical hit effect the attack names, on the one struck.
         put(HIT_EFFECTS_SPECIES, 1, 0)
         for damage_type, file in zip((0, 10), HIT_EFFECT_FILES):
-            before = len(started())
+            before = count()
             blow(1, damage_type)
             session.until("%s on the player" % file.split("/")[-1], lambda: any(
-                e["being"] == me["id"] and e["file"] == file for e in started()[before:]), 3, step=0.03)
+                e["being"] == me["id"] and e["file"] == file for e in since(before)), 3, step=0.03)
         said.append("Brainblow's hit and critical hit effects (%s) on the player"
                     % ", ".join(f.split("/")[-1] for f in HIT_EFFECT_FILES))
     finally:
