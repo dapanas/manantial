@@ -6946,7 +6946,7 @@ window.webClient = {
     id: b.id, type: TEST_TYPES[b.type] || b.type, name: b.name, x: b.x, y: b.y, hp: b.hp, maxHp: b.maxHp,
     dead: b.dead, sitting: b.sitting, covered: !!b.covered, target: b.id === world.target, attacked: b.id === world.target && world.attacking,
     sprites: (b.sprite ? 1 : 0) + b.extras.length, nameBox: testCanvasBox(b.nameBox), dir: b.dir,
-    action: b.sprite ? b.sprite.action : null, actionShown: b.sprite ? b.sprite.def.actionShown(b.sprite.action) : null,
+    action: b.sprite ? b.sprite.action : null, actionShown: b.sprite ? b.sprite.shown : null,
     drawnDir: b.sprite ? b.sprite.dir : null,
     nameColor: b.nameBox ? b.nameColor : null,
     ...(b.type === 'player' ? { ...testLook(b), ...testShown(b), gm: !!b.gm, pvpChannel: world.pvpChannels.get(b.id) || 0,

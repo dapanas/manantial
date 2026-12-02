@@ -63,6 +63,10 @@ const EFFECT_HIT = 26;         // client uses when the weapon does not bring its
 const EFFECT_CRITICAL = 28;
 // The degrees a monster attack's attack effect is turned by, for where its attacker faces (being.cpp setAction).
 const ATTACK_EFFECT_ROTATION = { down: 0, left: 90, up: 180, right: 270 };
+// The longest an attack action plays, and how long one that never moves on by itself (a single frame, frames of no
+// delay) does: the Mana client's attack speed by default (being.h, mAttackSpeed).
+const ATTACK_MAX_MS = 3000;
+const ATTACK_STILL_MS = 350;
 const SIT = 2;                 // actions of CMSG_PLAYER_CHANGE_ACT and types of SMSG_BEING_ACTION
 const STAND = 3;
 const BUTTON_REACH = 12;       // tiles within which "attack the nearest" and "pick up what is near" look
@@ -210,6 +214,8 @@ export class Being {
     this.sprite = null;        // the body: it rules the action, direction and size
     this.extras = [];          // sprites drawn on top with the same action (clothes, head, weapon)
     this.attackAction = null;  // the attack action of its last blow, which plays until it ends
+    this.attackMs = 0;         // how long it has played, and how long it may (attackUntil)
+    this.attackUntil = 0;
     this.look = {};            // equipment slot -> id of the item worn (players only)
     this.dead = false;
     this.sitting = false;
@@ -288,7 +294,14 @@ export class Being {
       }
     }
     if (this.sprite) {
-      const attacking = this.attackAction !== null && this.sprite.action === this.attackAction && !this.sprite.finished;
+      // An attack plays until its animation ends, one pass of it if it repeats, ATTACK_MAX_MS at most, and
+      // ATTACK_STILL_MS when it never moves on by itself; drawn as standing (a sprite with neither the action
+      // nor an attack), it is over at once. Then the being stands, facing wherever it was told meanwhile.
+      if (this.attackAction !== null) this.attackMs += ms;
+      const attacking = this.attackAction !== null && this.sprite.action === this.attackAction && this.sprite.attack
+        && !this.sprite.finished && this.attackMs < this.attackUntil
+        && this.sprite.shown !== 'stand' && this.sprite.shown !== 'default';
+      if (this.attackAction !== null && !attacking) this.attackAction = null;
       if (this.dead) this.sprite.play('dead', this.dir);
       else if (this.step) this.sprite.play('walk', this.dir);
       else if (this.sitting) this.sprite.play('sit', this.dir);
@@ -297,7 +310,7 @@ export class Being {
       const shown = Math.min(ms, ANIMATION_MAX_MS);
       this.sprite.update(shown);
       for (const layer of this.extras) {
-        layer.play(this.sprite.action, this.sprite.dir);
+        layer.play(this.sprite.action, this.sprite.dir, this.sprite.attack);
         layer.update(shown);
       }
     }
@@ -308,8 +321,11 @@ export class Being {
   playAttack(action = 'attack') {
     if (!this.sprite) return;
     this.attackAction = action;
-    this.sprite.restart(action, this.dir);
-    for (const layer of this.extras) layer.restart(action, this.dir);
+    this.sprite.restart(action, this.dir, true);
+    for (const layer of this.extras) layer.restart(action, this.dir, true);
+    const pass = this.sprite.passMs();
+    this.attackMs = 0;
+    this.attackUntil = pass > 0 ? Math.min(pass, ATTACK_MAX_MS) : ATTACK_STILL_MS;
   }
 
   draw(ctx) {

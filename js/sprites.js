@@ -13,16 +13,19 @@ class SpriteDef {
   }
 
   /** The name of the action drawn when `action` is asked: an attack this sprite does not have (attack_bow on a
-   *  shirt, for example) is drawn as the plain attack; anything else it lacks, as standing. null: no action. */
-  actionShown(action) {
-    for (const name of [action, action.startsWith('attack') ? 'attack' : null, 'stand', 'default']) {
+   *  shirt, for example, or any action a monster's attack names) is drawn as the plain attack; anything else it
+   *  lacks, as standing. attack: `action` is a being's attack action, whatever its name (an action whose name
+   *  starts with "attack" counts as one too). null: no action. */
+  actionShown(action, attack = false) {
+    const asAttack = attack || action.startsWith('attack');
+    for (const name of [action, asAttack ? 'attack' : null, 'stand', 'default']) {
       if (name !== null && this.actions.has(name)) return name;
     }
     return this.actions.keys().next().value ?? null;
   }
 
-  animation(action, dir) {
-    const shown = this.actionShown(action);
+  animation(action, dir, attack = false) {
+    const shown = this.actionShown(action, attack);
     const a = shown === null ? null : this.actions.get(shown);
     if (!a) return null;
     return a.get(dir) || a.get('default') || a.get('down') || a.values().next().value || null;
@@ -108,34 +111,43 @@ export class Sprite {
     this.def = definition;
     this.action = 'stand';
     this.dir = 'down';
+    this.attack = false;          // the action is an attack action (drawn as the plain attack if it lacks it)
     this._reset();
   }
 
   _reset() {
-    this.anim = this.def.animation(this.action, this.dir);
+    this.shown = this.def.actionShown(this.action, this.attack);   // the action whose animation is drawn
+    this.anim = this.def.animation(this.action, this.dir, this.attack);
     this.frame = 0;
     this.time = 0;
     this.finished = false;
   }
 
-  /** Changes action and direction; restarts the animation only if something changed. */
-  play(action, dir) {
-    if (action === this.action && dir === this.dir) return;
+  /** Changes action and direction; restarts the animation only if something changed. attack: as restart's. */
+  play(action, dir, attack = false) {
+    if (action === this.action && dir === this.dir && attack === this.attack) return;
     this.action = action;
     this.dir = dir;
+    this.attack = attack;
     this._reset();
   }
 
-  /** Starts the current action over (a new hit, for example). */
-  restart(action, dir) {
+  /** Starts the current action over (a new hit, for example). attack: the action is an attack action. */
+  restart(action, dir, attack = false) {
     this.action = action;
     this.dir = dir;
+    this.attack = attack;
     this._reset();
+  }
+
+  /** How long one pass of the animation drawn lasts, in ms (0: it never moves on by itself). */
+  passMs() {
+    return this.anim ? this.anim.frames.reduce((sum, f) => sum + Math.max(0, f.ms), 0) : 0;
   }
 
   /** Takes the same action, direction and point of the animation as another sprite (the body). */
   syncWith(other) {
-    this.play(other.action, other.dir);
+    this.play(other.action, other.dir, other.attack);
     if (this.anim && other.anim && this.anim.frames.length === other.anim.frames.length) {
       this.frame = other.frame;
       this.time = other.time;

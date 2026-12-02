@@ -26,6 +26,10 @@ const MAX_PARTICLES = 500;             // particles alive at once; past the limi
 // blow starts none. Frames stop in a tab in the background while the connection still delivers every blow, and
 // they would pile up; so none starts either once the engine has not run for STALLED_MS.
 const MAX_FLEETING_ROOTS = 200;
+// What a blow starts lives this many ticks at most (5 s): an effect file whose root particle has no lifetime would
+// otherwise last for ever on the being it was started on, and take the room of every blow after it. A missile
+// keeps its own 9 s (addMissile).
+const FLEETING_LIFETIME = 500;
 const STALLED_MS = 1000;
 const ALIVE = 0, DEAD_TIMEOUT = 1, DEAD_FLOOR = 2, DEAD_SKY = 4, DEAD_IMPACT = 8, DEAD_OTHER = 16, DEAD_LONG_AGO = 128;
 const NO_DEF = { image: null, animation: null, rotation: null, deathEffect: null, emitters: [] };
@@ -461,7 +465,8 @@ export class Particles {
   /**
    * Starts an effect at a point of the map (in pixels). Returns a promise of its root particles: they can be
    * moved with moveTo(x, y) and switched off with kill(). An effect without a lifetime of its own lasts until
-   * it is killed. fleeting: what a blow starts, refused (no roots) without room (roomForFleeting). rotation:
+   * it is killed. fleeting: what a blow starts, refused (no roots) without room (roomForFleeting), and ended
+   * after FLEETING_LIFETIME ticks at most. rotation:
    * degrees the effect is turned by, as the Mana client turns a monster's attack effect to where it faces
    * (ParticleEngine::addEffect): every emitter's horizontal angle, down to the emitters of what they spawn.
    */
@@ -474,7 +479,7 @@ export class Particles {
     const roots = defs.map((p) => {
       const root = new Particle(p.def, this, null, rotation);
       root.x = x + p.dx; root.y = y + p.dy; root.z = z + p.dz;
-      root.lifetimeLeft = p.lifetime;
+      root.lifetimeLeft = fleeting && (p.lifetime < 0 || p.lifetime > FLEETING_LIFETIME) ? FLEETING_LIFETIME : p.lifetime;
       root.allowSizeAdjust = p.sizeAdjustable;
       return root;
     });
