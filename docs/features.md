@@ -100,7 +100,8 @@ in `js/main.js`) does the rest:
 - **On the login screen with no session** another version reloads the page by itself, as long as nothing there
   would be lost: the user, the password and "I'm new" as the page filled them when the screen showed (whether
   the field has the focus or not), nothing on its status line (a refusal, the reason a session ended), no login
-  under way, neither the news notice, the license notice nor the install steps open. Otherwise it tries again 10 s later. The game
+  under way, neither the news notice, the license notice nor the install steps open, nor the browser's install
+  prompt out. Otherwise it tries again 10 s later. The game
   world choice, the character selection and the character creation never reload by themselves: the account's
   session is there; the next login screen, or the game's card, takes the new version. It reloads only once
   per version (kept in the tab's `sessionStorage`): if the reload brings back the page it left, as a browser
@@ -1233,13 +1234,17 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
     button as Safari draws it: Share (the square with an arrow pointing up; `•••` first where Safari hides it, and
     on an iPad at the top beside the address), "Add to Home Screen" (it may be under "View More"), and Add. Chrome
     on an iPhone or an iPad has its own first step (Share by the address bar); any other browser there (Firefox,
-    Edge, the browser inside another app) begins with "Open this page in Safari".
+    Edge, the browser inside another app) begins with "Open this page in Safari". A page opened in Safari cannot
+    tell that the app is already on the Home Screen, so whoever installed it and still opens the page in Safari
+    gets the card again every 14 days, after "Not now"; the install steps end saying so: "If you already
+    installed it, open it from your Home Screen".
   - Everywhere else nothing shows: Firefox, which has no install prompt and whose menus change their words, and a
     Mac's Safari, whose "Add to Dock" depends on a macOS version the page cannot know.
   "Not now" puts the card away on that device for 14 days, kept in the browser's storage (where storage is blocked,
   for the page). The install steps take the focus (on OK), keep Tab inside, close with Escape, ✕ or OK and give the
   focus back to the card's button; their steps scroll inside them when they are taller than the screen, with OK in
-  sight. While they show, the page does not reload by itself for a new version.
+  sight. While they show, or while the browser's install prompt is out, the page does not reload by itself for
+  a new version.
 
 ## Keys
 
