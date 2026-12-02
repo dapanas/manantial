@@ -166,9 +166,12 @@ screen); `effectsAlive(file)` counts the root particles alive of the effects sta
 and `effectsStarted()` gives the last 32 effects started on beings, oldest first (`n`, how many were started
 before it; `being`, its id; `file`; `rotation`, the degrees it was turned by: a monster's attack effect, to
 where it faces). Every entry of
-`beings()` carries `dir`, where it faces, `action`, the action asked of its body sprite (`stand`, `walk`, an
-attack action…), and `actionShown`, the action that sprite draws for it (`attack` for an attack action it lacks,
-`stand` for anything else it lacks).
+`beings()` carries `dir`, where it faces, `drawnDir`, the direction its body sprite draws, `action`, the action
+asked of that sprite (`stand`, `walk`, an attack action…), and `actionShown`, the action it draws for it (`attack`
+for an attack action it lacks, whatever its name; `stand` for anything else it lacks).
+`setMonsterAttack(species, changes)` changes what a monster class's attack 1 says (`action`, `missile`,
+`effect`, `hitEffect`, `criticalHitEffect`) as if its data said so, `null` putting back the data's own; `false`
+when the class is not known yet.
 The `adding` list's `equipment` is read from the inventory itself. `useLanguage(code)` shows the page in `es` or
 `en` (`null` puts back the one it started in).
 For the keys: each entry of `beings()` says whether it is the `target` and whether the local player is attacking

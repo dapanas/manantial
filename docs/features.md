@@ -1126,7 +1126,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   `acceleration` and `die-distance` of an emitter: what it spawns turns towards its parent and dies on reaching
   it; the death effect's `on-impact`) and rotation particles (a `<rotation>` shows the frame that points where it
   flies). They are always drawn on top of the beings; cap of 500 live particles. What blows start (a missile and
-  its target, a hit effect) is capped apart, at 200 live root particles: past it a blow starts none. While
+  its target, a hit effect, an attack effect) is capped apart, at 200 live root particles: past it a blow starts
+  none; and each of those root particles lives 5 s at most (a missile, its own 9 s), so an effect file without a
+  lifetime started by a blow does not stay for ever. While
   frames do not run (a tab in the background, where the connection still delivers every blow) they would pile
   up, so none starts either once the engine has not run for a second; back on the tab, the engine runs at most
   10 ticks a frame, never a burst to catch up. On a map change (and a reconnection) what belonged to the old map
@@ -1156,9 +1158,11 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   effect on the one struck (`hit-effect-id`, `critical-hit-effect-id`, else 26 and 28) and its attack effect
   (`effect-id`: the Fire Goblins' and the Fire Lizard's fire breath), played on the attacker at every blow, a miss
   too, turned to where it faces: 0 degrees down, 90 left, 180 up, 270 right, added to the horizontal angle of
-  every emitter of the effect and of what they spawn. The attack action plays to its end, whatever its name, and
-  then the monster stands. A sprite without the action asked draws its `attack` (the Mana client leaves such a
-  sprite as it was). The Mana client turns the attack effect to where the monster faced before the blow and
+  every emitter of the effect and of what they spawn. The attack action plays to its end (one pass of an
+  animation that repeats; 3 s at most; 350 ms, the Mana client's attack speed, for one that never moves on by
+  itself), whatever its name, and then the monster stands, facing wherever it was told meanwhile. A sprite
+  without the action asked draws its `attack`, whatever the action's name (the Mana client leaves such a sprite
+  as it was); one with neither stands, and the attack is over at once. The Mana client turns the attack effect to where the monster faced before the blow and
   faces the victim after it; here the monster faces the victim first, so the effect goes towards it. Mana turns
   it in 8 directions; this client draws 4. `miss-effect-id` (the Ball Lightning's) is read by neither.
   A game whose monster has two attacks (a peck and a throw) shows only the one its attack 1 names: the server
