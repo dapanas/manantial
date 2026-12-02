@@ -27,6 +27,7 @@ import { Sound } from './audio.js';
 import { Settings } from './settings.js';
 import { theme, readTheme, rainbow } from './theme.js';
 import { VersionCheck, pageVersion } from './version.js';
+import { installSteps, isInstalledApp, installedModeQueries, InstallNotNow, installPrompt } from './install.js';
 
 tellHeldConnections(log);      // a held connection opened again goes to the diagnostics log
 
@@ -832,10 +833,10 @@ function onVersionAnswer(version) {
 }
 
 /** Whether the login screen holds something a reload would lose: a login under way, a field that is not as the
- *  page filled it, a line on its status (a refusal, the reason of a lost connection), the news or the license. */
+ *  page filled it, a line on its status (a refusal, the reason of a lost connection), the news, the license or the install steps. */
 function reloadWaits() {
   return loggingIn || loginFilled === null || loginFields() !== loginFilled
-    || $('login-status').textContent !== '' || $('news').open || $('license').open;
+    || $('login-status').textContent !== '' || $('news').open || $('license').open || $('install-steps').open;
 }
 
 /** The new version card: while playing, when another version is served and "Later" did not put it away. Its
@@ -2762,7 +2763,8 @@ function storageKeys(e, key) {
 function onKeyDown(e) {
   if (!e.ctrlKey) attackHeld = false;       // a release that was missed (the page had lost the focus)
   if (!e.ctrlKey) rightCtrlHeld = false;    // the same for Right Ctrl
-  if ($('license').open || $('news').open) return;   // the license notice and the news notice take the keys (Tab, Escape) while they show
+  // The license notice, the news notice and the install steps take the keys (Tab, Escape) while they show.
+  if ($('license').open || $('news').open || $('install-steps').open) return;
   // F11 is the party window's key and, in a browser, full screen; F5 the skills window's and a reload: while
   // playing neither is the browser's, also where the key does nothing (in a text field, over a dialog or a shop).
   if ((e.key === 'F11' || e.key === 'F5') && world && !$('game-screen').hidden && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -3579,6 +3581,120 @@ function setUpLicense() {
     if (licenseOpener && licenseOpener.isConnected && !licenseOpener.closest('[hidden]')) licenseOpener.focus();
     licenseOpener = null;
   });
+}
+
+// --- install card --------------------------------------------------------------------------------------
+// The login screen offers to install the game as an app on the device (js/install.js says which way this browser
+// has): its install prompt, asked by the card's button, or the install steps, a dialog of the buttons to tap.
+
+const install = {
+  steps: installSteps(),         // this browser's install steps, or null
+  notNow: new InstallNotNow(),
+  asking: false,                 // the install prompt is out: the card waits for its answer
+  opener: null,                  // the control that opened the install steps: the focus goes back there
+};
+
+/** How the card installs now: 'prompt' (the browser offered its install prompt, or it is out), 'steps', or null
+ *  when it does not show (the installed app, "Not now", or no way to install). */
+function installWay() {
+  if (installPrompt.installed || isInstalledApp() || install.notNow.active()) return null;
+  if (install.asking || installPrompt.offered) return 'prompt';
+  return install.steps ? 'steps' : null;
+}
+
+function drawInstallCard() {
+  const way = installWay();
+  const card = $('install-card');
+  const hiding = way === null && !card.hidden;
+  if (hiding && card.contains(document.activeElement)) $('login-license').focus();   // the focus is not lost
+  card.hidden = way === null;
+  const button = $('install-button');
+  button.disabled = install.asking;
+  button.setAttribute('aria-busy', String(install.asking));
+  if (way === 'steps') button.setAttribute('aria-haspopup', 'dialog'); else button.removeAttribute('aria-haspopup');
+  if (way === null && $('install-steps').open) $('install-steps').close();
+}
+
+/** The card's button: the install prompt where the browser offered it, or else the install steps. */
+async function onInstall() {
+  const way = installWay();
+  if (way === 'steps') { openInstallSteps($('install-button')); return; }
+  if (way !== 'prompt' || install.asking) return;
+  const offer = installPrompt.take();
+  if (!offer) return;
+  install.asking = true;
+  drawInstallCard();
+  let outcome = null;
+  try {
+    await offer.prompt();
+    outcome = (await offer.userChoice)?.outcome ?? null;
+  } catch (error) {
+    log(`install prompt: ${error.message}`);
+  }
+  install.asking = false;
+  log(`install prompt: ${outcome}`);
+  // Declined in the browser's own question: as "Not now". Accepted: appinstalled follows; the offer is spent.
+  if (outcome === 'dismissed') install.notNow.choose();
+  drawInstallCard();
+}
+
+function openInstallSteps(opener) {
+  if ($('install-steps').open || !install.steps) return;
+  $('install-step-list').replaceChildren(...install.steps.steps.map(({ text, icon }) => {
+    const step = document.createElement('li');
+    step.className = 'install-step';
+    const picture = document.createElement('span');
+    picture.className = 'install-step-icon';
+    picture.setAttribute('aria-hidden', 'true');
+    if (icon) {
+      picture.dataset.icon = icon;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      use.setAttribute('href', `#install-icon-${icon}`);
+      svg.append(use);
+      picture.append(svg);
+    }
+    const words = document.createElement('span');
+    words.className = 'install-step-text';
+    words.dataset.text = text;
+    words.textContent = t(text);
+    step.append(picture, words);
+    return step;
+  }));
+  install.opener = opener;
+  $('install-steps').showModal();
+  $('install-step-list').scrollTop = 0;
+  $('install-steps-done').focus();
+}
+
+function setUpInstall() {
+  installPrompt.onChange(drawInstallCard);
+  for (const query of installedModeQueries()) query.addEventListener?.('change', drawInstallCard);
+  $('install-button').addEventListener('click', onInstall);
+  $('install-not-now').addEventListener('click', () => {
+    install.notNow.choose();
+    drawInstallCard();
+  });
+  $('install-steps-close').addEventListener('click', () => $('install-steps').close());
+  $('install-steps-done').addEventListener('click', () => $('install-steps').close());
+  // Tab goes round inside it: past its last control to the first, and back (a modal dialog of the browser
+  // would let it out to the browser's own bars).
+  $('install-steps').addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
+    const stops = ['install-steps-close', 'install-step-list', 'install-steps-done'].map($);
+    const at = stops.indexOf(document.activeElement);
+    const next = at < 0 ? (e.shiftKey ? stops.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
+    e.preventDefault();
+    stops[next].focus();
+  });
+  // Escape closes it (the browser's own "cancel" of a dialog); however it closes, the focus goes back.
+  $('install-steps').addEventListener('close', () => {
+    const opener = install.opener;
+    install.opener = null;
+    if (opener && opener.isConnected && !opener.closest('[hidden]')) opener.focus();
+  });
+  drawInstallCard();
 }
 
 // --- quests ----------------------------------------------------------------------------------------------
@@ -6677,6 +6793,7 @@ function init() {
   setUpSound();
   setUpSettings();
   setUpLicense();
+  setUpInstall();
   setUpNews();
   markKeyboardFirst();
   FINE_POINTER.addEventListener('change', markKeyboardFirst);
@@ -6731,6 +6848,9 @@ const TEST_CONTROLS = {
   noticeButton: 'notice-button', closeKeys: 'close-keys', overlaySecondButton: 'overlay-second-button',
   changeCharacter: 'change-character', logOut: 'log-out', loginLicense: 'login-license',
   settingsLicense: 'settings-license', closeLicense: 'close-license', licenseBody: 'license-body',
+  installCard: 'install-card', installButton: 'install-button', installNotNow: 'install-not-now',
+  installSteps: 'install-steps', installStepsClose: 'install-steps-close', installStepsDone: 'install-steps-done',
+  installStepList: 'install-step-list',
   newsNotice: 'news', newsBody: 'news-body', newsContinue: 'news-continue', newsOpen: 'news-open', newsCancel: 'news-cancel',
   newsAddress: 'news-address', selectionNews: 'selection-news', settingsNews: 'settings-news', newAccount: 'new-account', loginPassword: 'password',
   loginButton: 'login-button', loginUser: 'user', serverCheck: 'server-check', gameWorldBack: 'game-world-back',
@@ -7294,7 +7414,7 @@ window.webClient = {
     tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open, news: $('news').open,
     party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden, deathCard: !$('death-card').hidden,
     storage: !$('storage').hidden, skills: !$('skills').hidden, equipment: !$('equipment').hidden,
-    outfits: !$('outfits').hidden, newVersion: !$('new-version').hidden }),
+    outfits: !$('outfits').hidden, newVersion: !$('new-version').hidden, installSteps: $('install-steps').open }),
   /** The client version: the page's own (null when it was served without one), the one the last version check
    *  was answered with, and how many answers came. */
   version: () => ({ own: ownVersion, served: versionCheck ? versionCheck.served : null,
@@ -7393,6 +7513,23 @@ window.webClient = {
   }),
   /** What the keys window lists, whether it shows or not: per row, the keys (as written there) and the action. */
   keys: () => keysHelp(),
+  /** The install card: whether it shows, how it installs ('prompt', 'steps' or null), the browser's install
+   *  steps (`device`: iphone or ipad, `browser`: safari, chrome or other, or null where it has none), whether
+   *  the page is the `installed` app, whether the install prompt is `offered` or out (`asking`), until when
+   *  "Not now" keeps it away (`notNowUntil`, ms since 1970, or null), and whether the install steps are open
+   *  (`stepsOpen`) with each step as shown (`steps`: `text`, `icon`: share, addToHomeScreen, safari or null). */
+  install: () => ({
+    shown: testVisible($('install-card')), way: installWay(), device: install.steps?.device ?? null,
+    browser: install.steps?.browser ?? null, installed: installPrompt.installed || isInstalledApp(),
+    offered: installPrompt.offered, asking: install.asking, notNowUntil: install.notNow.until,
+    stepsOpen: $('install-steps').open,
+    steps: [...$('install-step-list').children].map((step) => ({
+      text: step.querySelector('.install-step-text').textContent,
+      icon: step.querySelector('.install-step-icon').dataset.icon ?? null })),
+  }),
+  /** Until when "Not now" keeps the install card away (ms since 1970), or null to forget it; kept as "Not now"
+   *  keeps it, and the card drawn again. */
+  setInstallNotNow: (until) => { install.notNow.set(until === null ? null : Number(until)); drawInstallCard(); },
   /** Screen position (CSS pixels) of the centre of a map tile, of a being, or of a named control. */
   tilePoint: (x, y) => testScreenPoint(x * TILE + TILE / 2, y * TILE + TILE / 2),
   /** Whether a being can stand on a tile of the current map. */

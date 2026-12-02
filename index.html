@@ -41,6 +41,15 @@
     <label class="checkbox"><input id="new-account" type="checkbox"> <span data-t="login.newAccount">I'm new: create the account</span></label>
     <button id="login-button" type="submit" data-t="login.enter">Log in</button>
     <p id="login-status" role="status" aria-live="polite"></p>
+    <!-- The install card: only where the page is not the installed app already and the browser has a way to
+         install it, its install prompt or the install steps (js/install.js); "Not now" puts it away for days. -->
+    <div id="install-card" role="group" aria-labelledby="install-text" hidden>
+      <p id="install-text" data-t="install.text">Install the game on this device: it opens from its own icon, without the browser's bars.</p>
+      <div class="install-row">
+        <button id="install-button" type="button" data-t="install.open">Install the game</button>
+        <button id="install-not-now" type="button" class="secondary" data-t="install.notNow">Not now</button>
+      </div>
+    </div>
     <button id="login-license" type="button" class="link" aria-haspopup="dialog" data-t="license.open">License and source</button>
   </form>
 </main>
@@ -575,6 +584,27 @@
     <h3 id="license-game-title" hidden data-t="license.gameTitle">This game</h3>
     <ul id="license-game-credits" hidden></ul>
   </div>
+</dialog>
+
+<!-- The install steps: where the browser has no install prompt but a way the client can describe (Safari on an
+     iPhone or an iPad), the buttons to tap, each drawn as the browser draws it. Built by js/main.js. -->
+<dialog id="install-steps" aria-labelledby="install-steps-title">
+  <header>
+    <h2 id="install-steps-title" data-t="install.title">Install the game</h2>
+    <button id="install-steps-close" class="close" type="button" data-t-aria="install.close">✕</button>
+  </header>
+  <ol id="install-step-list" tabindex="0"></ol>
+  <div id="install-steps-buttons">
+    <button id="install-steps-done" type="button" data-t="install.done">OK</button>
+  </div>
+  <svg class="install-icons" aria-hidden="true">
+    <!-- Share: a box open at the top with an arrow going up out of it. -->
+    <symbol id="install-icon-share" viewBox="0 0 24 24"><path d="M8.5 9.5H7a1.5 1.5 0 0 0-1.5 1.5v8.5A1.5 1.5 0 0 0 7 21h10a1.5 1.5 0 0 0 1.5-1.5V11A1.5 1.5 0 0 0 17 9.5h-1.5M12 3v11.5M8.5 6.5 12 3l3.5 3.5"/></symbol>
+    <!-- Add to Home Screen: a rounded square with a plus. -->
+    <symbol id="install-icon-addToHomeScreen" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8.5v7M8.5 12h7"/></symbol>
+    <!-- Safari: a compass. -->
+    <symbol id="install-icon-safari" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m15.5 8.5-2.2 4.8-4.8 2.2 2.2-4.8z"/></symbol>
+  </svg>
 </dialog>
 
 <!-- The news notice: the news of the server, between the login and the characters when it is new, and again
