@@ -1110,6 +1110,31 @@ shows over the overlay, as its first part (a lost connection found as the page c
 mends both, and "Later" leaves the reconnection going on behind it.
 _Avoid_: update banner, update prompt, toast, notification
 
+**Installed app**:
+The client opened from the icon a person put on a device (its home screen, dock or list of apps), in a window
+of its own without the browser's bars, as the manifest asks (`display: standalone`). It is the same page, from
+the same deployment; the client only tells it apart to offer no install card in it.
+_Avoid_: PWA, web app, home screen app, standalone (that is the browser's name for how it shows), install (alone:
+a deployment is never called that)
+
+**Install card**:
+The small card at the foot of the login form that offers to install the game as an app on this device: only
+where the page is not the installed app already and the browser has a way to do it, its install prompt or the
+install steps. "Not now" puts it away on that device for some days. It never covers the login's fields.
+_Avoid_: install banner, install prompt (that is the browser's), A2HS, popup, toast
+
+**Install prompt**:
+The browser's own question to install the page as an app, which a Chromium browser offers the page
+(`beforeinstallprompt`) when the deployment can be installed; the install card's button asks it, once per offer.
+Where it never comes, the install card does not show, unless the browser has install steps.
+_Avoid_: install dialog, install popup, A2HS prompt
+
+**Install steps**:
+The dialog the install card's button opens where the browser has no install prompt but a way that the client can
+describe for sure (Safari on an iPhone or an iPad, and the other browsers there): the buttons to tap, drawn as the
+browser draws them, in order: Share, "Add to Home Screen", Add.
+_Avoid_: instructions, tutorial, guide, help
+
 **Notice**:
 A short message the client shows for a moment and then removes. It may carry one button, and then stays longer.
 _Avoid_: toast, alert, notification
