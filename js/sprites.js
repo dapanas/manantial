@@ -12,10 +12,18 @@ class SpriteDef {
     this.actions = new Map();     // name -> Map(direction -> {frames: [...], repeats: bool})
   }
 
+  /** The name of the action drawn when `action` is asked: an attack this sprite does not have (attack_bow on a
+   *  shirt, for example) is drawn as the plain attack; anything else it lacks, as standing. null: no action. */
+  actionShown(action) {
+    for (const name of [action, action.startsWith('attack') ? 'attack' : null, 'stand', 'default']) {
+      if (name !== null && this.actions.has(name)) return name;
+    }
+    return this.actions.keys().next().value ?? null;
+  }
+
   animation(action, dir) {
-    // An attack this sprite does not have (attack_bow on a shirt, for example) is drawn as the plain attack.
-    const a = this.actions.get(action) || (action.startsWith('attack') && this.actions.get('attack'))
-      || this.actions.get('stand') || this.actions.get('default') || this.actions.values().next().value;
+    const shown = this.actionShown(action);
+    const a = shown === null ? null : this.actions.get(shown);
     if (!a) return null;
     return a.get(dir) || a.get('default') || a.get('down') || a.values().next().value || null;
   }

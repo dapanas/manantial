@@ -9694,6 +9694,112 @@ def step_projectiles(session, args):
     return "; ".join(result)
 
 
+# Monsters of the base data whose attack 1 the monster attacks step plays (the Mana client's MonsterDB reads
+# <attack id action effect-id hit-effect-id critical-hit-effect-id missile-particle>; tmwAthena's blows are always
+# attack 1, being.cpp handleAttack).
+ATTACK_BOW_SPECIES = 1157           # V0id Soldier: drawn with a player's sprites, its attack names attack_bow and the arrow
+ATTACK_EFFECT_SPECIES = 1011        # Fire Goblin: its attack names no action and effect 400, a fire breath
+ATTACK_EFFECT_FILE = "graphics/particles/monster-goblin-firebreath.particle.xml"
+HIT_EFFECTS_SPECIES = 1195          # Brainblow: hit effect 72 and critical hit effect 73
+HIT_EFFECT_FILES = ("graphics/particles/rainbow-hit.xml", "graphics/particles/rainbow-crit.xml")
+UNUSED_ACTION_SPECIES = 1180        # Mister Prickel: its sprite has attack_distance, its attack names attack
+# Where each direction turns an attack effect, in degrees (being.cpp setAction: down 0, left 90, up 180, right 270).
+ATTACK_EFFECT_ROTATION = {"down": 0, "left": 90, "up": 180, "right": 270}
+
+
+def step_monster_attacks(session, args):
+    """A monster's blow plays what its attack 1 in the client data names, as the Mana client (monsterdb.cpp reads
+    each <attack>; being.cpp handleAttack and setAction play attack 1, the only one a tmwAthena blow can be): the
+    attack action of its sprite (attack_bow for the V0id Soldier, drawn with a player's sprites; attack when the
+    attack names none, also for a sprite that has attack_distance), back to standing once it ends; its missile;
+    its attack effect on the attacker, turned to where it faces (the Fire Goblin's fire breath); and its hit and
+    critical hit effects on the one struck (Brainblow's). The monsters are fake ones of the base data put beside
+    the local player, and their blows are fed as the server's SMSG_BEING_ACTION."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    me = session.read("player()")
+    said = []
+    fake = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_MONSTER), None)
+
+    def put(species, dx, dy):
+        feed(session, "SMSG_BEING_REMOVE", {"block id": FAKE_MONSTER, "type": 0})
+        session.until("the fake monster to go", lambda: fake() is None, 3)
+        feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": species, "speed": 150,
+                                             "pos": pos1(me["x"] + dx, me["y"] + dy), "hp": 50, "max hp": 50})
+        session.until("monster %d drawn" % species, lambda: (fake() or {}).get("actionShown"), 5)
+        session.wait(0.5)                  # its other sprites and its attack's files load
+
+    def blow(damage=1, damage_type=0):
+        feed(session, "SMSG_BEING_ACTION", {"src id": FAKE_MONSTER, "dst id": me["id"], "damage": damage,
+                                            "damage type": damage_type})
+
+    try:
+        # The attack action the attack names, on every sprite of a monster drawn with a player's sprites.
+        put(ATTACK_BOW_SPECIES, 4, 0)
+        if fake()["sprites"] < 2:
+            raise Failure("the V0id Soldier is drawn with %d sprites" % fake()["sprites"])
+        fired = len(session.read("missiles()")["fired"])
+        blow()
+        playing = session.until("the V0id Soldier's attack", lambda: (fake() or {}).get("action") != "stand" and fake(),
+                                2, step=0.03)
+        if playing["action"] != "attack_bow" or playing["actionShown"] != "attack_bow":
+            raise Failure("the V0id Soldier, whose attack names attack_bow, plays %r (drawn as %r)"
+                          % (playing["action"], playing["actionShown"]))
+        if playing["dir"] != "left":
+            raise Failure("the V0id Soldier 4 tiles right of the player faces %r" % playing["dir"])
+        arrow = session.until("its arrow", lambda: session.read("missiles()")["fired"][fired:], 3, step=0.05)[-1]
+        if arrow["from"] != FAKE_MONSTER or not arrow["file"].endswith("arrow.particle.xml"):
+            raise Failure("the V0id Soldier fired %r" % arrow)
+        session.until("the V0id Soldier back to standing", lambda: (fake() or {}).get("action") == "stand", 3)
+        said.append("the V0id Soldier played attack_bow on its %d sprites, fired %s and stood again"
+                    % (playing["sprites"], arrow["file"].split("/")[-1]))
+
+        # An attack that names attack, by a sprite that also has attack_distance: attack 1 is the only one played.
+        put(UNUSED_ACTION_SPECIES, 0, 2)
+        blow()
+        playing = session.until("Mister Prickel's attack", lambda: (fake() or {}).get("action") != "stand" and fake(),
+                                2, step=0.03)
+        if playing["action"] != "attack" or playing["actionShown"] != "attack":
+            raise Failure("Mister Prickel, whose attack names attack, plays %r (drawn as %r)"
+                          % (playing["action"], playing["actionShown"]))
+        said.append("Mister Prickel played attack, not its sprite's attack_distance")
+
+        # The attack effect: on the attacker at each blow, turned to where it faces.
+        turned = {}
+        for dx, dy in ((3, 0), (-3, 0), (0, -2), (0, 2)):
+            put(ATTACK_EFFECT_SPECIES, dx, dy)
+            blow(0)
+            effect = session.until("the Fire Goblin's fire breath from %+d,%+d" % (dx, dy), lambda: next(
+                (e for e in session.read("effectsPlaying(%s)" % json.dumps(ATTACK_EFFECT_FILE))
+                 if e["being"] == FAKE_MONSTER), None), 3, step=0.03)
+            facing = fake()["dir"]
+            if effect["rotation"] != ATTACK_EFFECT_ROTATION[facing]:
+                raise Failure("the Fire Goblin facing %s breathes fire turned by %r degrees, not %d"
+                              % (facing, effect["rotation"], ATTACK_EFFECT_ROTATION[facing]))
+            turned[facing] = effect["rotation"]
+            if fake()["action"] not in ("attack", "stand"):
+                raise Failure("the Fire Goblin, whose attack names no action, plays %r" % fake()["action"])
+            session.until("the fire breath to end", lambda: not session.read(
+                "effectsPlaying(%s)" % json.dumps(ATTACK_EFFECT_FILE)), 4)
+        said.append("the Fire Goblin's fire breath turned %s" % ", ".join(
+            "%d facing %s" % (turned[d], d) for d in ("down", "left", "up", "right") if d in turned))
+
+        # The hit effect and the critical hit effect the attack names, on the one struck.
+        put(HIT_EFFECTS_SPECIES, 1, 0)
+        for damage_type, file in zip((0, 10), HIT_EFFECT_FILES):
+            blow(1, damage_type)
+            session.until("%s on the player" % file.split("/")[-1], lambda: any(
+                e["being"] == me["id"] for e in session.read("effectsPlaying(%s)" % json.dumps(file))), 3, step=0.03)
+        said.append("Brainblow's hit and critical hit effects (%s) on the player"
+                    % ", ".join(f.split("/")[-1] for f in HIT_EFFECT_FILES))
+    finally:
+        remove_fakes(session)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(said)
+
+
 # --- what a map shows -------------------------------------------------------------------------------------
 # The game's own maps may have none of these; the base data's maps do. viewMap draws one of them in place of the
 # map played, without telling the server, and viewMap(null) brings the map played back. A deployment that serves
@@ -14917,6 +15023,7 @@ STEPS = [
     Step("leaving mid-effect", step_leaving_mid_effect, "effects account"),
     Step("damage text", step_damage_text, "effects attacking"),
     Step("projectiles", step_projectiles, "effects attacking"),
+    Step("monster attacks", step_monster_attacks, "effects attacking beings"),
     Step("animated tiles", step_animated_tiles, "map"),
     Step("wide tiles", step_wide_tiles, "map"),
     Step("map effects", step_map_effects, "map effects"),

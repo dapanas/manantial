@@ -6938,7 +6938,8 @@ window.webClient = {
   beings: () => [...world.beings.values()].filter((b) => b !== world.localPlayer).map((b) => ({
     id: b.id, type: TEST_TYPES[b.type] || b.type, name: b.name, x: b.x, y: b.y, hp: b.hp, maxHp: b.maxHp,
     dead: b.dead, sitting: b.sitting, covered: !!b.covered, target: b.id === world.target, attacked: b.id === world.target && world.attacking,
-    sprites: (b.sprite ? 1 : 0) + b.extras.length, nameBox: testCanvasBox(b.nameBox),
+    sprites: (b.sprite ? 1 : 0) + b.extras.length, nameBox: testCanvasBox(b.nameBox), dir: b.dir,
+    action: b.sprite ? b.sprite.action : null, actionShown: b.sprite ? b.sprite.def.actionShown(b.sprite.action) : null,
     nameColor: b.nameBox ? b.nameColor : null,
     ...(b.type === 'player' ? { ...testLook(b), ...testShown(b), gm: !!b.gm, pvpChannel: world.pvpChannels.get(b.id) || 0,
       equipmentGlows: testEquipmentGlows(b) } : {}), emote: currentEmote(b), speech: testSpeech(b), speechBox: testSpeechBox(b),
@@ -7328,6 +7329,10 @@ window.webClient = {
    *  equipment glow's, a level up's…). */
   effectsAlive: (file) => attachedEffects.filter((a) => a.file === file)
     .reduce((n, a) => n + a.roots.filter(({ root }) => root.isAlive()).length, 0),
+  /** The effects from that file started on beings and still alive: [{being: its id, rotation: the degrees it was
+   *  turned by (an attack effect, to where its attacker faces), roots: how many of its root particles live}]. */
+  effectsPlaying: (file) => attachedEffects.filter((a) => a.file === file).map((a) => ({ being: a.being.id,
+    rotation: a.rotation ?? 0, roots: a.roots.filter(({ root }) => root.isAlive()).length })).filter((a) => a.roots),
   /** Shows the page in that language ('es', 'en'), as a game file asking for it would; null puts back the one
    *  the page started in. */
   useLanguage: (code) => {
