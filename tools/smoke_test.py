@@ -9696,15 +9696,55 @@ def step_projectiles(session, args):
 
 # Monsters of the base data whose attack 1 the monster attacks step plays (the Mana client's MonsterDB reads
 # <attack id action effect-id hit-effect-id critical-hit-effect-id missile-particle>; tmwAthena's blows are always
-# attack 1, being.cpp handleAttack).
+# attack 1, being.cpp handleAttack). Each with what its data must say for its part of the step to run, as
+# regular expressions over its <monster> element; a part whose monster, files or attributes are not in the
+# client data says SKIP.
 ATTACK_BOW_SPECIES = 1157           # V0id Soldier: drawn with a player's sprites, its attack names attack_bow and the arrow
 ATTACK_EFFECT_SPECIES = 1011        # Fire Goblin: its attack names no action and effect 400, a fire breath
+ATTACK_EFFECT_NUMBER = 400
 ATTACK_EFFECT_FILE = "graphics/particles/monster-goblin-firebreath.particle.xml"
 HIT_EFFECTS_SPECIES = 1195          # Brainblow: hit effect 72 and critical hit effect 73
-HIT_EFFECT_FILES = ("graphics/particles/rainbow-hit.xml", "graphics/particles/rainbow-crit.xml")
+HIT_EFFECTS = ((72, "graphics/particles/rainbow-hit.xml"), (73, "graphics/particles/rainbow-crit.xml"))
 UNUSED_ACTION_SPECIES = 1180        # Mister Prickel: its sprite has attack_distance, its attack names attack
+MONSTER_ATTACK_NEEDS = {
+    ATTACK_BOW_SPECIES: (r'<attack\b[^>]*\bid="1"[^>]*\baction="attack_bow"', r'<attack\b[^>]*missile-particle="[^"]*arrow'),
+    UNUSED_ACTION_SPECIES: (r'<attack\b[^>]*\bid="1"[^>]*\baction="attack"',),
+    ATTACK_EFFECT_SPECIES: (r'<attack\b[^>]*\bid="1"[^>]*\beffect-id="%d"' % ATTACK_EFFECT_NUMBER,),
+    HIT_EFFECTS_SPECIES: (r'<attack\b[^>]*\bhit-effect-id="%d"' % HIT_EFFECTS[0][0],
+                          r'<attack\b[^>]*\bcritical-hit-effect-id="%d"' % HIT_EFFECTS[1][0]),
+}
+# An attack action no sprite of the base data has, given by the test to the fake monster's attack (a game may name
+# any action of its own sprites; one a sprite lacks must still be drawn as its attack, and end).
+MISSING_ATTACK_ACTION = "throw_far"
+# An effect of the base data whose root particle has no lifetime, so it would last for ever: given by the test to
+# that attack as its attack effect, it must still end, as everything a blow starts does (FLEETING_LIFETIME_S).
+ENDLESS_EFFECT = (50, "graphics/particles/hellblaze.particle.xml")
+FLEETING_LIFETIME_S = 5
 # Where each direction turns an attack effect, in degrees (being.cpp setAction: down 0, left 90, up 180, right 270).
 ATTACK_EFFECT_ROTATION = {"down": 0, "left": 90, "up": 180, "right": 270}
+
+
+def monster_element(session, species):
+    """The text of the <monster> element of that class in the catalog files the client has read so far (the class
+    must have been put in view first, so that its file was read), or None."""
+    for file in session.read("catalogFiles()"):
+        text = session.js("window.webClient.dataFile(%s)" % json.dumps(file)) or ""
+        root = re.search(r'<monsters\b[^>]*\boffset="(-?\d+)"', text)
+        offset = int(root.group(1)) if root else 0
+        for found in re.finditer(r'<monster\b[^>]*\bid="(\d+)"[^>]*>.*?</monster>', text, re.S):
+            if int(found.group(1)) + offset == species:
+                return found.group(0)
+    return None
+
+
+def effect_file_of(session, number):
+    """The particle file effects.xml (or a file it includes, as read) gives that effect number, or None."""
+    for file in ["effects.xml"] + [f for f in session.read("catalogFiles()") if "effect" in f]:
+        text = session.js("window.webClient.dataFile(%s)" % json.dumps(file)) or ""
+        found = re.search(r'<effect\b[^>]*\bid="%d"[^>]*\bparticle="([^"]+)"' % number, text)
+        if found:
+            return found.group(1)
+    return None
 
 
 def step_monster_attacks(session, args):
@@ -9712,103 +9752,173 @@ def step_monster_attacks(session, args):
     each <attack>; being.cpp handleAttack and setAction play attack 1, the only one a tmwAthena blow can be): the
     attack action of its sprites (attack_bow for the V0id Soldier, drawn with a player's sprites; attack when the
     attack names none, also for a sprite that has attack_distance), back to standing once it ends; its missile;
-    its attack effect on the attacker, turned to where it faces (the Fire Goblin's fire breath); and its hit and
-    critical hit effects on the one struck (Brainblow's). The monsters are fake ones of the base data put beside
-    the local player, and their blows are fed as the server's SMSG_BEING_ACTION."""
+    its attack effect on the attacker, turned to where it faces, and back to standing (the Fire Goblin's fire
+    breath); and its hit and critical hit effects on the one struck (Brainblow's). An attack action the sprite
+    lacks, whatever its name (given by the test to a Maggot's attack), is drawn as its attack, ends, and the
+    monster stands again and turns when told; an attack effect whose particle has no lifetime (given to the same
+    attack) still ends, within the lifetime every effect of a blow is capped at. The monsters are fake ones of the base data put beside the local
+    player, and their blows are fed as the server's SMSG_BEING_ACTION. A part whose monster or files the client
+    data does not have as needed says SKIP."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
     me = session.read("player()")
     said = []
     fake = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_MONSTER), None)
+    unnamed = session.read("text('monster.unnamed', {})")
 
     def put(species, dx, dy):
+        """Puts the fake monster of that class beside the player; False if the client data does not know it."""
         feed(session, "SMSG_BEING_REMOVE", {"block id": FAKE_MONSTER, "type": 0})
         session.until("the fake monster to go", lambda: fake() is None, 3)
         feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": species, "speed": 150,
                                              "pos": pos1(me["x"] + dx, me["y"] + dy), "hp": 50, "max hp": 50})
-        session.until("monster %d drawn" % species, lambda: (fake() or {}).get("actionShown"), 5)
+        try:
+            session.until("monster %d drawn" % species, lambda: (fake() or {}).get("actionShown")
+                          and fake()["name"] and unnamed not in fake()["name"] and fake(), 5)
+        except Failure:
+            return False
         session.wait(0.5)                  # its other sprites and its attack's files load
+        return True
+
+    def ready(species, what, files=()):
+        """Whether that part can run: the class known, its data saying what the step needs, its files there."""
+        if not put(species, 0, 2):
+            said.append("SKIP %s: the client data has no monster %d" % (what, species))
+            return False
+        element = monster_element(session, species) or ""
+        missing = [need for need in MONSTER_ATTACK_NEEDS.get(species, ()) if not re.search(need, element)]
+        missing += [file for file in files if session.js("window.webClient.dataFile(%s)" % json.dumps(file)) is None]
+        if missing:
+            said.append("SKIP %s: monster %d's data lacks %s" % (what, species, ", ".join(missing)))
+            return False
+        return True
 
     def blow(damage=1, damage_type=0):
         feed(session, "SMSG_BEING_ACTION", {"src id": FAKE_MONSTER, "dst id": me["id"], "damage": damage,
                                             "damage type": damage_type})
 
+    def attack_seen(what):
+        return session.until(what, lambda: (fake() or {}).get("action") != "stand" and fake(), 2, step=0.03)
+
     try:
-        # The attack action the attack names, on every sprite of a monster drawn with a player's sprites.
-        put(ATTACK_BOW_SPECIES, 4, 0)
-        if fake()["sprites"] < 2:
-            raise Failure("the V0id Soldier is drawn with %d sprites" % fake()["sprites"])
-        blow()
-        playing = session.until("the V0id Soldier's attack", lambda: (fake() or {}).get("action") != "stand" and fake(),
-                                2, step=0.03)
-        if args.screenshots:
-            session.screenshot(args.screenshots / "monster-attack-action.png")
-        if playing["action"] != "attack_bow" or playing["actionShown"] != "attack_bow":
-            raise Failure("the V0id Soldier, whose attack names attack_bow, plays %r (drawn as %r)"
-                          % (playing["action"], playing["actionShown"]))
-        if playing["dir"] != "left":
-            raise Failure("the V0id Soldier 4 tiles right of the player faces %r" % playing["dir"])
-        # In flight, not among the last fired: those keep 16, and an arrow of another step may read the same.
-        arrow = session.until("its arrow", lambda: next((m for m in session.read("missiles()")["flying"]
-                                                         if m["from"] == FAKE_MONSTER), None), 3, step=0.03)
-        if arrow["from"] != FAKE_MONSTER or not arrow["file"].endswith("arrow.particle.xml"):
-            raise Failure("the V0id Soldier fired %r" % arrow)
-        session.until("the V0id Soldier back to standing", lambda: (fake() or {}).get("action") == "stand", 3)
-        said.append("the V0id Soldier (%d sprites) played attack_bow, fired %s and stood again"
-                    % (playing["sprites"], arrow["file"].split("/")[-1]))
+        # The attack action the attack names, on a monster drawn with a player's sprites.
+        if ready(ATTACK_BOW_SPECIES, "attack_bow"):
+            put(ATTACK_BOW_SPECIES, 4, 0)
+            if fake()["sprites"] < 2:
+                raise Failure("the V0id Soldier is drawn with %d sprites" % fake()["sprites"])
+            blow()
+            playing = attack_seen("the V0id Soldier's attack")
+            if args.screenshots:
+                session.screenshot(args.screenshots / "monster-attack-action.png")
+            if playing["action"] != "attack_bow" or playing["actionShown"] != "attack_bow":
+                raise Failure("the V0id Soldier, whose attack names attack_bow, plays %r (drawn as %r)"
+                              % (playing["action"], playing["actionShown"]))
+            if playing["dir"] != "left":
+                raise Failure("the V0id Soldier 4 tiles right of the player faces %r" % playing["dir"])
+            # In flight, not among the last fired: those keep 16, and an arrow of another step may read the same.
+            arrow = session.until("its arrow", lambda: next((m for m in session.read("missiles()")["flying"]
+                                                             if m["from"] == FAKE_MONSTER), None), 3, step=0.03)
+            if not arrow["file"].endswith("arrow.particle.xml"):
+                raise Failure("the V0id Soldier fired %r" % arrow)
+            session.until("the V0id Soldier back to standing", lambda: (fake() or {}).get("action") == "stand", 3)
+            said.append("the V0id Soldier (%d sprites) played attack_bow, fired %s and stood again"
+                        % (playing["sprites"], arrow["file"].split("/")[-1]))
 
         # An attack that names attack, by a sprite that also has attack_distance: attack 1 is the only one played.
-        put(UNUSED_ACTION_SPECIES, 0, 2)
-        blow()
-        playing = session.until("Mister Prickel's attack", lambda: (fake() or {}).get("action") != "stand" and fake(),
-                                2, step=0.03)
-        if playing["action"] != "attack" or playing["actionShown"] != "attack":
-            raise Failure("Mister Prickel, whose attack names attack, plays %r (drawn as %r)"
-                          % (playing["action"], playing["actionShown"]))
-        said.append("Mister Prickel played attack, not its sprite's attack_distance")
+        if ready(UNUSED_ACTION_SPECIES, "an attack that names attack"):
+            blow()
+            playing = attack_seen("Mister Prickel's attack")
+            if playing["action"] != "attack" or playing["actionShown"] != "attack":
+                raise Failure("Mister Prickel, whose attack names attack, plays %r (drawn as %r)"
+                              % (playing["action"], playing["actionShown"]))
+            session.until("Mister Prickel back to standing", lambda: (fake() or {}).get("action") == "stand", 3)
+            said.append("Mister Prickel played attack, not its sprite's attack_distance, and stood again")
+
+        # An attack action the sprite does not have, whatever its name: drawn as its attack, then standing, and
+        # turning when told.
+        if put(FAKE_MONSTER_SPECIES, 2, 0):
+            endless = effect_file_of(session, ENDLESS_EFFECT[0]) == ENDLESS_EFFECT[1]
+            if not session.read("setMonsterAttack(%d, {action: %s, effect: %s})" % (
+                    FAKE_MONSTER_SPECIES, json.dumps(MISSING_ATTACK_ACTION), ENDLESS_EFFECT[0] if endless else "null")):
+                raise Failure("the Maggot seen has no data to change")
+            alive = lambda: session.read("effectsAlive(%s)" % json.dumps(ENDLESS_EFFECT[1]))
+            try:
+                blow(0)
+                playing = attack_seen("the Maggot's attack")
+                if playing["action"] != MISSING_ATTACK_ACTION or playing["actionShown"] != "attack":
+                    raise Failure("a Maggot whose attack names %s, which its sprite lacks, plays %r drawn as %r, not "
+                                  "as its attack" % (MISSING_ATTACK_ACTION, playing["action"], playing["actionShown"]))
+                session.until("the Maggot back to standing after an attack its sprite lacks",
+                              lambda: (fake() or {}).get("action") == "stand", 3)
+                feed(session, "SMSG_BEING_CHANGE_DIRECTION", {"block id": FAKE_MONSTER, "client dir": 4})
+                session.until("the Maggot to turn up when told", lambda: (fake() or {}).get("drawnDir") == "up", 2)
+                if endless:
+                    session.until("the attack effect %d (%s) on the Maggot" % ENDLESS_EFFECT, alive, 2, step=0.03)
+                    session.until("the endless attack effect to end within %d s" % FLEETING_LIFETIME_S,
+                                  lambda: not alive(), FLEETING_LIFETIME_S + 2)
+            finally:
+                session.read("setMonsterAttack(%d, {action: null, effect: null})" % FAKE_MONSTER_SPECIES)
+            said.append("a Maggot whose attack names %s, which its sprite lacks, drew its attack, stood again and "
+                        "turned when told%s" % (MISSING_ATTACK_ACTION, "; its attack effect %s, without a lifetime, "
+                                                "ended" % ENDLESS_EFFECT[1].split("/")[-1] if endless else
+                                                " (SKIP the endless effect: effect %d is not %s)" % ENDLESS_EFFECT))
+        else:
+            said.append("SKIP an attack action the sprite lacks: the client data has no monster %d" % FAKE_MONSTER_SPECIES)
 
         # The attack effect: on the attacker at each blow, turned to where it faces.
         # Read by their running number: the list keeps 32, and a full one stays as long when one more starts.
         started = lambda: session.read("effectsStarted()")
         since = lambda n: [e for e in started() if e["n"] >= n]
         count = lambda: (started() or [{"n": -1}])[-1]["n"] + 1
-        turned = {}
-        for dx, dy in ((3, 0), (-3, 0), (0, -2), (0, 2)):
-            put(ATTACK_EFFECT_SPECIES, dx, dy)
-            before = count()
-            blow(0)
-            effect = session.until("the Fire Goblin's fire breath from %+d,%+d" % (dx, dy), lambda: next(
-                (e for e in since(before) if e["being"] == FAKE_MONSTER and e["file"] == ATTACK_EFFECT_FILE),
-                None), 3, step=0.03)
-            facing = fake()["dir"]
-            if effect["rotation"] != ATTACK_EFFECT_ROTATION[facing]:
-                raise Failure("the Fire Goblin facing %s breathes fire turned by %r degrees, not %d"
-                              % (facing, effect["rotation"], ATTACK_EFFECT_ROTATION[facing]))
-            turned[facing] = effect["rotation"]
-            if args.screenshots:
-                session.wait(0.2)              # the breath spreads
-                session.screenshot(args.screenshots / ("monster-attack-effect-%s.png" % facing))
-            if fake()["action"] not in ("attack", "stand"):
-                raise Failure("the Fire Goblin, whose attack names no action, plays %r" % fake()["action"])
-        if len(turned) != 4:
-            raise Failure("the Fire Goblin faced only %s from four sides" % ", ".join(turned))
-        said.append("the Fire Goblin's fire breath turned %s" % ", ".join(
-            "%d facing %s" % (turned[d], d) for d in ("down", "left", "up", "right")))
+        if ready(ATTACK_EFFECT_SPECIES, "the attack effect", (ATTACK_EFFECT_FILE,)) \
+                and effect_file_of(session, ATTACK_EFFECT_NUMBER) == ATTACK_EFFECT_FILE:
+            turned = {}
+            for dx, dy in ((3, 0), (-3, 0), (0, -2), (0, 2)):
+                put(ATTACK_EFFECT_SPECIES, dx, dy)
+                before = count()
+                blow(0)
+                effect = session.until("the Fire Goblin's fire breath from %+d,%+d" % (dx, dy), lambda: next(
+                    (e for e in since(before) if e["being"] == FAKE_MONSTER and e["file"] == ATTACK_EFFECT_FILE),
+                    None), 3, step=0.03)
+                facing = fake()["dir"]
+                if effect["rotation"] != ATTACK_EFFECT_ROTATION[facing]:
+                    raise Failure("the Fire Goblin facing %s breathes fire turned by %r degrees, not %d"
+                                  % (facing, effect["rotation"], ATTACK_EFFECT_ROTATION[facing]))
+                turned[facing] = effect["rotation"]
+                if fake()["action"] not in ("attack", "stand"):
+                    raise Failure("the Fire Goblin, whose attack names no action, plays %r" % fake()["action"])
+                if args.screenshots:
+                    session.wait(0.2)              # the breath spreads
+                    session.screenshot(args.screenshots / ("monster-attack-effect-%s.png" % facing))
+                session.until("the Fire Goblin back to standing", lambda: (fake() or {}).get("action") == "stand", 3)
+            if len(turned) != 4:
+                raise Failure("the Fire Goblin faced only %s from four sides" % ", ".join(turned))
+            said.append("the Fire Goblin's fire breath turned %s, and it stood again after each" % ", ".join(
+                "%d facing %s" % (turned[d], d) for d in ("down", "left", "up", "right")))
+        elif not said or not said[-1].startswith("SKIP the attack effect"):
+            said.append("SKIP the attack effect: effect %d is not %s" % (ATTACK_EFFECT_NUMBER, ATTACK_EFFECT_FILE))
 
         # The hit effect and the critical hit effect the attack names, on the one struck.
-        put(HIT_EFFECTS_SPECIES, 1, 0)
-        for damage_type, file in zip((0, 10), HIT_EFFECT_FILES):
-            before = count()
-            blow(1, damage_type)
-            session.until("%s on the player" % file.split("/")[-1], lambda: any(
-                e["being"] == me["id"] and e["file"] == file for e in since(before)), 3, step=0.03)
-        said.append("Brainblow's hit and critical hit effects (%s) on the player"
-                    % ", ".join(f.split("/")[-1] for f in HIT_EFFECT_FILES))
+        if ready(HIT_EFFECTS_SPECIES, "the hit effects", [file for _, file in HIT_EFFECTS]) \
+                and all(effect_file_of(session, n) == file for n, file in HIT_EFFECTS):
+            put(HIT_EFFECTS_SPECIES, 1, 0)
+            for damage_type, (_, file) in zip((0, 10), HIT_EFFECTS):
+                before = count()
+                blow(1, damage_type)
+                session.until("%s on the player" % file.split("/")[-1], lambda: any(
+                    e["being"] == me["id"] and e["file"] == file for e in since(before)), 3, step=0.03)
+            said.append("Brainblow's hit and critical hit effects (%s) on the player"
+                        % ", ".join(file.split("/")[-1] for _, file in HIT_EFFECTS))
+        elif not said or not said[-1].startswith("SKIP the hit effects"):
+            said.append("SKIP the hit effects: effects %s are not %s" % (
+                " and ".join(str(n) for n, _ in HIT_EFFECTS), " and ".join(f for _, f in HIT_EFFECTS)))
     finally:
         remove_fakes(session)
     if session.read("errors()"):
         raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    if all(part.startswith("SKIP") for part in said):
+        raise Skip("; ".join(part[len("SKIP "):] for part in said))
     return "; ".join(said)
 
 

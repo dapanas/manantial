@@ -55,7 +55,8 @@ let viewedMap = null;            // while the test API's viewMap draws another m
 // has no end of its own: it is switched off when its being leaves the world.
 const attachedEffects = [];
 const testEffectsStarted = [];    // for the test API: the last effects started on beings, {n, being, file, rotation}
-let testEffectsCount = 0;         // how many were started: the n of the next one
+let testEffectsCount = 0;
+const testAttackOriginals = new Map();   // for the test API: what setMonsterAttack changed, as the data had it         // how many were started: the n of the next one
 let canvas = null;
 let ctx = null;
 let zoom = 2;                    // real pixels per art pixel
@@ -6946,6 +6947,7 @@ window.webClient = {
     dead: b.dead, sitting: b.sitting, covered: !!b.covered, target: b.id === world.target, attacked: b.id === world.target && world.attacking,
     sprites: (b.sprite ? 1 : 0) + b.extras.length, nameBox: testCanvasBox(b.nameBox), dir: b.dir,
     action: b.sprite ? b.sprite.action : null, actionShown: b.sprite ? b.sprite.def.actionShown(b.sprite.action) : null,
+    drawnDir: b.sprite ? b.sprite.dir : null,
     nameColor: b.nameBox ? b.nameColor : null,
     ...(b.type === 'player' ? { ...testLook(b), ...testShown(b), gm: !!b.gm, pvpChannel: world.pvpChannels.get(b.id) || 0,
       equipmentGlows: testEquipmentGlows(b) } : {}), emote: currentEmote(b), speech: testSpeech(b), speechBox: testSpeechBox(b),
@@ -7021,6 +7023,18 @@ window.webClient = {
     drawn: testVisible(entry.canvas) && entry.canvas.width > 0 && testCanvasChecksum(entry.canvas) !== 0 })),
   /** Gives a status effect of the client data what a game's data could give it, to test what is said and heard:
    *  {startMessage, endMessage, startAudio, endAudio} (a file under sfx/); null puts the data's own back. */
+  /** Changes what a monster class's attack 1 says ({action, missile, effect, hitEffect, criticalHitEffect}), as
+   *  if its data said so; a value null puts back the data's own. False when the class is not known yet. */
+  setMonsterAttack: (species, changes) => {
+    const monster = data.monster(species);
+    if (!monster) return false;
+    for (const [name, value] of Object.entries(changes)) {
+      const key = `${species}:${name}`;
+      if (!testAttackOriginals.has(key)) testAttackOriginals.set(key, monster.attack[name]);
+      monster.attack[name] = value === null ? testAttackOriginals.get(key) : value;
+    }
+    return true;
+  },
   setStatusEffectData: (id, changes) => {
     const effect = data.statusEffects.get(id);
     if (!effect) return false;
