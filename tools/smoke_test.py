@@ -9743,6 +9743,8 @@ def step_monster_attacks(session, args):
         blow()
         playing = session.until("the V0id Soldier's attack", lambda: (fake() or {}).get("action") != "stand" and fake(),
                                 2, step=0.03)
+        if args.screenshots:
+            session.screenshot(args.screenshots / "monster-attack-action.png")
         if playing["action"] != "attack_bow" or playing["actionShown"] != "attack_bow":
             raise Failure("the V0id Soldier, whose attack names attack_bow, plays %r (drawn as %r)"
                           % (playing["action"], playing["actionShown"]))
@@ -9780,6 +9782,9 @@ def step_monster_attacks(session, args):
                 raise Failure("the Fire Goblin facing %s breathes fire turned by %r degrees, not %d"
                               % (facing, effect["rotation"], ATTACK_EFFECT_ROTATION[facing]))
             turned[facing] = effect["rotation"]
+            if args.screenshots:
+                session.wait(0.2)              # the breath spreads
+                session.screenshot(args.screenshots / ("monster-attack-effect-%s.png" % facing))
             if fake()["action"] not in ("attack", "stand"):
                 raise Failure("the Fire Goblin, whose attack names no action, plays %r" % fake()["action"])
         if len(turned) != 4:
