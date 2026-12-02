@@ -9807,18 +9807,30 @@ def step_monster_attacks(session, args):
             put(ATTACK_BOW_SPECIES, 4, 0)
             if fake()["sprites"] < 2:
                 raise Failure("the V0id Soldier is drawn with %d sprites" % fake()["sprites"])
+            shot = session.read("missiles()")
+            ended = shot["arrived"] + shot["lost"]
             blow()
             playing = attack_seen("the V0id Soldier's attack")
+            # Its arrow: in flight, or already ended once the last fired is its (a slow screenshot or a busy page
+            # may let a 4 tiles' flight end before it is looked for). Not by counting the last fired: those keep
+            # 16, and an arrow of another step may read the same.
+            def its_arrow():
+                now = session.read("missiles()")
+                flying = next((m for m in now["flying"] if m["from"] == FAKE_MONSTER), None)
+                if flying:
+                    return flying
+                if now["arrived"] + now["lost"] > ended and now["fired"] and now["fired"][-1]["from"] == FAKE_MONSTER:
+                    return now["fired"][-1]
+                return None
+            arrow = session.until("its arrow", its_arrow, 3, step=0.03)
             if args.screenshots:
+                args.screenshots.mkdir(parents=True, exist_ok=True)
                 session.screenshot(args.screenshots / "monster-attack-action.png")
             if playing["action"] != "attack_bow" or playing["actionShown"] != "attack_bow":
                 raise Failure("the V0id Soldier, whose attack names attack_bow, plays %r (drawn as %r)"
                               % (playing["action"], playing["actionShown"]))
             if playing["dir"] != "left":
                 raise Failure("the V0id Soldier 4 tiles right of the player faces %r" % playing["dir"])
-            # In flight, not among the last fired: those keep 16, and an arrow of another step may read the same.
-            arrow = session.until("its arrow", lambda: next((m for m in session.read("missiles()")["flying"]
-                                                             if m["from"] == FAKE_MONSTER), None), 3, step=0.03)
             if not arrow["file"].endswith("arrow.particle.xml"):
                 raise Failure("the V0id Soldier fired %r" % arrow)
             session.until("the V0id Soldier back to standing", lambda: (fake() or {}).get("action") == "stand", 3)
@@ -9889,6 +9901,7 @@ def step_monster_attacks(session, args):
                 if fake()["action"] not in ("attack", "stand"):
                     raise Failure("the Fire Goblin, whose attack names no action, plays %r" % fake()["action"])
                 if args.screenshots:
+                    args.screenshots.mkdir(parents=True, exist_ok=True)
                     session.wait(0.2)              # the breath spreads
                     session.screenshot(args.screenshots / ("monster-attack-effect-%s.png" % facing))
                 session.until("the Fire Goblin back to standing", lambda: (fake() or {}).get("action") == "stand", 3)
