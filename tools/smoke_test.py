@@ -9739,7 +9739,6 @@ def step_monster_attacks(session, args):
         put(ATTACK_BOW_SPECIES, 4, 0)
         if fake()["sprites"] < 2:
             raise Failure("the V0id Soldier is drawn with %d sprites" % fake()["sprites"])
-        fired = len(session.read("missiles()")["fired"])
         blow()
         playing = session.until("the V0id Soldier's attack", lambda: (fake() or {}).get("action") != "stand" and fake(),
                                 2, step=0.03)
@@ -9750,7 +9749,9 @@ def step_monster_attacks(session, args):
                           % (playing["action"], playing["actionShown"]))
         if playing["dir"] != "left":
             raise Failure("the V0id Soldier 4 tiles right of the player faces %r" % playing["dir"])
-        arrow = session.until("its arrow", lambda: session.read("missiles()")["fired"][fired:], 3, step=0.05)[-1]
+        # In flight, not among the last fired: those keep 16, and an arrow of another step may read the same.
+        arrow = session.until("its arrow", lambda: next((m for m in session.read("missiles()")["flying"]
+                                                         if m["from"] == FAKE_MONSTER), None), 3, step=0.03)
         if arrow["from"] != FAKE_MONSTER or not arrow["file"].endswith("arrow.particle.xml"):
             raise Failure("the V0id Soldier fired %r" % arrow)
         session.until("the V0id Soldier back to standing", lambda: (fake() or {}).get("action") == "stand", 3)
