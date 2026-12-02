@@ -12847,7 +12847,9 @@ def step_install_card(session, args):
         tab.desktop(True)
         try:
             tab.js("document.getElementById('install-button').focus()")
-            press(tab, "Enter")
+            for kind in ("keyDown", "keyUp"):      # Enter as a keyboard gives it, with its character: it presses a button
+                tab.cdp.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13,
+                             **({"text": "\r"} if kind == "keyDown" else {}))
             tab.until("Enter to open the install steps", lambda: install_card(tab)["stepsOpen"], 3)
             for _ in range(4):
                 press(tab, "Tab")
@@ -15447,7 +15449,7 @@ GROUPS = {
     "core": "the page, the login and the last look at the session: always run, whatever is chosen",
     "walking": "walking by touch and by key, sitting, turning, a stall while walking, the smooth camera",
     "keys": "everything played with the keys of a computer",
-    "windows": "the windows and the screen: bag, status, quests, settings, license notice, hover card, screen changes, the death card, the HUD's bars",
+    "windows": "the windows and the screen: bag, status, quests, settings, license notice, install card, hover card, screen changes, the death card, the HUD's bars",
     "notices": "what the client tells the player: notices of refusals, announcements, the message of the day",
     "effects": "particles: effects, status effects, floating text, missiles",
     "map": "what a map shows and keeps: tiles, chunks, masks, covered beings, map effects, ambient layers, a map change, the camera",
@@ -15459,7 +15461,7 @@ GROUPS = {
     "trade": "trades between the two players",
     "party": "parties: inviting, the invitation, the party list and window, party chat, sharing, kicking, leaving, the minimap",
     "characters": "character creation and several characters on an account",
-    "account": "logging in and out, a new account's password, the password change",
+    "account": "logging in and out, a new account's password, the password change, the install card",
     "dialog": "dialogs with NPCs: lines, text codes, prompts, choices, by touch and by key",
     "items": "shops, item facts, the shortcut bar, refused pick-ups, the storage",
     "equipment": "the equipment window, ammunition, dragging from the bag, outfits, equipment glows",
