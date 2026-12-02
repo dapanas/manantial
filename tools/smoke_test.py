@@ -12694,7 +12694,8 @@ FAKE_INSTALL_PROMPT = """(() => {
     e.userChoice = choice;
     e.prompt = () => {
       window.smokeInstall.prompts++;
-      setTimeout(() => choose({ outcome: window.smokeInstall.outcome, platform: 'web' }), 150);
+      // 'never': the person still looking at the browser's question.
+      if (window.smokeInstall.outcome !== 'never') setTimeout(() => choose({ outcome: window.smokeInstall.outcome, platform: 'web' }), 150);
       return choice;
     };
     window.smokeInstall.offers++;
@@ -12825,6 +12826,9 @@ def step_install_card(session, args):
                   ("install.shareIphone", "install.addToHomeScreen", "install.add")]
         if [s["text"] for s in steps["steps"]] != wanted:
             raise Failure("the install steps of an iPhone's Safari say %r, not %r" % (steps["steps"], wanted))
+        note = tab.read("text('install.already')")
+        if not tab.js("document.getElementById('install-steps').innerText.includes(%s)" % json.dumps(note)):
+            raise Failure("the install steps do not say to open the app from the Home Screen if it is installed already")
         if [s["icon"] for s in steps["steps"]] != ["share", "addToHomeScreen", None]:
             raise Failure("the install steps' pictures are %r, not Share's and Add to Home Screen's" % steps["steps"])
         if tab.read("focused()") not in ("installStepsClose", "installStepsDone"):
@@ -12983,6 +12987,25 @@ def step_install_card(session, args):
         tab.read(forget)
     finally:
         tab.close()
+    # A new version while the install prompt is out: the page does not reload over the browser's question.
+    tab = install_tab(args, FAKE_INSTALL_PROMPT + FAKE_VERSION, user_agent=ANDROID_CHROME_USER_AGENT,
+                      platform="Linux armv8l")
+    try:
+        tab.js("window.smokeOfferInstall(); window.smokeInstall.outcome = 'never'")
+        tab.until("the install card offered", lambda: install_card(tab)["shown"], 3)
+        tab.tap_control("installButton")
+        tab.until("the install prompt out", lambda: install_card(tab)["asking"], 3)
+        tab.js("window.smokeBeforeReload = true; sessionStorage.setItem('smokeVersion', %s)" % json.dumps(NEVER_SERVED))
+        tab.read("setVersionCheckEvery(300)")
+        tab.wait(2.5)
+        if not tab.js("window.smokeBeforeReload === true"):
+            raise Failure("the page reloaded by itself for a new version while the browser's install prompt was out")
+        if tab.read("version()")["served"] != NEVER_SERVED:
+            raise Failure("no version check found the other version: %r" % tab.read("version()"))
+        tab.js("sessionStorage.removeItem('smokeVersion')")
+    finally:
+        tab.close()
+    result.append("no reload by itself for a new version while the prompt is out")
     # Chrome on a computer: a click asks the prompt.
     tab = install_tab(args, FAKE_INSTALL_PROMPT, user_agent=DESKTOP_CHROME_USER_AGENT, platform="Linux x86_64",
                       touch=False)
