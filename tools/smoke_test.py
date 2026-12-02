@@ -217,9 +217,10 @@ class Session:
     connection = None
     tabs = 0
 
-    def __init__(self, port, url, init_script=None):
+    def __init__(self, port, url, init_script=None, user_agent=PHONE_USER_AGENT, platform="iPhone", touch=True):
         """init_script: JavaScript that runs in the page before any of its own (to make the client believe
-        something of the browser, as step_sound_fallback does)."""
+        something of the browser, as step_sound_fallback does). user_agent and platform: the browser the page
+        takes this one for (an iPhone's Safari unless said); touch False: a screen without touch, from the start."""
         self.url = url
         if Session.connection is None:
             version = json.load(urllib.request.urlopen("http://127.0.0.1:%d/json/version" % port, timeout=30))
@@ -236,13 +237,16 @@ class Session:
         for domain in ("Page", "Runtime"):
             self.cdp.call(domain + ".enable")
         self.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
-        self.cdp.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
-        self.cdp.call("Emulation.setUserAgentOverride", userAgent=PHONE_USER_AGENT, platform="iPhone")
+        self.cdp.call("Emulation.setTouchEmulationEnabled", enabled=touch, maxTouchPoints=5)
+        self.cdp.call("Emulation.setUserAgentOverride", userAgent=user_agent, platform=platform)
         if init_script:
             self.cdp.call("Page.addScriptToEvaluateOnNewDocument", source=init_script)
         self.cdp.call("Page.navigate", url=url)
 
     def close(self):
+        if getattr(self, "closed", False):
+            return
+        self.closed = True
         self.cdp.session = None
         self.cdp.call("Target.closeTarget", targetId=self.target)
 
@@ -12666,6 +12670,335 @@ def step_license(session, args):
     return "; ".join(result)
 
 
+# For the install card step: the browsers the page is taken for. An iPhone's Safari is every tab's (PHONE_USER_AGENT).
+IPAD_USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                   "Version/18.5 Safari/605.1.15")         # an iPad's Safari says it is a Mac's, with touch
+CHROME_IOS_USER_AGENT = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like "
+                         "Gecko) CriOS/138.0.7204.156 Mobile/15E148 Safari/604.1")
+FIREFOX_IOS_USER_AGENT = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like "
+                          "Gecko) FxiOS/141.0 Mobile/15E148 Safari/605.1.15")
+ANDROID_CHROME_USER_AGENT = ("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) "
+                             "Chrome/138.0.0.0 Mobile Safari/537.36")
+DESKTOP_CHROME_USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                             "Chrome/138.0.0.0 Safari/537.36")
+DESKTOP_FIREFOX_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:141.0) Gecko/20100101 Firefox/141.0"
+# A Chromium browser's install prompt, offered when the test asks (smokeOfferInstall()): prompt() counts its calls and
+# answers with smokeInstall.outcome, as BeforeInstallPromptEvent does (prompt() and userChoice both resolve).
+FAKE_INSTALL_PROMPT = """(() => {
+  window.smokeInstall = { prompts: 0, outcome: 'accepted', offers: 0, prevented: null };
+  window.smokeOfferInstall = () => {
+    const e = new Event('beforeinstallprompt', { cancelable: true });
+    let choose = null;
+    const choice = new Promise((resolve) => { choose = resolve; });
+    e.platforms = ['web'];
+    e.userChoice = choice;
+    e.prompt = () => {
+      window.smokeInstall.prompts++;
+      setTimeout(() => choose({ outcome: window.smokeInstall.outcome, platform: 'web' }), 150);
+      return choice;
+    };
+    window.smokeInstall.offers++;
+    window.dispatchEvent(e);
+    window.smokeInstall.prevented = e.defaultPrevented;
+  };
+})();"""
+# The page opened as the installed app: the display mode the manifest asks for.
+STANDALONE = """(() => {
+  const real = window.matchMedia.bind(window);
+  window.matchMedia = (query) => {
+    const list = real(query);
+    if (!/display-mode:\\s*standalone/.test(query)) return list;
+    return { matches: true, media: query, onchange: null, addEventListener() {}, removeEventListener() {},
+      addListener() {}, removeListener() {}, dispatchEvent() { return true; } };
+  };
+})();"""
+# The page opened from an iPhone's home screen: Safari's own sign of it.
+IOS_STANDALONE = "Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true });"
+# A browser whose storage throws (blocked cookies, a private mode that refuses it).
+NO_STORAGE = """Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked by the smoke test', 'SecurityError'); }, configurable: true });"""
+INSTALL_DAYS = 14                   # how long "Not now" puts the install card away (js/install.js, NOT_NOW_DAYS)
+INSTALL_FIELDS = ("loginUser", "loginPassword", "newAccount", "loginButton")
+
+
+def install_card(session):
+    """The test API's install(); a client without the install card fails here, in words."""
+    if not session.js("typeof window.webClient.install === 'function'"):
+        raise Failure("the client has no install card (the test API has no install())")
+    return session.read("install()")
+
+
+def install_tab(args, script=None, user_agent=PHONE_USER_AGENT, platform="iPhone", touch=True, lang="en"):
+    """A tab of the login screen as the browser named sees it, loaded and with its game file read."""
+    url = args.url + ("&" if "?" in args.url else "?") + "lang=" + lang
+    tab = Session(args.cdp_port, url, script, user_agent=user_agent, platform=platform, touch=touch)
+    try:
+        step_page(tab, args)
+        install_card(tab)
+    except BaseException:
+        tab.close()
+        raise
+    return tab
+
+
+def overlaps(a, b):
+    return a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["height"] \
+        and b["y"] < a["y"] + a["height"]
+
+
+def check_install_layout(tab, what):
+    """The install card on the screen as it is now: clear of the login's fields, its buttons a finger's size and
+    reachable (the login screen scrolls to it), nothing over them."""
+    card = tab.read("controlBox('installCard')")
+    if not card:
+        raise Failure("%s: the install card does not show" % what)
+    for field in INSTALL_FIELDS:
+        box = tab.read("controlBox(%s)" % json.dumps(field))
+        if box and overlaps(box, card):
+            raise Failure("%s: the install card lies over the login's %s: %r over %r" % (what, field, card, box))
+    width = tab.js("innerWidth")
+    if card["x"] < -0.5 or card["x"] + card["width"] > width + 0.5:
+        raise Failure("%s: the install card sticks out of the screen: %r in %d" % (what, card, width))
+    for control in ("installButton", "installNotNow"):
+        tab.js("document.getElementById(%s).scrollIntoView({block: 'nearest'})"
+               % json.dumps({"installButton": "install-button", "installNotNow": "install-not-now"}[control]))
+        tab.frames(2)
+        box = tab.read("controlBox(%s)" % json.dumps(control))
+        if not box or box["height"] < MIN_TOUCH - 0.1 or box["width"] < MIN_TOUCH - 0.1:
+            raise Failure("%s: the install card's %s is not a finger's size: %r" % (what, control, box))
+        if not tab.read("controlOnTop(%s)" % json.dumps(control)):
+            raise Failure("%s: the install card's %s cannot be reached: something lies over it" % (what, control))
+    tab.js("document.getElementById('login-screen').scrollTop = 0")
+    tab.frames(2)
+
+
+def check_install_steps(tab, what):
+    """The install steps, open: inside the screen, its Done button on top, its steps scrolling when taller."""
+    width, height = tab.js("innerWidth"), tab.js("innerHeight")
+    box = tab.read("controlBox('installSteps')")
+    if not box or box["x"] < -0.5 or box["y"] < -0.5 or box["x"] + box["width"] > width + 0.5 \
+            or box["y"] + box["height"] > height + 0.5:
+        raise Failure("%s: the install steps are not inside the screen: %r in %d x %d" % (what, box, width, height))
+    for control in ("installStepsDone", "installStepsClose"):
+        there = tab.read("controlBox(%s)" % json.dumps(control))
+        if not there or there["height"] < MIN_TOUCH - 0.1 or not tab.read("controlOnTop(%s)" % json.dumps(control)):
+            raise Failure("%s: the install steps' %s is not a finger's size on top: %r" % (what, control, there))
+
+
+def step_install_card(session, args):
+    """The install card of the login screen, which offers to install the game as an app on the device. On an
+    iPhone's Safari (every tab's browser) it shows and opens the install steps: Share, "Add to Home Screen", Add,
+    each with its picture; a dialog that takes the focus, keeps Tab inside, closes with Escape and gives the
+    focus back. Clear of the login's fields, with finger-sized buttons, on a phone, sideways and on a computer,
+    also with a game's longer texts, and the steps made taller than the screen. "Not now" puts it away for 14
+    days, kept by the browser (shown again once they pass) or for the page where storage is blocked. In Spanish
+    nothing untranslated. An iPad's Safari (a Mac's name with touch) says where its Share is; Chrome on an iPhone
+    has its own first step; another browser there opens the page in Safari first. Opened as the installed app
+    (the display mode, or an iPhone's navigator.standalone) it never shows. A Chromium browser (the install
+    prompt fed: beforeinstallprompt) shows it only once the prompt is offered, keeps the browser's own banner
+    away, asks the prompt once from the button and hides it when accepted, put away as "Not now" when declined,
+    and gone when the app is installed (appinstalled); without the offer nothing shows, as on a Mac's Safari
+    and a computer's Firefox."""
+    result = []
+    forget = "setInstallNotNow(null)"
+    tab = install_tab(args)
+    try:
+        tab.read(forget)
+        tab.close()
+        tab = install_tab(args)
+        shown = install_card(tab)
+        if not shown["shown"] or shown["way"] != "steps" or shown["device"] != "iphone" or shown["browser"] != "safari":
+            raise Failure("on an iPhone's Safari the install card is %r, not shown with the Safari steps" % shown)
+        if tab.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(tab.read("errors()")[:3]))
+        three_screens(tab, args, lambda what: check_install_layout(tab, what), "install-card")
+        # A game's longer texts: three times as long, on the three screens.
+        tab.js("for (const id of ['install-text', 'install-button']) { const e = document.getElementById(id); "
+               "e.textContent = [e.textContent, e.textContent, e.textContent].join(' '); }")
+        three_screens(tab, args, lambda what: check_install_layout(tab, what + ", with long texts"), "install-card-long")
+        result.append("an iPhone's Safari: shown, clear of the fields on a phone, sideways and on a computer, also "
+                      "with long texts")
+        # The install steps, by finger.
+        tab.tap_control("installButton")
+        tab.until("the install steps to open", lambda: install_card(tab)["stepsOpen"], 3)
+        steps = install_card(tab)
+        wanted = [tab.read("text(%s)" % json.dumps(key)) for key in
+                  ("install.shareIphone", "install.addToHomeScreen", "install.add")]
+        if [s["text"] for s in steps["steps"]] != wanted:
+            raise Failure("the install steps of an iPhone's Safari say %r, not %r" % (steps["steps"], wanted))
+        if [s["icon"] for s in steps["steps"]] != ["share", "addToHomeScreen", None]:
+            raise Failure("the install steps' pictures are %r, not Share's and Add to Home Screen's" % steps["steps"])
+        if tab.read("focused()") not in ("installStepsClose", "installStepsDone"):
+            raise Failure("the install steps opened with the focus on %r" % tab.read("focused()"))
+        three_screens(tab, args, lambda what: check_install_steps(tab, what), "install-steps")
+        tab.js("for (const e of document.querySelectorAll('#install-step-list .install-step-text')) "
+               "e.textContent = Array(8).fill(e.textContent).join(' ');")
+        def tall(what):
+            check_install_steps(tab, what + ", made taller than the screen")
+            moved = tab.js("(() => { const e = document.getElementById('install-step-list'); e.scrollTop = 400; "
+                           "const moved = e.scrollTop; e.scrollTop = 0; return moved; })()")
+            if not moved:
+                raise Failure("%s: the install steps taller than the screen do not scroll" % what)
+        three_screens(tab, args, tall, "install-steps-tall")
+        tab.tap_control("installStepsDone")
+        tab.until("Done to close the install steps", lambda: not install_card(tab)["stepsOpen"], 3)
+        if not install_card(tab)["shown"]:
+            raise Failure("closing the install steps put the install card away")
+        # By keyboard: Enter on the button, Tab inside, Escape closes and the focus comes back.
+        tab.desktop(True)
+        try:
+            tab.js("document.getElementById('install-button').focus()")
+            press(tab, "Enter")
+            tab.until("Enter to open the install steps", lambda: install_card(tab)["stepsOpen"], 3)
+            for _ in range(4):
+                press(tab, "Tab")
+                if not tab.js("!!document.activeElement.closest('#install-steps')"):
+                    raise Failure("Tab took the focus out of the install steps")
+            press(tab, "Escape")
+            tab.until("Escape to close the install steps", lambda: not install_card(tab)["stepsOpen"], 3)
+            if tab.read("focused()") != "installButton":
+                raise Failure("after Escape the focus is on %r, not on the install card's button" % tab.read("focused()"))
+        finally:
+            tab.desktop(False)
+        result.append("its steps: Share, Add to Home Screen, Add with their pictures, inside the three screens and "
+                      "scrolling when tall; by finger and by keys")
+        # Not now: away, kept for 14 days.
+        before = tab.js("Date.now()")
+        tab.tap_control("installNotNow")
+        tab.until("Not now to put the install card away", lambda: not install_card(tab)["shown"], 3)
+        until = install_card(tab)["notNowUntil"]
+        if not until or abs(until - before - INSTALL_DAYS * 86400000) > 60000:
+            raise Failure("Not now keeps the card away until %r, not %d days from now" % (until, INSTALL_DAYS))
+        tab.close()
+        tab = install_tab(args)
+        if install_card(tab)["shown"]:
+            raise Failure("the install card put away with Not now shows again on loading the page")
+        tab.read("setInstallNotNow(Date.now() - 1000)")
+        tab.close()
+        tab = install_tab(args)
+        if not install_card(tab)["shown"]:
+            raise Failure("the install card does not come back once its %d days have passed" % INSTALL_DAYS)
+        result.append("Not now: away for %d days, back after them" % INSTALL_DAYS)
+    finally:
+        tab.close()
+    # Spanish: nothing untranslated, its own words.
+    tab = install_tab(args, lang="es")
+    try:
+        if not install_card(tab)["shown"] or tab.read("controlText('installButton')") == "Install the game":
+            raise Failure("in Spanish the install card is %r, with the button %r"
+                          % (install_card(tab), tab.read("controlText('installButton')")))
+        tab.tap_control("installButton")
+        tab.until("the install steps in Spanish", lambda: install_card(tab)["stepsOpen"], 3)
+        leftover = tab.read("untranslated()")
+        if leftover:
+            raise Failure("untranslated texts in the install steps: %s" % ", ".join(leftover[:5]))
+    finally:
+        tab.close()
+    # The other browsers of an iPhone or an iPad.
+    for agent, platform, device, browser, first in (
+            (IPAD_USER_AGENT, "MacIntel", "ipad", "safari", "install.shareIpad"),
+            (CHROME_IOS_USER_AGENT, "iPhone", "iphone", "chrome", "install.shareChrome"),
+            (FIREFOX_IOS_USER_AGENT, "iPhone", "iphone", "other", "install.inSafari")):
+        tab = install_tab(args, user_agent=agent, platform=platform)
+        try:
+            shown = install_card(tab)
+            if not shown["shown"] or shown["device"] != device or shown["browser"] != browser:
+                raise Failure("as %s on an %s the install card is %r" % (browser, device, shown))
+            tab.tap_control("installButton")
+            tab.until("the install steps", lambda: install_card(tab)["stepsOpen"], 3)
+            said = install_card(tab)["steps"]
+            if not said or said[0]["text"] != tab.read("text(%s)" % json.dumps(first)):
+                raise Failure("as %s on an %s the install steps begin %r, not with %s" % (browser, device, said, first))
+        finally:
+            tab.close()
+    result.append("an iPad's Safari, Chrome and Firefox on an iPhone: each its own first step")
+    # The installed app, both ways of knowing it.
+    for script, how in ((STANDALONE, "the display mode"), (IOS_STANDALONE, "navigator.standalone")):
+        tab = install_tab(args, script)
+        try:
+            tab.wait(1)
+            shown = install_card(tab)
+            if shown["shown"] or not shown["installed"]:
+                raise Failure("opened as the installed app (%s) the install card is %r" % (how, shown))
+        finally:
+            tab.close()
+    result.append("none in the installed app")
+    # Storage blocked: Not now for the page only, and no error.
+    tab = install_tab(args, NO_STORAGE)
+    try:
+        if not install_card(tab)["shown"]:
+            raise Failure("with storage blocked the install card does not show")
+        tab.tap_control("installNotNow")
+        tab.until("Not now with storage blocked", lambda: not install_card(tab)["shown"], 3)
+        if tab.read("errors()"):
+            raise Failure("JavaScript errors with storage blocked: %s" % "; ".join(tab.read("errors()")[:3]))
+    finally:
+        tab.close()
+    # No way to install: a Mac's Safari, a computer's Firefox and Chrome before any offer.
+    for agent, platform, touch, what in ((IPAD_USER_AGENT, "MacIntel", False, "a Mac's Safari"),
+                                         (DESKTOP_FIREFOX_USER_AGENT, "Linux x86_64", False, "a computer's Firefox"),
+                                         (ANDROID_CHROME_USER_AGENT, "Linux armv8l", True, "Chrome without an offer")):
+        tab = install_tab(args, FAKE_INSTALL_PROMPT, user_agent=agent, platform=platform, touch=touch)
+        try:
+            tab.wait(1.5)
+            if install_card(tab)["shown"]:
+                raise Failure("on %s, with no way to install, the install card shows: %r" % (what, install_card(tab)))
+        finally:
+            tab.close()
+    result.append("none on a Mac's Safari, a computer's Firefox or before Chrome's offer")
+    # Chrome on Android, the prompt fed: shown once offered, asked once, gone when accepted and when installed.
+    tab = install_tab(args, FAKE_INSTALL_PROMPT, user_agent=ANDROID_CHROME_USER_AGENT, platform="Linux armv8l")
+    try:
+        tab.js("window.smokeOfferInstall()")
+        tab.until("the install card once the prompt is offered", lambda: install_card(tab)["shown"], 3)
+        shown = install_card(tab)
+        if shown["way"] != "prompt" or not tab.js("window.smokeInstall.prevented"):
+            raise Failure("offered the install prompt the card is %r, the browser's banner %s" % (
+                shown, "kept away" if tab.js("window.smokeInstall.prevented") else "not kept away"))
+        check_install_layout(tab, "Chrome on a phone")
+        tab.double_tap("installButton")
+        tab.until("the prompt's answer", lambda: not install_card(tab)["shown"], 3)
+        if tab.js("window.smokeInstall.prompts") != 1:
+            raise Failure("two taps on the install card's button asked the prompt %d times" % tab.js("window.smokeInstall.prompts"))
+        if install_card(tab)["stepsOpen"]:
+            raise Failure("the install card's button opened the install steps where the prompt was offered")
+        tab.js("window.smokeOfferInstall()")
+        tab.until("the card offered again", lambda: install_card(tab)["shown"], 3)
+        tab.js("window.dispatchEvent(new Event('appinstalled'))")
+        tab.until("the card gone once the app is installed", lambda: not install_card(tab)["shown"], 3)
+        tab.js("window.smokeOfferInstall()")
+        tab.until("the card offered once more", lambda: install_card(tab)["shown"], 3)
+        tab.js("window.smokeInstall.outcome = 'dismissed'")
+        tab.tap_control("installButton")
+        tab.until("the prompt declined", lambda: not install_card(tab)["shown"], 3)
+        if not install_card(tab)["notNowUntil"]:
+            raise Failure("the prompt declined does not put the card away as Not now")
+        tab.js("window.smokeOfferInstall()")
+        tab.wait(0.5)
+        if install_card(tab)["shown"]:
+            raise Failure("after the prompt was declined, the next offer shows the card again")
+        if tab.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(tab.read("errors()")[:3]))
+        tab.read(forget)
+    finally:
+        tab.close()
+    # Chrome on a computer: a click asks the prompt.
+    tab = install_tab(args, FAKE_INSTALL_PROMPT, user_agent=DESKTOP_CHROME_USER_AGENT, platform="Linux x86_64",
+                      touch=False)
+    try:
+        tab.desktop(True)
+        tab.js("window.smokeOfferInstall()")
+        tab.until("the install card on a computer", lambda: install_card(tab)["shown"], 3)
+        check_install_layout(tab, "Chrome on a computer")
+        tab.click(tab.read("controlPoint('installButton')"))
+        tab.until("the prompt asked by a click", lambda: tab.js("window.smokeInstall.prompts") == 1, 3)
+    finally:
+        tab.read(forget)
+        tab.close()
+    result.append("Chrome (fed): shown once offered with the banner kept away, one prompt for two taps, gone when "
+                  "accepted or installed, put away when declined; a click on a computer")
+    return "; ".join(result)
+
+
 # For the server list and game world steps: every WebSocket the page opens is listed (window.smokeSockets), with
 # whether it opened and whether it is closed by now.
 WATCH_SOCKETS = """(() => {
@@ -15247,6 +15580,7 @@ STEPS = [
     Step("sound fallback", step_sound_fallback, "sound"),
     Step("settings", step_settings, "windows sound"),
     Step("license notice", step_license, "windows"),
+    Step("install card", step_install_card, "account windows"),
     Step("connection lost", step_connection_lost, "connection", wants=("shopkeeper",)),
     Step("cancelled login", step_cancelled_login, "connection account", wants=("second_user",), apart=True),
     Step("held connections", step_held_connections, "connection account", wants=("second_user",), apart=True),
