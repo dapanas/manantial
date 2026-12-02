@@ -1145,6 +1145,25 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   ten arrows in flight and a miss's floating text per arrow: 3.5 ms of the page's work per frame, 0.12 of it the
   particles, against 0.9 and 0.03 with none. The item index carries a weapon's missile as `"m"` and its hit effects as
   `"h"` and `"c"`.
+- Monster attacks, as the Mana client (`resources/monsterdb.cpp` reads each `<attack>` of a monster; `being.cpp`
+  `handleAttack`, `setAction` and `takeDamage` play it): tmwAthena's blow (`SMSG_BEING_ACTION`, and a skill's
+  `SMSG_SKILL_DAMAGE`) never says which attack it was, so every blow is attack 1, the last `<attack id="1">` of
+  the monster; an attack of another id and one without an id (attack 0) are never played (the base data's 51
+  attacks are all attack 1). Attack 1 gives the attack action its sprites play
+  (`action`, else `attack`: in the base data `attack_bow` for the V0id Soldier, Koyntety and the Enchanter, drawn
+  with a player's sprites, and `attack_2hand` for Flashmob; Mister Prickel's sprite has an `attack_distance` its
+  attack does not name, so it is never seen), its missile (`missile-particle`), its hit effect and critical hit
+  effect on the one struck (`hit-effect-id`, `critical-hit-effect-id`, else 26 and 28) and its attack effect
+  (`effect-id`: the Fire Goblins' and the Fire Lizard's fire breath), played on the attacker at every blow, a miss
+  too, turned to where it faces: 0 degrees down, 90 left, 180 up, 270 right, added to the horizontal angle of
+  every emitter of the effect and of what they spawn. The attack action plays to its end, whatever its name, and
+  then the monster stands. A sprite without the action asked draws its `attack` (the Mana client leaves such a
+  sprite as it was). The Mana client turns the attack effect to where the monster faced before the blow and
+  faces the victim after it; here the monster faces the victim first, so the effect goes towards it. Mana turns
+  it in 8 directions; this client draws 4. `miss-effect-id` (the Ball Lightning's) is read by neither.
+  A game whose monster has two attacks (a peck and a throw) shows only the one its attack 1 names: the server
+  cannot tell them apart. For both, it makes two monster classes, each with its own attack 1, and lets its
+  scripts put one or the other in the fight.
 - Status effects, as the Mana client (`beinghandler.cpp` `applyStatusEffects`, `resources/statuseffectdb.cpp`,
   `gui/ministatuswindow.cpp`), from the data's `status-effects.xml` (read through `settings.xml`; 34 effects in
   the base). They come from `SMSG_BEING_STATUS_CHANGE` (an effect by number starting or ending) and from the

@@ -162,7 +162,12 @@ windows' "Bag", shown where the bag fits beside them), `outfitsWindow`, `closeOu
 `outfitPrevious`, `outfitNext`, `outfitUnequipFirst`, `outfitPutOn`, `outfitAdd`, `outfitTakeWorn`; `windows()` says
 whether `equipment` and `outfits` show. `player()` and, for players, `beings()` carry their `equipmentGlows`
 (`slot`, `item`, the effect `file`, whether its particles are `shown`, and `paused` while the player is far off
-screen); `effectsAlive(file)` counts the root particles alive of the effects started on beings from that file.
+screen); `effectsAlive(file)` counts the root particles alive of the effects started on beings from that file,
+and `effectsStarted()` gives the last 32 effects started on beings, oldest first (`being`, its id; `file`;
+`rotation`, the degrees it was turned by: a monster's attack effect, to where it faces). Every entry of
+`beings()` carries `dir`, where it faces, `action`, the action asked of its body sprite (`stand`, `walk`, an
+attack action…), and `actionShown`, the action that sprite draws for it (`attack` for an attack action it lacks,
+`stand` for anything else it lacks).
 The `adding` list's `equipment` is read from the inventory itself. `useLanguage(code)` shows the page in `es` or
 `en` (`null` puts back the one it started in).
 For the keys: each entry of `beings()` says whether it is the `target` and whether the local player is attacking

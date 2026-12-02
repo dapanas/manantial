@@ -70,7 +70,8 @@ How to read it:
 | Experience and coins | "N xp" and what was picked up rise as text over the character, queued. | `localplayer.cpp` `LocalPlayer::logic`, `event` | Done | As notices at the top and inside the open dialog. | `SMSG_PLAYER_STAT_UPDATE_2` |
 | Monster HP bar | Bar under the name of every wounded or marked monster. It uses the HP that comes in the being's packet: it refreshes when the server announces the being again (when it moves or stops), not with every hit. | `being.cpp` `Being::drawSpeech`; `beinghandler.cpp` (`mHp`, `mMaxHp`) | Done |  | `SMSG_BEING_VISIBLE`, `SMSG_BEING_MOVE` (`hp`, `max hp`) |
 | Accumulated damage in the name | "Show damage" option: adds up what was received next to the monster's name. | `being.cpp` `updateName` | Missing |  | — |
-| Attack animation | The weapon's (`attackAction`) or the monster's; it turns toward the victim. | `being.cpp` `setAction`, `handleAttack` | Done | Those of bow and spear were not checked. | `SMSG_BEING_ACTION` |
+| Attack animation | The weapon's (`attackAction`) or the action the monster's attack 1 names (`<attack id="1" action>`, `attack` by default; tmwAthena never says which attack a blow was); it turns toward the victim. A sprite without that action stays as it was. | `being.cpp` `setAction`, `handleAttack`; `resources/monsterdb.cpp`; `resources/beinginfo.cpp` `getAttack` | Done | The same; a sprite without the action draws its `attack`. The players' bow and spear were not checked; the V0id Soldier's `attack_bow` was. | `SMSG_BEING_ACTION`, `SMSG_SKILL_DAMAGE` |
+| Attack effect | The effect a monster's attack 1 names in `effect-id`, on the attacker at every blow, turned to where it faces (8 directions, 45 degrees apart), with the direction it had before turning to the victim. | `being.cpp` `setAction`; `effectmanager.cpp` `trigger`; `particle.cpp` `ParticleEmitter` | Done | Turned in 4 directions, once the monster faces the victim. | `SMSG_BEING_ACTION` |
 | Projectiles and hit effects | A particle that travels to the victim; effect and sound on hitting, different per weapon and for the critical (effects 26 and 28 if the weapon names no other). | `being.cpp` `fireMissile`, `takeDamage`; `effectmanager.cpp` | Done | The weapon's or the monster attack's missile chasing the victim, and the hit and critical effects each names. | — |
 | Effects on a being | The server asks for an effect by number (leveling up is one of them) and the client plays it: particle and sound. | `beinghandler.cpp` (`SMSG_BEING_SELFEFFECT`); `effectmanager.cpp` `trigger` | Done | Particle and sound of the effect asked for. | `SMSG_BEING_SELFEFFECT` |
 | Combat sounds | Weapon hit or miss, groan of the wounded, death of the monster. Quieter the farther away (inaudible around 15 tiles). | `sound.cpp` `playSfx`; `being.cpp` `handleAttack`, `setAction` | Done | The same events and the same fall with distance; also the `audio` of effects and a sound for a whisper. | — |
@@ -233,6 +234,7 @@ How to read it:
 - How many lines the history of the Mana client's chat field keeps.
 - The detail of the Mana client's skills, item card and outfits windows: they are described by their texts and
   by the packet flow, without reading each function.
-- The attack animations of bow and spear in manantial.
+- The attack animations of bow and spear on a player in manantial (a monster's `attack_bow`, drawn with a
+  player's sprites, is checked).
 - The times in seconds of the Mana client's floating texts: they were computed from the particle's life (200
   steps of 10 ms) without measuring them.

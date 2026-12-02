@@ -103,8 +103,8 @@ They are described in [docs/deploying.md](docs/deploying.md): "[Known limits](do
 (two tabs of one account changing the password at once, among others) and
 "[Known server risks](docs/deploying.md#known-server-risks)", which whoever runs a game should know.
 
-Not checked: the attack animations specific to each weapon (bow, spear) and the pieces of the `misc1` and
-`misc2` equipment positions. On real devices: Right Ctrl with a number on a computer's browser (a page may take
+Not checked: the attack animations specific to each weapon (bow, spear) on a player (a monster drawn with a
+player's sprites plays its `attack_bow`) and the pieces of the `misc1` and `misc2` equipment positions. On real devices: Right Ctrl with a number on a computer's browser (a page may take
 it, but a browser or a system could keep it), dragging with a touchpad, and dragging by finger on a tablet (a hold
 that lifts the item and a finger that scrolls are told apart in a headless browser's emulated touch only; a real
 finger trembles, and one that wanders less than 10 px in its first 350 ms still lifts the item, which wants a
