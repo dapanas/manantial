@@ -1659,7 +1659,8 @@ button.link:active { background: var(--surface-pressed); }
 .install-step-icon[data-icon] { background: var(--surface-raised); border: 1px solid var(--border); }
 .install-step-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .install-step-text { overflow-wrap: anywhere; }
-#install-steps-buttons { flex: none; display: grid; padding: 10px 16px calc(10px + var(--safe-bottom)); border-top: 1px solid var(--border); }
+#install-steps-buttons { flex: none; display: grid; gap: 8px; padding: 10px 16px calc(10px + var(--safe-bottom)); border-top: 1px solid var(--border); }
+#install-already { margin: 0; font-size: 14px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .install-icons { position: absolute; width: 0; height: 0; overflow: hidden; }
 
 /* --- news notice: over the login screen, the character selection or the game; its text scrolls inside it and

@@ -568,6 +568,7 @@ export default {
   'install.shareChrome': 'Toca Compartir, el cuadrado con una flecha hacia arriba, junto a la barra de la dirección.',
   'install.addToHomeScreen': 'Baja por la lista y elige «Agregar a inicio» (o «Añadir a pantalla de inicio»). Puede estar en «Ver más».',
   'install.add': 'Toca «Agregar» (o «Añadir»). El juego ya está en tu pantalla de inicio: ábrelo desde allí.',
+  'install.already': 'Si ya lo instalaste, ábrelo desde tu pantalla de inicio.',
   'settings.changeCharacter': 'Cambiar de personaje',
   'settings.logOut': 'Salir del juego',
   'playerMenu.title': 'Qué hacer con {name}',

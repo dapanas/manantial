@@ -833,10 +833,12 @@ function onVersionAnswer(version) {
 }
 
 /** Whether the login screen holds something a reload would lose: a login under way, a field that is not as the
- *  page filled it, a line on its status (a refusal, the reason of a lost connection), the news, the license or the install steps. */
+ *  page filled it, a line on its status (a refusal, the reason of a lost connection), the news, the license,
+ *  the install steps or the browser's install prompt. */
 function reloadWaits() {
   return loggingIn || loginFilled === null || loginFields() !== loginFilled
-    || $('login-status').textContent !== '' || $('news').open || $('license').open || $('install-steps').open;
+    || $('login-status').textContent !== '' || $('news').open || $('license').open
+    || $('install-steps').open || install.asking;
 }
 
 /** The new version card: while playing, when another version is served and "Later" did not put it away. Its

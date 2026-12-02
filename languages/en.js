@@ -567,6 +567,7 @@ export default {
   'install.shareChrome': 'Tap Share, the square with an arrow pointing up, by the address bar.',
   'install.addToHomeScreen': 'Scroll the list down and choose “Add to Home Screen”. It may be under “View More”.',
   'install.add': 'Tap “Add”. The game is on your Home Screen now: open it from there.',
+  'install.already': 'If you already installed it, open it from your Home Screen.',
   'settings.changeCharacter': 'Change character',
   'settings.logOut': 'Log out',
   'playerMenu.title': 'What to do with {name}',
