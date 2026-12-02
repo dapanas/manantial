@@ -868,6 +868,28 @@ The particle a ranged attack fires from the attacker to the victim (an arrow, a 
 the victim and ends on reaching it. The weapon or the monster's attack names it in the client data.
 _Avoid_: projectile, bullet, shot
 
+**Monster attack**:
+What a monster's `<attack id="1">` in the client data says of its blows: the attack action its sprite plays,
+the missile it fires, the hit effect on the one struck and its attack effect. tmwAthena never says which of a
+monster's attacks a blow was, so every blow is attack 1, as in the Mana client: an attack of another id is
+never played, and a monster without attack 1 plays `attack` with the default hit effects.
+_Avoid_: attack type, attack id (except for the attribute), skill, move
+
+**Attack action**:
+The action a being's sprite plays at each of its blows: the worn weapon's (`attack_bow`, `attack_chop`…), the
+monster attack's (`action`, `attack` when it names none) or `attack`. A sprite that lacks it plays `attack`.
+_Avoid_: attack animation, attack pose, attack move
+
+**Attack effect**:
+The effect a monster attack names in `effect-id`, played on the attacker at each of its blows and turned to
+where it faces (a fire breath).
+_Avoid_: attack particle, breath, cast effect
+
+**Hit effect**:
+The effect played on the one struck by a blow that does damage: the attacker's weapon's or monster attack's
+`hit-effect-id`, or `critical-hit-effect-id` for a critical; effects 26 and 28 when it names none.
+_Avoid_: impact, hit particle, splash
+
 **Floating text**:
 A short text that rises from a being and fades, such as the damage of a hit. Its kind gives its color: the
 local player's hit on a monster, another player's hit, a hit on a player, a critical, the local player's miss,
