@@ -164,10 +164,13 @@ function readEmitter(node, loadImage, onRootParticle) {
 }
 
 class ParticleEmitter {
-  /** target: the particle what it spawns chases, if they accelerate (the Mana client's ParticleEmitter mTarget). */
-  constructor(def, target) {
+  /** target: the particle what it spawns chases, if they accelerate (the Mana client's ParticleEmitter mTarget).
+   *  rotation: degrees added to the horizontal angle of what it spawns, and handed down to their emitters (an
+   *  effect turned to where a being faces, ParticleEmitter mRotation). */
+  constructor(def, target, rotation = 0) {
     this.def = def;
     this.target = target;
+    this.rotation = rotation;
     this.outputPauseLeft = def.startDelay.value(0, true);
     // Its own area and output, which a map object may change (adjustSize); the rest is the definition's.
     this.posX = def.posX;
@@ -197,9 +200,10 @@ class ParticleEmitter {
     const created = [];
     for (let i = this.output.value(tick, true); i > 0; i--) {
       if (engine.particleCount >= MAX_PARTICLES) break;
-      const p = new Particle(d, engine, this.target);
+      const p = new Particle(d, engine, this.target, this.rotation);
       p.x = this.posX.value(tick); p.y = this.posY.value(tick); p.z = d.posZ.value(tick);
-      const h = d.angleHorizontal.value(tick), v = d.angleVertical.value(tick), power = d.power.value(tick);
+      const h = d.angleHorizontal.value(tick) + this.rotation * DEG_RAD_FACTOR;
+      const v = d.angleVertical.value(tick), power = d.power.value(tick);
       p.vx = Math.cos(h) * Math.cos(v) * power;
       p.vy = Math.sin(h) * Math.cos(v) * power;
       p.vz = Math.sin(v) * power;
@@ -223,8 +227,9 @@ class Particle {
   /**
    * def: what a root particle and one spawned by an emitter share (image, animation, emitters, death effect).
    * target: the particle that what its emitters spawn chases; without one, the particle itself (Particle::create).
+   * rotation: the degrees its emitters turn what they spawn by (ParticleEmitter).
    */
-  constructor(def, engine, target = null) {
+  constructor(def, engine, target = null, rotation = 0) {
     this.def = def;
     this.x = 0; this.y = 0; this.z = 0;
     this.vx = 0; this.vy = 0; this.vz = 0;
@@ -241,7 +246,7 @@ class Particle {
     this.autoDelete = true;        // false on a root that someone controls (for example, attached to a character)
     this.paused = false;           // true: its emitters spawn nothing for now (a map's effect far off screen)
     this.allowSizeAdjust = false;  // its effect file lets a map object give its emitters an area (size-adjustable)
-    this.childEmitters = def.emitters.map((e) => new ParticleEmitter(e, target || this));
+    this.childEmitters = def.emitters.map((e) => new ParticleEmitter(e, target || this, rotation));
     this.childParticles = [];
     engine.particleCount++;
   }
@@ -456,16 +461,18 @@ export class Particles {
   /**
    * Starts an effect at a point of the map (in pixels). Returns a promise of its root particles: they can be
    * moved with moveTo(x, y) and switched off with kill(). An effect without a lifetime of its own lasts until
-   * it is killed. fleeting: what a blow starts, refused (no roots) without room (roomForFleeting).
+   * it is killed. fleeting: what a blow starts, refused (no roots) without room (roomForFleeting). rotation:
+   * degrees the effect is turned by, as the Mana client turns a monster's attack effect to where it faces
+   * (ParticleEngine::addEffect): every emitter's horizontal angle, down to the emitters of what they spawn.
    */
-  async addEffect(file, x, y, z = 0, fleeting = false, extra = 0) {
+  async addEffect(file, x, y, z = 0, fleeting = false, extra = 0, rotation = 0) {
     // Judged when the blow comes, and again once the file is read (frames run meanwhile).
     if (fleeting && !this.roomForFleeting(1 + extra)) return [];
     let defs;
     try { defs = await this.load(file); } catch { return []; }
     if (fleeting && (!defs.length || !this.roomForFleeting(defs.length + extra))) return [];
     const roots = defs.map((p) => {
-      const root = new Particle(p.def, this);
+      const root = new Particle(p.def, this, null, rotation);
       root.x = x + p.dx; root.y = y + p.dy; root.z = z + p.dz;
       root.lifetimeLeft = p.lifetime;
       root.allowSizeAdjust = p.sizeAdjustable;

@@ -126,8 +126,8 @@ export class GameData {
     this.deferred = { monster: aside(), npc: aside() };
     this.filesRead = new Set();  // every catalog file read or set aside: none is read twice, whatever includes it
     this.monsterOffset = DEFAULT_MONSTER_OFFSET;   // of the last <monsters offset> read at the start
-    // class -> {name, sprites, sounds: {hit, miss, hurt, die: [file…]}, attack: {missile, hitEffect,
-    // criticalHitEffect}} (its <attack id="1">, the one the Mana client plays for tmwAthena's blows)
+    // class -> {name, sprites, sounds: {hit, miss, hurt, die: [file…]}, attack: {action, missile, effect,
+    // hitEffect, criticalHitEffect}} (its <attack id="1">, the one the Mana client plays for tmwAthena's blows)
     this.monsters = new Map();
     this.quests = new Map();     // variable id -> {id, states, markers} (quest log)
     this.effects = new Map();    // effect number -> particle file (effects.xml)
@@ -240,9 +240,14 @@ export class GameData {
         if (!kept?.has(id)) this.npcs.set(id, { sprites });
       } else if (node.tagName === 'monster') {
         if (kept?.has(id + offset)) continue;
-        const attack = [...node.children].find((n) => n.tagName === 'attack' && n.getAttribute('id') === '1');
+        // tmwAthena never says which attack a blow is: the Mana client plays attack 1 (being.cpp handleAttack), the
+        // last <attack> of that id (monsterdb.cpp keeps them by id; one without an id is attack 0, never played).
+        const attack = [...node.children].filter((n) => n.tagName === 'attack'
+          && parseInt(n.getAttribute('id') || '0', 10) === 1).pop();
         this.monsters.set(id + offset, { name: node.getAttribute('name'), sprites, sounds: readSounds(node), attack: {
+          action: attack?.getAttribute('action') || 'attack',
           missile: attack?.getAttribute('missile-particle') || null,
+          effect: effectNumber(attack?.getAttribute('effect-id')),
           hitEffect: effectNumber(attack?.getAttribute('hit-effect-id')),
           criticalHitEffect: effectNumber(attack?.getAttribute('critical-hit-effect-id')) } });
       } else if (node.tagName === 'item') {

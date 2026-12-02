@@ -1651,21 +1651,23 @@ function onBackToPage() {
 // --- particle effects ------------------------------------------------------------------------------------
 // An effect starts at the centre of the being's tile and travels with it while it lasts.
 
-/** blow: the hit effect of a blow, which the particle engine may refuse (Particles.roomForFleeting). */
-async function onEffect(being, number, blow = false) {
+/** blow: started by a blow (its hit effect, its attacker's attack effect), which the particle engine may refuse
+ *  (Particles.roomForFleeting). rotation: degrees the effect is turned by (an attack effect, to where its
+ *  attacker faces). */
+async function onEffect(being, number, blow = false, rotation = 0) {
   // Its sound, if it names one: with no place, at full volume, as the Mana client's EffectManager::trigger.
   sound.play(data.effectSounds.get(number));
   const file = data.effects.get(number);
-  if (file) await attachEffect(being, file, false, blow);
+  if (file) await attachEffect(being, file, false, blow, rotation);
 }
 
 /** Starts an effect file on a being, travelling with it; returns its root particles (none if the game ended or
- *  changed while the file loaded). fleeting: started by a blow (Particles.addEffect). */
+ *  changed while the file loaded). fleeting: started by a blow (Particles.addEffect). rotation: in degrees. */
 async function attachEffect(being, file, lasting = false, fleeting = false, rotation = 0) {
   if (!particles) particles = new Particles(resources);
   const playing = world;
   const x = being.px, y = being.py - TILE / 2;
-  const roots = await particles.addEffect(file, x, y, 0, fleeting);
+  const roots = await particles.addEffect(file, x, y, 0, fleeting, 0, rotation);
   if (world !== playing) { particles.remove(roots); return []; }
   if (roots.length) {
     attachedEffects.push({ being, lasting, file, roots: roots.map((root) => ({ root, dx: root.x - x, dy: root.y - y })) });

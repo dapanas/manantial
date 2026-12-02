@@ -61,6 +61,8 @@ const SP_STAT_COST = 32;
 const EFFECT_LEVEL_UP = 0;     // numbers in effects.xml: level up, hit and critical hit (the ones the Mana
 const EFFECT_HIT = 26;         // client uses when the weapon does not bring its own)
 const EFFECT_CRITICAL = 28;
+// The degrees a monster attack's attack effect is turned by, for where its attacker faces (being.cpp setAction).
+const ATTACK_EFFECT_ROTATION = { down: 0, left: 90, up: 180, right: 270 };
 const SIT = 2;                 // actions of CMSG_PLAYER_CHANGE_ACT and types of SMSG_BEING_ACTION
 const STAND = 3;
 const BUTTON_REACH = 12;       // tiles within which "attack the nearest" and "pick up what is near" look
@@ -207,6 +209,7 @@ export class Being {
     this.dir = 'down';
     this.sprite = null;        // the body: it rules the action, direction and size
     this.extras = [];          // sprites drawn on top with the same action (clothes, head, weapon)
+    this.attackAction = null;  // the attack action of its last blow, which plays until it ends
     this.look = {};            // equipment slot -> id of the item worn (players only)
     this.dead = false;
     this.sitting = false;
@@ -285,7 +288,7 @@ export class Being {
       }
     }
     if (this.sprite) {
-      const attacking = this.sprite.action.startsWith('attack') && !this.sprite.finished;
+      const attacking = this.attackAction !== null && this.sprite.action === this.attackAction && !this.sprite.finished;
       if (this.dead) this.sprite.play('dead', this.dir);
       else if (this.step) this.sprite.play('walk', this.dir);
       else if (this.sitting) this.sprite.play('sit', this.dir);
@@ -300,9 +303,11 @@ export class Being {
     }
   }
 
-  /** action: the worn weapon's attack animation ('attack_bow', 'attack_chop'…); without a weapon, 'attack'. */
+  /** action: its attack action: the worn weapon's ('attack_bow', 'attack_chop'…), a monster attack's, or 'attack'.
+   *  Any name a sprite file gives an action may be one, not only those that start with 'attack'. */
   playAttack(action = 'attack') {
     if (!this.sprite) return;
+    this.attackAction = action;
     this.sprite.restart(action, this.dir);
     for (const layer of this.extras) layer.restart(action, this.dir);
   }
@@ -829,7 +834,8 @@ export class World {
   }
 
   /** What a being's blow carries: {missile, hitEffect, criticalHitEffect}; a player's from the weapon it wears,
-   *  a monster's from its attack in the data (being.cpp, handleAttack and takeDamage). */
+   *  a monster's from its attack in the data, which also has its action and its attack effect (being.cpp,
+   *  handleAttack, setAction and takeDamage). */
   _attackOf(attacker) {
     if (attacker && attacker.type === 'player' && attacker.look.weapon) return this.data.item(attacker.look.weapon);
     if (attacker && attacker.type === 'monster') return this.data.monster(attacker.species)?.attack || {};
@@ -1800,7 +1806,19 @@ export class World {
   _blowTold(attacker, struck, damage, type) {
     if (attacker && struck && attacker.sprite) {
       attacker.dir = direction(struck.x - attacker.x, struck.y - attacker.y, attacker.dir);
-      attacker.playAttack(this.data.item(attacker.look.weapon).attackAction || 'attack');
+      // Its attack action (being.cpp, setAction): the weapon's, a monster attack's, or the plain attack.
+      const action = attacker.type === 'monster' ? this._attackOf(attacker).action
+        : this.data.item(attacker.look.weapon).attackAction;
+      attacker.playAttack(action || 'attack');
+    }
+    // A monster attack's attack effect, on the attacker at each blow and turned to where it faces (setAction:
+    // down 0 degrees, left 90, up 180, right 270). The Mana client turns it first and faces the victim after
+    // (handleAttack); here it faces the victim first, so a monster that turns to strike breathes towards it.
+    if (attacker && attacker.type === 'monster') {
+      const effect = this._attackOf(attacker).effect;
+      if (effect !== null && effect !== undefined) {
+        this.events.effect(attacker, effect, true, ATTACK_EFFECT_ROTATION[attacker.dir] ?? 0);
+      }
     }
     // A ranged attack's missile, on a hit or a miss alike (being.cpp, handleAttack): a player's from its weapon,
     // a monster's from its attack in the data.
