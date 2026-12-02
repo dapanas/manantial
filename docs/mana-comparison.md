@@ -206,7 +206,8 @@ How to read it:
   Mana client reads and draws nowhere.
 - **A death that leaves the game in view.** A small card instead of a dialog over the game: the map, the chat
   and the windows go on, and in a party the respawn asks first.
-- **Nothing to install or update.** It runs in the browser, it can be installed as an app and it asks for each
+- **Nothing to install or update.** It runs in the browser, it can be installed as an app (the login screen's
+  install card asks the browser's install prompt, or shows the steps on an iPhone or an iPad) and it asks for each
   file when it needs it.
 - **Coming back by itself.** It notices a lost or silent connection and reconnects, waiting out the earlier
   session.

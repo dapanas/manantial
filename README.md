@@ -15,7 +15,8 @@ file server takes with `--game`: a name, texts, icons and a theme (see [the game
 It plays: login and account creation, several characters, walking by touch and by keyboard, NPC dialogs and
 shops, storage, quests, the equipment window and outfits, skills and spells (typed or on the shortcut bar), fighting monsters and other players, dying with the game still in view, trade, parties
 (with their members on the minimap), chat with tabs, whispers, item links and emotes, sound, and coming back by itself after a
-lost connection (also opening again by itself a connection whose handshake is held on the way). [docs/features.md](docs/features.md) describes each feature.
+lost connection (also opening again by itself a connection whose handshake is held on the way), and it offers
+to be installed as an app from the login screen. [docs/features.md](docs/features.md) describes each feature.
 
 It does not do everything the Mana client does: the bag's search and bars, among others. [ROADMAP.md](ROADMAP.md) lists
 what is missing by priority, and [docs/mana-comparison.md](docs/mana-comparison.md) compares the two clients
@@ -107,6 +108,7 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/theme.js` | The theme variables the drawing on the canvas reads, read again when a game's theme loads |
 | `style.css` | The page's look: the theme variables (the neutral look) and every rule, which takes its colors from them |
 | `js/version.js` | The client version the page was served with and the version check that finds a new one |
+| `js/install.js` | The install card's knowledge of the browser: the installed app, its install prompt, the install steps it has, and "Not now" kept in the browser's storage |
 | `js/diagnostics.js` | Sends the development server the errors and key moments, for debugging on devices |
 | `index.html`, `manifest.webmanifest` | The page and what lets it be installed as an app |
 | `diagnostics.html`, `keys.html`, `particles.html` | Development pages: connection diagnostics, key probe, particle gallery |

@@ -69,6 +69,10 @@ Without these a game built on the base data cannot be played whole.
 
 - **Packed client data.** It asks for each file separately; it does not read the Mana client's `.zip` update
   files, and it has no service worker to keep the data for a later visit or for a poor network.
+- **Install steps for more browsers.** The install card offers Chromium's install prompt and the steps of an
+  iPhone's or an iPad's browsers; Firefox on Android (its menu's "Add app to Home screen", whose words change
+  between versions) and a Mac's Safari ("Add to Dock", only from macOS Sonoma on, which the page cannot tell) get
+  nothing until their steps can be said for sure.
 - **Notifications.** They need `https://`, a service worker and a separate service that sends them, because
   tmwAthena generates none.
 - **Translated base data.** The names and descriptions of the base's items, monsters and NPCs appear as they

@@ -100,7 +100,7 @@ in `js/main.js`) does the rest:
 - **On the login screen with no session** another version reloads the page by itself, as long as nothing there
   would be lost: the user, the password and "I'm new" as the page filled them when the screen showed (whether
   the field has the focus or not), nothing on its status line (a refusal, the reason a session ended), no login
-  under way, neither the news notice nor the license notice open. Otherwise it tries again 10 s later. The game
+  under way, neither the news notice, the license notice nor the install steps open. Otherwise it tries again 10 s later. The game
   world choice, the character selection and the character creation never reload by themselves: the account's
   session is there; the next login screen, or the game's card, takes the new version. It reloads only once
   per version (kept in the tab's `sessionStorage`): if the reload brings back the page it left, as a browser
@@ -1217,6 +1217,29 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   "Keys" below. `F1` opens the keys window, which lists them.
 - It can be "installed" on the phone: the manifest and the icons come from the game's folder (`--game`), where
   the game builds its icons with a tool of its own.
+- The install card, at the foot of the login form (in its flow, under the login's status line: it never covers a
+  field), offers to install the game as an app on the device, with "Install the game" and "Not now". It shows only
+  where the page is not the installed app already (the display mode `standalone`, `minimal-ui` or
+  `window-controls-overlay`, or an iPhone's `navigator.standalone`) and the browser has a way to install it
+  (`js/install.js`):
+  - A Chromium browser (Android, a computer) offers its install prompt (`beforeinstallprompt`) when the deployment
+    can be installed (its manifest with the game's icons, `https`); the card shows once it comes, keeping the
+    browser's own banner away, and its button asks the prompt, once per offer (the button is off while the
+    prompt is out). Accepted, the card goes; declined in the browser's question, it counts as "Not now". The app
+    installed (`appinstalled`) takes it away; a new offer, after the app was removed, brings it back. Where the
+    offer never comes, the card never shows.
+  - Safari on an iPhone or an iPad (which says it is a Mac's, and is told apart by its touch screen) has no install
+    prompt: the button opens the install steps, a dialog of three numbered steps, each with the picture of the
+    button as Safari draws it: Share (the square with an arrow pointing up; `•••` first where Safari hides it, and
+    on an iPad at the top beside the address), "Add to Home Screen" (it may be under "View More"), and Add. Chrome
+    on an iPhone or an iPad has its own first step (Share by the address bar); any other browser there (Firefox,
+    Edge, the browser inside another app) begins with "Open this page in Safari".
+  - Everywhere else nothing shows: Firefox, which has no install prompt and whose menus change their words, and a
+    Mac's Safari, whose "Add to Dock" depends on a macOS version the page cannot know.
+  "Not now" puts the card away on that device for 14 days, kept in the browser's storage (where storage is blocked,
+  for the page). The install steps take the focus (on OK), keep Tab inside, close with Escape, ✕ or OK and give the
+  focus back to the card's button; their steps scroll inside them when they are taller than the screen, with OK in
+  sight. While they show, the page does not reload by itself for a new version.
 
 ## Keys
 

@@ -34,7 +34,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--screen-background` | Behind the login, character selection and character creation forms (any CSS background) | `linear-gradient(#2a313b, var(--page-background))` |
 | `--map-background` | The canvas where the map does not reach, and the minimap's | `#111418` |
 | `--surface` | Panels: the forms of the first screens, windows (the equipment and outfits windows too), dialog, bag, shop, trade, storage; the chat field | `#f6f7f9` |
-| `--surface-raised` | Things on a panel: character cards, item slots, empty equipment boxes, quests, trade offers, secondary buttons, key caps | `#ffffff` |
+| `--surface-raised` | Things on a panel: character cards, item slots, empty equipment boxes, quests, trade offers, secondary buttons, key caps, the install card and its steps' pictures | `#ffffff` |
 | `--surface-input` | Text fields | `#ffffff` |
 | `--surface-pressed` | A card or slot while pressed | `#e3e7ed` |
 | `--surface-selected` | The character card selected | `#e8f0fa` |
