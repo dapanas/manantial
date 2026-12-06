@@ -120,7 +120,10 @@ through the size the drawing really has on screen; `null` when no name shows), `
 last drawn, its backdrop included, measured the same way (`null` when none shows), and `sprites`: how many sprites the being is
 drawn with at the moment (an NPC of body, hair and three pieces of clothing has 5 once they are loaded).
 `beingDrawing(id)` draws a being alone, as the map draws it now, and gives the box of the pixels it paints, in CSS
-pixels on screen (its `y` is the drawing top), or `null`. `setMonsterSpriteOrder(species, order)` draws a monster
+pixels on screen, or `null`; `beingDrawing(id, true)`, the box of what its sprites paint in every frame of their
+actions but dead, each frame drawn on its own (its `y` is the drawing top). `monsterSprites(species)` reads a
+monster class from the data if it has not yet and gives its sprites as the data writes them, or `null` when the
+data has no such class. `setMonsterSpriteOrder(species, order)` draws a monster
 class with its sprites in another order, `order` being their places in the data's list (`[1, 0]` puts the second
 first), for the beings it dresses from then on; `null` puts back the data's order; `false` when the class is not
 known yet or `order` does not name each of its sprites.

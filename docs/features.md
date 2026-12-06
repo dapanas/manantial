@@ -1109,11 +1109,13 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   to spend.
 - Combat in view: a ring under the monster being attacked and an HP bar on wounded monsters (the server sends
   the HP when it announces the monster; between announcements the hits seen are subtracted). The monster HP
-  bar sits 2 points over the monster's drawing top: the highest pixel any of its sprites paints in the
-  animations they play, so a small monster and a tall one with empty rows over its drawing get it right on
-  top, and so does a monster whose shadow comes first in the client data. The highest over all the frames of
-  each animation, so the bar holds still while the monster walks or stands, and moves only when it turns or
-  changes action. The quest marker sits over an NPC's drawing top the same way. The speech bubble keeps to the
+  bar sits 2 points over the monster's drawing top: the highest pixel any of its sprites paints in any frame
+  of their actions but dead, so a small monster and a tall one with empty rows over its drawing get it right
+  on top, and so does a monster whose shadow comes first in the client data. One height per sprite, so the bar
+  holds still while the monster stands, walks, attacks or turns. Each frame's first painted row is read once
+  from its image; an image whose pixels cannot be read (another origin that does not allow it) counts its
+  frames' tops, and the diagnostics log says so once. The quest marker sits over an NPC's drawing top the
+  same way. The speech bubble keeps to the
   top of a being's frames, all its sprites counted, and a tap finds a being in the box all its sprites take.
   The floating text of every blow rises over the being struck for 1.1 s, with the Mana client's colors
   (`being.cpp` `takeDamage`, `userpalette.cpp`): the local player's hit on a monster in green, another player's
