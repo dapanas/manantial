@@ -116,8 +116,14 @@ for players, `beings()` carry the look the server reports: `hairStyle`, `hairCol
 `null` for neutral, `unset` when the being was given none), and what is drawn for it: `body`, the sprite of the client data drawn as its body, and `pieces`, `{slot: sprite}` for the equipment slots that show something (`head` is the hair), each as the data writes it, with its dye; the cards of `characterSelection()` carry the same. `dataFile(path)` gives the text of a file of the client data, or `null`. `player()` and every entry of `beings()` say whether the being was `covered` in the last frame (behind what a
 layer over the beings draws, and so drawn again over it). Every entry of `beings()` has `nameColor` (the color its name was last drawn in, or `null`), players
 have `gm` (an administrator), and every entry has `nameBox`, where its name was last drawn over the map (CSS pixels, measured
-through the size the drawing really has on screen; `null` when no name shows), and `sprites`: how many sprites the being is
+through the size the drawing really has on screen; `null` when no name shows), `hpBarBox`, where its monster HP bar was
+last drawn, its backdrop included, measured the same way (`null` when none shows), and `sprites`: how many sprites the being is
 drawn with at the moment (an NPC of body, hair and three pieces of clothing has 5 once they are loaded).
+`beingDrawing(id)` draws a being alone, as the map draws it now, and gives the box of the pixels it paints, in CSS
+pixels on screen (its `y` is the drawing top), or `null`. `setMonsterSpriteOrder(species, order)` draws a monster
+class with its sprites in another order, `order` being their places in the data's list (`[1, 0]` puts the second
+first), for the beings it dresses from then on; `null` puts back the data's order; `false` when the class is not
+known yet or `order` does not name each of its sprites.
 For the dialog: `dialog()` gives whether it is `open`, whether it waits out of sight while the local player
 is dead (`covered`), whether its buttons take no tap yet (`deaf`: for a moment after they come without the
 player's doing), the `speaker`, the `text`, the `buttons` (their texts,
