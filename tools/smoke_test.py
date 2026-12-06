@@ -10106,19 +10106,20 @@ HP_BAR_MONSTERS = [(0x7fffffe0, 1002, None, "the Maggot", -3),
                    (0x7fffffe1, 1049, [1, 0], "the Bee with its shadow first", 0),
                    (0x7fffffe2, 1069, None, "the Flying Scythe", 3)]
 HP_BAR_GAP = 6                     # the most, in CSS pixels, between a monster HP bar and the drawing top under it
-HP_BAR_WATCH = 1.2                 # seconds each monster is watched: a few passes of their animations
+HP_BAR_WATCH = 0.6                 # seconds each monster is watched standing, and attacking
 
 
 def step_monster_hp_bar(session, args):
     """The monster HP bar sits just over the drawing top of the monster: no lower than the highest pixel any
-    of its sprites paints (it would cover the monster), whatever sprite comes first, and no more than a few
-    pixels over it, however many empty rows its frames have on top. The Mana client puts it under the monster's
-    name, which goes over the top of its first sprite's frame (being.cpp, drawSpeech and updateNamePosition;
-    actorsprite.h, getSpriteTopY): a shadow written first would bring it down onto the monster. Three fake
-    monsters of the base data, wounded so that their bars show, on a phone, a phone held sideways and a
-    computer's screen; the drawing top is measured by drawing each one alone (beingDrawing), again and again
-    while its animation plays: the bar holds still, over the highest of its frames. A monster the client data
-    does not have says SKIP."""
+    of its sprites paints in any frame of its actions but dead (it would cover the monster), whatever sprite
+    comes first, and no more than a few pixels over it, however many empty rows its frames have on top; and it
+    holds still while the monster stands, and while it attacks and turns to the local player. The Mana client
+    puts it under the monster's name, which goes over the top of its first sprite's frame (being.cpp,
+    drawSpeech and updateNamePosition; actorsprite.h, getSpriteTopY): a shadow written first would bring it
+    down onto the monster. Three fake monsters of the base data, wounded so that their bars show, on a phone, a
+    phone held sideways and a computer's screen; the drawing top is measured by drawing each one alone in every
+    frame of its sprites (beingDrawing). A monster the client data does not have says SKIP; one it has must be
+    drawn."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
@@ -10126,31 +10127,45 @@ def step_monster_hp_bar(session, args):
     said, put = [], []
     unnamed = session.read("text('monster.unnamed', {})")
     shown = lambda block: next((b for b in session.read("beings()") if b["id"] == block), None)
+    bar_of = lambda block, what: session.until("the HP bar of %s" % what,
+                                               lambda: (shown(block) or {}).get("hpBarBox"), 3)
     try:
         for block, species, order, what, dx in HP_BAR_MONSTERS:
-            def appear():
-                feed(session, "SMSG_BEING_VISIBLE", {"block id": block, "species": species, "speed": 150,
-                                                     "pos": pos1(me["x"] + dx, me["y"] - 1), "hp": 30, "max hp": 50})
-                session.until("%s drawn" % what, lambda: (lambda b: b and b["actionShown"] and b["name"]
-                                                          and unnamed not in b["name"] and b)(shown(block)), 5)
-            try:
-                appear()
-            except Failure:
+            sprites = session.js("window.webClient.monsterSprites(%d)" % species)
+            if not sprites:
                 said.append("SKIP %s: the client data has no monster %d" % (what, species))
                 continue
-            if order is not None:
-                # Its class is read once it shows up: then its sprites change order, and it shows up again.
-                if not session.js("window.webClient.setMonsterSpriteOrder(%d, %s)" % (species, json.dumps(order))):
-                    said.append("SKIP %s: monster %d has not %d sprites in the client data" % (what, species, len(order)))
-                    feed(session, "SMSG_BEING_REMOVE", {"block id": block, "type": 0})
-                    continue
-                feed(session, "SMSG_BEING_REMOVE", {"block id": block, "type": 0})
-                session.until("%s gone" % what, lambda: shown(block) is None, 3)
-                appear()
+            if order is not None and not session.js("window.webClient.setMonsterSpriteOrder(%d, %s)"
+                                                    % (species, json.dumps(order))):
+                said.append("SKIP %s: monster %d has %d sprites in the client data, not %d"
+                            % (what, species, len(sprites), len(order)))
+                continue
+            feed(session, "SMSG_BEING_VISIBLE", {"block id": block, "species": species, "speed": 150,
+                                                 "pos": pos1(me["x"] + dx, me["y"] - 1), "hp": 30, "max hp": 50})
+            session.until("%s drawn with its %d sprites" % (what, len(sprites)), lambda: (
+                lambda b: b and b["actionShown"] and b["sprites"] == len(sprites) and b["name"]
+                and unnamed not in b["name"] and b)(shown(block)), 5)
             put.append((block, what))
         if not put:
             raise Skip("the client data has none of the monsters")
-        session.wait(0.5)                  # their other sprites load
+        # Each bar holds still while its monster stands, and while it attacks the local player (turning to it).
+        for block, what in put:
+            bar = bar_of(block, what)
+            until = time.time() + HP_BAR_WATCH
+            while time.time() < until:
+                now = bar_of(block, what)
+                if abs(now["y"] - bar["y"]) > 0.5:
+                    raise Failure("the HP bar of %s moved while it stood: %r, then %r" % (what, bar, now))
+            feed(session, "SMSG_BEING_ACTION", {"src id": block, "dst id": me["id"], "damage": 0, "damage type": 0})
+            session.until("%s attacking" % what, lambda: (shown(block) or {}).get("action") != "stand", 2, step=0.03)
+            until, seen = time.time() + HP_BAR_WATCH, set()
+            while time.time() < until:
+                being, now = shown(block), bar_of(block, what)
+                seen.add((being["actionShown"], being["drawnDir"]))
+                if abs(now["y"] - bar["y"]) > 0.5:
+                    raise Failure("the HP bar of %s moved when it attacked (%s facing %s): %r, then %r"
+                                  % (what, being["actionShown"], being["drawnDir"], bar, now))
+            said.append("%s's bar still through %s" % (what, ", ".join(sorted("%s %s" % pair for pair in seen))))
         screens = [("a phone", "phone", None),
                    ("a phone held sideways", "sideways", dict(PHONE, width=PHONE["height"], height=PHONE["width"])),
                    ("a computer's screen", "desktop", "desktop")]
@@ -10166,27 +10181,18 @@ def step_monster_hp_bar(session, args):
                     args.screenshots.mkdir(parents=True, exist_ok=True)
                     session.screenshot(args.screenshots / ("%s-monster-hp-bars.png" % picture))
                 for block, what in put:
-                    # Over a few passes of its animation: the bar holds still, covers no frame and is close over
-                    # the highest one (its drawing top is that of the animation, not of the frame shown).
-                    samples, until = [], time.time() + HP_BAR_WATCH
-                    while time.time() < until or len(samples) < 8:
-                        sample = session.until("%s's drawing and HP bar on %s" % (what, screen), lambda: (
-                            lambda d, b: d and b and b.get("hpBarBox") and (d, b["hpBarBox"]))(
-                            session.read("beingDrawing(%d)" % block), shown(block)), 3)
-                        samples.append(sample)
-                    bar = samples[0][1]
-                    moved = [b for _, b in samples if abs(b["y"] - bar["y"]) > 0.5 or abs(b["x"] - bar["x"]) > 0.5]
-                    if moved:
-                        raise Failure("on %s the HP bar of %s moved while it stood: %r, then %r" % (screen, what, bar, moved[0]))
-                    for drawing, _ in samples:
-                        if drawing["y"] - (bar["y"] + bar["height"]) < -0.5:
-                            raise Failure("on %s the HP bar of %s covers it: its bottom is %.1f px below the drawing top"
-                                          " (bar %r, drawing %r)" % (screen, what, bar["y"] + bar["height"] - drawing["y"], bar, drawing))
-                    drawing = min((d for d, _ in samples), key=lambda d: d["y"])
+                    bar = bar_of(block, what)
+                    # The box of everything its sprites paint in every frame of their actions but dead.
+                    drawing = session.read("beingDrawing(%d, true)" % block)
+                    if not drawing:
+                        raise Failure("%s paints nothing in any frame" % what)
                     gap = drawing["y"] - (bar["y"] + bar["height"])
+                    if gap < -0.5:
+                        raise Failure("on %s the HP bar of %s covers it: its bottom is %.1f px below the drawing top"
+                                      " (bar %r, drawing %r)" % (screen, what, -gap, bar, drawing))
                     if gap > HP_BAR_GAP:
-                        raise Failure("on %s the HP bar of %s is %.1f px over the highest drawing top of %d frames, more than %d"
-                                      " (bar %r, drawing %r)" % (screen, what, gap, len(samples), HP_BAR_GAP, bar, drawing))
+                        raise Failure("on %s the HP bar of %s is %.1f px over its drawing top, more than %d"
+                                      " (bar %r, drawing %r)" % (screen, what, gap, HP_BAR_GAP, bar, drawing))
                     if abs(bar["x"] + bar["width"] / 2 - (drawing["x"] + drawing["width"] / 2)) > drawing["width"] / 2 + 1:
                         raise Failure("on %s the HP bar of %s is not over it (bar %r, drawing %r)" % (screen, what, bar, drawing))
                     said.append("%s on %s: %.1f px over it" % (what, screen, gap))
