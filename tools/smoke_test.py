@@ -10097,6 +10097,114 @@ def step_map_effects(session, args):
     return "; ".join(result)
 
 
+# The monsters of the monster HP bar step, put in view side by side with block ids no being of the server has:
+# (block id, species of the base data, the order of its sprites or None for the data's own, what it is, tiles
+# to the right of the local player). The Maggot, small and of one sprite; the Bee with its shadow first, as a
+# game may write a monster whose shadow is drawn under it (the first sprite is then the shortest); the Flying
+# Scythe, tall, whose frames have 25 empty rows over the drawing.
+HP_BAR_MONSTERS = [(0x7fffffe0, 1002, None, "the Maggot", -3),
+                   (0x7fffffe1, 1049, [1, 0], "the Bee with its shadow first", 0),
+                   (0x7fffffe2, 1069, None, "the Flying Scythe", 3)]
+HP_BAR_GAP = 6                     # the most, in CSS pixels, between a monster HP bar and the drawing top under it
+HP_BAR_WATCH = 1.2                 # seconds each monster is watched: a few passes of their animations
+
+
+def step_monster_hp_bar(session, args):
+    """The monster HP bar sits just over the drawing top of the monster: no lower than the highest pixel any
+    of its sprites paints (it would cover the monster), whatever sprite comes first, and no more than a few
+    pixels over it, however many empty rows its frames have on top. The Mana client puts it under the monster's
+    name, which goes over the top of its first sprite's frame (being.cpp, drawSpeech and updateNamePosition;
+    actorsprite.h, getSpriteTopY): a shadow written first would bring it down onto the monster. Three fake
+    monsters of the base data, wounded so that their bars show, on a phone, a phone held sideways and a
+    computer's screen; the drawing top is measured by drawing each one alone (beingDrawing), again and again
+    while its animation plays: the bar holds still, over the highest of its frames. A monster the client data
+    does not have says SKIP."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    me = session.read("player()")
+    said, put = [], []
+    unnamed = session.read("text('monster.unnamed', {})")
+    shown = lambda block: next((b for b in session.read("beings()") if b["id"] == block), None)
+    try:
+        for block, species, order, what, dx in HP_BAR_MONSTERS:
+            def appear():
+                feed(session, "SMSG_BEING_VISIBLE", {"block id": block, "species": species, "speed": 150,
+                                                     "pos": pos1(me["x"] + dx, me["y"] - 1), "hp": 30, "max hp": 50})
+                session.until("%s drawn" % what, lambda: (lambda b: b and b["actionShown"] and b["name"]
+                                                          and unnamed not in b["name"] and b)(shown(block)), 5)
+            try:
+                appear()
+            except Failure:
+                said.append("SKIP %s: the client data has no monster %d" % (what, species))
+                continue
+            if order is not None:
+                # Its class is read once it shows up: then its sprites change order, and it shows up again.
+                if not session.js("window.webClient.setMonsterSpriteOrder(%d, %s)" % (species, json.dumps(order))):
+                    said.append("SKIP %s: monster %d has not %d sprites in the client data" % (what, species, len(order)))
+                    feed(session, "SMSG_BEING_REMOVE", {"block id": block, "type": 0})
+                    continue
+                feed(session, "SMSG_BEING_REMOVE", {"block id": block, "type": 0})
+                session.until("%s gone" % what, lambda: shown(block) is None, 3)
+                appear()
+            put.append((block, what))
+        if not put:
+            raise Skip("the client data has none of the monsters")
+        session.wait(0.5)                  # their other sprites load
+        screens = [("a phone", "phone", None),
+                   ("a phone held sideways", "sideways", dict(PHONE, width=PHONE["height"], height=PHONE["width"])),
+                   ("a computer's screen", "desktop", "desktop")]
+        for screen, picture, shape in screens:
+            if shape == "desktop":
+                session.desktop(True)
+            elif shape:
+                session.cdp.call("Emulation.setDeviceMetricsOverride", **shape)
+                session.until("the screen turned", lambda: session.js("innerWidth") == shape["width"], 3)
+            try:
+                session.frames(3)
+                if args.screenshots:
+                    args.screenshots.mkdir(parents=True, exist_ok=True)
+                    session.screenshot(args.screenshots / ("%s-monster-hp-bars.png" % picture))
+                for block, what in put:
+                    # Over a few passes of its animation: the bar holds still, covers no frame and is close over
+                    # the highest one (its drawing top is that of the animation, not of the frame shown).
+                    samples, until = [], time.time() + HP_BAR_WATCH
+                    while time.time() < until or len(samples) < 8:
+                        sample = session.until("%s's drawing and HP bar on %s" % (what, screen), lambda: (
+                            lambda d, b: d and b and b.get("hpBarBox") and (d, b["hpBarBox"]))(
+                            session.read("beingDrawing(%d)" % block), shown(block)), 3)
+                        samples.append(sample)
+                    bar = samples[0][1]
+                    moved = [b for _, b in samples if abs(b["y"] - bar["y"]) > 0.5 or abs(b["x"] - bar["x"]) > 0.5]
+                    if moved:
+                        raise Failure("on %s the HP bar of %s moved while it stood: %r, then %r" % (screen, what, bar, moved[0]))
+                    for drawing, _ in samples:
+                        if drawing["y"] - (bar["y"] + bar["height"]) < -0.5:
+                            raise Failure("on %s the HP bar of %s covers it: its bottom is %.1f px below the drawing top"
+                                          " (bar %r, drawing %r)" % (screen, what, bar["y"] + bar["height"] - drawing["y"], bar, drawing))
+                    drawing = min((d for d, _ in samples), key=lambda d: d["y"])
+                    gap = drawing["y"] - (bar["y"] + bar["height"])
+                    if gap > HP_BAR_GAP:
+                        raise Failure("on %s the HP bar of %s is %.1f px over the highest drawing top of %d frames, more than %d"
+                                      " (bar %r, drawing %r)" % (screen, what, gap, len(samples), HP_BAR_GAP, bar, drawing))
+                    if abs(bar["x"] + bar["width"] / 2 - (drawing["x"] + drawing["width"] / 2)) > drawing["width"] / 2 + 1:
+                        raise Failure("on %s the HP bar of %s is not over it (bar %r, drawing %r)" % (screen, what, bar, drawing))
+                    said.append("%s on %s: %.1f px over it" % (what, screen, gap))
+            finally:
+                if shape == "desktop":
+                    session.desktop(False)
+                elif shape:
+                    session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+                    session.until("the screen turned back", lambda: session.js("innerWidth") == PHONE["width"], 3)
+                    session.frames(3)
+    finally:
+        for block, species, order, what, dx in HP_BAR_MONSTERS:
+            feed(session, "SMSG_BEING_REMOVE", {"block id": block, "type": 0})
+            if order is not None:
+                session.js("window.webClient.setMonsterSpriteOrder(%d, null)" % species)
+    return "; ".join(said)
+
+
 # A base map with a roof over walkable tiles: where the local player is put (under the roof), a tile under
 # the same roof three tiles away, a tile under the open sky, and the tiles of the roof for a crowd. And a tile
 # behind a wall of the fringe layer (tall tiles of the row below it), with where the local player is put then.
@@ -15517,6 +15625,7 @@ STEPS = [
     Step("damage text", step_damage_text, "effects attacking"),
     Step("projectiles", step_projectiles, "effects attacking"),
     Step("monster attacks", step_monster_attacks, "effects attacking beings"),
+    Step("monster HP bar", step_monster_hp_bar, "attacking beings"),
     Step("animated tiles", step_animated_tiles, "map"),
     Step("wide tiles", step_wide_tiles, "map"),
     Step("map effects", step_map_effects, "map effects"),
