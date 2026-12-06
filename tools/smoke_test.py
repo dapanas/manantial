@@ -10157,7 +10157,8 @@ def step_monster_hp_bar(session, args):
                 if abs(now["y"] - bar["y"]) > 0.5:
                     raise Failure("the HP bar of %s moved while it stood: %r, then %r" % (what, bar, now))
             feed(session, "SMSG_BEING_ACTION", {"src id": block, "dst id": me["id"], "damage": 0, "damage type": 0})
-            session.until("%s attacking" % what, lambda: (shown(block) or {}).get("action") != "stand", 2, step=0.03)
+            # (No wait for the attack to show: a monster whose first sprite has no attack draws it as standing, and
+            # such an attack ends at once.)
             until, seen = time.time() + HP_BAR_WATCH, set()
             while time.time() < until:
                 being, now = shown(block), bar_of(block, what)
