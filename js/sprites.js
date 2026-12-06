@@ -199,4 +199,58 @@ export class Sprite {
     out.width = set.width; out.height = set.height;
     return out;
   }
+
+  /** How high above the point of draw() the highest pixel painted by the animation drawn reaches, over all its
+   *  frames (map pixels, negative upwards): the empty rows a frame has over its drawing do not count. Over all
+   *  frames, so that what sits on it holds still while the animation plays, as the Mana client keeps its sprite
+   *  top still (spritedef.cpp, updateMinOffsetY). null when nothing is drawn. */
+  drawingTop() {
+    const a = this.anim;
+    if (!a) return null;
+    if (a.drawingTop === undefined) a.drawingTop = animationTop(this.def, a);
+    return a.drawingTop;
+  }
+}
+
+/** The highest painted pixel of an animation's frames, as Sprite.drawingTop says it. An animation none of whose
+ *  frames paints anything (or whose images cannot be read) counts its frames' tops. */
+function animationTop(def, a) {
+  let top = null, boxTop = null;
+  for (const f of a.frames) {
+    const set = def.imagesets.get(f.imageset);
+    if (!set) continue;
+    const frameTop = -set.height + f.dy + set.dy;
+    boxTop = boxTop === null ? frameTop : Math.min(boxTop, frameTop);
+    const row = paintedRow(set, f.index);
+    if (row !== null) top = top === null ? frameTop + row : Math.min(top, frameTop + row);
+  }
+  return top ?? boxTop;
+}
+
+let paintedCanvas = null;        // where a frame is drawn alone to find its first painted row
+
+/** The first row of an imageset's frame with a pixel that is not fully transparent, kept with the imageset;
+ *  null for an empty frame, 0 when its image cannot be read (another origin that does not allow it). */
+function paintedRow(set, index) {
+  if (!set.paintedRows) set.paintedRows = new Map();
+  if (set.paintedRows.has(index)) return set.paintedRows.get(index);
+  let row = 0;
+  try {
+    if (!paintedCanvas) paintedCanvas = document.createElement('canvas');
+    if (paintedCanvas.width < set.width) paintedCanvas.width = set.width;
+    if (paintedCanvas.height < set.height) paintedCanvas.height = set.height;
+    const c = paintedCanvas.getContext('2d', { willReadFrequently: true });
+    c.clearRect(0, 0, set.width, set.height);
+    c.drawImage(set.image, (index % set.columns) * set.width, Math.floor(index / set.columns) * set.height,
+      set.width, set.height, 0, 0, set.width, set.height);
+    const pixels = c.getImageData(0, 0, set.width, set.height).data;
+    row = null;
+    for (let i = 3; i < pixels.length; i += 4) {
+      if (pixels[i]) { row = Math.floor((i >> 2) / set.width); break; }
+    }
+  } catch (e) {
+    row = 0;
+  }
+  set.paintedRows.set(index, row);
+  return row;
 }

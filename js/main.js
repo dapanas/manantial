@@ -58,6 +58,7 @@ const attachedEffects = [];
 const testEffectsStarted = [];    // for the test API: the last effects started on beings, {n, being, file, rotation}
 let testEffectsCount = 0;
 const testAttackOriginals = new Map();   // for the test API: what setMonsterAttack changed, as the data had it         // how many were started: the n of the next one
+const testSpriteOrders = new Map();       // for the test API: the sprites of the monster classes setMonsterSpriteOrder changed
 let canvas = null;
 let ctx = null;
 let zoom = 2;                    // real pixels per art pixel
@@ -2136,6 +2137,8 @@ function updateCamera(elapsed) {
     shaking: !!cameraShake, mapWidth: map.width * TILE, mapHeight: map.height * TILE, frame: frameCount };
 }
 
+const HP_BAR_GAP = 2;            // points between a monster HP bar and the drawing top under it
+
 function draw(ms) {
   const map = world.map;
   const viewWidth = canvas.width / zoom;
@@ -2219,20 +2222,25 @@ function draw(ms) {
     // Where it was drawn, in screen points, through the canvas's real size on screen: the test API reports it.
     being.nameBox = { x: box.x, y: box.y, width: box.width, height: box.height };
   }
-  // HP bar of wounded or targeted monsters, and quest marker over NPCs.
+  // HP bar of wounded or targeted monsters, and quest marker over NPCs: over the drawing top, on the whole map
+  // pixel its sprites' rows are drawn from (Sprite.draw rounds).
+  const overTop = (being) => toScreen(being.px, Math.round(being.py + being.drawingTop()));
   for (const being of world.beings.values()) {
+    being.hpBarBox = null;
     if (being.dead) continue;
-    const box = being.sprite ? being.sprite.bounds() : { y: -32, height: 32 };
-    const [x, top] = toScreen(being.px, being.py + box.y);
     if (being.type === 'monster' && being.maxHp && (being.hp < being.maxHp || being.id === world.target)) {
-      const width = 34 * dpr, height = 5 * dpr, y = top - 9 * dpr;
+      // Its backdrop's bottom edge HP_BAR_GAP points over the drawing.
+      const [x, top] = overTop(being);
+      const width = 34 * dpr, height = 5 * dpr, y = top - (HP_BAR_GAP + 1) * dpr - height;
       ctx.fillStyle = theme.barBackdrop;
       ctx.fillRect(x - width / 2 - dpr, y - dpr, width + 2 * dpr, height + 2 * dpr);
+      being.hpBarBox = { x: x - width / 2 - dpr, y: y - dpr, width: width + 2 * dpr, height: height + 2 * dpr };
       ctx.fillStyle = theme.hp;
       ctx.fillRect(x - width / 2, y, width * Math.max(0, Math.min(1, being.hp / being.maxHp)), height);
     } else if (being.type === 'npc') {
       const marker = data.questMarker(map.name, being.species, world.quests);
       if (marker) {
+        const [x, top] = overTop(being);
         const radius = 11 * dpr, y = top - 16 * dpr + Math.sin(performance.now() / 300) * 2 * dpr;
         ctx.beginPath();
         ctx.arc(x, y, radius, 0, Math.PI * 2);
@@ -2373,6 +2381,7 @@ function drawCoveredBeings(map, view) {
 const SPEECH_WIDTH = 168;        // widest line of a bubble, in screen points
 const SPEECH_LINES = 4;          // a longer text ends in an ellipsis
 const SPEECH_FADE_MS = 300;
+const speechBox = {};            // a being's box, read into here
 const LYING_HEIGHT = 20;         // how far above its feet line the body of a dead player reaches, in map pixels
 
 /** Breaks a text into lines no wider than `width` (with the font already set on ctx); long words are split. */
@@ -2415,9 +2424,10 @@ function drawSpeech(being, now, dpr, toScreen) {
   const padX = 8 * dpr, padY = 5 * dpr, tail = 5 * dpr, margin = 4 * dpr;
   const width = Math.ceil(speech.width + 2 * padX);
   const height = speech.lines.length * lineHeight + 2 * padY;
-  // Over the head: the top of the sprite, but no more than two tiles above the feet (a frame with a raised
-  // weapon must not make the bubble jump), and above what is already drawn there (HP bar, quest marker).
-  const box = being.sprite ? being.sprite.bounds() : { y: -TILE };
+  // Over the head: the top of its sprites (all of them: the first may be a shadow), but no more than two tiles
+  // above the feet (a frame with a raised weapon must not make the bubble jump), and above what is already drawn
+  // there (HP bar, quest marker).
+  const box = being.sprite ? being.boundsInto(speechBox) : { y: -TILE };
   // Over a dead player, right above where it lies: its frame is as tall as a standing one's, the body is not.
   const [cx, top] = toScreen(being.px, being.py + (lying ? -LYING_HEIGHT : Math.max(box.y, -2 * TILE)));
   let gap = 6 * dpr;
@@ -3059,7 +3069,7 @@ function thingAt(clientX, clientY, minimum, self = false) {
   let distance = Infinity;
   for (const being of world.beings.values()) {
     if ((being === world.localPlayer && !self) || being.dead) continue;
-    const c = being.sprite ? being.sprite.bounds() : { x: -16, y: -32, width: 32, height: 32 };
+    const c = being.sprite ? being.boundsInto({}) : { x: -16, y: -32, width: 32, height: 32 };
     const width = Math.max(c.width, minimum), height = Math.max(c.height, minimum);
     const cx = being.px + c.x + c.width / 2, cy = being.py + c.y + c.height / 2;
     if (Math.abs(x - cx) <= width / 2 && Math.abs(y - cy) <= height / 2) {
@@ -7032,6 +7042,32 @@ function testCanvasBox(box) {
   return { x: screen.left + box.x * sx, y: screen.top + box.y * sy, width: box.width * sx, height: box.height * sy };
 }
 
+/** The box of the pixels a being's sprites paint now, drawn alone and read back, in CSS pixels on screen; null
+ *  for a being that is not there, has no sprite or paints nothing. */
+function testBeingDrawing(being) {
+  if (!being || !being.sprite) return null;
+  const box = being.boundsInto({});
+  const left = Math.floor(being.px + box.x) - 1, top = Math.floor(being.py + box.y) - 1;
+  const width = Math.ceil(box.width) + 3, height = Math.ceil(box.height) + 3;
+  const picture = document.createElement('canvas');
+  picture.width = width; picture.height = height;
+  const c = picture.getContext('2d', { willReadFrequently: true });
+  c.setTransform(1, 0, 0, 1, -left, -top);
+  being.draw(c);
+  const pixels = c.getImageData(0, 0, width, height).data;
+  let x0 = width, y0 = height, x1 = -1, y1 = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!pixels[(y * width + x) * 4 + 3]) continue;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; y1 = y;
+    }
+  }
+  if (x1 < 0) return null;
+  const from = testScreenPoint(left + x0, top + y0), to = testScreenPoint(left + x1 + 1, top + y1 + 1);
+  return { x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y };
+}
+
 function testScreenPoint(px, py) {
   const box = canvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
@@ -7067,7 +7103,7 @@ window.webClient = {
   beings: () => [...world.beings.values()].filter((b) => b !== world.localPlayer).map((b) => ({
     id: b.id, type: TEST_TYPES[b.type] || b.type, name: b.name, x: b.x, y: b.y, hp: b.hp, maxHp: b.maxHp,
     dead: b.dead, sitting: b.sitting, covered: !!b.covered, target: b.id === world.target, attacked: b.id === world.target && world.attacking,
-    sprites: (b.sprite ? 1 : 0) + b.extras.length, nameBox: testCanvasBox(b.nameBox), dir: b.dir,
+    sprites: (b.sprite ? 1 : 0) + b.extras.length, nameBox: testCanvasBox(b.nameBox), hpBarBox: testCanvasBox(b.hpBarBox), dir: b.dir,
     action: b.sprite ? b.sprite.action : null, actionShown: b.sprite ? b.sprite.shown : null,
     drawnDir: b.sprite ? b.sprite.dir : null,
     nameColor: b.nameBox ? b.nameColor : null,
@@ -7155,6 +7191,16 @@ window.webClient = {
       if (!testAttackOriginals.has(key)) testAttackOriginals.set(key, monster.attack[name]);
       monster.attack[name] = value === null ? testAttackOriginals.get(key) : value;
     }
+    return true;
+  },
+  setMonsterSpriteOrder: (species, order) => {
+    const monster = data.monster(species);
+    if (!monster) return false;
+    if (!testSpriteOrders.has(species)) testSpriteOrders.set(species, monster.sprites);
+    const own = testSpriteOrders.get(species);
+    if (order && (order.length !== own.length || order.some((i) => !own[i]))) return false;
+    monster.sprites = order ? order.map((i) => own[i]) : own;
+    if (!order) testSpriteOrders.delete(species);
     return true;
   },
   setStatusEffectData: (id, changes) => {
@@ -7537,6 +7583,7 @@ window.webClient = {
   /** Whether a being can stand on a tile of the current map. */
   walkable: (x, y) => world.map.walkable(x, y),
   beingPoint: (id) => { const b = world.beings.get(id); return b ? testScreenPoint(b.px, b.py - 14) : null; },
+  beingDrawing: (id) => testBeingDrawing(world.beings.get(id)),
   /** The middle of the part of a named control that shows (CSS pixels): a control partly scrolled out of a row
    *  that scrolls (a tab of the skills window) is tapped where a finger would, on the part in view. */
   controlPoint: (name) => {
