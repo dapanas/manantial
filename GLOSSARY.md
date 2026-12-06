@@ -828,6 +828,18 @@ The animated drawing of a being, or of one thing it wears, as a sprite file of t
 What a sprite is doing (stand, walk, attack, sit, dead), which picks the animation it plays.
 _Avoid_: state, pose
 
+**Drawing top**:
+The highest pixel any of a being's sprites paints in the animations they play now, wherever their frames put
+it: a frame's empty rows above the drawing do not count, nor does which sprite comes first (a shadow drawn
+under a monster may come before it). What is drawn over a being sits on it: the monster HP bar and the quest
+marker.
+_Avoid_: sprite top (the Mana client's getSpriteTopY, the first sprite's frame), head, frame top
+
+**Monster HP bar**:
+The bar drawn just over the drawing top of a monster that is wounded or is the target, as long as it lives,
+with the HP its last announcement carried.
+_Avoid_: health bar, life bar, HP bar alone (that is the local player's, in the player card)
+
 **Dye**:
 The recoloring of a sprite's images with palettes, which lets one drawing serve many colors.
 _Avoid_: tint, recolor
