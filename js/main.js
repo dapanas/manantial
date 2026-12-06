@@ -7042,29 +7042,47 @@ function testCanvasBox(box) {
   return { x: screen.left + box.x * sx, y: screen.top + box.y * sy, width: box.width * sx, height: box.height * sy };
 }
 
-/** The box of the pixels a being's sprites paint now, drawn alone and read back, in CSS pixels on screen; null
- *  for a being that is not there, has no sprite or paints nothing. */
-function testBeingDrawing(being) {
+/** The box of the pixels a being's sprites paint now, drawn alone and read back, in CSS pixels on screen; with
+ *  `every`, of those they paint in any frame of any of their actions but dead, each sprite drawn frame by frame
+ *  on its own. null for a being that is not there, has no sprite or paints nothing. */
+function testBeingDrawing(being, every = false) {
   if (!being || !being.sprite) return null;
-  const box = being.boundsInto({});
-  const left = Math.floor(being.px + box.x) - 1, top = Math.floor(being.py + box.y) - 1;
-  const width = Math.ceil(box.width) + 3, height = Math.ceil(box.height) + 3;
-  const picture = document.createElement('canvas');
-  picture.width = width; picture.height = height;
-  const c = picture.getContext('2d', { willReadFrequently: true });
-  c.setTransform(1, 0, 0, 1, -left, -top);
-  being.draw(c);
-  const pixels = c.getImageData(0, 0, width, height).data;
-  let x0 = width, y0 = height, x1 = -1, y1 = -1;
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (!pixels[(y * width + x) * 4 + 3]) continue;
-      if (x < x0) x0 = x; if (x > x1) x1 = x;
-      if (y < y0) y0 = y; y1 = y;
+  const found = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  // Reads what draw() paints over a box (relative to the being) into `found`, in map pixels.
+  const read = (box, draw) => {
+    const left = Math.floor(being.px + box.x) - 1, top = Math.floor(being.py + box.y) - 1;
+    const width = Math.ceil(box.width) + 3, height = Math.ceil(box.height) + 3;
+    const picture = document.createElement('canvas');
+    picture.width = width; picture.height = height;
+    const c = picture.getContext('2d', { willReadFrequently: true });
+    c.setTransform(1, 0, 0, 1, -left, -top);
+    draw(c);
+    const pixels = c.getImageData(0, 0, width, height).data;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (!pixels[(y * width + x) * 4 + 3]) continue;
+        found.x0 = Math.min(found.x0, left + x); found.x1 = Math.max(found.x1, left + x + 1);
+        found.y0 = Math.min(found.y0, top + y); found.y1 = Math.max(found.y1, top + y + 1);
+      }
+    }
+  };
+  if (!every) read(being.boundsInto({}), (c) => being.draw(c));
+  else {
+    for (const layer of [being.sprite, ...being.extras]) {
+      const one = new Sprite(layer.def);
+      for (const [action, byDirection] of layer.def.actions) {
+        if (action === 'dead') continue;
+        for (const anim of byDirection.values()) {
+          for (let frame = 0; frame < anim.frames.length; frame++) {
+            one.anim = anim; one.frame = frame;
+            read(one.bounds(), (c) => one.draw(c, being.px, being.py));
+          }
+        }
+      }
     }
   }
-  if (x1 < 0) return null;
-  const from = testScreenPoint(left + x0, top + y0), to = testScreenPoint(left + x1 + 1, top + y1 + 1);
+  if (found.x0 === Infinity) return null;
+  const from = testScreenPoint(found.x0, found.y0), to = testScreenPoint(found.x1, found.y1);
   return { x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y };
 }
 
@@ -7583,7 +7601,8 @@ window.webClient = {
   /** Whether a being can stand on a tile of the current map. */
   walkable: (x, y) => world.map.walkable(x, y),
   beingPoint: (id) => { const b = world.beings.get(id); return b ? testScreenPoint(b.px, b.py - 14) : null; },
-  beingDrawing: (id) => testBeingDrawing(world.beings.get(id)),
+  beingDrawing: (id, every = false) => testBeingDrawing(world.beings.get(id), every),
+  monsterSprites: async (species) => (await data.monsterInfo(species))?.sprites.map((sprite) => sprite.reference) || null,
   /** The middle of the part of a named control that shows (CSS pixels): a control partly scrolled out of a row
    *  that scrolls (a tab of the skills window) is tapped where a finger would, on the part in view. */
   controlPoint: (name) => {

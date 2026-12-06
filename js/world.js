@@ -348,9 +348,9 @@ export class Being {
     out.x = left; out.y = top; out.width = right - left; out.height = bottom - top;
     return out;
   }
-  /** Its drawing top: how high above (px, py) the highest pixel any of its sprites paints in the animations they
-   *  play now reaches, in map pixels (negative upwards), whichever sprite comes first; a tile's height when it
-   *  draws nothing. */
+  /** Its drawing top: how high above (px, py) the highest pixel any of its sprites paints in any frame of their
+   *  actions but dead reaches, in map pixels (negative upwards), whichever sprite comes first; a tile's height
+   *  when it draws nothing. */
   drawingTop() {
     let top = this.sprite ? this.sprite.drawingTop() : null;
     for (let i = 0; i < this.extras.length; i++) {

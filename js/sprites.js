@@ -3,12 +3,14 @@
 // Animated sprites in the XML format of the Mana ecosystem (graphics/sprites/**.xml): imagesets,
 // actions (stand, walk, attack, dead…) and one animation per direction.
 
+import { log } from './diagnostics.js';
+
 const SPRITE_DIR = 'graphics/sprites/';
 const TILE = 32;
 
 class SpriteDef {
   constructor() {
-    this.imagesets = new Map();   // name -> {image, width, height, columns}
+    this.imagesets = new Map();   // name -> {image, width, height, columns, dx, dy, source}
     this.actions = new Map();     // name -> Map(direction -> {frames: [...], repeats: bool})
   }
 
@@ -50,7 +52,7 @@ async function loadInto(def, resources, file, palettes, variant, visited) {
       const image = await resources.dyedImage(node.getAttribute('src'), palettes);
       const imageWidth = image.naturalWidth || image.width;
       def.imagesets.set(name, {
-        image, width, height, columns: Math.max(1, Math.floor(imageWidth / width)),
+        image, width, height, columns: Math.max(1, Math.floor(imageWidth / width)), source: node.getAttribute('src'),
         dx: parseInt(node.getAttribute('offsetX') || '0', 10), dy: parseInt(node.getAttribute('offsetY') || '0', 10),
       });
     } else if (node.tagName === 'action') {
@@ -200,56 +202,68 @@ export class Sprite {
     return out;
   }
 
-  /** How high above the point of draw() the highest pixel painted by the animation drawn reaches, over all its
-   *  frames (map pixels, negative upwards): the empty rows a frame has over its drawing do not count. Over all
-   *  frames, so that what sits on it holds still while the animation plays, as the Mana client keeps its sprite
-   *  top still (spritedef.cpp, updateMinOffsetY). null when nothing is drawn. */
+  /** How high above the point of draw() the highest pixel this sprite paints reaches, in any frame of any of its
+   *  actions but dead (map pixels, negative upwards): the empty rows a frame has over its drawing do not count.
+   *  One value for the whole sprite, so that what sits on it holds still while the being stands, walks, attacks
+   *  or turns, as the Mana client keeps its sprite top still (spritedef.cpp, updateMinOffsetY, which looks at the
+   *  stand action's offsets only). null when the sprite draws nothing now. */
   drawingTop() {
-    const a = this.anim;
-    if (!a) return null;
-    if (a.drawingTop === undefined) a.drawingTop = animationTop(this.def, a);
-    return a.drawingTop;
+    if (!this.anim) return null;
+    if (this.def.drawingTop === undefined) this.def.drawingTop = definitionTop(this.def);
+    return this.def.drawingTop;
   }
 }
 
-/** The highest painted pixel of an animation's frames, as Sprite.drawingTop says it. An animation none of whose
- *  frames paints anything (or whose images cannot be read) counts its frames' tops. */
-function animationTop(def, a) {
+/** The highest painted pixel of a sprite definition's frames, as Sprite.drawingTop says it. One none of whose
+ *  frames paints anything (or whose images cannot be read) counts its frames' tops; one without frames, a tile. */
+function definitionTop(def) {
   let top = null, boxTop = null;
-  for (const f of a.frames) {
-    const set = def.imagesets.get(f.imageset);
-    if (!set) continue;
-    const frameTop = -set.height + f.dy + set.dy;
-    boxTop = boxTop === null ? frameTop : Math.min(boxTop, frameTop);
-    const row = paintedRow(set, f.index);
-    if (row !== null) top = top === null ? frameTop + row : Math.min(top, frameTop + row);
+  for (const [action, byDirection] of def.actions) {
+    if (action === 'dead') continue;                // a dead being carries nothing over it
+    for (const a of byDirection.values()) {
+      for (const f of a.frames) {
+        const set = def.imagesets.get(f.imageset);
+        if (!set) continue;
+        const frameTop = -set.height + f.dy + set.dy;
+        boxTop = boxTop === null ? frameTop : Math.min(boxTop, frameTop);
+        const row = paintedRow(set, f.index);
+        if (row !== null) top = top === null ? frameTop + row : Math.min(top, frameTop + row);
+      }
+    }
   }
-  return top ?? boxTop;
+  return top ?? boxTop ?? -TILE;
 }
 
 let paintedCanvas = null;        // where a frame is drawn alone to find its first painted row
 
 /** The first row of an imageset's frame with a pixel that is not fully transparent, kept with the imageset;
- *  null for an empty frame, 0 when its image cannot be read (another origin that does not allow it). */
+ *  null for an empty frame, 0 when its image cannot be read (another origin that does not allow it, said once
+ *  per imageset in the diagnostics log). */
 function paintedRow(set, index) {
   if (!set.paintedRows) set.paintedRows = new Map();
   if (set.paintedRows.has(index)) return set.paintedRows.get(index);
   let row = 0;
-  try {
-    if (!paintedCanvas) paintedCanvas = document.createElement('canvas');
-    if (paintedCanvas.width < set.width) paintedCanvas.width = set.width;
-    if (paintedCanvas.height < set.height) paintedCanvas.height = set.height;
-    const c = paintedCanvas.getContext('2d', { willReadFrequently: true });
-    c.clearRect(0, 0, set.width, set.height);
-    c.drawImage(set.image, (index % set.columns) * set.width, Math.floor(index / set.columns) * set.height,
-      set.width, set.height, 0, 0, set.width, set.height);
-    const pixels = c.getImageData(0, 0, set.width, set.height).data;
-    row = null;
-    for (let i = 3; i < pixels.length; i += 4) {
-      if (pixels[i]) { row = Math.floor((i >> 2) / set.width); break; }
+  if (!set.unreadable) {
+    try {
+      if (!paintedCanvas) paintedCanvas = document.createElement('canvas');
+      if (paintedCanvas.width < set.width) paintedCanvas.width = set.width;
+      if (paintedCanvas.height < set.height) paintedCanvas.height = set.height;
+      const c = paintedCanvas.getContext('2d', { willReadFrequently: true });
+      c.clearRect(0, 0, set.width, set.height);
+      c.drawImage(set.image, (index % set.columns) * set.width, Math.floor(index / set.columns) * set.height,
+        set.width, set.height, 0, 0, set.width, set.height);
+      const pixels = c.getImageData(0, 0, set.width, set.height).data;
+      row = null;
+      for (let i = 3; i < pixels.length; i += 4) {
+        if (pixels[i]) { row = Math.floor((i >> 2) / set.width); break; }
+      }
+    } catch (e) {
+      // An image of another origin taints the canvas for good: the next frame is read on a fresh one.
+      paintedCanvas = null;
+      set.unreadable = true;
+      row = 0;
+      log(`sprites: the pixels of ${set.source} cannot be read (${e.name}): the tops of its frames are used`);
     }
-  } catch (e) {
-    row = 0;
   }
   set.paintedRows.set(index, row);
   return row;
