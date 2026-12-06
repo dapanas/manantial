@@ -829,10 +829,10 @@ What a sprite is doing (stand, walk, attack, sit, dead), which picks the animati
 _Avoid_: state, pose
 
 **Drawing top**:
-The highest pixel any of a being's sprites paints in the animations they play now, wherever their frames put
-it: a frame's empty rows above the drawing do not count, nor does which sprite comes first (a shadow drawn
-under a monster may come before it). What is drawn over a being sits on it: the monster HP bar and the quest
-marker.
+The highest pixel any of a being's sprites paints in any frame of any of their actions but dead, wherever
+their frames put it: a frame's empty rows above the drawing do not count, nor does which sprite comes first (a
+shadow drawn under a monster may come before it). One height per being, which stays put while it stands, walks,
+attacks or turns. What is drawn over a being sits on it: the monster HP bar and the quest marker.
 _Avoid_: sprite top (the Mana client's getSpriteTopY, the first sprite's frame), head, frame top
 
 **Monster HP bar**:
