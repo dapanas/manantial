@@ -319,7 +319,8 @@ changes nothing; `dataHas(path)` says whether the client data has that file (`ma
 so the steps that draw a base map say `SKIP` where the deployment serves only the game's own data. `mapDrawing()` gives the current map's `width` and `height` in tiles, its `animatedTiles` (tiles of
 its tilesets that have an animation), its `animationStamp` (how many updates changed a frame), the `chunks` painted
 and kept, the animated tiles in them (`animatedInChunks`), their pixels (`chunkPixels`), how many it painted
-(`chunksPainted`) and freed (`chunksFreed`), the most kept at once (`chunksMost`), the `chunkBudget`, how many
+(`chunksPainted`), the places of chunks it painted at least once (`chunksDistinct`), how many it freed
+(`chunksFreed`), the most kept at once (`chunksMost`), the `chunkBudget` (of the size of the last view drawn), how many
 kept are near the view (`chunksNear`, which the budget never frees) and the slowest frame's work in ms
 (`worstFrameMs`; `resetMapDrawing()` starts those two again), the map's `mask` and its drawn `layers` in order
 (`name`, `mask`, and whether it is `shown`), and its `ambientLayers` (`kind`, `overlay` or `background`, the

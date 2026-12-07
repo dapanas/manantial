@@ -347,10 +347,18 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   whole); the fringe layer, drawn every frame with the beings, takes the same from beside and below the
   view. Each chunk kept is a canvas of 512 x 512 pixels, 1 MiB; if none were ever freed, a walk
   over the whole of a map of 162 x 162 tiles would keep 122 of them, 122 MiB, which a phone's browser may
-  answer by killing the tab. So at most 32 are kept (`CHUNK_BUDGET` in `js/map.js`): past that the least
-  recently drawn are freed (their canvas set to no size, which gives its memory back at once), but never those
-  within 8 tiles of the view (`NEAR_VIEW`; 1.2 s of walking at the usual 150 ms a tile), so walking back to where
-  the player just was paints nothing again; a phone's view and that margin span at most 24 chunks. Painting a
+  answer by killing the tab. So a budget of chunks is kept (`js/map.js`): past it the least recently drawn are
+  freed (their canvas set to no size, which gives its memory back at once), but never those within 8 tiles of the
+  view (`NEAR_VIEW`; 1.2 s of walking at the usual 150 ms a tile), so walking back to where the player just was
+  paints nothing again. The budget follows the size of the view, which the zoom changes: every place of chunks
+  within that margin of a view of its size, however it sits on the grid, for the layers under and over the
+  beings, and 8 more (`CHUNK_SPARE`), never under 32 (`CHUNK_BUDGET`) nor over 128 (`CHUNK_BUDGET_MOST`, 128 MiB)
+  unless the view itself needs more to be drawn; past 128 only the chunks in the view are kept from being freed.
+  A phone (390 x 844 at density 3) at its automatic zoom of 3: 32 chunks, 32 MiB; at a zoom of 2, which a server
+  with a view range of 20 tiles allows it, 48; at a zoom of 1, 88; a 1440 x 900 window at 2: 32. A view that
+  shrinks again (zoomed in) frees what its budget no longer covers. Measured on the base map `031-3` (320 x 320
+  tiles) swept at a zoom of 1 on the phone, with a view range of 40 simulated: before, 43 chunks kept against a
+  budget of 32 and 769 painted; now 88 at most against 88, 711 painted for 576 places. Painting a
   freed chunk again costs what its first paint did, 3 to 6.5 ms. A mask change and the animated tiles work on
   whatever chunks are kept. On leaving a map, its chunks and minimap are freed at once and the files and images
   only it used (its file, its tilesets', its tileset and ambient images) are let go; those the next map uses
