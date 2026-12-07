@@ -1539,6 +1539,7 @@ function leaveGame() {
   talk.answered = -Infinity;
   $('game-screen').classList.remove('local-dead');
   releaseMaps(null);
+  forgetTouches();
   if (world) world.close();
   world = null;
   viewedMap = null;
@@ -1989,8 +1990,14 @@ function resizeCanvas() {
 const VIEW_RANGE = 14;
 const ZOOM_GLIDE_MS = 220;
 const ZOOM_GIVE = 0.25;          // how far past a limit, in steps, a pinch still shows the zoom before it holds
-const WHEEL_NOTCH = 50;          // a turn of the wheel this large or more (CSS pixels) is a mouse's notch: a step
-const WHEEL_PINCH_ENDS_MS = 160; // a trackpad's pinch (small turns of the wheel with Ctrl) ends after this long
+// Ctrl and the wheel come in bursts: a mouse's notch (one event of 100 or 120 CSS pixels in Chrome, 48 or three
+// lines in Firefox, or several smaller ones with smooth scrolling) or a trackpad's pinch (many small turns, which
+// Chrome and Firefox send for it). A burst ends WHEEL_BURST_ENDS_MS after its last turn. While it lasts the map
+// follows it, a step every WHEEL_STEP_PIXELS of turns, the same at any zoom; when it ends the zoom settles on the
+// nearest step, and a burst of at least WHEEL_NOTCH pixels is a step at least.
+const WHEEL_STEP_PIXELS = 100;
+const WHEEL_NOTCH = 40;
+const WHEEL_BURST_ENDS_MS = 160;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 let viewRange = VIEW_RANGE;      // the test API may simulate a server with another
@@ -2001,6 +2008,7 @@ let zoomGesture = null;          // while a pinch lasts: {from: the zoom it star
 const mapTouches = new Map();    // the fingers on the map: pointer id -> {x, y}
 let pinchFingers = null;         // the two fingers of a pinch on the map: {ids, apart: how far apart they started}
 let pinchLeftover = false;       // a finger of a pinch is still down: it neither taps nor guides the character
+let wheelBurst = null;           // while Ctrl and the wheel turn over the map: {pixels: their sum, signed}
 
 /** The whole zoom nearest to `wanted` that the screen allows. */
 function wholeZoom(wanted) {
@@ -2012,13 +2020,18 @@ function wholeZoom(wanted) {
 function fitZoom(width, height) {
   const automatic = Math.max(1, Math.round(Math.min(width, height) / (TILES_ON_SHORT_SIDE * TILE)));
   const reach = Math.max(1, Math.ceil(Math.max(width, height) / (2 * (viewRange + 0.5) * TILE)));
-  zoomLimits = { automatic, least: Math.min(automatic, reach), most: automatic + ZOOM_STEPS_IN };
+  const limits = { automatic, least: Math.min(automatic, reach), most: automatic + ZOOM_STEPS_IN };
+  const changed = limits.automatic !== zoomLimits.automatic || limits.least !== zoomLimits.least;
+  zoomLimits = limits;
   const goal = wholeZoom(automatic + settings.get('zoomStep'));
-  if (goal === zoomGoal) return;
-  zoomGoal = goal;
-  zoomGlide = null;
-  if (!zoomGesture) zoom = goal;
-  drawZoomSetting();
+  if (goal !== zoomGoal) {
+    zoomGoal = goal;
+    zoomGlide = null;
+    if (!zoomGesture) zoom = goal;
+  } else if (!changed) {
+    return;
+  }
+  drawZoomSetting();                 // the step shown and the buttons' limits
 }
 
 /** The player chose another zoom (by a pinch, a key, the wheel, the settings window): its step is kept, and the
@@ -2032,9 +2045,10 @@ function chooseZoom(wanted) {
   drawZoomSetting();
 }
 
-/** The zoom a pinch shows: the one it started at times its scale, held a little past the limits. */
+/** The zoom a pinch shows: the one it started at times its scale (for the wheel, plus its steps), held a little
+ *  past the limits. */
 function pinchZoom() {
-  const wanted = zoomGesture.from * zoomGesture.scale;
+  const wanted = zoomGesture.source === 'wheel' ? zoomGesture.from + zoomGesture.steps : zoomGesture.from * zoomGesture.scale;
   const { least, most } = zoomLimits;
   const give = (past) => ZOOM_GIVE * (1 - 1 / (1 + past));
   if (wanted > most) return most + give(wanted - most);
@@ -2044,22 +2058,38 @@ function pinchZoom() {
 
 function startPinch(source) {
   if (zoomGesture) clearTimeout(zoomGesture.timer);
-  zoomGesture = { from: zoom, scale: 1, source, timer: 0 };
+  zoomGesture = { from: zoom, scale: 1, steps: 0, source, timer: 0 };
   zoomGlide = null;
 }
 
-/** The pinch ended: the zoom settles on the nearest step from where the pinch left it. */
+/** The pinch ended: the zoom settles on the nearest step from where the pinch left it. A burst of the wheel of a
+ *  notch or more moves a step at least. */
 function endPinch() {
   if (!zoomGesture) return;
   clearTimeout(zoomGesture.timer);
-  zoom = pinchZoom();
+  const { from, steps, source } = zoomGesture;
+  let wanted = pinchZoom();
+  if (source !== 'wheel') zoom = wanted;      // the wheel's zoom shown is still on its way there: it glides on
   zoomGesture = null;
-  chooseZoom(zoom);
+  if (source === 'wheel') {
+    if (Math.abs(wheelBurst.pixels) >= WHEEL_NOTCH && Math.round(from + steps) === Math.round(from)) wanted = from - Math.sign(wheelBurst.pixels);
+    wheelBurst = null;
+  }
+  chooseZoom(wanted);
 }
 
-/** Called every frame: the zoom of this frame, while a pinch lasts or a glide goes on. */
+const WHEEL_EASE_MS = 50;        // the zoom shown follows a burst of the wheel with this delay (an exponential's)
+let zoomFrameTime = 0;
+
+/** Called every frame: the zoom of this frame, while a pinch lasts or a glide goes on. A burst of the wheel comes in
+ *  jumps (a notch is a whole step at once): the zoom shown eases after it, unless the device asks for reduced
+ *  motion. */
 function updateZoom(now) {
-  if (zoomGesture) {
+  const elapsed = Math.max(0, Math.min(MAX_FRAME_MS, now - zoomFrameTime));
+  zoomFrameTime = now;
+  if (zoomGesture && zoomGesture.source === 'wheel' && !reducedMotion.matches) {
+    zoom += (pinchZoom() - zoom) * (1 - Math.exp(-elapsed / WHEEL_EASE_MS));
+  } else if (zoomGesture) {
     zoom = pinchZoom();
   } else if (zoomGlide) {
     const done = Math.max(0, Math.min(1, (now - zoomGlide.start) / ZOOM_GLIDE_MS));
@@ -2076,9 +2106,34 @@ function startTouchPinch() {
   if (pinchFingers) return;
   const [a, b] = [...mapTouches.values()];
   pinchFingers = { ids: [...mapTouches.keys()].slice(0, 2), apart: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
+  // A finger that was guiding the character already asked for a walk: the character stops where its step ends.
+  if (finger && finger.guiding && world) world.stop();
   finger = null;
   hideHoverCard();
   startPinch('touch');
+}
+
+/** A finger left the map (lifted, cancelled, its capture lost): a pinch it was part of ends, and two fingers still
+ *  down pinch on from there. */
+function liftTouch(id) {
+  if (!mapTouches.delete(id)) return;
+  if (pinchFingers && pinchFingers.ids.includes(id)) {
+    pinchFingers = null;
+    pinchLeftover = true;
+    if (zoomGesture && zoomGesture.source === 'touch') endPinch();
+    if (mapTouches.size >= 2) startTouchPinch();
+  }
+  if (!mapTouches.size) pinchLeftover = false;
+}
+
+/** Forgets every finger on the map, as on leaving the game: none is left down for the next one. */
+function forgetTouches() {
+  mapTouches.clear();
+  pinchFingers = null;
+  pinchLeftover = false;
+  finger = null;
+  if (zoomGesture) { clearTimeout(zoomGesture.timer); zoomGesture = null; }
+  wheelBurst = null;
 }
 
 function movePinch() {
@@ -2086,28 +2141,30 @@ function movePinch() {
   if (zoomGesture && zoomGesture.source === 'touch') zoomGesture.scale = Math.hypot(a.x - b.x, a.y - b.y) / pinchFingers.apart;
 }
 
-/** Ctrl and the wheel while playing: never the page's zoom. Over the map, a mouse's notch is a step, and smaller
- *  turns (a trackpad's pinch, which browsers hand over so) are a pinch that ends when they stop. */
+/** Ctrl and the wheel while playing: never the page's zoom. Over the map, a burst of turns zooms (see
+ *  WHEEL_STEP_PIXELS): a mouse's notch a step, a trackpad's pinch as far as it goes. */
 function onWheel(e) {
   if (!e.ctrlKey || !world || $('game-screen').hidden) return;
   e.preventDefault();
   if (e.target !== canvas || (zoomGesture && zoomGesture.source !== 'wheel')) return;
+  // Lines (Firefox's notch is three) count as 16 pixels each, pages as a screen.
   const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
   if (!pixels) return;
-  if (!zoomGesture && Math.abs(pixels) >= WHEEL_NOTCH) { chooseZoom(zoomGoal - Math.sign(pixels)); return; }
-  if (!zoomGesture) startPinch('wheel');
+  if (!zoomGesture) { startPinch('wheel'); wheelBurst = { pixels: 0 }; }
+  wheelBurst.pixels += pixels;
   const { least, most } = zoomLimits;
-  zoomGesture.scale = Math.max((least - 1 + ZOOM_GIVE) / zoomGesture.from || 0.01,
-    Math.min((most + 1) / zoomGesture.from, zoomGesture.scale * Math.exp(-pixels / 100)));
+  const from = zoomGesture.from;
+  wheelBurst.pixels = Math.max((from - most - 1) * WHEEL_STEP_PIXELS, Math.min((from - least + 1) * WHEEL_STEP_PIXELS, wheelBurst.pixels));
+  zoomGesture.steps = -wheelBurst.pixels / WHEEL_STEP_PIXELS;
   clearTimeout(zoomGesture.timer);
-  zoomGesture.timer = setTimeout(endPinch, WHEEL_PINCH_ENDS_MS);
+  zoomGesture.timer = setTimeout(endPinch, WHEEL_BURST_ENDS_MS);
 }
 
 /** Safari's gesture events: a trackpad's pinch over the map (on a Mac, an iPad), never the page's zoom (Safari on
  *  an iPhone ignores the page's user-scalable=no). A pinch of fingers on the map is followed by its touches. */
 function onGesture(e) {
+  if (!world || $('game-screen').hidden) return;       // elsewhere (the login, a notice) the page zooms as always
   e.preventDefault();
-  if (!world || $('game-screen').hidden) return;
   if (e.type === 'gesturestart') {
     if (e.target === canvas && !mapTouches.size && !zoomGesture) startPinch('gesture');
     return;
@@ -3194,24 +3251,21 @@ function setUpTouches() {
     finger.x = e.clientX;
     finger.y = e.clientY;
   });
-  const lifted = (e) => {
-    if (!mapTouches.delete(e.pointerId)) return;
-    if (pinchFingers && pinchFingers.ids.includes(e.pointerId)) {
-      pinchFingers = null;
-      pinchLeftover = true;
-      if (zoomGesture && zoomGesture.source === 'touch') endPinch();
-    }
-    if (!mapTouches.size) pinchLeftover = false;
-  };
   canvas.addEventListener('pointerup', (e) => {
-    lifted(e);
+    liftTouch(e.pointerId);
     if (!finger || finger.id !== e.pointerId) return;
     const wasGuiding = finger.guiding;
     finger = null;
     if (!wasGuiding) onTap(e.clientX, e.clientY);
   });
   canvas.addEventListener('pointercancel', (e) => {
-    lifted(e);
+    liftTouch(e.pointerId);
+    if (finger && finger.id === e.pointerId) finger = null;
+  });
+  // A finger whose capture is lost (the browser took it, the page hid) sends no pointerup to the map: it is
+  // forgotten, or it would count as down in the next pinch.
+  canvas.addEventListener('lostpointercapture', (e) => {
+    liftTouch(e.pointerId);
     if (finger && finger.id === e.pointerId) finger = null;
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -3614,9 +3668,16 @@ function drawSettings() {
 function drawZoomSetting() {
   const step = zoomGoal - zoomLimits.automatic;
   $('setting-zoom-value').textContent = step === 0 ? t('settings.zoomAutomatic') : step > 0 ? `+${step}` : `−${-step}`;
+  const focused = document.activeElement;
   $('setting-zoom-in').disabled = zoomGoal >= zoomLimits.most;
   $('setting-zoom-out').disabled = zoomGoal <= zoomLimits.least;
   $('setting-zoom-reset').disabled = step === 0;
+  // A button that went off with the focus on it (zoom in at the most) hands it to one of the row that is on,
+  // rather than leaving it on the page.
+  if (focused && focused.disabled && focused.closest('#setting-zoom')) {
+    const next = ['setting-zoom-out', 'setting-zoom-in', 'setting-zoom-reset'].map($).find((b) => b !== focused && !b.disabled);
+    if (next) next.focus();
+  }
 }
 
 /** Changes a setting as its control would, and applies it. */
