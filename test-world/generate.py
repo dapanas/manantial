@@ -39,6 +39,7 @@ TILESETS = [(1, "../tilesets/collision.tsx"), (3, "../tilesets/woodland_ground.t
 GRASS, PATH, WALL = 3 + 0, 3 + 90, 259 + 229
 COLLISION_WALL = 1 + 1          # the tile of the collision tileset that blocks
 BORDER = 2                      # tiles of wall around each map
+ABSURD_GID = 0x1fffffff         # the largest gid without flip flags
 LAYERS = ["Ground", "Fringe", "Over", "Collision"]
 
 
@@ -91,11 +92,13 @@ def large_tmx(world):
     """The large map, only drawn (the test API's viewMap): six layers of the size of a whole town, base64 and zlib
     as map makers write them, with many different tiles in patterns that repeat (so the file stays small): two
     of ground, trees on the fringe layer, a layer over it, a roof shown only with a bit of the map's mask east of
-    a column, and the collision layer."""
+    a column, and the collision layer; one tile has an absurd gid."""
     large = world["largeMap"]
     width, height = large["width"], large["height"]
     ground = lambda x, y: 3 + (x * 7 + y * 3) % 23 + 16 * ((x // 5 + y // 7) % 6)
-    detail = lambda x, y: 3 + 128 + (x + y * 2) % 37 if (x * 13 + y * 7) % 11 < 3 else 0
+    # One tile of the detail layer with the largest gid a map can name, of no tileset: as a damaged map may have.
+    detail = lambda x, y: ABSURD_GID if (x, y) == (large["absurdX"], large["absurdY"]) else (
+        3 + 128 + (x + y * 2) % 37 if (x * 13 + y * 7) % 11 < 3 else 0)
     trees = lambda x, y: 259 + 200 + (x // 3 + y) % 24 if x % 9 == 4 and y % 8 == 6 else 0
     over = lambda x, y: 259 + 60 + (x + y) % 19 if (x % 17) < 2 and y % 6 < 2 else 0
     roof = lambda x, y: 259 + 100 + (x * 5 + y) % 29 if x >= large["maskedFromX"] and (x // 4 + y // 3) % 3 else 0

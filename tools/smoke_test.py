@@ -11691,6 +11691,7 @@ LARGE_FIELD, LARGE_FIELD_AT, LARGE_FIELD_BIT = "test-large", (100, 100), 2
 LARGE_FIELD_ENTRY_MS = 90          # the most a frame may cost as the large map is entered (its first chunks painted)
 LARGE_FIELD_MASK_MS = 40           # the most a frame may cost after a mask change that shows or hides the roof
 MINIMAP_SLICE_MS = 8               # the most the minimap image's build may take of one frame
+LARGE_FIELD_MEMORY_MIB = 64        # the most the large map may add to the typed arrays (its layers: about 17 MiB)
 
 
 def minimap_built(session, what, builds=0, timeout=20):
@@ -11700,38 +11701,64 @@ def minimap_built(session, what, builds=0, timeout=20):
                          session.read("mapDrawing()")), timeout, step=0.1)
 
 
+def backing_store(session):
+    """The bytes the page's typed arrays hold (Runtime.getHeapUsage, after a garbage collection), or None where the
+    browser does not say."""
+    session.cdp.call("HeapProfiler.collectGarbage")
+    return session.cdp.call("Runtime.getHeapUsage").get("backingStorageSize")
+
+
 def step_large_minimap(session, args):
-    """The minimap image of a map as large as a whole town (880 x 810 tiles, six layers): built a part per frame,
-    never stalling one, as the map is entered and when a mask change shows or hides a layer; and then the same,
-    pixel by pixel, as one built at once from every tile and layer (the average color of what is painted on each
-    tile). The worst frame on entering it (its first chunks are painted then too) and after each mask change, and
-    the largest part of a frame the build took."""
+    """The minimap image of a map as large as a whole town (880 x 810 tiles, six layers, and one tile whose gid is
+    absurdly large, as a damaged map may have): built a part per frame, never stalling one, as the map is entered
+    and when a mask change shows or hides a layer; shown as far as it is built while the first build goes on; and
+    then the same, pixel by pixel, as one built at once from every tile and layer (the average color of what is
+    painted on each tile), also when a mask change comes during the first build and another during the build of
+    the one before. The worst frame on entering it (its first chunks are painted then too) and after each mask
+    change, the largest part of a frame the build took, and what the map adds to the memory of typed arrays."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
     result = []
     mask = lambda value: feed(session, "SMSG_MAP_MASK", {"mask": value, "unused": 0})
+    minimap = lambda: session.read("mapDrawing()")["minimap"]
+
+    def same(what):
+        wrong = session.read("minimapMismatch()")
+        if wrong:
+            raise Failure("%s the minimap image differs from one built at once in %d pixels" % (what, wrong))
+
     try:
+        before = backing_store(session)
         session.js("window.webClient.resetMapDrawing()")
         if view_map(session, LARGE_FIELD, LARGE_FIELD_AT) != LARGE_FIELD:
             raise Failure("the client did not draw %s" % LARGE_FIELD)
-        session.frames(5, 2.0)
-        session.wait(1.0)
+        # The first build shows as far as it got; a mask change that comes meanwhile joins it.
+        partial = session.until("the minimap image shown in part while it is built", lambda: (
+            lambda m: m if not m["ready"] and m.get("shownTiles", 0) > 0 else None)(minimap()), 3, step=0.02)
+        mask(1 | LARGE_FIELD_BIT)
+        if minimap()["ready"]:
+            raise Failure("the first build of the minimap image ended before the mask change fed during it")
+        drawing = minimap_built(session, "entering %s" % LARGE_FIELD, 1)
+        session.frames(3, 1.0)
         drawing = session.read("mapDrawing()")
         if drawing["worstFrameMs"] > LARGE_FIELD_ENTRY_MS:
             raise Failure("entering %s (%dx%d) a frame cost %.1f ms (at most %d)" % (
                 LARGE_FIELD, drawing["width"], drawing["height"], drawing["worstFrameMs"], LARGE_FIELD_ENTRY_MS))
-        drawing = minimap_built(session, "entering %s" % LARGE_FIELD, 1)
-        entry, built = drawing["worstFrameMs"], drawing["minimap"]
-        wrong = session.read("minimapMismatch()")
-        if wrong:
-            raise Failure("the minimap image of %s differs from one built at once in %d pixels" % (LARGE_FIELD, wrong))
-        result.append("%s (%dx%d): worst frame on entry %.1f ms; minimap image built in %d frames, %.1f ms of work, "
-                      "at most %.1f ms in one, as built at once" % (LARGE_FIELD, drawing["width"], drawing["height"],
-                      entry, built["slices"], built["ms"], built["worstSliceMs"]))
+        same("with a mask change during its first build")
+        built = drawing["minimap"]
+        after = backing_store(session)
+        grew = None if before is None or after is None else (after - before) / 2 ** 20
+        if grew is not None and grew > LARGE_FIELD_MEMORY_MIB:
+            raise Failure("entering %s the typed arrays grew by %.0f MiB (at most %d)" % (LARGE_FIELD, grew, LARGE_FIELD_MEMORY_MIB))
+        result.append("%s (%dx%d): worst frame on entry %.1f ms; minimap image shown in part (%d tiles) and built in %d "
+                      "frames, %.1f ms of work, at most %.1f ms in one, with a mask change during it, as built at once; "
+                      "typed arrays %s" % (LARGE_FIELD, drawing["width"], drawing["height"], drawing["worstFrameMs"],
+                      partial["shownTiles"], built["slices"], built["ms"], built["worstSliceMs"],
+                      "not told" if grew is None else "+%.0f MiB" % grew))
         slices = [built["worstSliceMs"]]
-        for value, what in ((1 | LARGE_FIELD_BIT, "the roof shown"), (1, "the roof hidden")):
-            builds = session.read("mapDrawing()")["minimap"]["builds"]
+        for value, what in ((1, "the roof hidden"), (1 | LARGE_FIELD_BIT, "the roof shown")):
+            builds = minimap()["builds"]
             session.js("window.webClient.resetMapDrawing()")
             mask(value)
             session.until("mask %d" % value, lambda: session.read("mapDrawing()")["mask"] == value, 3)
@@ -11741,19 +11768,29 @@ def step_large_minimap(session, args):
             if drawing["worstFrameMs"] > LARGE_FIELD_MASK_MS:
                 raise Failure("with %s (mask %d) a frame cost %.1f ms (at most %d)" % (
                     what, value, drawing["worstFrameMs"], LARGE_FIELD_MASK_MS))
-            wrong = session.read("minimapMismatch()")
-            if wrong:
-                raise Failure("with %s the minimap image differs from one built at once in %d pixels" % (what, wrong))
+            same("with %s" % what)
             built = drawing["minimap"]
             slices.append(built["worstSliceMs"])
             result.append("%s: worst frame %.1f ms, the minimap built again in %d frames (%d tiles), as built at once" % (
                 what, drawing["worstFrameMs"], built["slices"], built["tiles"]))
+        # A mask change during the build that the one before started.
+        builds = minimap()["builds"]
+        mask(1)
+        session.frames(2, 1.0)
+        if minimap()["ready"]:
+            raise Failure("the build after hiding the roof ended within two frames: nothing to come during it")
+        mask(1 | LARGE_FIELD_BIT)
+        minimap_built(session, "two mask changes", builds + 1)
+        same("with a mask change during the build of the one before")
+        result.append("a mask change during the build of the one before: as built at once")
         if max(slices) > MINIMAP_SLICE_MS:
             raise Failure("%s; the minimap's build took %.1f ms of a frame (at most %d)" % (
                 "; ".join(result), max(slices), MINIMAP_SLICE_MS))
     finally:
         mask(1)
         session.js("window.webClient.viewMap(null)")
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
     return "; ".join(result)
 
 
