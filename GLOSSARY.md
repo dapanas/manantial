@@ -785,9 +785,41 @@ The tiles a being walks through, one after another, to reach its destination.
 _Avoid_: route, way
 
 **Zoom**:
-How many real pixels of the screen one pixel of the art takes: a whole number, chosen so that about eleven tiles
-fit along the short side of the screen. It changes when the screen does (a phone turned, a window resized).
+How many real pixels of the screen one pixel of the art takes: the automatic zoom plus the player's zoom step, a
+whole number, so the art stays sharp; only during a pinch, and the glide that settles one, is it between two. Only
+the map and what is drawn on it in art pixels (tiles, sprites, particles) take it: names, bars, markers, speech
+bubbles and the HUD keep their size. It changes when the screen does (a phone turned, a window resized) and when
+the player zooms.
 _Avoid_: scale, magnification
+
+**Automatic zoom**:
+The zoom a screen gets with a zoom step of 0: the whole number that fits about eleven tiles along the short side
+of the screen.
+_Avoid_: default zoom, base zoom, fit
+
+**Zoom step**:
+How many whole steps the player's zoom is above (in) or below (out) the automatic zoom: up to two in, and out
+no further than the view range or a zoom of 1, whichever comes first. A setting, kept on the device as a step
+and not as a zoom, so a turned phone or another window keeps it as near as its screen allows; a step the screen
+does not allow is shown as the nearest one it does. A change glides to the new zoom in a fifth of a second, or
+jumps where the device asks for reduced motion.
+_Avoid_: zoom level, zoom offset, scale factor
+
+**View range**:
+How far from the local player, in tiles each way, the server tells of beings and floor items (tmwAthena's
+`area_size`, 14 unless the server changed it). Zooming out stops where half the screen's long side would show
+more than that, so nothing on screen is outside it while the player stands in the middle; near a map's edge,
+where the camera stops, the far side of the screen may still show some of it.
+_Avoid_: sight radius, draw distance, area (alone)
+
+**Pinch**:
+Zooming by moving two fingers together or apart on the map, or by a trackpad's pinch (which a browser hands over
+as the wheel with Ctrl, or as Safari's gesture events). While it lasts the map follows the fingers, around the
+middle of the screen, between whole zooms; when it ends the zoom settles on the nearest zoom step. A second
+finger on the map cancels what the first one started (a tap, guiding the character), and none of the fingers
+of a pinch taps, walks or opens anything until all are lifted. Over a window it does nothing, and the page itself
+never zooms.
+_Avoid_: pinch-zoom, zoom gesture, spread, two-finger zoom
 
 **Camera**:
 The part of the map the screen shows, given by the map pixel at its top left corner. It follows the local player
@@ -1092,7 +1124,8 @@ _Avoid_: help window, cheat sheet, controls screen
 
 **Settings**:
 The window where the person sets how the client behaves on this device: whether there is sound, the volume of
-the music and of the sound effects, whether names and speech bubbles show over the map, whether the camera is smooth.
+the music and of the sound effects, whether names and speech bubbles show over the map, whether the camera is
+smooth, and the zoom step, with a button that puts it back to 0.
 Kept in the browser,
 for whoever uses it, whatever the account.
 _Avoid_: options, preferences, setup, config (that is the server's `config.json`)
