@@ -304,7 +304,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   steps in; out no further than the server's view range: tmwAthena tells a client of the beings and floor items
   within `area_size` tiles of its player each way (a square; `map.hpp` `AREA_SIZE`, `clif.cpp`), 14 unless its
   `battle_athena.conf` changes it. The server never tells the client: it takes 14, or what the game file says
-  (`viewRange`, see [the game file](game-file.md)). The least zoom is the smallest whole one at which half the
+  (`viewRange`, see [the game file](game-file.md)), or what the server's entry of `/config.json` says, which wins
+  (see [Deploying](deploying.md)). The least zoom is the smallest whole one at which half the
   screen's long side shows no more than the view range and a half around the player's tile (the tile itself and
   the range on each side), and never under 1 nor over the automatic zoom. With 14, a phone held upright or sideways
   (390 x 844 points at density 3: automatic 3, least 3) and a 1920 x 1080 screen (automatic 3, least 3) cannot
@@ -315,7 +316,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
     follows them around the middle of the screen (the camera stays on the player), between whole zooms, giving a
     quarter of a step past a limit before it holds; when one is lifted the zoom settles on the nearest whole step
     within the limits. The second finger cancels what the first one started: a tap, or guiding the character, which
-    stops where its step ends. No finger of the pinch taps, walks, attacks, talks or opens anything, also one left
+    stops where its step ends, also when the server has not answered the walk yet (a slow connection: the stop
+    asks for the tile the character stands on, where it walks back if it had started). No finger of the pinch taps, walks, attacks, talks or opens anything, also one left
     down after it, until all are lifted. A third finger changes nothing; when one of the two is lifted the two left
     down pinch on from there, and a finger that lands beside the one left pinches anew. A finger whose capture the
     page loses (the browser takes it) and every finger down when the game is left are forgotten. Over a window or the HUD a pinch does nothing to the map. The page itself never zooms: `user-scalable=no`
@@ -358,7 +360,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   unless the view itself needs more to be drawn; past 128 only the chunks in the view are kept from being freed.
   A phone (390 x 844 at density 3) at its automatic zoom of 3: 32 chunks, 32 MiB; at a zoom of 2, which a server
   with a view range of 20 tiles allows it, 48; at a zoom of 1, 88; a 1440 x 900 window at 2: 32. A view that
-  shrinks again (zoomed in) frees what its budget no longer covers. Measured on the base map `031-3` (320 x 320
+  grows raises the budget at once; one that shrinks (zoomed in) lowers it only once it stayed smaller for 3 s
+  (`BUDGET_SHRINKS_AFTER_MS`), and then frees what it no longer covers, so a pinch back and forth paints nothing
+  again (some 50 chunks in one frame otherwise, 170 to 360 ms on a Raspberry Pi 5). Measured on the base map `031-3` (320 x 320
   tiles) swept at a zoom of 1 on the phone, with a view range of 40 simulated: before, 43 chunks kept against a
   budget of 32 and 769 painted; now 88 at most against 88, 711 painted for 576 places. Painting a
   freed chunk again costs what its first paint did, 3 to 6.5 ms. A mask change and the animated tiles work on
@@ -465,8 +469,10 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   hover card, as the target, in its chat lines, in its shop's title and in name completion, and `#Sign` has no name
   at all, no label and no hover card, and its lines no speaker. tmwAthena already sends it cut (`clif.cpp`, the
   name answer, and `battle_get_name`, which signs `npctalk`); a server that sends the whole name is cut by the
-  client the same way, and an NPC's line counts as signed when what comes before its ` : ` cuts to its name (the
-  smoke test's `npc names` step, with `--unnamed-npc` and `--suffixed-npc`). An administrator's name shows in green,
+  client the same way. An NPC's line counts as signed (`name : `, which the server writes only for a name of 4
+  letters or more) only by the name the server gave it, whole: a nameless NPC's line is never signed. Before its
+  name arrives, any `x : ` of 4 letters or more counts, which tmwAthena's NPCs always are (the smoke test's `npc
+  names` step, with `--unnamed-npc` and `--suffixed-npc`). An administrator's name shows in green,
   as in the Mana client: the player packets carry the GM level the server lets others see (`gm bits`; tmwAthena
   sends a client of version 8, as this one, the level itself, and an older one 0x80, the only value the Mana
   client tests). Green follows the rule by which the server gives an old client 0x80: a level of 60, or of 99
