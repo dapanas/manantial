@@ -51,7 +51,7 @@ pinch lasts or a glide goes on), the whole `goal` it ends on, the screen's `auto
 may be beyond what this screen allows), whether a pinch is under way (`gesture`) or a glide (`gliding`), the
 `viewRange` in tiles, the page's own zoom as the browser has it (`pageScale`, 1 unless the page itself was
 zoomed) and the `frame` it belongs to. `setViewRange(tiles)` simulates a server whose view range is that many
-tiles (`null`: 14, tmwAthena's unless a server changes it).
+tiles (`null`: the game file's `viewRange`, or 14, tmwAthena's unless a server changes it).
 For the camera: `camera()` gives the camera of the last frame drawn, in map pixels: the map pixel at the top left
 of the screen (`x`, `y`), how much of the map the screen shows (`width`, `height`), where the camera is heading
 (`goal`: `x`, `y` once at rest, the local player in the middle unless the map ends first), whether it is `smooth`

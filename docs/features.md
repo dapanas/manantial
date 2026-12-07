@@ -303,11 +303,13 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   scales: names, bars, quest markers, speech bubbles, floating text and the HUD keep their size in points. Up to two
   steps in; out no further than the server's view range: tmwAthena tells a client of the beings and floor items
   within `area_size` tiles of its player each way (a square; `map.hpp` `AREA_SIZE`, `clif.cpp`), 14 unless its
-  `battle_athena.conf` changes it, which nothing tells the client, so it takes 14. The least zoom is the smallest
-  whole one at which half the screen's long side shows no more than 14.5 tiles around the player's tile (the tile
-  itself and 14 on each side), and never under 1 nor over the automatic zoom: a phone held upright or sideways (390
-  x 844 points at density 3: automatic 3, least 3) and a 1920 x 1080 screen (automatic 3, least 3) cannot zoom out
-  at all, a 1440 x 900 window (3, least 2) and a 4:3 tablet a step. Near a map's edge, where the camera stops, the
+  `battle_athena.conf` changes it. The server never tells the client: it takes 14, or what the game file says
+  (`viewRange`, see [the game file](game-file.md)). The least zoom is the smallest whole one at which half the
+  screen's long side shows no more than the view range and a half around the player's tile (the tile itself and
+  the range on each side), and never under 1 nor over the automatic zoom. With 14, a phone held upright or sideways
+  (390 x 844 points at density 3: automatic 3, least 3) and a 1920 x 1080 screen (automatic 3, least 3) cannot
+  zoom out at all, a 1440 x 900 window (3, least 2) and a 4:3 tablet a step; with 20, that phone and that screen
+  zoom out a step, to 2. Near a map's edge, where the camera stops, the
   far side of the screen may still show beyond the view range, as it does at the automatic zoom.
   - By a pinch: two fingers on the map (`pointerdown` of two touches on the canvas). While they move, the map
     follows them around the middle of the screen (the camera stays on the player), between whole zooms, giving a
