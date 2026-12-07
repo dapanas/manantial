@@ -2568,6 +2568,8 @@ def step_pinch(session, args):
     session.wait(1.5)                    # a walk not stopped would be well on its way by now
     session.js("window.webClient.dropConnection()")
     back_in_game(session, "the lost connection after a pinch over a slow connection")
+    session.until("the game after the reconnection", lambda: session.read("state()")["canAct"]
+                  and not session.read("windows()")["overlay"], 10)
     session.until("the player to stand still", lambda: not session.read("player()")["moving"], 6)
     now = position(session)
     if walks < 2 or max(abs(now[0] - at[0]), abs(now[1] - at[1])) > 1:
