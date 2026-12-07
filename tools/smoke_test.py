@@ -2407,16 +2407,16 @@ def pinch(session, centre, start, end, moves=8, pause=0.03, apart_ms=60, middle=
         session.cdp.call("Input.dispatchTouchEvent", type="touchMove", touchPoints=touch_points(down))
         session.wait(pause)
     seen = middle() if middle else None
-    del down[1]
-    session.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=touch_points(down))
+    # A touchEnd names the fingers lifted (none: all of them).
+    session.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=touch_points({1: down[1]}))
     session.wait(last_held_ms / 1000.0)
     session.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
     return seen
 
 
 def touches(session, kind, down):
-    """Sends the fingers `down` ({id: (x, y)}) as the next touch event: a finger that is not listed any more is
-    lifted, one that is new lands."""
+    """Sends the fingers ({id: (x, y)}) of the next touch event: for touchStart and touchMove those down, a new one
+    landing; for touchEnd those lifted (none: all of them)."""
     session.cdp.call("Input.dispatchTouchEvent", type=kind, touchPoints=touch_points(down))
 
 
@@ -2534,17 +2534,20 @@ def step_pinch(session, args):
 
     # A first finger down long enough to guide the character (400 ms), then the second: the walk it asked for
     # stops where its step ends, far from where the finger pointed.
-    pinch(session, centre, 240, 240, apart_ms=400)
+    pinch(session, centre, 300, 300, apart_ms=400)
     session.until("the player to stop after a pinch begun by a finger that guided", lambda: not session.read("player()")["moving"], 4)
     now = position(session)
-    if max(abs(now[0] - at[0]), abs(now[1] - at[1])) > 1:
+    # The finger pointed some five tiles away; the walk under way when the pinch began (the server's step may be
+    # ahead of the one drawn) ends within two.
+    if max(abs(now[0] - at[0]), abs(now[1] - at[1])) > 2:
         raise Failure("a pinch whose first finger guided the character for 150 ms let it walk on from %s to %s" % (at, now))
     if now != at:
         session.tap(session.read("tilePoint(%d, %d)" % at))
         session.until("the player back on %s" % (at,), lambda: position(session) == at and not session.read("player()")["moving"], 5)
     zoom_at_rest(session)
     before = sent_of(session, ACTION_PACKETS)
-    result.append("a finger that guided for 150 ms before the pinch stopped the character within a tile")
+    result.append("a finger that guided for 150 ms before the pinch, pointing five tiles away, stopped the character "
+                  "at %s, %d tiles from %s" % (now, max(abs(now[0] - at[0]), abs(now[1] - at[1])), at))
 
     # A third finger changes nothing; one of the pinch lifted, the two left pinch on; one lifted and a new one
     # landing beside the one left pinch anew. Nothing taps or walks.
@@ -2562,7 +2565,7 @@ def step_pinch(session, args):
     third = zoom_of(session)["shown"]
     if abs(third - z0 * 1.32) > 0.1:
         raise Failure("a third finger moved the zoom of a pinch to %r (the two fingers ask %.2f)" % (third, z0 * 1.32))
-    touches(session, "touchEnd", {2: (cx + 66, cy), 3: (cx + 80, cy + 200)})
+    touches(session, "touchEnd", {1: (cx - 66, cy)})
     for n in range(1, 5):          # the two left come together: from about 158 px apart to about 79
         touches(session, "touchMove", {2: (cx + 66 - 2 * n, cy), 3: (cx + 80 - 3 * n, cy + 200 - 25 * n)})
         session.wait(0.03)
@@ -2573,7 +2576,7 @@ def step_pinch(session, args):
         raise Failure("the two fingers left after one of a pinch was lifted did not pinch on: %r after %r" % (two_left, third))
     touches(session, "touchStart", {1: (cx - 50, cy)})
     touches(session, "touchStart", {1: (cx - 50, cy), 2: (cx + 50, cy)})
-    touches(session, "touchEnd", {2: (cx + 50, cy)})
+    touches(session, "touchEnd", {1: (cx - 50, cy)})
     session.wait(0.3)
     touches(session, "touchStart", {2: (cx + 50, cy), 4: (cx - 30, cy)})
     for n in range(1, 5):
@@ -2711,12 +2714,16 @@ def step_pinch(session, args):
     phantom_finger(session, centre, 91)
     session.js("document.elementFromPoint(%f, %f).dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 91, "
                "pointerType: 'touch', bubbles: true }))" % (centre["x"], centre["y"]))
+    still, sent = position(session), sent_of(session, ACTION_PACKETS)
+    session.wait(0.6)
+    if position(session) != still or sent_of(session, ACTION_PACKETS) != sent:
+        raise Failure("a finger whose capture was lost went on guiding the character")
     walked, why = tap_free_ground(session, position(session))
     if not walked:
         raise Failure("after a finger's capture was lost, a tap did not walk (%s)" % why)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
-    phantom_finger(session, middle_at(session, at), 92)
-    session.tap_control("settings")
+    phantom_finger(session, middle_at(session, position(session)), 92)
+    session.tap_control("settings")      # at once: before the finger left down would start guiding
     session.until("the settings window", lambda: window_open(session, "settings"), 4)
     session.tap_control("logOut")
     session.until("the login screen", lambda: session.read("windows()")["login"], 6)
