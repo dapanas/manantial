@@ -158,6 +158,7 @@ to this file).
 import argparse
 import base64
 import json
+import math
 import os
 import random
 import re
@@ -2296,6 +2297,605 @@ def step_smooth_camera(session, args):
     shot = camera_at_rest(session)
     if not shot["smooth"]:
         raise Failure("the switch turned on again, the camera says it is not smooth: %r" % shot)
+    return "; ".join(result)
+
+
+# --- zoom ------------------------------------------------------------------------------------------------
+# The player's zoom step over the automatic zoom: by a pinch on the map, by the keys, by Ctrl and the wheel (a
+# mouse's, a trackpad's pinch) and from the settings window. The zoom ends on whole steps only, and a change glides
+# there; only the map scales.
+
+VIEW_RANGE = 14                    # tmwAthena's area_size unless a server changes it (the test world keeps it)
+TILES_ON_SHORT_SIDE = 11           # the automatic zoom fits about this many tiles along the short side
+ACTION_PACKETS = ("CMSG_PLAYER_CHANGE_DEST", "CMSG_NPC_TALK", "CMSG_PLAYER_CHANGE_ACT", "CMSG_ITEM_PICKUP",
+                  "CMSG_PLAYER_INVENTORY_USE")
+
+
+def zoom_of(session):
+    return session.read("zoom()")
+
+
+def expected_zoom(view, view_range=VIEW_RANGE):
+    """The automatic, least and most zoom of a screen of view()'s real pixels, worked out here: the automatic one
+    fits about eleven tiles along the short side; zooming out stops where half the long side would show more than
+    the view range around the player's tile (or at 1), zooming in two steps above the automatic one."""
+    width, height = view["width"], view["height"]
+    automatic = max(1, int(min(width, height) / (TILES_ON_SHORT_SIDE * 32) + 0.5))
+    reach = max(1, math.ceil(max(width, height) / (2 * (view_range + 0.5) * 32)))
+    return automatic, min(automatic, reach), automatic + 2
+
+
+def zoom_at_rest(session, timeout=3.0):
+    """Waits for the zoom to stand on its whole step, with no pinch nor glide under way. Returns zoom()."""
+    return session.until("the zoom to come to rest", lambda: (lambda z: not z["gesture"] and not z["gliding"]
+                         and z["shown"] == z["goal"] and z)(zoom_of(session)), timeout, step=0.05)
+
+
+def record_zoom(session, ms, first=""):
+    """The zoom and the camera of every frame drawn in the next `ms` milliseconds, each with `at`, the page's
+    clock; `first` is JavaScript run in the page as the recording starts."""
+    return json.loads(session.js(
+        "new Promise((done) => { const seen = []; const end = performance.now() + %d; const next = () => { "
+        "const shot = { ...window.webClient.zoom(), camera: window.webClient.camera() }; "
+        "if (!seen.length || seen[seen.length - 1].frame !== shot.frame) seen.push({ ...shot, at: performance.now() }); "
+        "if (performance.now() < end) requestAnimationFrame(next); else done(JSON.stringify(seen)); }; "
+        "next(); %s })" % (ms, first)))
+
+
+def set_zoom_step(session, step):
+    """Sets the zoom step as the settings window would, and waits for the zoom to rest on it."""
+    session.js("window.webClient.setSetting('zoomStep', %d)" % step)
+    return zoom_at_rest(session)
+
+
+def is_whole(value):
+    return abs(value - round(value)) < 1e-9
+
+
+def check_glide(shots, start, goal, what):
+    """A change of zoom glides: from `start` to the whole `goal`, through zooms between the two, never past them,
+    in about a fifth of a second (frames of a loaded machine come late: up to 600 ms), with the camera on the
+    player in every frame. Returns the ms it took."""
+    if not shots:
+        raise Failure("%s: no frame was drawn" % what)
+    last = shots[-1]
+    if last["shown"] != goal or last["gliding"]:
+        raise Failure("%s: the zoom did not end on %r: %r" % (what, goal, {k: last[k] for k in ("shown", "goal", "gliding")}))
+    low, high = min(start, goal), max(start, goal)
+    between = [s["shown"] for s in shots if low < s["shown"] < high]
+    if not between:
+        raise Failure("%s: the zoom went from %r to %r with no frame between: a jump, not a glide (%s)"
+                      % (what, start, goal, [round(s["shown"], 3) for s in shots[:8]]))
+    shown = [s["shown"] for s in shots]
+    if any(not low - 1e-6 <= z <= high + 1e-6 for z in shown):
+        raise Failure("%s: the zoom went outside %r..%r on its way: %s" % (what, low, high, shown))
+    way = 1 if goal > start else -1
+    if any((b - a) * way < -1e-6 for a, b in zip(shown, shown[1:])):
+        raise Failure("%s: the zoom went back and forth on its way to %r: %s" % (what, goal, [round(z, 3) for z in shown]))
+    off = next((s for s in shots if s["camera"] and (s["camera"]["x"], s["camera"]["y"])
+                != (s["camera"]["goal"]["x"], s["camera"]["goal"]["y"])), None)
+    if off:
+        raise Failure("%s: a frame of the glide had the camera away from the player: %r" % (what, off["camera"]))
+    first = next(s for s in shots if s["shown"] != start) if shots[0]["shown"] == start else shots[0]
+    ended = next(s for s in shots if s["shown"] == goal)
+    took = ended["at"] - first["at"]
+    if took > 600:
+        raise Failure("%s: the glide took %d ms" % (what, took))
+    return took
+
+
+def touch_points(points):
+    return [{"x": x, "y": y, "id": i, "radiusX": 8, "radiusY": 8, "force": 1} for i, (x, y) in sorted(points.items())]
+
+
+def pinch(session, centre, start, end, moves=8, pause=0.03, apart_ms=60, middle=None, last_held_ms=0):
+    """Two fingers on a horizontal line through `centre` (CSS pixels), `start` pixels apart, the first one landing
+    `apart_ms` before the second; they move in `moves` moves until they are `end` apart. middle(): called after
+    the last move, with both fingers still down; its value is returned. Then the first finger is lifted, and the
+    second `last_held_ms` later."""
+    cx, cy = centre["x"], centre["y"]
+    down = {1: (cx - start / 2, cy)}
+    session.cdp.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=touch_points(down))
+    session.wait(apart_ms / 1000.0)
+    down[2] = (cx + start / 2, cy)
+    session.cdp.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=touch_points(down))
+    for n in range(1, moves + 1):
+        apart = start + (end - start) * n / moves
+        down = {1: (cx - apart / 2, cy), 2: (cx + apart / 2, cy)}
+        session.cdp.call("Input.dispatchTouchEvent", type="touchMove", touchPoints=touch_points(down))
+        session.wait(pause)
+    seen = middle() if middle else None
+    del down[1]
+    session.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=touch_points(down))
+    session.wait(last_held_ms / 1000.0)
+    session.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+    return seen
+
+
+def free_ground_near(session, me, distances=(3, 2, 4)):
+    """A walkable tile `distances` away from the player in a straight line that no being covers (a being covers its
+    own tile and the two above it), or None."""
+    others = [b for b in session.read("beings()") if not b["dead"]]
+    for distance in distances:
+        for dx, dy in ((distance, 0), (-distance, 0), (0, distance), (0, -distance)):
+            x, y = me["x"] + dx, me["y"] + dy
+            if any(abs(b["x"] - x) <= 1 and -1 <= b["y"] - y <= 3 for b in others):
+                continue
+            if session.read("walkable(%d, %d)" % (x, y)):
+                return x, y
+    return None
+
+
+def tile_on_screen(session, x, y):
+    """The middle of a tile on screen in CSS pixels, worked out here from the camera, the zoom and the screen
+    density, as a finger would find it (the map fills the screen from its top left corner)."""
+    cam, view = camera(session), session.read("view()")
+    z = zoom_of(session)["shown"]
+    return {"x": (x * 32 + 16 - cam["x"]) * z / view["density"], "y": (y * 32 + 16 - cam["y"]) * z / view["density"]}
+
+
+def nothing_done(session, before, at, what):
+    """No walk, attack, talk, pick-up nor item used was sent, the player stands where it stood and no window that a
+    tap opens is open."""
+    after = sent_of(session, ACTION_PACKETS)
+    done = {name: after[name] - before[name] for name in ACTION_PACKETS if after[name] != before[name]}
+    if done:
+        raise Failure("%s sent %r" % (what, done))
+    if position(session) != at:
+        raise Failure("%s moved the player from %s to %s" % (what, at, position(session)))
+    windows = session.read("windows()")
+    opened = [name for name in ("playerMenu", "dialog", "shop", "storage", "trade") if windows.get(name)]
+    if opened:
+        raise Failure("%s opened %s" % (what, ", ".join(opened)))
+
+
+def ui_boxes(session):
+    return {name: session.read("controlBox(%s)" % json.dumps(name)) for name in ("settings", "minimap", "status")}
+
+
+def step_pinch(session, args):
+    """Zooming by a pinch on a phone. The automatic zoom and its limits are those of the screen: two steps in, and
+    out no further than the server's view range (or 1). While two fingers move the map follows them between whole
+    zooms; lifted, the zoom glides to the nearest step within the limits. No finger of a pinch walks, taps or
+    opens anything, also when one lands well before the other or is lifted well after it; over a window a pinch
+    does nothing; the page itself never zooms; names and the HUD keep their size; a tap finds its tile at any
+    zoom. Where the device asks for reduced motion the zoom jumps. The cost of a frame at the least, automatic and
+    most zoom, and at a zoom of 1 on a server whose view range allowed it (simulated)."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    reduced_motion(session, False)
+    start = set_zoom_step(session, 0)
+    view = session.read("view()")
+    automatic, least, most = expected_zoom(view)
+    got = (start["automatic"], start["least"], start["most"], start["viewRange"])
+    if got != (automatic, least, most, VIEW_RANGE):
+        raise Failure("on a %dx%d screen the zoom is automatic %r, least %r, most %r with a view range of %r; worked "
+                      "out here: %r, %r, %r and %r" % ((view["width"], view["height"]) + got + (automatic, least, most, VIEW_RANGE)))
+    if start["shown"] != automatic or start["step"] != 0:
+        raise Failure("with a zoom step of 0 the zoom is %r, not the automatic %r" % (start["shown"], automatic))
+    result = ["%dx%d: automatic %d, least %d, most %d" % (view["width"], view["height"], automatic, least, most)]
+    if not session.js("!document.dispatchEvent(new Event('gesturestart', { cancelable: true, bubbles: true }))"):
+        raise Failure("the page leaves Safari's gesture events to the browser, which zooms the page on a pinch")
+
+    me = session.read("player()")
+    at = (me["x"], me["y"])
+    ground = free_ground_near(session, me)
+    if not ground:
+        raise Skip("no free ground near the player to pinch over")
+    centre = session.read("tilePoint(%d, %d)" % ground)
+    before = sent_of(session, ACTION_PACKETS)
+    names = name_heights(session)
+    hud = ui_boxes(session)
+
+    # One step in: the map follows the fingers between whole zooms, then glides to the nearest step.
+    wanted = automatic + 0.8
+    middle = pinch(session, centre, 90, 90 * wanted / automatic, middle=lambda: zoom_of(session))
+    if not middle["gesture"] or abs(middle["shown"] - wanted) > 0.15:
+        raise Failure("two fingers %.1f times as far apart showed a zoom of %r (gesture %r), not about %.2f"
+                      % (wanted / automatic, middle["shown"], middle["gesture"], wanted))
+    shots = record_zoom(session, 800)
+    took = check_glide(shots, middle["shown"], automatic + 1, "a pinch released at %.2f" % middle["shown"])
+    if zoom_of(session)["step"] != 1 or settings(session).get("zoomStep") != 1:
+        raise Failure("after a pinch one step in, the zoom step is %r and the setting %r" % (
+            zoom_of(session)["step"], settings(session).get("zoomStep")))
+    nothing_done(session, before, at, "a pinch")
+    result.append("a pinch to %.2f followed the fingers and glided to %d in %d ms" % (middle["shown"], automatic + 1, took))
+
+    # A pinch whose first finger waits before the second lands (a tap, about to guide the character), and whose
+    # second stays alone afterwards (as long as a finger that guides): neither taps nor walks.
+    pinch(session, centre, 120, 120 * automatic / (automatic + 1), apart_ms=200, last_held_ms=500)
+    zoom_at_rest(session)
+    session.wait(0.5)
+    nothing_done(session, before, at, "a pinch with a finger down alone before and after it")
+    if zoom_of(session)["shown"] != automatic:
+        raise Failure("a pinch back to the automatic zoom ended at %r" % zoom_of(session)["shown"])
+    result.append("a finger alone 200 ms before and 500 ms after the pinch did nothing")
+
+    # Far past the most: a little give, then the most.
+    middle = pinch(session, centre, 60, 240, middle=lambda: zoom_of(session))
+    if not most <= middle["shown"] <= most + 0.3:
+        raise Failure("fingers four times as far apart showed a zoom of %r, the most being %r" % (middle["shown"], most))
+    if zoom_at_rest(session)["shown"] != most:
+        raise Failure("a pinch far past the most ended at %r" % zoom_of(session)["shown"])
+    nothing_done(session, before, at, "a pinch past the most")
+    session.frames(3)
+    hud_most = ui_boxes(session)
+    if hud_most != hud:
+        raise Failure("the HUD moved or changed its size with the zoom: %r, then %r" % (hud, hud_most))
+    if names:
+        name, height = sorted(names.items())[0]
+        now = name_heights(session).get(name)
+        if now is not None and abs(now - height) > 0.5:
+            raise Failure("the name of %s was %.1f points high at the automatic zoom, %.1f at the most" % (name, height, now))
+        result.append("past the most it stopped at %.2f and ended at %d; the HUD and the name of %s kept their size"
+                      % (middle["shown"], most, name))
+    else:
+        result.append("past the most it stopped at %.2f and ended at %d; the HUD kept its size" % (middle["shown"], most))
+    cost_most = frame_cost(session)[0]
+
+    # A tap at the most zoom finds its tile.
+    target = free_ground_near(session, session.read("player()"), (2, 3))
+    if target:
+        session.tap(tile_on_screen(session, *target))
+        session.until("the player to walk to %s, tapped at a zoom of %d" % (target, most),
+                      lambda: position(session) == target and not session.read("player()")["moving"], 6)
+        result.append("a tap at a zoom of %d walked to its tile %s" % (most, target))
+        session.wait(0.3)
+        set_zoom_step(session, most - automatic)
+        me = session.read("player()")
+        at = (me["x"], me["y"])
+        ground = free_ground_near(session, me) or ground
+        centre = session.read("tilePoint(%d, %d)" % ground)
+        before = sent_of(session, ACTION_PACKETS)
+
+    # Far past the least: the least, which on a phone held upright is the automatic one.
+    middle = pinch(session, centre, 240, 40, middle=lambda: zoom_of(session))
+    if not least - 0.3 <= middle["shown"] <= least + 1e-6:
+        raise Failure("fingers six times closer showed a zoom of %r, the least being %r" % (middle["shown"], least))
+    if zoom_at_rest(session)["shown"] != least:
+        raise Failure("a pinch far past the least ended at %r" % zoom_of(session)["shown"])
+    nothing_done(session, before, at, "a pinch past the least")
+    cost_least = frame_cost(session)[0]
+    set_zoom_step(session, 0)
+    cost_automatic = frame_cost(session)[0]
+
+    # A server whose view range allowed it (simulated): out to a zoom of 1.
+    session.js("window.webClient.setViewRange(40)")
+    try:
+        wide = expected_zoom(view, 40)[1]
+        if zoom_of(session)["least"] != wide:
+            raise Failure("with a view range of 40 tiles the least zoom is %r, worked out here %r" % (zoom_of(session)["least"], wide))
+        pinch(session, centre, 300, 30)
+        if zoom_at_rest(session)["shown"] != wide:
+            raise Failure("with a view range of 40 tiles a pinch far in ended at %r, not %r" % (zoom_of(session)["shown"], wide))
+        cost_wide = frame_cost(session)[0]
+    finally:
+        session.js("window.webClient.setViewRange(null)")
+    rest, kept = zoom_at_rest(session), settings(session).get("zoomStep")
+    if rest["shown"] != max(least, automatic + kept):
+        raise Failure("back to the server's view range, a zoom step of %r shows %r" % (kept, rest["shown"]))
+    nothing_done(session, before, at, "the pinches in")
+    result.append("frame %.1f ms at the least zoom (%d), %.1f at the automatic, %.1f at the most; %.1f at a zoom of %d "
+                  "with a view range of 40 (simulated)" % (cost_least, least, cost_automatic, cost_most, cost_wide, wide))
+    set_zoom_step(session, 0)
+
+    # Over a window: nothing happens to the map, and the page does not zoom.
+    session.tap_control("settings")
+    session.until("the settings window", lambda: window_open(session, "settings"), 4)
+    try:
+        box = session.read("controlBox('settingsWindow')")
+        inside = {"x": box["x"] + box["width"] / 2, "y": box["y"] + min(box["height"] / 2, 200)}
+        middle = pinch(session, inside, 60, min(box["width"] - 20, 220), middle=lambda: zoom_of(session))
+        session.wait(0.3)
+        if middle["gesture"] or zoom_of(session)["shown"] != automatic:
+            raise Failure("a pinch over the settings window zoomed the map: %r" % zoom_of(session))
+        if zoom_of(session)["pageScale"] != 1:
+            raise Failure("a pinch over the settings window zoomed the page: scale %r" % zoom_of(session)["pageScale"])
+    finally:
+        session.tap_control("closeSettings")
+        session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
+    result.append("a pinch over a window did nothing")
+
+    # The browser's own pinch, through its input: the map zooms, the page does not.
+    session.cdp.call("Input.synthesizePinchGesture", x=centre["x"], y=centre["y"], scaleFactor=(automatic + 1.2) / automatic,
+                     relativeSpeed=600, gestureSourceType="touch")
+    rest = zoom_at_rest(session, 4)
+    if rest["shown"] != automatic + 1 or rest["pageScale"] != 1:
+        raise Failure("the browser's own pinch gesture, %.2f times, left the zoom at %r and the page at a scale of %r"
+                      % ((automatic + 1.2) / automatic, rest["shown"], rest["pageScale"]))
+    nothing_done(session, before, at, "the browser's pinch gesture")
+    result.append("the browser's own pinch zoomed the map one step and not the page")
+
+    # Reduced motion: the zoom jumps.
+    reduced_motion(session, True)
+    try:
+        session.frames(2)
+        pinch(session, centre, 120, 120 * (automatic + 0.3) / (automatic + 1))
+        shots = record_zoom(session, 300)
+        if any(not is_whole(s["shown"]) for s in shots) or shots[-1]["shown"] != automatic:
+            raise Failure("with reduced motion, a pinch released at a whole step's third glided: %s"
+                          % [round(s["shown"], 3) for s in shots[:6]])
+    finally:
+        reduced_motion(session, False)
+    nothing_done(session, before, at, "a pinch with reduced motion")
+    result.append("with reduced motion it jumped")
+    set_zoom_step(session, 0)
+    return "; ".join(result)
+
+
+def zoom_key(session, key, code, number, modifiers=0, location=0):
+    """Presses and releases a key by its character and its place (code), as a keyboard of any layout would."""
+    for kind in ("keyDown", "keyUp"):
+        session.cdp.call("Input.dispatchKeyEvent", type=kind, key=key, code=code, windowsVirtualKeyCode=number,
+                         location=location, modifiers=modifiers, text=key if kind == "keyDown" else "")
+
+
+def wheel(session, point, delta, modifiers=0):
+    session.cdp.call("Input.dispatchMouseEvent", type="mouseWheel", x=point["x"], y=point["y"], deltaX=0,
+                     deltaY=delta, modifiers=modifiers)
+
+
+def step_zoom_keys(session, args):
+    """Zooming on a computer: + (Shift and =, or the number pad's) a step in, Shift and - (_) or the number pad's
+    - a step out, each gliding, within the limits; not while typing; Ctrl and + stays the browser's. Ctrl and the
+    wheel: a mouse's notch a step, a trackpad's pinch (small turns) following it and settling on the nearest
+    step; the page never zooms by it, over the map or over a window, and over a window the map does not either.
+    Safari's gesture events (a trackpad's pinch there), fed. The cost of a frame at the least and the automatic
+    zoom."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    session.desktop(True)
+    result = []
+    try:
+        start = set_zoom_step(session, 0)
+        view = session.read("view()")
+        automatic, least, most = expected_zoom(view)
+        if (start["automatic"], start["least"], start["most"]) != (automatic, least, most):
+            raise Failure("on a %dx%d screen the zoom is automatic %r, least %r, most %r; worked out here %r, %r, %r" % (
+                view["width"], view["height"], start["automatic"], start["least"], start["most"], automatic, least, most))
+        result.append("%dx%d: automatic %d, least %d, most %d" % (view["width"], view["height"], automatic, least, most))
+        before = sent_of(session, ACTION_PACKETS)
+        at = position(session)
+        shift = MODIFIERS["Shift"]
+        plus = lambda: zoom_key(session, "+", "Equal", 187, shift)
+        minus = lambda: zoom_key(session, "_", "Minus", 189, shift)
+
+        plus()
+        shots = record_zoom(session, 700)
+        took = check_glide(shots, automatic, automatic + 1, "+")
+        for wanted in range(automatic + 2, most + 2):
+            plus()
+            if zoom_at_rest(session)["shown"] != min(wanted, most):
+                raise Failure("+ pressed again left the zoom at %r, not %r" % (zoom_of(session)["shown"], min(wanted, most)))
+        minus()
+        shots = record_zoom(session, 700)
+        check_glide(shots, most, most - 1, "Shift and -")
+        for wanted in range(most - 2, least - 2, -1):
+            minus()
+            if zoom_at_rest(session)["shown"] != max(wanted, least):
+                raise Failure("Shift and - pressed again left the zoom at %r, not %r" % (zoom_of(session)["shown"], max(wanted, least)))
+        result.append("+ glided a step in %d ms, up to %d; Shift and - down to %d" % (took, most, least))
+        zoom_key(session, "+", "NumpadAdd", 107, location=3)
+        if zoom_at_rest(session)["shown"] != least + 1:
+            raise Failure("the number pad's + left the zoom at %r" % zoom_of(session)["shown"])
+        zoom_key(session, "-", "NumpadSubtract", 109, location=3)
+        if zoom_at_rest(session)["shown"] != least:
+            raise Failure("the number pad's - left the zoom at %r" % zoom_of(session)["shown"])
+        nothing_done(session, before, at, "the zoom keys")
+        if cancels(session, "+", "Equal", ctrlKey=True, shiftKey=True):
+            raise Failure("the client takes Ctrl and + from the browser, whose page zoom it is")
+        if not cancels(session, "+", "Equal", shiftKey=True):
+            raise Failure("the client leaves + to the browser")
+        result.append("the number pad's + and - a step each; Ctrl and + left to the browser")
+        cost_least = frame_cost(session)[0]
+
+        # Not while typing.
+        set_zoom_step(session, 0)
+        press(session, "Enter")
+        session.until("the chat field", lambda: session.read("chat()")["open"], 3)
+        zoom_key(session, "+", "Equal", 187, shift)
+        session.wait(0.4)
+        if zoom_of(session)["goal"] != automatic:
+            raise Failure("+ typed in the chat field zoomed the map")
+        press(session, "Escape")
+        close_chat(session)
+        result.append("+ typed in the chat zoomed nothing")
+        cost_automatic = frame_cost(session)[0]
+
+        # Ctrl and the wheel, over the map.
+        session.js("window.smokeWheels = []; addEventListener('wheel', (e) => smokeWheels.push("
+                   "{ ctrl: e.ctrlKey, prevented: e.defaultPrevented }), { passive: true })")
+        ground = free_ground_near(session, session.read("player()")) or at
+        point = session.read("tilePoint(%d, %d)" % ground)
+        wheel(session, point, -100, MODIFIERS["Control"])
+        shots = record_zoom(session, 700)
+        check_glide(shots, automatic, automatic + 1, "a notch of Ctrl and the wheel")
+        wheel(session, point, 100, MODIFIERS["Control"])
+        if zoom_at_rest(session)["shown"] != automatic:
+            raise Failure("a notch of Ctrl and the wheel back left the zoom at %r" % zoom_of(session)["shown"])
+        wheel(session, point, -100)
+        session.wait(0.4)
+        if zoom_of(session)["goal"] != automatic:
+            raise Failure("the wheel without Ctrl zoomed the map")
+        for _ in range(8):
+            wheel(session, point, -3.5, MODIFIERS["Control"])
+            session.wait(0.02)
+        middle = zoom_of(session)
+        wanted = automatic * math.exp(0.28)
+        if not middle["gesture"] or abs(middle["shown"] - wanted) > 0.15:
+            raise Failure("a trackpad's pinch (Ctrl and small turns of the wheel) showed a zoom of %r (gesture %r), "
+                          "not about %.2f" % (middle["shown"], middle["gesture"], wanted))
+        if zoom_at_rest(session, 3)["shown"] != round(wanted):
+            raise Failure("a trackpad's pinch to %.2f settled at %r" % (middle["shown"], zoom_of(session)["shown"]))
+        wheels = session.js("smokeWheels")
+        loose = [w for w in wheels if w["ctrl"] and not w["prevented"]]
+        if loose:
+            raise Failure("%d of %d turns of Ctrl and the wheel over the map were left to the browser's page zoom"
+                          % (len(loose), len([w for w in wheels if w["ctrl"]])))
+        if any(w["prevented"] for w in wheels if not w["ctrl"]):
+            raise Failure("the client took the wheel without Ctrl from the browser")
+        nothing_done(session, before, at, "Ctrl and the wheel")
+        result.append("Ctrl and the wheel: a notch a step; a trackpad's pinch followed to %.2f and settled at %d; "
+                      "never the page's zoom" % (middle["shown"], round(wanted)))
+
+        # Over a window: neither the map nor the page.
+        set_zoom_step(session, 0)
+        press(session, "F9")
+        session.until("the settings window", lambda: window_open(session, "settings"), 4)
+        try:
+            box = session.read("controlBox('settingsWindow')")
+            inside = {"x": box["x"] + box["width"] / 2, "y": box["y"] + min(box["height"] / 2, 150)}
+            session.js("smokeWheels = []")
+            wheel(session, inside, -100, MODIFIERS["Control"])
+            for _ in range(5):
+                wheel(session, inside, -4, MODIFIERS["Control"])
+            session.wait(0.5)
+            if zoom_of(session)["goal"] != automatic or zoom_of(session)["gesture"]:
+                raise Failure("Ctrl and the wheel over the settings window zoomed the map: %r" % zoom_of(session))
+            if not all(w["prevented"] for w in session.js("smokeWheels")):
+                raise Failure("Ctrl and the wheel over the settings window were left to the browser's page zoom")
+        finally:
+            press(session, "Escape")
+            session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
+        result.append("over a window, nothing")
+
+        # Safari's gesture events, fed over the map.
+        fire = ("(() => { const at = document.elementFromPoint(%f, %f); for (const [type, scale] of [['gesturestart', 1], "
+                "['gesturechange', 1.1], ['gesturechange', %f]]) { const e = new Event(type, { bubbles: true, cancelable: true }); "
+                "Object.defineProperty(e, 'scale', { value: scale }); at.dispatchEvent(e); } })()")
+        session.js(fire % (point["x"], point["y"], (automatic + 0.7) / automatic))
+        middle = zoom_of(session)
+        session.js("(() => { const e = new Event('gestureend', { bubbles: true, cancelable: true }); "
+                   "Object.defineProperty(e, 'scale', { value: %f }); document.elementFromPoint(%f, %f).dispatchEvent(e); })()"
+                   % ((automatic + 0.7) / automatic, point["x"], point["y"]))
+        if not middle["gesture"] or abs(middle["shown"] - (automatic + 0.7)) > 0.05:
+            raise Failure("Safari's gesture events fed with a scale of %.2f showed a zoom of %r" % (
+                (automatic + 0.7) / automatic, middle["shown"]))
+        if zoom_at_rest(session)["shown"] != automatic + 1:
+            raise Failure("Safari's gesture events fed ended at a zoom of %r" % zoom_of(session)["shown"])
+        result.append("Safari's gesture events (fed) zoomed a step")
+        keys = session.read("keys()")
+        if not any("+" in row["keys"] for row in keys):
+            raise Failure("the keys window does not list the zoom keys: %r" % keys)
+        result.append("frame %.1f ms at the least zoom (%d), %.1f at the automatic (%d)" % (cost_least, least, cost_automatic, automatic))
+    finally:
+        set_zoom_step(session, 0)
+        session.desktop(False)
+    return "; ".join(result)
+
+
+def step_zoom_setting(session, args):
+    """The zoom in the settings window, on a phone: its buttons a step in and out, gliding, each off at its limit,
+    and Reset back to the automatic zoom; the step shows, fits on a narrow phone, held sideways and on a computer,
+    and is kept on the device as a step: the page loaded again has it, a turned phone and a computer's screen keep
+    it as near as they allow, and a step a screen does not allow shows as the nearest one."""
+    clear_windows(session)
+    close_chat(session)
+    set_zoom_step(session, 0)
+    automatic, least, most = expected_zoom(session.read("view()"))
+    session.tap_control("settings")
+    session.until("the settings window", lambda: window_open(session, "settings"), 4)
+    result = []
+    try:
+        def shows(step, what):
+            z = zoom_at_rest(session)
+            text = session.read("controlText('settingZoomValue')")
+            wanted = session.read("text('settings.zoomAutomatic')") if step == 0 else ("+%d" % step if step > 0 else "−%d" % -step)
+            if z["step"] != step or z["shown"] != automatic + step or (text or "").strip() != wanted:
+                raise Failure("%s: zoom step %r, zoom %r, the setting says %r; wanted step %d (%r)" % (
+                    what, z["step"], z["shown"], text, step, wanted))
+            off = {name: session.read("controlDisabled(%s)" % json.dumps(name))
+                   for name in ("settingZoomIn", "settingZoomOut", "settingZoomReset")}
+            wanted_off = {"settingZoomIn": automatic + step >= most, "settingZoomOut": automatic + step <= least,
+                          "settingZoomReset": step == 0}
+            if off != wanted_off:
+                raise Failure("%s: the zoom buttons off %r, wanted %r" % (what, off, wanted_off))
+
+        shows(0, "opened")
+        window = session.read("controlBox('settingsWindow')")
+        for name in ("settingZoomIn", "settingZoomOut", "settingZoomReset", "settingZoomValue"):
+            box = session.read("controlBox(%s)" % json.dumps(name))
+            if not box or box["x"] < window["x"] - 0.5 or box["x"] + box["width"] > window["x"] + window["width"] + 0.5:
+                raise Failure("the control %s is not inside the settings window: %r in %r" % (name, box, window))
+            if name != "settingZoomValue" and min(box["width"], box["height"]) < 40:
+                raise Failure("the control %s is too small for a finger: %r" % (name, box))
+        session.tap_control("settingZoomIn")
+        shots = record_zoom(session, 700)
+        took = check_glide(shots, automatic, automatic + 1, "the zoom in button")
+        shows(1, "zoom in tapped")
+        session.tap_control("settingZoomIn")
+        shows(2, "zoom in tapped twice")
+        session.tap_control("settingZoomReset")
+        shows(0, "reset")
+        if least < automatic:
+            session.tap_control("settingZoomOut")
+            shows(-1, "zoom out tapped")
+        result.append("its buttons glided a step in %d ms, stopped at the most, and Reset went back to 0" % took)
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            session.screenshot(args.screenshots / "phone-settings-zoom.png")
+
+        # Kept as a step on the device; on each screen as near as it allows.
+        session.js("window.webClient.setSetting('zoomStep', 1)")
+        shows(1, "set to 1")
+        shapes = [("phone held sideways", dict(PHONE, width=PHONE["height"], height=PHONE["width"])),
+                  ("computer", DESKTOP), ("small computer window", dict(DESKTOP, width=800, height=600)), ("phone", PHONE)]
+        seen = []
+        try:
+            for label, shape in shapes:
+                session.cdp.call("Emulation.setDeviceMetricsOverride", **shape)
+                session.until("the screen of the %s" % label, lambda: abs(session.read("view()")["width"]
+                              - shape["width"] * shape["deviceScaleFactor"]) <= 2, 3)
+                session.frames(3)
+                a, lo, hi = expected_zoom(session.read("view()"))
+                z = zoom_at_rest(session)
+                if (z["automatic"], z["least"], z["most"], z["shown"]) != (a, lo, hi, a + 1):
+                    raise Failure("%s: automatic %r, least %r, most %r, zoom %r; wanted %r, %r, %r and %r with the step "
+                                  "of 1" % (label, z["automatic"], z["least"], z["most"], z["shown"], a, lo, hi, a + 1))
+                box = session.read("controlBox('settingsWindow')")
+                row = [session.read("controlBox(%s)" % json.dumps(n)) for n in ("settingZoomOut", "settingZoomValue",
+                                                                                "settingZoomIn", "settingZoomReset")]
+                if any(not r or r["x"] + r["width"] > box["x"] + box["width"] + 0.5 for r in row):
+                    raise Failure("%s: the zoom controls do not fit in the settings window: %r in %r" % (label, row, box))
+                if args.screenshots:
+                    session.screenshot(args.screenshots / ("settings-zoom-%s.png" % label.replace(" ", "-")))
+                seen.append("%s %d (automatic %d)" % (label, z["shown"], a))
+            # A step the screen does not allow: shown as the nearest it does, kept as it was.
+            session.js("window.webClient.setSetting('zoomStep', -3)")
+            z = zoom_at_rest(session)
+            if z["shown"] != least or settings(session)["zoomStep"] != -3:
+                raise Failure("a step of -3 on a phone shows the zoom %r (least %r) and keeps %r" % (
+                    z["shown"], least, settings(session)["zoomStep"]))
+            shows(least - automatic, "a step of -3 on the phone")
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **DESKTOP)
+            session.until("the computer's screen", lambda: session.read("view()")["width"] == DESKTOP["width"], 3)
+            a, lo, hi = expected_zoom(session.read("view()"))
+            if zoom_at_rest(session)["shown"] != max(lo, a - 3):
+                raise Failure("a step of -3 on a computer shows the zoom %r, not %r" % (zoom_of(session)["shown"], max(lo, a - 3)))
+        finally:
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+            session.wait(0.5)
+        result.append("a step of 1 kept: %s; a step of -3 shows the least on each screen" % ", ".join(seen))
+
+        session.js("window.webClient.setSetting('zoomStep', 2)")
+        zoom_at_rest(session)
+    finally:
+        if window_open(session, "settings"):
+            session.tap_control("closeSettings")
+    # Kept in the browser.
+    load_page_again(session)
+    if settings(session).get("zoomStep") != 2:
+        raise Failure("after loading the page again the zoom step is %r, not 2" % settings(session).get("zoomStep"))
+    login_slot(session)
+    log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+    session.frames(2)
+    z = zoom_at_rest(session)
+    if z["shown"] != z["automatic"] + 2:
+        raise Failure("after loading the page again with a zoom step of 2 the game started at %r" % z["shown"])
+    set_zoom_step(session, 0)
+    result.append("a step of 2 kept after loading the page again")
     return "; ".join(result)
 
 
@@ -15654,6 +16254,9 @@ STEPS = [
     Step("own updates", step_own_updates, "gender beings"),
     Step("stall", step_stall, "walking"),
     Step("smooth camera", step_smooth_camera, "walking map windows"),
+    Step("pinch", step_pinch, "map walking windows"),
+    Step("zoom keys", step_zoom_keys, "map keys windows"),
+    Step("zoom setting", step_zoom_setting, "map windows"),
     Step("camera shake", step_camera_shake, "map effects"),
     Step("death", step_death, "windows chat party items connection"),
     Step("hud bars", step_hud_bars, "windows party connection"),
