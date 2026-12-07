@@ -326,9 +326,12 @@ kept are near the view (`chunksNear`, which the budget never frees) and the slow
 (`worstFrameMs`; `resetMapDrawing()` starts those two again, and the places of `chunksDistinct`), the map's `mask` and its drawn `layers` in order
 (`name`, `mask`, and whether it is `shown`), and its `ambientLayers` (`kind`, `overlay` or `background`, the
 `image`, its `mask`, whether it is `shown` and `loaded`, `keepRatio`, and how far it slid within its image, `x`
-and `y`); `chunkMismatch(x0, y0, x1, y1)` gives how many pixels of that area of tiles the kept chunks draw
+and `y`), and its `minimap` image's build: whether it is `ready`, how many `builds` ended, and of the last one (or the
+one under way) its `slices` (frames), their `ms` of work, the largest (`worstSliceMs`) and the `tiles` it worked out;
+`chunkMismatch(x0, y0, x1, y1)` gives how many pixels of that area of tiles the kept chunks draw
 differently from its tiles painted one by one (`lower` and `upper`, the layers under and over the beings: 0 and
-0 when the chunks are right); `dataKept()` lists the files of the client data the page keeps read. `mapEffects()` gives the effects of the map shown
+0 when the chunks are right); `minimapMismatch()`, how many pixels of the minimap image differ from one built at
+once from every tile and layer shown (0 when it is right; null while a build goes on); `dataKept()` lists the files of the client data the page keeps read. `mapEffects()` gives the effects of the map shown
 (its effect objects and the portal marker of each portal): the `file`, whether it is a `portal`, its `x`, `y`,
 `width` and `height` in pixels, whether its emitters spawn now (`running`; not when far off screen) and how many
 `particles` it spawned are alive. `theme()` gives the theme as the drawing uses it (colors by name of `js/theme.js`, as

@@ -396,7 +396,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   client changes map within that packet's handler: handled at once, that mask would land on the map left and the new one would stay at 1. The beings
   around, the PvP map flag and the PvP channel come only after the client's `CMSG_MAP_LOADED`
   (`clif_parse_LoadEndAck`), so they never met that race. A change paints again, the next time each is drawn, only the kept chunks with a tile of a
-  layer that came or went, and the minimap once; the others stay as they are. The Mana client stops drawing
+  layer that came or went, and the minimap image where such a layer paints (see "Minimap"); the others stay as they are. The Mana client stops drawing
   the beings too when the fringe layer itself is masked out; here they are still drawn. A client
   that draws every layer shows what it should not: a layer the map keeps hidden for a script (`visible="0"` with mask 2 on the base
   map `003-1`) showed from the start. What it adds to memory: a name and a mask per layer.
@@ -1132,7 +1132,12 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   respected.
 - Minimap: at the top right it shows the surroundings, with one dot per being (the local player in white, NPCs in
   yellow, monsters in red, other players in blue); tapping it enlarges it and shows the whole map. The terrain
-  is the real map in miniature, one pixel per tile (`GameMap.minimapImage()`).
+  is the real map in miniature, one pixel per tile (`GameMap.minimapImage()`): the average color of what is painted
+  on each tile. It is built a part per frame, at most 3 ms of one (`GameMap.buildMinimap`), so a map as large as a
+  whole town (880 x 810 tiles, six layers: about 70 ms of work on a Raspberry Pi 5) stalls no frame; until it is
+  built (some twenty frames on that map) the minimap shows no terrain. Each tile of a tileset is read once for the map,
+  alone; a mask change builds it again only where a layer that came or went paints, showing the last image
+  meanwhile. What it keeps: four bytes per tile, and its canvas.
   Party members have a party dot, in the party color of their names (`--minimap-party`), a little larger than
   another player's, on the minimap and on the enlarged one: every other member on the map played, wherever it
   is on it. One in sight is drawn where its being is, as it walks, dead or alive (that is where to go and

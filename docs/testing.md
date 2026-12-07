@@ -41,7 +41,8 @@ monster, one that announces, one whose lines carry text codes, one that lends eq
 those of the storage, the gender and the skills), a corner with monsters, a portal between the two maps and a script that gives a
 new character the coins and items the steps use. It has no art nor XML of its own.
 
-- `test-world/world.json` is its single source: maps, starting tile, NPCs, portals.
+- `test-world/world.json` is its single source: maps, starting tile, NPCs, portals, and a map as large as a whole town
+  that is only drawn (`largeMap`, the test API's `viewMap`).
 - `test-world/generate.py` writes the maps and the NPC scripts from it (`--check` only compares).
 - `test-world/install.sh --serverdata DIR --target DIR` puts the world together for a tmwAthena server from a
   clone of the server data, without touching that clone.
@@ -87,7 +88,7 @@ test-world/smoke.sh --group map --log /tmp/map.log
 | `windows` | Bag, status, quests, settings, license notice, install card, hover card, changes of the screen, the death card, the HUD's bars | A window, the HUD's layout, the style sheet, the canvas's size, the cards over the map |
 | `notices` | Notices of refusals, announcements, the message of the day | Notices, announcements, a text of a refusal |
 | `effects` | Effects, status effects, floating text, missiles | Particles, the effects' data, status icons |
-| `map` | Tiles, chunks, masks, covered beings, map effects, ambient layers, a map change, the smooth camera, the camera shake and the zoom | The map's reading or drawing, chunks, a map change, the camera |
+| `map` | Tiles, chunks, masks, covered beings, map effects, ambient layers, the minimap image of a map as large as a whole town, a map change, the smooth camera, the camera shake and the zoom | The map's reading or drawing, chunks, a map change, the camera |
 | `beings` | Names, sprites, replacements, covered beings, the hover card, catalog files that include others, monster HP bars | How a being is drawn: sprites, dyes, names, equipment shown |
 | `attacking` | The fight, PvP, missiles, floating text, monster HP bars | Targets, attacking, PvP, what a blow shows |
 | `gender` | Players of each gender in view and what each wears; what the server tells the local player about itself; its own gender changed by an NPC, kept through the character selection and a reconnection | Which body, hair or piece a gender gets; the local player's look |
