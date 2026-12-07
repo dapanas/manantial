@@ -2550,9 +2550,36 @@ def step_pinch(session, args):
         session.tap(session.read("tilePoint(%d, %d)" % at))
         session.until("the player back on %s" % (at,), lambda: position(session) == at and not session.read("player()")["moving"], 5)
     zoom_at_rest(session)
-    before = sent_of(session, ACTION_PACKETS)
     result.append("a finger that guided for 150 ms before the pinch, pointing five tiles away, stopped the character "
                   "at %s, %d tiles from %s" % (now, max(abs(now[0] - at[0]), abs(now[1] - at[1])), at))
+
+    # The same over a slow connection: the server's answer to the walk held back, so the character has not
+    # started when the second finger lands. The walk asked for is stopped all the same: where the server has
+    # the player (the reconnection after a lost connection brings it) is within a tile of where it stood.
+    asked = lambda: sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",))["CMSG_PLAYER_CHANGE_DEST"]
+    session.js("window.webClient.loseMapPackets([], ['SMSG_WALK_RESPONSE'])")
+    try:
+        before_walks = asked()
+        pinch(session, centre, 300, 300, apart_ms=400)
+        session.wait(0.3)
+        walks = asked() - before_walks
+    finally:
+        session.js("window.webClient.loseMapPackets()")
+    session.wait(1.5)                    # a walk not stopped would be well on its way by now
+    session.js("window.webClient.dropConnection()")
+    back_in_game(session, "the lost connection after a pinch over a slow connection")
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 6)
+    now = position(session)
+    if walks < 2 or max(abs(now[0] - at[0]), abs(now[1] - at[1])) > 1:
+        raise Failure("with the walk's answer held back, a pinch begun by a guiding finger sent %d destination(s) and "
+                      "the server has the player on %s, from %s" % (walks, now, at))
+    if now != at:
+        session.tap(session.read("tilePoint(%d, %d)" % at))
+        session.until("the player back on %s" % (at,), lambda: position(session) == at and not session.read("player()")["moving"], 5)
+    zoom_at_rest(session)
+    centre = middle_at(session, ground)
+    before = sent_of(session, ACTION_PACKETS)
+    result.append("with the walk's answer held back the walk was stopped too (the server has the player on %s)" % (now,))
 
     # A third finger changes nothing; one of the pinch lifted, the two left pinch on; one lifted and a new one
     # landing beside the one left pinch anew. Nothing taps or walks.
@@ -3084,6 +3111,15 @@ def game_file_says(view_range):
             "'application/json' } }); }; })()" % json.dumps(view_range))
 
 
+def config_says(view_range):
+    """JavaScript for a page about to load: its config.json also says viewRange, for every server it lists."""
+    return ("(() => { const fetched = window.fetch; window.fetch = async (...args) => { const answer = await fetched(...args); "
+            "if (!String(args[0]).endsWith('config.json') || !answer.ok) return answer; const config = await answer.clone().json(); "
+            "config.viewRange = %s; for (const one of config.servers || []) one.viewRange = %s; "
+            "return new Response(JSON.stringify(config), { status: 200, headers: { 'Content-Type': 'application/json' } }); }; })()"
+            % (json.dumps(view_range), json.dumps(view_range)))
+
+
 def step_game_view_range(session, args):
     """The view range a game's server has (tmwAthena's area_size, which the server never tells) comes from the game
     file's viewRange: with 20, a phone of 1170 x 2532 real pixels zooms out a step, to 2, and the map memory holds,
@@ -3115,6 +3151,24 @@ def step_game_view_range(session, args):
         if view["width"] == 1170 and view["height"] == 2532 and least != 2:
             raise Failure("with viewRange 20 a phone of 1170 x 2532 cannot zoom out to 2: least %d" % least)
         result.append("viewRange 20: on %dx%d the least zoom is %d (automatic %d)" % (view["width"], view["height"], least, automatic))
+        # The server's own entry in the deployment's config.json wins over the game file: 18 there.
+        added.append(session.cdp.call("Page.addScriptToEvaluateOnNewDocument", source=config_says(18))["identifier"])
+        load_page_again(session)
+        login_slot(session)
+        log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+        session.frames(3)
+        z = set_zoom_step(session, -10)
+        own = expected_zoom(view, 18)[1]
+        if (z["viewRange"], z["least"]) != (18, own):
+            raise Failure("with viewRange 20 in the game file and 18 in the server's entry, the view range is %r and the "
+                          "least zoom %r, not 18 and %d" % (z["viewRange"], z["least"], own))
+        session.cdp.call("Page.removeScriptToEvaluateOnNewDocument", identifier=added.pop())
+        load_page_again(session)
+        login_slot(session)
+        log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+        session.frames(3)
+        z = set_zoom_step(session, -10)
+        result.append("18 in the server's entry of config.json won over the game file: least zoom %d" % own)
         if session.js("window.webClient.dataHas(%s)" % json.dumps("maps/%s.tmx" % LARGE_MAP)):
             played = session.read("state()")["map"]
             me = session.read("player()")
@@ -3212,6 +3266,33 @@ def step_npc_names(session, args):
     finally:
         feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": guard["id"], "char name": shown})
         feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": sign["id"], "char name": ""})
+
+    # Name completion offers the one and never the other's empty name.
+    open_chat(session)
+    try:
+        session.js("window.webClient.setChatInput(%s)" % json.dumps(shown[:2]))
+        press(session, "Tab")
+        session.until("Tab to complete %r" % shown, lambda: chat_input(session).strip() == shown, 3)
+        session.js("window.webClient.setChatInput('#')")
+        press(session, "Tab")
+        session.wait(0.3)
+        if chat_input(session) != "#":
+            raise Failure("Tab after # completed %r" % chat_input(session))
+        session.js("window.webClient.setChatInput('')")
+    finally:
+        close_chat(session)
+    result.append("Tab completed %r and nothing after #" % shown)
+
+    # A line whose " : " is no signature: the nameless NPC's "#Note : a" and the named one's "Note : b" (a name it
+    # does not have) are said whole.
+    before = len(chat_lines(session))
+    session.js("window.webClient.receivePacket('SMSG_BEING_CHAT', {'block id': %d}, %s)" % (sign["id"], json.dumps("#Note : a")))
+    session.js("window.webClient.receivePacket('SMSG_BEING_CHAT', {'block id': %d}, %s)" % (guard["id"], json.dumps("Note : b")))
+    session.frames(2)
+    lines = [(l["speaker"], l["text"]) for l in chat_lines(session)[before:] if l["kind"] == "npc"]
+    if lines != [("", "#Note : a"), (shown, "Note : b")]:
+        raise Failure("lines with a \" : \" that is no signature were said as %r" % lines)
+    result.append("a \" : \" that is no signature kept in the line")
 
     # The target, with names over the map off (only the target's shows): N picks the nearest NPC, the one just
     # talked to; it shows its name only if it has one.
@@ -11487,6 +11568,42 @@ def step_map_memory(session, args):
                     session.js("window.webClient.setViewRange(null)")
                 set_zoom_step(session, 0)
             view_map(session, played, (me["x"], me["y"]))
+        # Zoomed out, in, and out again within a moment (a pinch back and forth): what the view near it kept zoomed
+        # out stays for a while, so the second zoom out paints nothing again; a few seconds still, the budget is
+        # the smaller view's again.
+        if session.js("window.webClient.dataHas(%s)" % json.dumps("maps/%s.tmx" % LARGE_MAP)):
+            session.js("window.webClient.setViewRange(40)")
+            try:
+                view_map(session, LARGE_MAP, (60, 100))
+                set_zoom_step(session, -10)
+                for x in (80, 100):              # a pinch out while walking: more chunks kept than a still view needs
+                    session.frames(3)
+                    view_map(session, LARGE_MAP, (x, 100))
+                session.frames(5)
+                out = session.read("mapDrawing()")
+                if out["chunks"] <= 32:
+                    raise Failure("%s; zoomed out on %s only %d chunks were kept: nothing to tell" % ("; ".join(result), LARGE_MAP, out["chunks"]))
+                painted = out["chunksPainted"]
+                set_zoom_step(session, 0)
+                session.frames(3)
+                kept = session.read("mapDrawing()")["chunks"]
+                if kept < out["chunks"]:
+                    raise Failure("%s; zoomed in, %d of the %d chunks kept zoomed out were freed at once" % (
+                        "; ".join(result), out["chunks"] - kept, out["chunks"]))
+                set_zoom_step(session, -10)
+                session.frames(5)
+                again = session.read("mapDrawing()")["chunksPainted"] - painted
+                if again > 4:
+                    raise Failure("%s; zoomed in and out again within a moment, %d chunks were painted again" % ("; ".join(result), again))
+                set_zoom_step(session, 0)
+                small = session.until("the budget to shrink once the zoom stays in", lambda: (lambda d: d["chunkBudget"] <= 32
+                                      and d["chunks"] <= d["chunkBudget"] and d)(session.read("mapDrawing()")), 8)
+                result.append("zoomed out (%d chunks kept), in (%d kept) and out again: %d chunks painted again; still for a "
+                              "while, the budget back to %d" % (out["chunks"], kept, again, small["chunkBudget"]))
+            finally:
+                session.js("window.webClient.setViewRange(null)")
+                set_zoom_step(session, 0)
+                view_map(session, played, (me["x"], me["y"]))
         # Animated tiles in chunks freed and painted again: on a base map's water, after a walk away that frees them.
         if session.js("window.webClient.dataHas(%s)" % json.dumps("maps/%s.tmx" % WATER_MAP)):
             x, y = WATER_AT
