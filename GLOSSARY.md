@@ -811,7 +811,8 @@ _Avoid_: zoom level, zoom offset, scale factor
 **View range**:
 How far from the local player, in tiles each way, the server tells of beings and floor items (tmwAthena's
 `area_size`, 14 unless the server changed it). The server never tells the client: a game whose server changed it
-says it in its game file (`viewRange`). Zooming out stops where half the screen's long side would show
+says it in its game file (`viewRange`), and a deployment one of its servers whose range is another in that
+server's entry of `config.json`. Zooming out stops where half the screen's long side would show
 more than that, so nothing on screen is outside it while the player stands in the middle; near a map's edge,
 where the camera stops, the far side of the screen may still show some of it.
 _Avoid_: sight radius, draw distance, area (alone)
