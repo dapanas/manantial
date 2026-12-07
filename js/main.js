@@ -8315,8 +8315,9 @@ window.webClient = {
   },
   /** The files of the client data read and kept for the page (texts, XML and images, dyed ones apart), by path. */
   dataKept: () => [...new Set([...resources.cache.keys()].filter((key) => /^[txi]:/.test(key)).map((key) => key.slice(2)))],
-  /** Starts again the measures of mapDrawing() that keep the worst so far: chunksMost and worstFrameMs. */
-  resetMapDrawing: () => { worstFrame = 0; world.map.stats.most = world.map.kept; },
+  /** Starts again the measures of mapDrawing() that keep the worst so far, chunksMost and worstFrameMs, and the
+   *  places counted in chunksDistinct. */
+  resetMapDrawing: () => { worstFrame = 0; world.map.stats.most = world.map.kept; world.map.stats.places.clear(); },
   /** The effects of the map shown (its effect objects, and the portal marker of each portal): the `file`, whether
    *  it is a `portal`, its place and size in pixels (`x`, `y`, `width`, `height`), whether its emitters spawn now
    *  (`running`: not when far off screen) and how many `particles` it spawned are alive. */
