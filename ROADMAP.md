@@ -55,8 +55,7 @@ Without these a game built on the base data cannot be played whole.
   brings what is typed within what can be moved: those two have `−`, `+` and a button for all of it.
 - **More settings.** A volume for notifications, how many ambient layers to draw, turning map effects and
   portal markers off (the Mana client has all of them).
-- **The target's animated cursor** in three sizes and two colors (`actorsprite.cpp` `loadTargetCursor`), and an
-  NPC's name cut at its `#`.
+- **The target's animated cursor** in three sizes and two colors (`actorsprite.cpp` `loadTargetCursor`).
 - **Bouncing damage text**, and the damage a monster took added up beside its name.
 - **The gender mark by a name.** The Mana client's "Show gender" setting adds ♀ or ♂ after a player's name
   (`being.cpp` `updateName`); here nothing marks it. Choosing a gender is not the client's to offer: the

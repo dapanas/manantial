@@ -460,7 +460,13 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   by side) are stacked, as the Mana client moves a text that would cover another (`textmanager.cpp`,
   `TextManager::place`): a name goes just below the names in its way, never sideways, so it stays under its own
   being; they are placed in the order of the beings' ids, so a name moves only when it starts or stops being in
-  the way, never back and forth while beings walk (the smoke test's `name overlap` step). An administrator's name shows in green,
+  the way, never back and forth while beings walk (the smoke test's `name overlap` step). An NPC's name is shown
+  up to its first `#`, as the Mana client's (`being.cpp`, `Being::setName`): `Guard#2` is Guard under it, in the
+  hover card, as the target, in its chat lines, in its shop's title and in name completion, and `#Sign` has no name
+  at all, no label and no hover card, and its lines no speaker. tmwAthena already sends it cut (`clif.cpp`, the
+  name answer, and `battle_get_name`, which signs `npctalk`); a server that sends the whole name is cut by the
+  client the same way, and an NPC's line counts as signed when what comes before its ` : ` cuts to its name (the
+  smoke test's `npc names` step, with `--unnamed-npc` and `--suffixed-npc`). An administrator's name shows in green,
   as in the Mana client: the player packets carry the GM level the server lets others see (`gm bits`; tmwAthena
   sends a client of version 8, as this one, the level itself, and an older one 0x80, the only value the Mana
   client tests). Green follows the rule by which the server gives an old client 0x80: a level of 60, or of 99
