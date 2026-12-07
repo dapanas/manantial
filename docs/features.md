@@ -283,7 +283,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   random, as in the Mana client. The stats are not distributed: every character starts with the game file's
   `startingStats`. What the server refuses (a name that is taken or not valid, a hair it does not accept)
   shows on the screen, and the person tries again without logging in again.
-- Map with layers, collision and a camera that follows the character; integer zoom according to the screen.
+- Map with layers, collision and a camera that follows the character, at a whole zoom: the automatic zoom of the
+  screen (about eleven tiles along its short side) plus the player's zoom step (see "Zoom" below).
   The camera never leaves the map, and a map smaller than the screen is centred. The smooth camera (a setting, on
   by default) catches up with the local player with a soft delay, as the Mana client's (`gui/viewport.cpp`,
   `Viewport::draw`): every 10 ms it covers a sixteenth of what is left (its `scrollLaziness` of 16, no dead zone),
@@ -298,6 +299,41 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   change does not shake. With the setting off the camera is on the player in every frame and never shakes.
   The drawing follows the screen every frame, also when it changes without a resize event (a window taken to
   a screen of another density, the browser's zoom, a turned phone whose layout settles late), so the names, bars and markers over beings never keep an old screen density.
+- Zoom: the player zooms the map in whole steps over the automatic zoom, so the art stays sharp, and only the map
+  scales: names, bars, quest markers, speech bubbles, floating text and the HUD keep their size in points. Up to two
+  steps in; out no further than the server's view range: tmwAthena tells a client of the beings and floor items
+  within `area_size` tiles of its player each way (a square; `map.hpp` `AREA_SIZE`, `clif.cpp`), 14 unless its
+  `battle_athena.conf` changes it, which nothing tells the client, so it takes 14. The least zoom is the smallest
+  whole one at which half the screen's long side shows no more than 14.5 tiles around the player's tile (the tile
+  itself and 14 on each side), and never under 1 nor over the automatic zoom: a phone held upright or sideways (390
+  x 844 points at density 3: automatic 3, least 3) and a 1920 x 1080 screen (automatic 3, least 3) cannot zoom out
+  at all, a 1440 x 900 window (3, least 2) and a 4:3 tablet a step. Near a map's edge, where the camera stops, the
+  far side of the screen may still show beyond the view range, as it does at the automatic zoom.
+  - By a pinch: two fingers on the map (`pointerdown` of two touches on the canvas). While they move, the map
+    follows them around the middle of the screen (the camera stays on the player), between whole zooms, giving a
+    quarter of a step past a limit before it holds; when one is lifted the zoom settles on the nearest whole step
+    within the limits. The second finger cancels what the first one started (a tap, guiding the character); no
+    finger of the pinch taps, walks, attacks, talks or opens anything, also one left down after it, until all are
+    lifted. Over a window or the HUD a pinch does nothing to the map. The page itself never zooms: `user-scalable=no`
+    (which Chrome and Firefox follow), `touch-action: none` on the map, and Safari's `gesturestart`,
+    `gesturechange` and `gestureend` cancelled on the whole page (Safari on an iPhone ignores `user-scalable=no`).
+  - On a computer: `+` (Shift and `=` on many keyboards) a step in, `Shift` and `-` (the key that types `_`) a step
+    out, and the number pad's `+` and `-` (by their place, `NumpadAdd` and `NumpadSubtract`; the number pad's `-`
+    is no longer shortcut 11, which the Mana client's `-` is not either). `-` and `=` alone stay the shortcuts 11
+    and 12. Ctrl and the wheel over the map: a mouse's notch (a turn of 50 CSS pixels or more, or one counted in
+    lines or pages) a step; smaller turns, what Chrome and Firefox hand over for a trackpad's pinch, are a pinch
+    that settles 160 ms after the last one. Safari's gesture events over the map are a trackpad's pinch there (a
+    Mac, an iPad with a trackpad). While playing, Ctrl and the wheel never zoom the page, over the map or over a
+    window; Ctrl and `+`, `-` and `0` stay the browser's zoom of the page, which makes the HUD and the windows
+    larger, as the screen density changing does.
+  - From the settings window (see below): `−` and `+`, the step shown ("Automatic" for 0, else `+1`, `−1`…), each
+    button off at its limit, and Reset.
+  Every change of step glides from the zoom shown to the new one in 220 ms (easing out), the camera on the player
+  in every frame; where the device asks for reduced motion it jumps. The step is a setting kept on the device
+  (`zoomStep`, -10 to 2), not the zoom: a turned phone, another window or another screen keeps it as near as it
+  allows, showing a step it does not allow as the nearest one it does while keeping the one chosen. The Mana
+  client's scale (its video settings: "Auto" or a whole 1x, 2x…; `video.cpp`, `VideoSettings::scale`) is whole too,
+  but scales its interface with the map, keeps at least 640 x 400 logical pixels and has no pinch nor key.
   The layers under and over the beings are painted in chunks of 16 x 16 tiles, each with the part that reaches
   into it of the tall tiles of the three rows below and of the wide tiles of the columns to its left (so a tile wider than 32 px in a chunk's last column, such as a 64 px tile of the base map `099-7`, shows
   whole); the fringe layer, drawn every frame with the beings, takes the same from beside and below the
@@ -1215,8 +1251,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   the client stays silent and the settings window says so. Not measured on a real device.
 - Settings window (`F9`, the Mana client's key, or the "Settings" button under "Quests"): sound on or off, the
   volume of the music and of the sound effects, whether names and speech bubbles show over the map (with
-  names off, only the target's shows; with bubbles off, the chat keeps the lines), the smooth camera, and "Keep
-  whispers on this device" (see "Kept whispers"). It
+  names off, only the target's shows; with bubbles off, the chat keeps the lines), the smooth camera, the zoom
+  (see "Zoom"), and "Keep whispers on this device" (see "Kept whispers"). It
   takes effect at once and is kept in the browser's storage (`js/settings.js`), for whoever uses that browser;
   where storage is blocked it lasts for the page. The smooth camera, while the person has not touched its
   switch, follows the device: off where it asks for reduced motion (`prefers-reduced-motion: reduce`).
@@ -1288,6 +1324,7 @@ The death card is no overlay: while dead the chat and the windows open as always
 | `F11` | The party window. A browser goes full screen with this key: while playing the client always cancels that, also from a text field or over a dialog, where the key does nothing (what a real browser then does is for a test by hand; `keys.html` asks for it) |
 | `F7` | Open or close the chat |
 | Alt + `1` to `0`, `-`, `=` | Show one of the first twelve emotes (also in a dialog or a shop, and while dead; not on an overlay) |
+| `+`, Shift + `-` | Zoom the map a step in or out (see "Zoom"); also the number pad's `+` and `-`. Ctrl and the wheel over the map zoom too |
 | Alt + arrows | Turn without walking (`CMSG_PLAYER_CHANGE_DIR`, as the Mana client's Alt + arrow); the players around see it (`SMSG_BEING_CHANGE_DIRECTION`). Not while walking, nor in a dialog, a shop or the trade window |
 | Up, Down (in the chat field) | Bring back the lines typed before in the session |
 | Tab (in the chat field) | Complete a name or a command; again, the next match |

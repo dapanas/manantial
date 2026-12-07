@@ -55,6 +55,9 @@ Without these a game built on the base data cannot be played whole.
   brings what is typed within what can be moved: those two have `−`, `+` and a button for all of it.
 - **More settings.** A volume for notifications, how many ambient layers to draw, turning map effects and
   portal markers off (the Mana client has all of them).
+- **The view range from the server.** The zoom stops zooming out at tmwAthena's `area_size` of 14 tiles, which a
+  server may change in its `battle_athena.conf` and never tells: with it, phones and 16:9 screens cannot zoom out
+  at all. A deployment option (per server) would let a server with a larger range zoom out further.
 - **The target's animated cursor** in three sizes and two colors (`actorsprite.cpp` `loadTargetCursor`), and an
   NPC's name cut at its `#`.
 - **Bouncing damage text**, and the damage a monster took added up beside its name.

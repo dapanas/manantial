@@ -38,10 +38,20 @@ be had (`musicError`), the sounds `playing` and the last ones `played` (`file`, 
 settings' volumes, `at` the page's clock in ms); `playMusic(file)` plays a file of the music folder as entering a
 map that names it would, `playSound(file)` plays a file of the sfx folder at full volume (on the login screen
 too, once the page was touched), and `state()` carries the map's `music`. For the settings: `settings()` gives `sound`,
-`music`, `effects`, `names`, `bubbles` and `smoothCamera`; `setSetting(name, value)` moves a control as a person would;
-`forgetSetting('smoothCamera')` forgets that the person chose, so the setting follows the device again; the
-controls are `settings` (the button), `closeSettings`, `settingSound`, `settingMusic`, `settingEffects`,
-`settingNames`, `settingBubbles` and `settingCamera`, and `windows()` says whether `settings` is open.
+`music`, `effects`, `names`, `bubbles`, `smoothCamera`, `keepWhispers` and `zoomStep`; `setSetting(name, value)`
+moves a control as a person would (the zoom step as its buttons would, gliding, but to any step, kept as it is
+also where the screen allows less); `forgetSetting('smoothCamera')` forgets that the person chose, so the setting
+follows the device again; the controls are `settings` (the button), `settingsWindow` (the window), `closeSettings`,
+`settingSound`, `settingMusic`, `settingEffects`, `settingNames`, `settingBubbles`, `settingCamera`,
+`settingZoomOut`, `settingZoomIn`, `settingZoomReset` and `settingZoomValue` (the step shown), and `windows()` says
+whether `settings` is open. `controlDisabled(name)` says whether a control takes no tap (`null`: no such control).
+For the zoom: `zoom()` gives the zoom of the last frame drawn: the one `shown` (between two whole ones while a
+pinch lasts or a glide goes on), the whole `goal` it ends on, the screen's `automatic` zoom, the `least` and
+`most` it allows, the `step` shown (`goal` minus `automatic`; the setting `zoomStep` keeps the one chosen, which
+may be beyond what this screen allows), whether a pinch is under way (`gesture`) or a glide (`gliding`), the
+`viewRange` in tiles, the page's own zoom as the browser has it (`pageScale`, 1 unless the page itself was
+zoomed) and the `frame` it belongs to. `setViewRange(tiles)` simulates a server whose view range is that many
+tiles (`null`: 14, tmwAthena's unless a server changes it).
 For the camera: `camera()` gives the camera of the last frame drawn, in map pixels: the map pixel at the top left
 of the screen (`x`, `y`), how much of the map the screen shows (`width`, `height`), where the camera is heading
 (`goal`: `x`, `y` once at rest, the local player in the middle unless the map ends first), whether it is `smooth`

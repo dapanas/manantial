@@ -12,7 +12,7 @@ file server takes with `--game`: a name, texts, icons and a theme (see [the game
 
 ## Status
 
-It plays: login and account creation, several characters, walking by touch and by keyboard, NPC dialogs and
+It plays: login and account creation, several characters, walking by touch and by keyboard, zooming the map by a pinch, keys or the wheel, NPC dialogs and
 shops, storage, quests, the equipment window and outfits, skills and spells (typed or on the shortcut bar), fighting monsters and other players, dying with the game still in view, trade, parties
 (with their members on the minimap), chat with tabs, whispers, item links and emotes, sound, and coming back by itself after a
 lost connection (also opening again by itself a connection whose handshake is held on the way), and it offers
