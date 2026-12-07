@@ -11269,8 +11269,13 @@ def step_map_memory(session, args):
                           % ("; ".join(result), wrong))
         result.append("budget %d chunks; back at the start the chunks match the tiles" % d["chunkBudget"])
         # Zoomed out: at the least zoom, and at a zoom of 1 where a server's view range allowed it (simulated, as
-        # a server with a larger area_size would). The view is larger: more chunks near it, which the budget keeps.
-        for label, view_range in (("at the least zoom", None), ("at the least zoom with a view range of 40 (simulated)", 40)):
+        # a server with a larger area_size would), on the map played and on a large base map. The view is larger:
+        # the budget grows with it to hold every chunk near the view, so none is freed while near and painted again
+        # (thrash): a sweep paints each chunk once per row of the sweep that reaches it, at most.
+        cases = [("at the least zoom", None, played), ("at the least zoom with a view range of 40 (simulated)", 40, played)]
+        if session.js("window.webClient.dataHas(%s)" % json.dumps("maps/%s.tmx" % LARGE_MAP)):
+            cases.append(("on %s at the least zoom with a view range of 40 (simulated)" % LARGE_MAP, 40, LARGE_MAP))
+        for label, view_range, name in cases:
             if view_range:
                 session.js("window.webClient.setViewRange(%d)" % view_range)
             try:
@@ -11279,20 +11284,31 @@ def step_map_memory(session, args):
                     result.append("%s: it is the automatic zoom (%d) on this screen" % (label, z["shown"]))
                     continue
                 rows_down = max(1, int(view["height"] / z["shown"] / 32))
-                view_map(session, played, (me["x"], me["y"]))
+                view_map(session, name, (me["x"], me["y"]) if name == played else (5, 5))
                 session.wait(0.5)
                 session.js("window.webClient.resetMapDrawing()")
-                frames, seconds = sweep_map(session, played, list(range(rows_down // 2, height, rows_down)) + [height - 1])
+                size = session.read("mapDrawing()")
+                rows = list(range(rows_down // 2, size["height"], rows_down)) + [size["height"] - 1]
+                frames, seconds = sweep_map(session, name, rows)
                 d = session.read("mapDrawing()")
-                result.append("%s (%d): %d chunks at most against a budget of %d (%d near the view), %d painted, %d freed; "
-                              "worst frame %.1f ms" % (label, z["shown"], d["chunksMost"], d["chunkBudget"], d["chunksNear"],
-                                                       d["chunksPainted"], d["chunksFreed"], d["worstFrameMs"]))
-                if d["chunksMost"] > max(d["chunkBudget"], d["chunksNear"]):
-                    raise Failure("%s; more than the budget and the chunks near the view" % "; ".join(result))
+                # Thrash: chunks freed while the sweep still needed them and painted again. A sweep's row reaches the
+                # chunks of its view and those 8 tiles around it, and the next row, coming back the other way,
+                # some of the same: with the budget holding what is near the view, a chunk is painted at most twice.
+                most_painted = 2 * d["chunksDistinct"]
+                result.append("%s (zoom %d, %dx%d): %d chunks at most against a budget of %d (%d near the view); %d painted "
+                              "of %d places (at most %d without thrash), %d freed; worst frame %.1f ms" % (
+                                  label, z["shown"], size["width"], size["height"], d["chunksMost"], d["chunkBudget"],
+                                  d["chunksNear"], d["chunksPainted"], d["chunksDistinct"], most_painted, d["chunksFreed"],
+                                  d["worstFrameMs"]))
+                if d["chunksMost"] > d["chunkBudget"]:
+                    raise Failure("%s; more than the budget" % "; ".join(result))
+                if d["chunksPainted"] > most_painted:
+                    raise Failure("%s; chunks freed while near the view and painted again" % "; ".join(result))
             finally:
                 if view_range:
                     session.js("window.webClient.setViewRange(null)")
                 set_zoom_step(session, 0)
+            view_map(session, played, (me["x"], me["y"]))
         # Animated tiles in chunks freed and painted again: on a base map's water, after a walk away that frees them.
         if session.js("window.webClient.dataHas(%s)" % json.dumps("maps/%s.tmx" % WATER_MAP)):
             x, y = WATER_AT
@@ -11317,6 +11333,7 @@ def step_map_memory(session, args):
     return "; ".join(result)
 
 
+LARGE_MAP = "031-3"                  # a base map of 320 x 320 tiles, swept zoomed out by the map memory step
 MASK_MAP, MASK_AT, MASK_TILE, MASK_BIT = "029-2", (31, 22), (31, 27), 4   # a base map's carpet shown by mask 4
 
 
