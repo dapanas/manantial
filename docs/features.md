@@ -1134,10 +1134,12 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   yellow, monsters in red, other players in blue); tapping it enlarges it and shows the whole map. The terrain
   is the real map in miniature, one pixel per tile (`GameMap.minimapImage()`): the average color of what is painted
   on each tile. It is built a part per frame, at most 3 ms of one (`GameMap.buildMinimap`), so a map as large as a
-  whole town (880 x 810 tiles, six layers: about 70 ms of work on a Raspberry Pi 5) stalls no frame; until it is
-  built (some twenty frames on that map) the minimap shows no terrain. Each tile of a tileset is read once for the map,
+  whole town (880 x 810 tiles, six layers: about 70 ms of work on a Raspberry Pi 5) stalls no frame; while the first
+  build goes on (some twenty frames on that map) its rows show as they end, the minimap's background below them. Each tile of a tileset is read once for the map,
   alone; a mask change builds it again only where a layer that came or went paints, showing the last image
-  meanwhile. What it keeps: four bytes per tile, and its canvas.
+  meanwhile. What it keeps: four bytes per tile, and its canvas. What is kept by gid (the average colors, the
+  tilesets used) stops 65536 gids past the last tileset's first one: a gid beyond is of no tileset and draws
+  nothing, so a damaged map naming an absurd gid costs no memory for it.
   Party members have a party dot, in the party color of their names (`--minimap-party`), a little larger than
   another player's, on the minimap and on the enlarged one: every other member on the map played, wherever it
   is on it. One in sight is drawn where its being is, as it walks, dead or alive (that is where to go and

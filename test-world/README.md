@@ -8,7 +8,7 @@ data, and its monsters and items are rows of The Mana World's server data.
 |---|---|
 | `world.json` | The only place where the world is described: maps, starting tile, NPCs, monsters, portals, what every character is given, the test accounts |
 | `generate.py` | Writes `client/` and `server/` from `world.json`; `--check` fails if they are stale |
-| `client/maps/` | The two maps as the client draws them (`.tmx`), and `test-large.tmx`, as large as a whole town (880 x 810 tiles, six layers in base64 and zlib), which the server does not have: the smoke test only draws it |
+| `client/maps/` | The two maps as the client draws them (`.tmx`), and `test-large.tmx`, as large as a whole town (880 x 810 tiles, six layers in base64 and zlib, one tile with an absurd gid), which the server does not have: the smoke test only draws it; `generate.py --check` compares its layers by the tiles they hold |
 | `client/catalogs/`, `client/catalogs-plain/` | Two tiny sets of client data (monsters, NPCs, an effect and four items, no art) whose files include one another every way the client must follow, with the item index `tools/serve.py` builds of the first; only the steps `catalog includes` and `genders in view` read them |
 | `server/world/map/` | The same maps as the server reads them (`.wlk`), the list of scripts and the NPC scripts |
 | `game/` | An example of a game folder for `serve.py --game`: `game.json` and a small theme sheet |

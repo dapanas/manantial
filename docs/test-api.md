@@ -326,7 +326,7 @@ kept are near the view (`chunksNear`, which the budget never frees) and the slow
 (`worstFrameMs`; `resetMapDrawing()` starts those two again, and the places of `chunksDistinct`), the map's `mask` and its drawn `layers` in order
 (`name`, `mask`, and whether it is `shown`), and its `ambientLayers` (`kind`, `overlay` or `background`, the
 `image`, its `mask`, whether it is `shown` and `loaded`, `keepRatio`, and how far it slid within its image, `x`
-and `y`), and its `minimap` image's build: whether it is `ready`, how many `builds` ended, and of the last one (or the
+and `y`), and its `minimap` image's build: whether it is `ready`, how many tiles of the first build already show (`shownTiles`), how many `builds` ended, and of the last one (or the
 one under way) its `slices` (frames), their `ms` of work, the largest (`worstSliceMs`) and the `tiles` it worked out;
 `chunkMismatch(x0, y0, x1, y1)` gives how many pixels of that area of tiles the kept chunks draw
 differently from its tiles painted one by one (`lower` and `upper`, the layers under and over the beings: 0 and
