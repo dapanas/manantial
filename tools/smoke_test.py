@@ -3205,6 +3205,23 @@ def step_game_view_range(session, args):
     if session.read("zoom()")["viewRange"] != VIEW_RANGE:
         raise Failure("the page loaded again with the game's own file has a view range of %r" % session.read("zoom()")["viewRange"])
     set_zoom_step(session, 0)
+    # Through the file server: its server list (serve.py --servers, the test world's servers.json) gives the
+    # test world's server a viewRange of 16, and none to the other, which keeps the game's.
+    if args.servers_url:
+        other = Session(args.cdp_port, args.servers_url)
+        try:
+            other.until("the server choice", lambda: other.read("controlBox('serverOption:1')"), 15)
+            seen = []
+            for at in (1, 0):
+                other.tap_control("serverOption:%d" % at)
+                other.until("the server %d chosen" % at, lambda: other.read("servers()")["servers"][at]["chosen"], 3)
+                seen.append(other.read("zoom()")["viewRange"])
+            if seen != [16, VIEW_RANGE]:
+                raise Failure("through serve.py's server list, the view ranges of the test world's server and the other "
+                              "are %r, not [16, %d]" % (seen, VIEW_RANGE))
+        finally:
+            other.close()
+        result.append("through serve.py's server list: 16 for the test world's server, %d for the other" % VIEW_RANGE)
     return "; ".join(result)
 
 
