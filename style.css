@@ -1195,6 +1195,16 @@ button.danger:active { background: var(--danger-strong); }
 #settings input[type="range"] { width: 100%; height: 44px; margin: 0; accent-color: var(--accent); }
 :is(#settings, #party-sharing) input:disabled { opacity: 0.4; }
 #settings output { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+/* The zoom: its name, then - step + and Reset, which go under the name where the row has no room for them. */
+#setting-zoom { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 10px; min-height: 48px;
+  padding: 2px 0; border-top: 1px solid var(--border); }
+#setting-zoom-label { flex: 1 1 auto; }
+#setting-zoom-steps { display: flex; align-items: center; gap: 4px; }
+#setting-zoom button { min-height: 44px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#setting-zoom-steps button { width: 44px; padding: 0; font-size: 22px; line-height: 1; }
+#setting-zoom-reset { padding: 0 14px; }
+#setting-zoom button:disabled { opacity: 0.4; }
+#settings #setting-zoom-value { min-width: 5.5em; text-align: center; color: var(--text); font-weight: 600; }
 #settings-sound-note { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--accent-surface); color: var(--accent-strong); font-size: 14px; }
 .settings-help { margin: 8px 0 0; color: var(--text-muted); font-size: 13px; }
 #settings-session { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 2px solid var(--border); }

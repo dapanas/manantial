@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright © 2026 Daniel Pérez and contributors
 // The settings of the client on this device (the settings window): sound, the volume of the music and of the
-// sound effects, whether names and speech bubbles show over the map, whether the camera is smooth, and whether
-// whisper tabs are kept on the device. They
+// sound effects, whether names and speech bubbles show over the map, whether the camera is smooth, whether
+// whisper tabs are kept on the device, and the zoom step. They
 // belong to whoever uses the browser, not to an account, and are kept in its storage; where storage is blocked
 // they last for the page.
 
@@ -18,7 +18,19 @@ export const DEFAULT_SETTINGS = {
   bubbles: true,                   // speech bubbles over whoever speaks (the chat keeps the lines anyway)
   smoothCamera: true,              // the camera follows with a soft delay and shakes on death (false: glued)
   keepWhispers: true,              // the whisper tabs and their lines kept on the device, per account (whispers.js)
+  zoomStep: 0,                     // whole steps of zoom over (in) or under (out) the automatic zoom
 };
+
+// The whole numbers a number setting takes: what is asked for or found stored is rounded and kept within them.
+// The zoom step's are wider than any screen allows (main.js keeps the zoom within the screen's own limits), so
+// a step kept on one screen survives another that allows less.
+export const ZOOM_STEPS_IN = 2;
+const RANGES = { music: [0, 100], effects: [0, 100], zoomStep: [-10, ZOOM_STEPS_IN] };
+
+function inRange(name, value) {
+  const [least, most] = RANGES[name];
+  return Math.max(least, Math.min(most, Math.round(Number(value)))) || 0;
+}
 
 // Settings that follow the device until the person chooses: what each is worth meanwhile. Asked on every read,
 // so a device that changes its mind (the system's "reduce motion" switched) is followed at once.
@@ -41,19 +53,17 @@ export class Settings {
         }
       }
     } catch { /* storage blocked or damaged: the defaults */ }
-    for (const name of ['music', 'effects']) {
-      this.values[name] = Math.max(0, Math.min(100, Math.round(this.values[name]))) || 0;
-    }
+    for (const name of Object.keys(RANGES)) this.values[name] = inRange(name, this.values[name]);
   }
 
   get(name) {
     return Object.hasOwn(DEVICE_DEFAULTS, name) && !this.chosen.has(name) ? DEVICE_DEFAULTS[name]() : this.values[name];
   }
 
-  /** Changes one setting and keeps them all. Returns the value kept (a volume is a whole number 0 to 100). */
+  /** Changes one setting and keeps them all. Returns the value kept (a number is a whole one within its range). */
   set(name, value) {
     if (!Object.hasOwn(DEFAULT_SETTINGS, name)) return undefined;
-    if (typeof DEFAULT_SETTINGS[name] === 'number') value = Math.max(0, Math.min(100, Math.round(Number(value)))) || 0;
+    if (typeof DEFAULT_SETTINGS[name] === 'number') value = inRange(name, value);
     else value = !!value;
     this.values[name] = value;
     this.chosen.add(name);

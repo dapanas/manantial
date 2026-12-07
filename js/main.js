@@ -24,7 +24,7 @@ import { equipmentBoxes, fitting, wearable } from './equipment.js';
 import { Outfits, OUTFITS, itemsToWear } from './outfits.js';
 import { IgnoreList } from './ignored.js';
 import { Sound } from './audio.js';
-import { Settings } from './settings.js';
+import { Settings, ZOOM_STEPS_IN } from './settings.js';
 import { theme, readTheme, rainbow } from './theme.js';
 import { VersionCheck, pageVersion } from './version.js';
 import { installSteps, isInstalledApp, installedModeQueries, InstallNotNow, installPrompt } from './install.js';
@@ -1969,7 +1969,159 @@ function resizeCanvas() {
     canvas.width = width;
     canvas.height = height;
   }
-  zoom = Math.max(1, Math.round(Math.min(width, height) / (TILES_ON_SHORT_SIDE * TILE)));
+  fitZoom(width, height);
+}
+
+// --- zoom ------------------------------------------------------------------------------------------------
+// The zoom is the automatic zoom (about eleven tiles along the short side of the screen) plus the player's zoom
+// step, a setting. It ends on whole numbers only, so the art stays sharp: up to ZOOM_STEPS_IN steps in, and out
+// no further than the view range nor a zoom of 1. A pinch (two fingers on the map, or a trackpad's) shows the
+// zooms between while it lasts, and settles on the nearest step; every change of step glides there in
+// ZOOM_GLIDE_MS, or jumps where the device asks for reduced motion. A screen that changes gets its new zoom at
+// once, as the camera jumps. Only the map scales: what is drawn over it in points (names, bars, markers, speech
+// bubbles) and the HUD keep their size. The Mana client's scale (video settings: "Auto" or a whole 1x, 2x...;
+// video.cpp, VideoSettings::scale) is also whole, but scales its interface with the map and has no pinch.
+
+// tmwAthena tells a client of the beings and floor items within area_size tiles of its player each way, a
+// square (map.hpp, AREA_SIZE; clif.cpp, map_foreachinarea), 14 unless the server's battle_athena.conf changes it
+// (tools/config.py's default) and nothing tells the client otherwise. Zooming out stops where half the long side
+// of the screen would show more than that around the player's tile.
+const VIEW_RANGE = 14;
+const ZOOM_GLIDE_MS = 220;
+const ZOOM_GIVE = 0.25;          // how far past a limit, in steps, a pinch still shows the zoom before it holds
+const WHEEL_NOTCH = 50;          // a turn of the wheel this large or more (CSS pixels) is a mouse's notch: a step
+const WHEEL_PINCH_ENDS_MS = 160; // a trackpad's pinch (small turns of the wheel with Ctrl) ends after this long
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+let viewRange = VIEW_RANGE;      // the test API may simulate a server with another
+let zoomLimits = { automatic: 2, least: 1, most: 2 + ZOOM_STEPS_IN };
+let zoomGoal = 0;                // the whole zoom of the step chosen, where the zoom ends (0: none yet)
+let zoomGlide = null;            // {from, start}: the zoom gliding from `from` to zoomGoal since `start` (page clock)
+let zoomGesture = null;          // while a pinch lasts: {from: the zoom it started at, scale, source, timer}
+const mapTouches = new Map();    // the fingers on the map: pointer id -> {x, y}
+let pinchFingers = null;         // the two fingers of a pinch on the map: {ids, apart: how far apart they started}
+let pinchLeftover = false;       // a finger of a pinch is still down: it neither taps nor guides the character
+
+/** The whole zoom nearest to `wanted` that the screen allows. */
+function wholeZoom(wanted) {
+  return Math.max(zoomLimits.least, Math.min(zoomLimits.most, Math.round(wanted)));
+}
+
+/** The automatic zoom and the limits of a screen of width x height real pixels, and the zoom of the step kept on
+ *  it. A step the screen does not allow shows as the nearest one it does, and stays kept as it was. */
+function fitZoom(width, height) {
+  const automatic = Math.max(1, Math.round(Math.min(width, height) / (TILES_ON_SHORT_SIDE * TILE)));
+  const reach = Math.max(1, Math.ceil(Math.max(width, height) / (2 * (viewRange + 0.5) * TILE)));
+  zoomLimits = { automatic, least: Math.min(automatic, reach), most: automatic + ZOOM_STEPS_IN };
+  const goal = wholeZoom(automatic + settings.get('zoomStep'));
+  if (goal === zoomGoal) return;
+  zoomGoal = goal;
+  zoomGlide = null;
+  if (!zoomGesture) zoom = goal;
+  drawZoomSetting();
+}
+
+/** The player chose another zoom (by a pinch, a key, the wheel, the settings window): its step is kept, and the
+ *  zoom glides from the one shown to the nearest whole one allowed. */
+function chooseZoom(wanted) {
+  const goal = wholeZoom(wanted);
+  settings.set('zoomStep', goal - zoomLimits.automatic);
+  zoomGoal = goal;
+  zoomGlide = zoom === goal || reducedMotion.matches ? null : { from: zoom, start: performance.now() };
+  if (!zoomGlide && !zoomGesture) zoom = goal;
+  drawZoomSetting();
+}
+
+/** The zoom a pinch shows: the one it started at times its scale, held a little past the limits. */
+function pinchZoom() {
+  const wanted = zoomGesture.from * zoomGesture.scale;
+  const { least, most } = zoomLimits;
+  const give = (past) => ZOOM_GIVE * (1 - 1 / (1 + past));
+  if (wanted > most) return most + give(wanted - most);
+  if (wanted < least) return least - give(least - wanted);
+  return wanted;
+}
+
+function startPinch(source) {
+  if (zoomGesture) clearTimeout(zoomGesture.timer);
+  zoomGesture = { from: zoom, scale: 1, source, timer: 0 };
+  zoomGlide = null;
+}
+
+/** The pinch ended: the zoom settles on the nearest step from where the pinch left it. */
+function endPinch() {
+  if (!zoomGesture) return;
+  clearTimeout(zoomGesture.timer);
+  zoom = pinchZoom();
+  zoomGesture = null;
+  chooseZoom(zoom);
+}
+
+/** Called every frame: the zoom of this frame, while a pinch lasts or a glide goes on. */
+function updateZoom(now) {
+  if (zoomGesture) {
+    zoom = pinchZoom();
+  } else if (zoomGlide) {
+    const done = Math.max(0, Math.min(1, (now - zoomGlide.start) / ZOOM_GLIDE_MS));
+    zoom = done >= 1 ? zoomGoal : zoomGlide.from + (zoomGoal - zoomGlide.from) * (1 - (1 - done) ** 3);
+    if (done >= 1) zoomGlide = null;
+  } else {
+    zoom = zoomGoal;
+  }
+}
+
+/** A second finger landed on the map: what the first one started (a tap, guiding the character) is cancelled, and
+ *  the two pinch. A third finger changes nothing. */
+function startTouchPinch() {
+  if (pinchFingers) return;
+  const [a, b] = [...mapTouches.values()];
+  pinchFingers = { ids: [...mapTouches.keys()].slice(0, 2), apart: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
+  finger = null;
+  hideHoverCard();
+  startPinch('touch');
+}
+
+function movePinch() {
+  const [a, b] = pinchFingers.ids.map((id) => mapTouches.get(id));
+  if (zoomGesture && zoomGesture.source === 'touch') zoomGesture.scale = Math.hypot(a.x - b.x, a.y - b.y) / pinchFingers.apart;
+}
+
+/** Ctrl and the wheel while playing: never the page's zoom. Over the map, a mouse's notch is a step, and smaller
+ *  turns (a trackpad's pinch, which browsers hand over so) are a pinch that ends when they stop. */
+function onWheel(e) {
+  if (!e.ctrlKey || !world || $('game-screen').hidden) return;
+  e.preventDefault();
+  if (e.target !== canvas || (zoomGesture && zoomGesture.source !== 'wheel')) return;
+  const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+  if (!pixels) return;
+  if (!zoomGesture && Math.abs(pixels) >= WHEEL_NOTCH) { chooseZoom(zoomGoal - Math.sign(pixels)); return; }
+  if (!zoomGesture) startPinch('wheel');
+  const { least, most } = zoomLimits;
+  zoomGesture.scale = Math.max((least - 1 + ZOOM_GIVE) / zoomGesture.from || 0.01,
+    Math.min((most + 1) / zoomGesture.from, zoomGesture.scale * Math.exp(-pixels / 100)));
+  clearTimeout(zoomGesture.timer);
+  zoomGesture.timer = setTimeout(endPinch, WHEEL_PINCH_ENDS_MS);
+}
+
+/** Safari's gesture events: a trackpad's pinch over the map (on a Mac, an iPad), never the page's zoom (Safari on
+ *  an iPhone ignores the page's user-scalable=no). A pinch of fingers on the map is followed by its touches. */
+function onGesture(e) {
+  e.preventDefault();
+  if (!world || $('game-screen').hidden) return;
+  if (e.type === 'gesturestart') {
+    if (e.target === canvas && !mapTouches.size && !zoomGesture) startPinch('gesture');
+    return;
+  }
+  if (!zoomGesture || zoomGesture.source !== 'gesture') return;
+  if (typeof e.scale === 'number' && e.scale > 0) zoomGesture.scale = e.scale;
+  if (e.type === 'gestureend') endPinch();
+}
+
+function setUpZoom() {
+  window.addEventListener('wheel', onWheel, { passive: false });
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(type, onGesture, { passive: false });
+  // The device asks for reduced motion meanwhile: a glide under way ends at once.
+  reducedMotion.addEventListener('change', () => { if (reducedMotion.matches && zoomGlide) { zoomGlide = null; zoom = zoomGoal; } });
 }
 
 let frameCount = 0;
@@ -1994,6 +2146,7 @@ function frame(now) {
     // The screen can change without a resize event (a window taken to a screen of another density, a turned
     // phone whose layout settles later): the drawing follows it every frame.
     resizeCanvas();
+    updateZoom(now);
     followFinger(now);
     followKeys(now);
     world.update(elapsed);
@@ -2584,7 +2737,7 @@ const KEYS_HELP = [
   [['H'], 'keys.hide'], [['F1'], 'keys.help'], [['F2'], 'keys.status'], [['F3'], 'keys.bag'], [['F4'], 'keys.equipment'],
   [['O'], 'keys.outfits'], [['keys.outfitKeys'], 'keys.putOnOutfit'], [['F5'], 'keys.skills'],
   [['F9'], 'keys.settings'], [['F11'], 'keys.party'], [['F6'], 'keys.minimap'], [['F7'], 'keys.chatWindow'], [['[', ']'], 'keys.chatTabs'], [['Alt + 1 – 0', '-', '='], 'keys.emotes'],
-  [['keys.altArrows'], 'keys.turn'],
+  [['keys.altArrows'], 'keys.turn'], [['+', 'keys.zoomOutKey'], 'keys.zoom'],
 ];
 
 function keysHelp() {
@@ -2862,7 +3015,15 @@ function onKeyDown(e) {
     e.preventDefault();          // so the arrows do not scroll the page
     return;
   }
-  if (e.ctrlKey) return;         // Ctrl + anything else is the browser's
+  if (e.ctrlKey) return;         // Ctrl + anything else is the browser's (Ctrl and + its own zoom of the page)
+  // + (Shift and = on many keyboards) and _ (Shift and -), or the number pad's + and -: the zoom, a step at a
+  // time. The - and = keys alone are the shortcuts' 11 and 12, as in the Mana client, which has no zoom.
+  const zoomWay = e.key === '+' ? 1 : e.key === '_' || e.code === 'NumpadSubtract' ? -1 : 0;
+  if (zoomWay && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    chooseZoom(zoomGoal + zoomWay);
+    return;
+  }
   // The number keys, - and = trigger the shortcuts, as in the Mana client, while the shortcut bar is on screen.
   const place = SHORTCUT_KEYS.indexOf(key);
   if (place >= 0 && place < shownPlaces() && !$('shortcut-bar').hidden && !panelInTheWay()) {
@@ -3008,24 +3169,51 @@ const HOLD_STEP_MS = 150;        // how often to look again at where the finger 
 let finger = null;               // {id, x0, y0, x, y, t0, guiding, next, last}
 
 function setUpTouches() {
+  // Every finger on the map is followed: two pinch (the zoom), and none of a pinch taps or guides until all are
+  // lifted.
   canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') {
+      mapTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* no capture: it is followed while over the map */ }
+      if (mapTouches.size >= 2) { startTouchPinch(); return; }
+      if (pinchLeftover) return;
+    }
     if (finger || (e.pointerType === 'mouse' && e.button !== 0)) return;
     finger = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
       t0: performance.now(), guiding: false, next: 0, last: null };
     try { canvas.setPointerCapture(e.pointerId); } catch { /* no capture: it is followed while over the map */ }
   });
   canvas.addEventListener('pointermove', (e) => {
+    const touch = mapTouches.get(e.pointerId);
+    if (touch) {
+      touch.x = e.clientX;
+      touch.y = e.clientY;
+      if (pinchFingers && pinchFingers.ids.includes(e.pointerId)) movePinch();
+    }
     if (!finger || finger.id !== e.pointerId) return;
     finger.x = e.clientX;
     finger.y = e.clientY;
   });
+  const lifted = (e) => {
+    if (!mapTouches.delete(e.pointerId)) return;
+    if (pinchFingers && pinchFingers.ids.includes(e.pointerId)) {
+      pinchFingers = null;
+      pinchLeftover = true;
+      if (zoomGesture && zoomGesture.source === 'touch') endPinch();
+    }
+    if (!mapTouches.size) pinchLeftover = false;
+  };
   canvas.addEventListener('pointerup', (e) => {
+    lifted(e);
     if (!finger || finger.id !== e.pointerId) return;
     const wasGuiding = finger.guiding;
     finger = null;
     if (!wasGuiding) onTap(e.clientX, e.clientY);
   });
-  canvas.addEventListener('pointercancel', (e) => { if (finger && finger.id === e.pointerId) finger = null; });
+  canvas.addEventListener('pointercancel', (e) => {
+    lifted(e);
+    if (finger && finger.id === e.pointerId) finger = null;
+  });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
@@ -3400,7 +3588,8 @@ function setUpStatus() {
 
 // --- settings --------------------------------------------------------------------------------------------
 // The settings of this device: sound, the two volumes, the names and speech bubbles over the map, the smooth
-// camera, and whether whisper tabs are kept on the device. Each control takes effect at once and is kept (settings.js).
+// camera, the zoom step, and whether whisper tabs are kept on the device. Each control takes effect at once and is
+// kept (settings.js).
 
 const SETTING_INPUTS = { sound: 'setting-sound-input', music: 'setting-music-input', effects: 'setting-effects-input',
   names: 'setting-names-input', bubbles: 'setting-bubbles-input', smoothCamera: 'setting-camera-input',
@@ -3417,6 +3606,17 @@ function drawSettings() {
     $(SETTING_INPUTS[name]).disabled = !settings.get('sound');
   }
   $('settings-sound-note').hidden = sound.supported;
+  drawZoomSetting();
+}
+
+/** The zoom row of the settings window: the step shown on this screen ("Automatic" for 0), its buttons off at
+ *  the screen's limits and Reset off at 0. */
+function drawZoomSetting() {
+  const step = zoomGoal - zoomLimits.automatic;
+  $('setting-zoom-value').textContent = step === 0 ? t('settings.zoomAutomatic') : step > 0 ? `+${step}` : `−${-step}`;
+  $('setting-zoom-in').disabled = zoomGoal >= zoomLimits.most;
+  $('setting-zoom-out').disabled = zoomGoal <= zoomLimits.least;
+  $('setting-zoom-reset').disabled = step === 0;
 }
 
 /** Changes a setting as its control would, and applies it. */
@@ -3440,6 +3640,9 @@ function setUpSettings() {
     if (world && !panelInTheWay()) openWindow('settings', drawSettings);
   });
   $('close-settings').addEventListener('click', () => { $('settings').hidden = true; updateButtons(); });
+  $('setting-zoom-in').addEventListener('click', () => chooseZoom(zoomGoal + 1));
+  $('setting-zoom-out').addEventListener('click', () => chooseZoom(zoomGoal - 1));
+  $('setting-zoom-reset').addEventListener('click', () => chooseZoom(zoomLimits.automatic));
   $('change-character').addEventListener('click', changeCharacter);
   $('log-out').addEventListener('click', logOut);
 }
@@ -6800,6 +7003,7 @@ function init() {
     $('login-button').disabled = false;
   });
   setUpTouches();
+  setUpZoom();
   setUpHoverCard();
   setUpKeyboard();
   setUpSound();
@@ -6853,7 +7057,8 @@ const TEST_CONTROLS = {
   shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', shopLess: 'shop-less', overlayButton: 'overlay-button',
   settings: 'open-settings', closeSettings: 'close-settings', settingSound: 'setting-sound',
   settingMusic: 'setting-music-input', settingEffects: 'setting-effects-input', settingNames: 'setting-names',
-  settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs', chatNote: 'chat-note',
+  settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', settingsWindow: 'settings', settingZoomIn: 'setting-zoom-in',
+  settingZoomOut: 'setting-zoom-out', settingZoomReset: 'setting-zoom-reset', settingZoomValue: 'setting-zoom-value', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs', chatNote: 'chat-note',
   chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
   creationName: 'creation-name', creationPreviousStyle: 'creation-previous-style', creationNextStyle: 'creation-next-style',
   creationCreate: 'creation-create', creationBack: 'creation-back', bagShortcut: 'bag-shortcut', equipmentBag: 'equipment-bag', outfitsBag: 'outfits-bag', placeChoice: 'place-choice-card', placeChoiceCancel: 'place-choice-cancel',
@@ -7673,6 +7878,8 @@ window.webClient = {
     return opacity;
   },
   controlText: (name) => { const element = testElement(name); return element ? element.textContent : null; },
+  /** Whether a named control is disabled (a button that takes no tap); null when there is no such control. */
+  controlDisabled: (name) => { const element = testElement(name); return element ? !!element.disabled : null; },
   /** A text as the page shows it now, in its language and with the game's changes: text('password.unknown'). */
   text: (key, values = {}) => t(key, values),
   /** Raw keys still visible on the page: a text that was never translated shows up as "group.key". */
@@ -8146,8 +8353,26 @@ window.webClient = {
    *  whether it is `shaking`, the map's size (`mapWidth`, `mapHeight`) and the `frame` it was drawn in (as
    *  state().frames counts them). */
   camera: () => (cameraShown ? { ...cameraShown, goal: { ...cameraShown.goal } } : null),
-  /** Changes a setting as moving its control would (a volume from 0 to 100, or a switch). */
+  /** The zoom of the last frame: the one `shown` (between two whole ones during a pinch or a glide), the whole
+   *  `goal` it ends on, the `automatic` zoom of the screen, the `least` and `most` it allows, the zoom `step` shown
+   *  (goal minus automatic; the setting zoomStep keeps the one chosen, which may be beyond what this screen
+   *  allows), whether a pinch is under way (`gesture`) or a glide (`gliding`), the `viewRange` in tiles, the
+   *  page's own zoom (`pageScale`, the browser's: 1 unless the page itself was zoomed) and the `frame`. */
+  zoom: () => ({ shown: zoom, goal: zoomGoal, automatic: zoomLimits.automatic, least: zoomLimits.least,
+    most: zoomLimits.most, step: zoomGoal - zoomLimits.automatic, gesture: !!zoomGesture, gliding: !!zoomGlide,
+    viewRange, pageScale: window.visualViewport ? visualViewport.scale : 1, frame: frameCount }),
+  /** Simulates a server whose view range is `tiles` (null: the one tmwAthena has unless changed, 14). */
+  setViewRange: (tiles) => { viewRange = tiles > 0 ? Number(tiles) : VIEW_RANGE; resizeCanvas(); },
+  /** Changes a setting as moving its control would (a volume from 0 to 100, or a switch); the zoom step as its
+   *  buttons would (the zoom glides there), but to any step, kept as it is even where the screen allows less. */
   setSetting: (name, value) => {
+    if (name === 'zoomStep') {
+      chooseZoom(zoomLimits.automatic + Number(value));
+      settings.set('zoomStep', value);
+      resizeCanvas();
+      drawZoomSetting();
+      return;
+    }
     const input = $(SETTING_INPUTS[name]);
     if (!input) return;
     if (input.type === 'checkbox') input.checked = !!value; else input.value = String(value);
