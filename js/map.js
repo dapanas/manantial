@@ -10,6 +10,10 @@
 export const TILE = 32;
 const CHUNK = 16;                  // tiles per side of each already painted map chunk
 const GID_MASK = 0x1fffffff;       // clears the flip flags
+// Gids past the last tileset's first one by more than this are of no tileset (none has that many tiles: 65536 tiles
+// of 32 x 32 pixels are an image of 8192 x 8192). What is kept by gid stops there: a damaged map may name gids up to
+// GID_MASK, and arrays that long would take from 512 MiB to 4 GiB.
+const TILESET_TILES_MOST = 65536;
 // Animated tiles whose frame changed at once in a chunk past which the whole chunk is painted again instead of
 // each one alone. Measured in a headless Chromium on a Raspberry Pi 5: a tile alone 0.02 to 0.05 ms (a clip and
 // every layer's tiles around it), a whole chunk 3 to 6.5 ms; they cost the same at about 100 tiles.
@@ -52,8 +56,9 @@ async function decompress(bytes, format) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** The gids of a layer. `met` ({flags}: a byte per gid, grown as needed), if given, gets a 1 for each gid the
- *  layer has: the tilesets a map uses are found from it without another pass over every tile. */
+/** The gids of a layer. `met` ({flags: a byte per gid, grown as needed up to limit; past: a set of the gids from
+ *  limit on}), if given, gets each gid the layer has: the tilesets a map uses are found from it without another
+ *  pass over every tile. */
 async function readLayer(node, total, met = null) {
   const data = node.querySelector('data');
   const encoding = data.getAttribute('encoding');
@@ -76,8 +81,9 @@ async function readLayer(node, total, met = null) {
       const gid = gids[i];
       if (gid === last) continue;             // tiles come in runs
       last = gid;
+      if (gid >= met.limit) { met.past.add(gid); continue; }
       if (gid >= flags.length) {
-        const grown = new Uint8Array(2 ** Math.ceil(Math.log2(gid + 1)));
+        const grown = new Uint8Array(Math.min(met.limit, 2 ** Math.ceil(Math.log2(gid + 1))));
         grown.set(flags);
         flags = grown;
       }
@@ -139,6 +145,8 @@ export class GameMap {
       }
     }
     m.tilesets.sort((a, b) => a.firstGid - b.firstGid);
+    // The gids from here on are of no tileset (TILESET_TILES_MOST).
+    m.gidLimit = (m.tilesets.length ? m.tilesets[m.tilesets.length - 1].firstGid : 1) + TILESET_TILES_MOST;
     const collision = m.tilesets.find((c) => c.name.toLowerCase() === 'collision');
 
     m.lowerLayers = [];
@@ -159,7 +167,7 @@ export class GameMap {
     // For the test API: chunks painted, freed, most kept at once, and the places painted at least once.
     m.stats = { painted: 0, freed: 0, most: 0, places: new Set() };
     let pastFringe = false;
-    const met = { flags: new Uint8Array(1024) };   // the gids of the layers drawn (readLayer)
+    const met = { flags: new Uint8Array(Math.min(1024, m.gidLimit)), limit: m.gidLimit, past: new Set() };   // the gids of the layers drawn (readLayer)
     for (const node of root.querySelectorAll(':scope > layer')) {
       const layerName = (node.getAttribute('name') || '').toLowerCase();
       const gids = await readLayer(node, m.width * m.height, layerName === 'collision' ? null : met);
@@ -231,6 +239,7 @@ export class GameMap {
     // Only the images of the tilesets the map really uses are downloaded.
     const used = new Set();
     for (let gid = 1; gid < met.flags.length; gid++) if (met.flags[gid]) used.add(m._tilesetOf(gid));
+    for (const gid of met.past) used.add(m._tilesetOf(gid));
     await Promise.all([...used].filter(Boolean).map(async (c) => {
       c.image = await resources.image(c.imagePath);
       c.columns = Math.max(1, Math.floor(c.image.naturalWidth / c.width));
@@ -342,8 +351,9 @@ export class GameMap {
 
   /**
    * The whole map in miniature: a canvas with one pixel per tile, of the average color of what is painted on
-   * it. The minimap uses it, stretching it without smoothing. It is built by buildMinimap(), a part per frame:
-   * until the first build ends it is empty, and while one after a mask change goes on it still shows the last one.
+   * it. The minimap uses it, stretching it without smoothing. It is built by buildMinimap(), a part per frame: the
+   * first build shows its rows as they end (the minimap's background where it has not got yet), and while one after
+   * a mask change goes on the image still shows the last one.
    */
   minimapImage() {
     if (!this._minimap) this._startMinimap(null);
@@ -393,12 +403,22 @@ export class GameMap {
       job.tiles++;
     }
     job.next = i;
+    if (i >= total) {
+      m.canvas.getContext('2d').putImageData(m.image, 0, 0);
+      m.shownRows = this.height;
+    } else if (!m.stats.builds) {
+      // The first build shows as far as it got: the rows ended since the last slice, a small copy.
+      const rows = Math.floor(i / this.width);
+      if (rows > m.shownRows) {
+        m.canvas.getContext('2d').putImageData(m.image, 0, 0, 0, m.shownRows, this.width, rows - m.shownRows);
+        m.shownRows = rows;
+      }
+    }
     const spent = performance.now() - started;
     m.stats.slices++;
     m.stats.ms += spent;
     m.stats.worstSliceMs = Math.max(m.stats.worstSliceMs, spent);
     if (i >= total) {
-      m.canvas.getContext('2d').putImageData(m.image, 0, 0);
       m.stats.tiles = job.tiles;
       m.stats.builds++;
       m.job = null;
@@ -419,6 +439,7 @@ export class GameMap {
         // is worked out (1) or has none (2: nothing painted, or no tileset); where a tile is read from its tileset.
         r: new Float64Array(size), g: new Float64Array(size), b: new Float64Array(size),
         cover: new Float64Array(size), known: new Uint8Array(size), reader: null,
+        shownRows: 0,                // rows of the first build already on the canvas
         stats: { builds: 0, slices: 0, ms: 0, worstSliceMs: 0, tiles: 0 } };
     }
     const m = this._minimap;
@@ -426,6 +447,7 @@ export class GameMap {
     else if (m.job) only = [...new Set([...m.job.only, ...only])];
     m.job = { layers: [...this.shownLower, ...(this.fringeShown ? [this.fringeLayer] : []), ...this.shownUpper],
       only, next: 0, tiles: 0 };
+    if (!m.stats.builds) m.shownRows = 0;            // a first build started again shows its rows again as they end
     m.stats.slices = 0;
     m.stats.ms = 0;
     m.stats.worstSliceMs = 0;
@@ -433,12 +455,14 @@ export class GameMap {
 
   /** Works out the average color of the tile `gid` (and how much of it is painted) from its tileset's image: the
    *  tile alone is copied and read, about 0.1 ms (a whole tileset read at once took up to 10 ms of a frame).
-   *  Returns 1, or 2 when it has none. */
+   *  Returns 1, or 2 when it has none (a gid of no tileset: nothing is kept for it, and it is asked again). */
   _averageColor(gid) {
     const m = this._minimap;
+    if (gid >= this.gidLimit) return 2;               // of no tileset: nothing kept for it
     if (gid >= m.known.length) {
       let size = m.known.length;
       while (size <= gid) size *= 2;
+      size = Math.min(size, this.gidLimit);
       for (const name of ['r', 'g', 'b', 'cover']) { const grown = new Float64Array(size); grown.set(m[name]); m[name] = grown; }
       const known = new Uint8Array(size);
       known.set(m.known);
@@ -495,8 +519,8 @@ export class GameMap {
   /** For the test API: the minimap image's build ({builds done, and of the last one: slices, ms, worstSliceMs, tiles
    *  worked out}) and whether it is ready. */
   minimapStats() {
-    if (!this._minimap) return { ready: false, builds: 0, slices: 0, ms: 0, worstSliceMs: 0, tiles: 0 };
-    return { ready: this.minimapReady(), ...this._minimap.stats };
+    if (!this._minimap) return { ready: false, shownTiles: 0, builds: 0, slices: 0, ms: 0, worstSliceMs: 0, tiles: 0 };
+    return { ready: this.minimapReady(), shownTiles: this._minimap.shownRows * this.width, ...this._minimap.stats };
   }
 
   /**
