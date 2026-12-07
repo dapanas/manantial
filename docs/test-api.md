@@ -323,7 +323,7 @@ and kept, the animated tiles in them (`animatedInChunks`), their pixels (`chunkP
 (`chunksPainted`), the places of chunks it painted at least once (`chunksDistinct`), how many it freed
 (`chunksFreed`), the most kept at once (`chunksMost`), the `chunkBudget` (of the size of the last view drawn), how many
 kept are near the view (`chunksNear`, which the budget never frees) and the slowest frame's work in ms
-(`worstFrameMs`; `resetMapDrawing()` starts those two again), the map's `mask` and its drawn `layers` in order
+(`worstFrameMs`; `resetMapDrawing()` starts those two again, and the places of `chunksDistinct`), the map's `mask` and its drawn `layers` in order
 (`name`, `mask`, and whether it is `shown`), and its `ambientLayers` (`kind`, `overlay` or `background`, the
 `image`, its `mask`, whether it is `shown` and `loaded`, `keepRatio`, and how far it slid within its image, `x`
 and `y`); `chunkMismatch(x0, y0, x1, y1)` gives how many pixels of that area of tiles the kept chunks draw
