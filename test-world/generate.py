@@ -23,6 +23,7 @@ Uses only the Python 3 standard library.
 """
 import base64
 import json
+import re
 import struct
 import sys
 import tempfile
@@ -691,6 +692,22 @@ def files(world):
     return {path: data if isinstance(data, bytes) else data.encode("utf-8") for path, data in out.items()}
 
 
+ZLIB_DATA = re.compile(rb'(<data encoding="base64" compression="zlib">\s*)([A-Za-z0-9+/=]+)')
+
+
+def same_file(path, have, wanted):
+    """Whether a file is what generate.py writes. A map's layers in base64 and zlib are compared by what they hold:
+    another zlib (another version, zlib-ng) may compress the same tiles to other bytes."""
+    if not path.endswith(".tmx"):
+        return have == wanted
+    def opened(text):
+        try:
+            return ZLIB_DATA.sub(lambda m: m.group(1) + zlib.decompress(base64.b64decode(m.group(2))).hex().encode(), text)
+        except (ValueError, zlib.error):
+            return None
+    return have == wanted or (opened(have) is not None and opened(have) == opened(wanted))
+
+
 def check_world(world):
     """What the rest of the files take for granted about world.json."""
     problems = []
@@ -717,7 +734,7 @@ def main():
     wanted = files(world)
     if "--check" in sys.argv[1:]:
         stale = [path for path, data in sorted(wanted.items())
-                 if not (HERE / path).is_file() or (HERE / path).read_bytes() != data]
+                 if not (HERE / path).is_file() or not same_file(path, (HERE / path).read_bytes(), data)]
         known = {HERE / path for path in wanted}
         extra = [f.relative_to(HERE).as_posix() for folder in ("client", "server") for f in (HERE / folder).rglob("*")
                  if f.is_file() and f not in known]
