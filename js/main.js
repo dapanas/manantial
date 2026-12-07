@@ -2243,6 +2243,7 @@ function frame(now) {
     updateEquipmentGlows(now);
     draw(ms);
     if (!$('equipment').hidden) drawEquipmentPreview();
+    world.map.buildMinimap(MINIMAP_SLICE_MS);
     drawMinimap(now);
     drawActions(now);
     drawDeathCard();
@@ -3181,6 +3182,9 @@ function followKeys(now) {
 
 const MINI_RADIUS = 22;          // tiles visible to each side in the small minimap
 const MINI_EVERY_MS = 150;       // no need to redraw it every frame
+// The most of a frame the minimap image's build takes (GameMap.buildMinimap): a map as large as a whole town is
+// built in some forty frames on a Raspberry Pi 5 instead of stalling one for 150 ms.
+const MINIMAP_SLICE_MS = 3;
 const MINI_COLOR = { npc: 'minimapNpc', monster: 'minimapMonster', player: 'minimapPlayer' };   // names in theme
 let miniNextTime = 0;
 let miniDots = [];               // what the minimap last drew, for the test API
@@ -8339,13 +8343,16 @@ window.webClient = {
       chunkPixels: chunks.reduce((sum, c) => sum + c.canvas.width * c.canvas.height, 0),
       chunksPainted: map.stats.painted, chunksDistinct: map.stats.places.size, chunksFreed: map.stats.freed, chunksMost: map.stats.most,
       chunkBudget: map.chunkBudget ?? null, chunksNear: map.chunksNear ? map.chunksNear() : null, worstFrameMs: worstFrame,
-      mask: map.mask, layers: map.layers(),
+      mask: map.mask, layers: map.layers(), minimap: map.minimapStats(),
       ambientLayers: map.ambientLayers.map((l) => ({ kind: l.kind, image: l.path, mask: l.mask,
         shown: (l.mask & map.mask) !== 0, loaded: !!l.image, keepRatio: l.keepRatio, x: l.x, y: l.y })) };
   },
   /** How many pixels of the area of tiles x0..x1, y0..y1 of the map shown the kept chunks draw differently from its
    *  tiles painted one by one ({lower, upper}: the layers under and over the beings); 0 when the chunks are right. */
   chunkMismatch: (x0, y0, x1, y1) => world.map.chunkMismatch(x0, y0, x1, y1),
+  /** How many pixels of the minimap image of the map shown differ from one built at once from every tile and layer
+   *  shown; null while its build goes on. */
+  minimapMismatch: () => world.map.minimapMismatch(),
   /** The theme as the drawing uses it now (js/theme.js): colors by name ("#rrggbb", "rgb(r g b / a)" or, for a
    *  damage kind, "rainbow") and fontUi. */
   theme: () => ({ ...theme }),

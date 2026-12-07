@@ -52,7 +52,9 @@ async function decompress(bytes, format) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-async function readLayer(node, total) {
+/** The gids of a layer. `met` ({flags}: a byte per gid, grown as needed), if given, gets a 1 for each gid the
+ *  layer has: the tilesets a map uses are found from it without another pass over every tile. */
+async function readLayer(node, total, met = null) {
   const data = node.querySelector('data');
   const encoding = data.getAttribute('encoding');
   const gids = new Uint32Array(total);
@@ -67,6 +69,21 @@ async function readLayer(node, total) {
     for (let i = 0; i < total; i++) gids[i] = view.getUint32(i * 4, true) & GID_MASK;
   } else {
     throw new Error(`layer "${node.getAttribute('name')}": encoding ${encoding} not supported`);
+  }
+  if (met) {
+    let flags = met.flags, last = 0;
+    for (let i = 0; i < total; i++) {
+      const gid = gids[i];
+      if (gid === last) continue;             // tiles come in runs
+      last = gid;
+      if (gid >= flags.length) {
+        const grown = new Uint8Array(2 ** Math.ceil(Math.log2(gid + 1)));
+        grown.set(flags);
+        flags = grown;
+      }
+      flags[gid] = 1;
+    }
+    met.flags = flags;
   }
   return gids;
 }
@@ -142,9 +159,10 @@ export class GameMap {
     // For the test API: chunks painted, freed, most kept at once, and the places painted at least once.
     m.stats = { painted: 0, freed: 0, most: 0, places: new Set() };
     let pastFringe = false;
+    const met = { flags: new Uint8Array(1024) };   // the gids of the layers drawn (readLayer)
     for (const node of root.querySelectorAll(':scope > layer')) {
       const layerName = (node.getAttribute('name') || '').toLowerCase();
-      const gids = await readLayer(node, m.width * m.height);
+      const gids = await readLayer(node, m.width * m.height, layerName === 'collision' ? null : met);
       const mask = node.querySelector(':scope > properties > property[name="Mask"]')?.getAttribute('value');
       if (layerName !== 'collision') {
         m.layerInfo.set(gids, { name: node.getAttribute('name') || '', mask: mask == null ? 1 : parseInt(mask, 10) || 0 });
@@ -212,9 +230,7 @@ export class GameMap {
 
     // Only the images of the tilesets the map really uses are downloaded.
     const used = new Set();
-    for (const layer of [...m.lowerLayers, ...m.upperLayers, ...(m.fringeLayer ? [m.fringeLayer] : [])]) {
-      for (let i = 0; i < layer.length; i++) if (layer[i]) used.add(m._tilesetOf(layer[i]));
-    }
+    for (let gid = 1; gid < met.flags.length; gid++) if (met.flags[gid]) used.add(m._tilesetOf(gid));
     await Promise.all([...used].filter(Boolean).map(async (c) => {
       c.image = await resources.image(c.imagePath);
       c.columns = Math.max(1, Math.floor(c.image.naturalWidth / c.width));
@@ -288,7 +304,9 @@ export class GameMap {
     this._applyMask();
     const changed = [...before].filter(([gids, shown]) => this._shown(gids) !== shown).map(([gids]) => gids);
     if (!changed.length) return;
-    this._minimapImage = null;
+    // The minimap image is built again where a layer that came or went paints (where it paints nothing, the
+    // image stays as it is).
+    if (this._minimap) this._startMinimap(changed);
     for (const [key, chunk] of [...this.chunks]) {
       const [group, cx, cy] = key.split(':');
       const layers = group === 'lower' ? this.lowerLayers : this.upperLayers;
@@ -324,30 +342,179 @@ export class GameMap {
 
   /**
    * The whole map in miniature: a canvas with one pixel per tile, of the average color of what is painted on
-   * it. It is built once and kept. The minimap uses it, stretching it without smoothing.
+   * it. The minimap uses it, stretching it without smoothing. It is built by buildMinimap(), a part per frame:
+   * until the first build ends it is empty, and while one after a mask change goes on it still shows the last one.
    */
   minimapImage() {
-    if (this._minimapImage) return this._minimapImage;
-    // Average color (and how much it covers) of each tile, read only once from its tileset's image.
-    const pixels = new Map();
-    const averages = new Map();
+    if (!this._minimap) this._startMinimap(null);
+    return this._minimap.canvas;
+  }
+
+  /** Whether the minimap image shows the map as it is now: no build under way. */
+  minimapReady() { return !!this._minimap && !this._minimap.job; }
+
+  /**
+   * Goes on with the minimap image's build for about `budget` ms (the first call starts it). Each tile's color is
+   * worked out in a buffer kept for the map's life, from the average color of each tile of the tilesets, read once
+   * for the map; the canvas is given the buffer when the build ends. On a map as large as a whole town (880 x 810
+   * tiles, six layers) a whole build is about 150 ms on a Raspberry Pi 5: some fifty frames.
+   */
+  buildMinimap(budget) {
+    if (!this._minimap) this._startMinimap(null);
+    const m = this._minimap, job = m.job;
+    if (!job) return 0;
+    const started = performance.now(), deadline = started + budget;
+    const total = this.width * this.height, data = m.image.data;
+    const { layers, only } = job;
+    let i = job.next, late = false;
+    for (; i < total && !late; i++) {
+      if ((i & 255) === 0 && performance.now() >= deadline) break;
+      if (only) {
+        let touched = false;
+        for (const layer of only) if (layer[i]) { touched = true; break; }
+        if (!touched) continue;
+      }
+      let r = 29, g = 42, b = 31;                     // the background seen where nothing is painted
+      for (const layer of layers) {
+        const gid = layer[i];
+        if (!gid) continue;
+        let known = gid < m.known.length ? m.known[gid] : 0;
+        if (known === 0) {
+          // A tile not met yet: its color read from its tileset, which takes longer; the slice may end after it.
+          known = this._averageColor(gid);
+          late = performance.now() >= deadline;
+        }
+        if (known === 2) continue;
+        const cover = m.cover[gid];
+        r += (m.r[gid] - r) * cover; g += (m.g[gid] - g) * cover; b += (m.b[gid] - b) * cover;
+      }
+      const d = i * 4;
+      data[d] = r; data[d + 1] = g; data[d + 2] = b; data[d + 3] = 255;
+      job.tiles++;
+    }
+    job.next = i;
+    const spent = performance.now() - started;
+    m.stats.slices++;
+    m.stats.ms += spent;
+    m.stats.worstSliceMs = Math.max(m.stats.worstSliceMs, spent);
+    if (i >= total) {
+      m.canvas.getContext('2d').putImageData(m.image, 0, 0);
+      m.stats.tiles = job.tiles;
+      m.stats.builds++;
+      m.job = null;
+    }
+    return spent;
+  }
+
+  /** Starts a build of the minimap image: of every tile (only null), or of the tiles where one of the layers of
+   *  `only` paints. A build under way is started again from the first tile, with its tiles as well. */
+  _startMinimap(only) {
+    if (!this._minimap) {
+      const canvas = document.createElement('canvas');
+      canvas.width = this.width;
+      canvas.height = this.height;
+      const size = 1024;
+      this._minimap = { canvas, image: canvas.getContext('2d').createImageData(this.width, this.height), job: null,
+        // The average color of each gid: its three channels and how much of the tile it covers, and whether it
+        // is worked out (1) or has none (2: nothing painted, or no tileset); where a tile is read from its tileset.
+        r: new Float64Array(size), g: new Float64Array(size), b: new Float64Array(size),
+        cover: new Float64Array(size), known: new Uint8Array(size), reader: null,
+        stats: { builds: 0, slices: 0, ms: 0, worstSliceMs: 0, tiles: 0 } };
+    }
+    const m = this._minimap;
+    if (m.job && (!m.job.only || !only)) only = null;
+    else if (m.job) only = [...new Set([...m.job.only, ...only])];
+    m.job = { layers: [...this.shownLower, ...(this.fringeShown ? [this.fringeLayer] : []), ...this.shownUpper],
+      only, next: 0, tiles: 0 };
+    m.stats.slices = 0;
+    m.stats.ms = 0;
+    m.stats.worstSliceMs = 0;
+  }
+
+  /** Works out the average color of the tile `gid` (and how much of it is painted) from its tileset's image: the
+   *  tile alone is copied and read, about 0.1 ms (a whole tileset read at once took up to 10 ms of a frame).
+   *  Returns 1, or 2 when it has none. */
+  _averageColor(gid) {
+    const m = this._minimap;
+    if (gid >= m.known.length) {
+      let size = m.known.length;
+      while (size <= gid) size *= 2;
+      for (const name of ['r', 'g', 'b', 'cover']) { const grown = new Float64Array(size); grown.set(m[name]); m[name] = grown; }
+      const known = new Uint8Array(size);
+      known.set(m.known);
+      m.known = known;
+    }
+    let found = 2;
+    const c = this._tilesetOf(gid);
+    if (c && c.image) {
+      const i = gid - c.firstGid;
+      const x0 = (i % c.columns) * c.width;
+      // For a tall tile (a tree) what counts is the tile it stands on, which is the bottom one.
+      const y0 = Math.floor(i / c.columns) * c.height + Math.max(0, c.height - TILE);
+      const width = Math.min(c.width, c.image.naturalWidth - x0), height = Math.min(TILE, c.height, c.image.naturalHeight - y0);
+      let r = 0, g = 0, b = 0, a = 0, n = 0;
+      if (width > 0 && height > 0) {
+        if (!m.reader) m.reader = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const reader = m.reader;
+        if (reader.canvas.width < width || reader.canvas.height < height) {
+          reader.canvas.width = Math.max(reader.canvas.width, width);
+          reader.canvas.height = Math.max(reader.canvas.height, height);
+        }
+        reader.clearRect(0, 0, width, height);
+        reader.drawImage(c.image, x0, y0, width, height, 0, 0, width, height);
+        const data = reader.getImageData(0, 0, width, height).data;
+        // Every other pixel of every other row, as the whole tileset was read before.
+        for (let y = 0; y < height; y += 2) {
+          for (let x = 0; x < width; x += 2) {
+            const d = (y * width + x) * 4;
+            const alpha = data[d + 3];
+            r += data[d] * alpha; g += data[d + 1] * alpha; b += data[d + 2] * alpha;
+            a += alpha; n++;
+          }
+        }
+      }
+      if (a > 0) {
+        m.r[gid] = r / a; m.g[gid] = g / a; m.b[gid] = b / a; m.cover[gid] = a / (255 * n);
+        found = 1;
+      }
+    }
+    m.known[gid] = found;
+    return found;
+  }
+
+  /** The pixels of a tileset's image (for minimapMismatch). */
+  static _pixelsOf(c) {
+    const canvas = document.createElement('canvas');
+    canvas.width = c.image.naturalWidth;
+    canvas.height = c.image.naturalHeight;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(c.image, 0, 0);
+    return ctx.getImageData(0, 0, canvas.width, canvas.height);
+  }
+
+  /** For the test API: the minimap image's build ({builds done, and of the last one: slices, ms, worstSliceMs, tiles
+   *  worked out}) and whether it is ready. */
+  minimapStats() {
+    if (!this._minimap) return { ready: false, builds: 0, slices: 0, ms: 0, worstSliceMs: 0, tiles: 0 };
+    return { ready: this.minimapReady(), ...this._minimap.stats };
+  }
+
+  /**
+   * For the test API: how many pixels of the minimap image differ from one built at once, tile by tile, from
+   * every layer shown (as the image was built before it was built a part per frame); null while a build goes on.
+   */
+  minimapMismatch() {
+    if (!this.minimapReady()) return null;
+    const pixels = new Map(), averages = new Map();
     const average = (gid) => {
       if (averages.has(gid)) return averages.get(gid);
       let color = null;
       const c = this._tilesetOf(gid);
       if (c && c.image) {
-        if (!pixels.has(c)) {
-          const canvas = document.createElement('canvas');
-          canvas.width = c.image.naturalWidth;
-          canvas.height = c.image.naturalHeight;
-          const ctx = canvas.getContext('2d', { willReadFrequently: true });
-          ctx.drawImage(c.image, 0, 0);
-          pixels.set(c, ctx.getImageData(0, 0, canvas.width, canvas.height));
-        }
+        if (!pixels.has(c)) pixels.set(c, GameMap._pixelsOf(c));
         const data = pixels.get(c);
         const i = gid - c.firstGid;
         const x0 = (i % c.columns) * c.width;
-        // For a tall tile (a tree) what counts is the tile it stands on, which is the bottom one.
         const y0 = Math.floor(i / c.columns) * c.height + Math.max(0, c.height - TILE);
         let r = 0, g = 0, b = 0, a = 0, n = 0;
         for (let y = y0; y < y0 + Math.min(TILE, c.height) && y < data.height; y += 2) {
@@ -363,25 +530,25 @@ export class GameMap {
       averages.set(gid, color);
       return color;
     };
-    const canvas = document.createElement('canvas');
-    canvas.width = this.width;
-    canvas.height = this.height;
-    const ctx = canvas.getContext('2d');
-    const image = ctx.createImageData(this.width, this.height);
+    const expected = new ImageData(this.width, this.height);
     const layers = [...this.shownLower, ...(this.fringeShown ? [this.fringeLayer] : []), ...this.shownUpper];
     for (let i = 0; i < this.width * this.height; i++) {
-      let r = 29, g = 42, b = 31;                     // the background seen where nothing is painted
+      let r = 29, g = 42, b = 31;
       for (const layer of layers) {
         const color = layer[i] ? average(layer[i]) : null;
         if (!color) continue;
         const cover = color[3];
         r += (color[0] - r) * cover; g += (color[1] - g) * cover; b += (color[2] - b) * cover;
       }
-      image.data.set([r, g, b, 255], i * 4);
+      expected.data.set([r, g, b, 255], i * 4);
     }
-    ctx.putImageData(image, 0, 0);
-    this._minimapImage = canvas;
-    return canvas;
+    const shown = this._minimap.canvas.getContext('2d').getImageData(0, 0, this.width, this.height).data;
+    let differ = 0;
+    for (let i = 0; i < shown.length; i += 4) {
+      if (shown[i] !== expected.data[i] || shown[i + 1] !== expected.data[i + 1] || shown[i + 2] !== expected.data[i + 2]
+        || shown[i + 3] !== expected.data[i + 3]) differ++;
+    }
+    return differ;
   }
 
   walkable(x, y) {
@@ -733,8 +900,8 @@ export class GameMap {
    */
   release(next) {
     for (const key of [...this.chunks.keys()]) this._freeChunk(key);
-    if (this._minimapImage) { this._minimapImage.width = 0; this._minimapImage.height = 0; }
-    this._minimapImage = null;
+    if (this._minimap) { this._minimap.canvas.width = 0; this._minimap.canvas.height = 0; }
+    this._minimap = null;
     for (const layer of this.ambientLayers) { layer.image = null; layer.pattern = null; }
     const own = (map) => [...map.files, ...map.tilesets.map((t) => t.imagePath), ...map.ambientLayers.map((l) => l.path)];
     const kept = new Set(next ? own(next) : []);

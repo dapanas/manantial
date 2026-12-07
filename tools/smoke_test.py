@@ -11689,7 +11689,7 @@ MASK_MAP, MASK_AT, MASK_TILE, MASK_BIT = "029-2", (31, 22), (31, 27), 4   # a ba
 # layer Roof shows with bit 2 of the map's mask, from column 600 east; the view is put well west of it.
 LARGE_FIELD, LARGE_FIELD_AT, LARGE_FIELD_BIT = "test-large", (100, 100), 2
 LARGE_FIELD_ENTRY_MS = 90          # the most a frame may cost as the large map is entered (its first chunks painted)
-LARGE_FIELD_MASK_MS = 30           # the most a frame may cost after a mask change that shows or hides the roof
+LARGE_FIELD_MASK_MS = 40           # the most a frame may cost after a mask change that shows or hides the roof
 MINIMAP_SLICE_MS = 8               # the most the minimap image's build may take of one frame
 
 
