@@ -312,22 +312,30 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   - By a pinch: two fingers on the map (`pointerdown` of two touches on the canvas). While they move, the map
     follows them around the middle of the screen (the camera stays on the player), between whole zooms, giving a
     quarter of a step past a limit before it holds; when one is lifted the zoom settles on the nearest whole step
-    within the limits. The second finger cancels what the first one started (a tap, guiding the character); no
-    finger of the pinch taps, walks, attacks, talks or opens anything, also one left down after it, until all are
-    lifted. Over a window or the HUD a pinch does nothing to the map. The page itself never zooms: `user-scalable=no`
+    within the limits. The second finger cancels what the first one started: a tap, or guiding the character, which
+    stops where its step ends. No finger of the pinch taps, walks, attacks, talks or opens anything, also one left
+    down after it, until all are lifted. A third finger changes nothing; when one of the two is lifted the two left
+    down pinch on from there, and a finger that lands beside the one left pinches anew. A finger whose capture the
+    page loses (the browser takes it) and every finger down when the game is left are forgotten. Over a window or the HUD a pinch does nothing to the map. The page itself never zooms: `user-scalable=no`
     (which Chrome and Firefox follow), `touch-action: none` on the map, and Safari's `gesturestart`,
     `gesturechange` and `gestureend` cancelled on the whole page (Safari on an iPhone ignores `user-scalable=no`).
   - On a computer: `+` (Shift and `=` on many keyboards) a step in, `Shift` and `-` (the key that types `_`) a step
     out, and the number pad's `+` and `-` (by their place, `NumpadAdd` and `NumpadSubtract`; the number pad's `-`
     is no longer shortcut 11, which the Mana client's `-` is not either). `-` and `=` alone stay the shortcuts 11
-    and 12. Ctrl and the wheel over the map: a mouse's notch (a turn of 50 CSS pixels or more, or one counted in
-    lines or pages) a step; smaller turns, what Chrome and Firefox hand over for a trackpad's pinch, are a pinch
-    that settles 160 ms after the last one. Safari's gesture events over the map are a trackpad's pinch there (a
-    Mac, an iPad with a trackpad). While playing, Ctrl and the wheel never zoom the page, over the map or over a
-    window; Ctrl and `+`, `-` and `0` stay the browser's zoom of the page, which makes the HUD and the windows
-    larger, as the screen density changing does.
+    and 12. Ctrl and the wheel over the map come in bursts, which end 160 ms after their last turn: the map follows
+    a burst a step every 100 CSS pixels of turns (a line counts 16, a page a screen), the same at any zoom, easing
+    after it, and settles on the nearest step when it ends; a burst of 40 pixels or more is a step at least. So a
+    mouse's notch is a step whatever its size (100 or 120 pixels in Chrome, 48 or three lines in Firefox, or
+    several smaller turns with smooth scrolling) and a trackpad's pinch, the small turns Chrome and Firefox send for
+    it, goes as far as it goes. Safari's gesture events over the map are a trackpad's pinch there (a Mac, an iPad
+    with a trackpad). While playing, Ctrl and the wheel never zoom the page, over the map or over a window.
+    **Ctrl (⌘ on a Mac) and `+`, `-` and `0` stay the browser's zoom of the page, on purpose, also while playing:**
+    it is how a person who needs larger text makes the HUD and the windows larger (the map keeps its zoom, as when
+    the screen density changes).
   - From the settings window (see below): `−` and `+`, the step shown ("Automatic" for 0, else `+1`, `−1`…), each
-    button off at its limit, and Reset.
+    button off at its limit, also when the limits change under it (a turned phone), and Reset. A button that goes off
+    with the focus on it hands the focus to another of the row. Outside the game (the login, its notices) Safari's
+    pinch zooms the page as always.
   Every change of step glides from the zoom shown to the new one in 220 ms (easing out), the camera on the player
   in every frame; where the device asks for reduced motion it jumps. The step is a setting kept on the device
   (`zoomStep`, -10 to 2), not the zoom: a turned phone, another window or another screen keeps it as near as it
