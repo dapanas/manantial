@@ -101,6 +101,25 @@ def shop_line(npc, name, npc_class):
     return "%s|shop|%s|%d,%s\n" % (place(npc), name, npc_class, ",".join("%s:*1" % item for item in npc["shop"]))
 
 
+def suffixed_scripts(world):
+    """--unnamed-npc and --suffixed-npc: two NPCs whose names the client shows only up to their first # (none for
+    the first, which starts with it), as the Mana client does. Each says a line to those around (npctalk, which
+    the server signs with the whole name) and opens a dialog."""
+    text = ("\n// --unnamed-npc, --suffixed-npc: names shown up to their first # (the first none at all). Each says a\n"
+            "// line around it, signed by the server with its whole name, and opens a dialog of one line.\n")
+    for key in ("unnamed", "suffixed"):
+        npc = world["npcs"][key]
+        text += """%s|script|%s|%d
+{
+    npctalk "%s", "%s";
+    mesn;
+    mes "%s";
+    close;
+}
+""" % (place(npc), npc["name"], npc["class"], npc["name"], npc["says"], npc["says"])
+    return text
+
+
 def npc_scripts(world):
     """The NPCs of the smoke test, each a script of tmwAthena. What each must do is said in the usage of
     tools/smoke_test.py, by the option that names it."""
@@ -308,7 +327,7 @@ L_Neutral:
     close;
 }
 """ % (place(n["changer"]), n["changer"]["name"], n["changer"]["class"])
-    return text + outfitter_script(world) + teacher_script(world)
+    return text + outfitter_script(world) + teacher_script(world) + suffixed_scripts(world)
 
 
 def outfitter_script(world):

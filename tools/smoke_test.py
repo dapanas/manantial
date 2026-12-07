@@ -3147,6 +3147,102 @@ def step_game_view_range(session, args):
     return "; ".join(result)
 
 
+def step_npc_names(session, args):
+    """An NPC's name as the Mana client shows it (being.cpp, Being::setName): up to its first #. --suffixed-npc
+    (Guard#2) is "Guard" under it, in the test API, in the hover card on a computer, as the target and in the chat
+    line it says (which the server signs "Guard#2 : "); --unnamed-npc (#Sign) has no name at all: no label under
+    it, also as the target, no hover card, and its chat line has no speaker. Both open their dialogs."""
+    unnamed, _, unnamed_at = args.unnamed_npc.partition("@")
+    suffixed, _, suffixed_at = args.suffixed_npc.partition("@")
+    tile = lambda at: tuple(int(n) for n in at.split(","))
+    clear_windows(session)
+    close_chat(session)
+    walk_next_to(session, dict(zip("xy", tile(suffixed_at))), reach=3)
+    npc_at = lambda at: session.until("the NPC on %s" % (at,), lambda: next(
+        (b for b in session.read("beings()") if b["type"] == "npc" and (b["x"], b["y"]) == at), None), 8)
+    guard, sign = npc_at(tile(suffixed_at)), npc_at(tile(unnamed_at))
+    shown = suffixed.split("#")[0]
+    session.until("the NPCs' names", lambda: next(b for b in session.read("beings()") if b["id"] == guard["id"])["name"], 5)
+    session.wait(0.5)                    # the other's name too, if it were coming
+    names = {b["id"]: b for b in session.read("beings()")}
+    result = []
+    if names[guard["id"]]["name"] != shown or names[sign["id"]]["name"] != "":
+        raise Failure("the NPCs %r and %r are named %r and %r, not %r and nothing" % (
+            suffixed, unnamed, names[guard["id"]]["name"], names[sign["id"]]["name"], shown))
+    session.frames(3)
+    names = {b["id"]: b for b in session.read("beings()")}
+    if not names[guard["id"]].get("nameBox") or names[sign["id"]].get("nameBox"):
+        raise Failure("under the NPCs: %r for %s and %r for %s" % (names[guard["id"]].get("nameBox"), suffixed,
+                                                                    names[sign["id"]].get("nameBox"), unnamed))
+    result.append("%s shows %r under it, %s nothing" % (suffixed, shown, unnamed))
+
+    # Talked to: each says its line around it, signed by the server with its whole name, and opens its dialog.
+    for npc, full, wanted in ((guard, suffixed, shown), (sign, unnamed, "")):
+        before = len(chat_lines(session))
+        tap_being(session, npc["id"], lambda: session.read("dialog()")["open"], "the dialog of %s" % full)
+        line = session.until("the line %s says" % full, lambda: next(
+            (l for l in chat_lines(session)[before:] if l["kind"] == "npc"), None), 5)
+        if line["speaker"] != wanted or "#" in line["text"]:
+            raise Failure("%s's line is %r by %r, not by %r" % (full, line["text"], line["speaker"], wanted))
+        close_dialog(session)
+    result.append("their lines said by %r and by no one" % shown)
+
+    # A server that sends an NPC's whole name (tmwAthena cuts it itself: clif.cpp, the name answer, and
+    # battle_get_name, which signs npctalk), fed: the client cuts it, as the Mana client does.
+    try:
+        feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": guard["id"], "char name": "Watch#3"})
+        feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": sign["id"], "char name": "#Hidden"})
+        before = len(chat_lines(session))
+        session.js("window.webClient.receivePacket('SMSG_BEING_CHAT', {'block id': %d}, %s)" % (guard["id"], json.dumps("Watch#3 : on guard")))
+        session.js("window.webClient.receivePacket('SMSG_BEING_CHAT', {'block id': %d}, %s)" % (sign["id"], json.dumps("#Hidden : a sign")))
+        session.frames(3)
+        names = {b["id"]: b for b in session.read("beings()")}
+        lines = [(l["speaker"], l["text"]) for l in chat_lines(session)[before:] if l["kind"] == "npc"]
+        if (names[guard["id"]]["name"], names[sign["id"]]["name"]) != ("Watch", "") or names[sign["id"]].get("nameBox"):
+            raise Failure("whole names fed: the NPCs are named %r and %r (name box %r)" % (
+                names[guard["id"]]["name"], names[sign["id"]]["name"], names[sign["id"]].get("nameBox")))
+        if lines != [("Watch", "on guard"), ("", "a sign")]:
+            raise Failure("whole names fed: the NPCs' lines are %r" % lines)
+        result.append("whole names fed (Watch#3, #Hidden) cut by the client too, also in their lines")
+    finally:
+        feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": guard["id"], "char name": shown})
+        feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": sign["id"], "char name": ""})
+
+    # The target, with names over the map off (only the target's shows): N picks the nearest NPC, the one just
+    # talked to; it shows its name only if it has one.
+    session.js("window.webClient.setSetting('names', false)")
+    try:
+        press(session, "n")
+        target = session.until("an NPC as the target", lambda: next(
+            (b for b in session.read("beings()") if b.get("target") and b["id"] in (guard["id"], sign["id"])), None), 3)
+        session.frames(3)
+        target = next(b for b in session.read("beings()") if b["id"] == target["id"])
+        if bool(target.get("nameBox")) != (target["id"] == guard["id"]):
+            raise Failure("as the target, %s shows the name box %r" % (
+                suffixed if target["id"] == guard["id"] else unnamed, target.get("nameBox")))
+        result.append("as the target, %s shows %s" % (suffixed if target["id"] == guard["id"] else unnamed,
+                                                      "its name" if target.get("nameBox") else "none"))
+    finally:
+        session.js("window.webClient.setSetting('names', true)")
+        press(session, "Shift")
+    # On a computer: the hover card names the one, and shows nothing over the other.
+    session.desktop(True)
+    try:
+        session.wait(0.5)
+        hover(session, session.read("beingPoint(%d)" % guard["id"]))
+        card = session.until("the hover card over %s" % suffixed, lambda: (lambda c: c["open"] and c)(session.read("hoverCard()")), 3)
+        if card["lines"] != [shown]:
+            raise Failure("the hover card over %s says %r" % (suffixed, card["lines"]))
+        hover(session, session.read("beingPoint(%d)" % sign["id"]))
+        session.wait(0.5)
+        if session.read("hoverCard()")["open"]:
+            raise Failure("the hover card over %s says %r" % (unnamed, session.read("hoverCard()")["lines"]))
+        result.append("the hover card says %r over the one and nothing over the other" % shown)
+    finally:
+        session.desktop(False)
+    return "; ".join(result)
+
+
 def step_camera_shake(session, args):
     """The camera shake: the local player's death, fed, swings the smooth camera around its place for less than a
     second and a half and leaves it where it was; a death told again while dead does not shake again; with the
@@ -16591,6 +16687,7 @@ STEPS = [
     Step("text codes", step_text_codes, "dialog theme", option="painter"),
     Step("text codes elsewhere", step_text_codes_elsewhere, "dialog chat notices windows", option="npc"),
     Step("layered npc", step_layered_npc, "beings", option="layered_npc"),
+    Step("npc names", step_npc_names, "beings dialog chat", option="suffixed_npc", wants=("unnamed_npc",)),
     Step("prompts and dialog shop", step_prompt, "dialog items", option="prompt_npc"),
     Step("dialog keys", step_dialog_keys, "dialog keys", option="prompt_npc"),
     Step("shop", step_shop, "items", option="shopkeeper"),
@@ -16836,6 +16933,8 @@ def main():
                              "reads it, and reads the server's news from it; without it the step feeds one")
     parser.add_argument("--banker")
     parser.add_argument("--storage-chest")
+    parser.add_argument("--unnamed-npc")
+    parser.add_argument("--suffixed-npc")
     parser.add_argument("--teacher")
     parser.add_argument("--teacher-texts", type=Path)
     parser.add_argument("--outfitter")

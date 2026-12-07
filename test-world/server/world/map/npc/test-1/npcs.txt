@@ -341,3 +341,20 @@ OnInit:
     registercmd "#dart", strnpcinfo(0);
     end;
 }
+
+// --unnamed-npc, --suffixed-npc: names shown up to their first # (the first none at all). Each says a
+// line around it, signed by the server with its whole name, and opens a dialog of one line.
+test-1,30,28,0|script|#Sign|200
+{
+    npctalk "#Sign", "A sign says hello.";
+    mesn;
+    mes "A sign says hello.";
+    close;
+}
+test-1,33,28,0|script|Guard#2|200
+{
+    npctalk "Guard#2", "A guard says hello.";
+    mesn;
+    mes "A guard says hello.";
+    close;
+}
