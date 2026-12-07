@@ -460,6 +460,14 @@ export async function dressBeing(being, data, resources) {
   if (body) for (const layer of being.extras) layer.syncWith(body);
 }
 
+/** An NPC's name as it is shown, as the Mana client shows it (being.cpp, Being::setName): up to its first #, the
+ *  rest only telling the server's NPCs apart; none for a name that starts with #. tmwAthena cuts it itself before
+ *  sending it (clif.cpp, the name answer; battle_get_name), a server that does not is cut here. */
+export function npcName(name) {
+  const hash = name.indexOf('#');
+  return (hash < 0 ? name : name.slice(0, hash)).trim();
+}
+
 export class World {
   /**
    * session: what login() returns. events: functions that tell the interface:
@@ -1284,7 +1292,10 @@ export class World {
         const id = p.n('block id');
         const being = this.beings.get(id);
         const name = p.text('char name');
-        if (being) being.name = name;
+        if (being) {
+          being.name = being.type === 'npc' ? npcName(name) : name;
+          being.named = true;            // the server answered: an empty name is the name (an NPC's "#...")
+        }
         // Players have the ids of their accounts, which start where tmwAthena's START_ACCOUNT_NUM puts them.
         if (name && (being ? being.type === 'player' : id >= FIRST_ACCOUNT_ID)) {
           this.playerNames.delete(id);
@@ -1423,12 +1434,16 @@ export class World {
         if (text.startsWith(HIDDEN_ORDER)) break;
         const being = this.beings.get(p.n('block id'));
         const known = being && being.type !== 'monster' ? being.name : '';
-        const cut = known && known.length < 4 ? -1 : text.indexOf(' : ');
         const kind = being === this.localPlayer ? 'local' : !being || being.type === 'player' ? 'player' : 'npc';
-        const speaker = known || (cut > 0 ? text.slice(0, cut) : (being && being.name) || '');
+        const npc = !!being && being.type === 'npc';
+        let cut = known && known.length < 4 && !npc ? -1 : text.indexOf(' : ');
+        // An NPC's signature is its name as the server has it, which may be longer than the one shown (cut at its
+        // #, or none at all): once its name is known, it is one when it cuts to that name.
+        if (npc && being.named && cut > 0 && npcName(text.slice(0, cut)) !== known) cut = -1;
+        const speaker = npc ? npcName(known || (cut > 0 ? text.slice(0, cut) : ''))
+          : known || (cut > 0 ? text.slice(0, cut) : (being && being.name) || '');
         if (kind === 'player' && this.events.ignores(speaker)) break;    // an ignored player: neither line nor bubble
-        const line = this._chatLine(kind, cut > 0 ? text.slice(cut + 3) : text,
-          { speaker: known || (cut > 0 ? text.slice(0, cut) : (being && being.name) || '') });
+        const line = this._chatLine(kind, cut > 0 ? text.slice(cut + 3) : text, { speaker });
         if (line && being) being.say(line.text);
         break;
       }

@@ -5098,7 +5098,7 @@ function drawShop(answer = null) {
     world.shopRequest('buy');               // it opens showing what there is to buy
   }
   const shopkeeper = world.beings.get(shop.npc);
-  const name = shopkeeper && shopkeeper.name && !shopkeeper.name.startsWith('#') ? shopkeeper.name : t('shop.title');
+  const name = shopkeeper && shopkeeper.name ? shopkeeper.name : t('shop.title');   // an NPC's, cut at its #
   $('shop-title').textContent = name;
   const owned = world.status.coins;
   $('shop-coins').textContent = coins(owned);
