@@ -3070,6 +3070,83 @@ def step_zoom_setting(session, args):
     return "; ".join(result)
 
 
+def game_file_says(view_range):
+    """JavaScript for a page about to load: its game.json, whatever the game's folder serves, also says
+    viewRange (a JSON value)."""
+    return ("(() => { const fetched = window.fetch; window.fetch = async (...args) => { const answer = await fetched(...args); "
+            "if (!String(args[0]).endsWith('game.json') || !answer.ok) return answer; const game = await answer.clone().json(); "
+            "game.viewRange = %s; return new Response(JSON.stringify(game), { status: 200, headers: { 'Content-Type': "
+            "'application/json' } }); }; })()" % json.dumps(view_range))
+
+
+def step_game_view_range(session, args):
+    """The view range a game's server has (tmwAthena's area_size, which the server never tells) comes from the game
+    file's viewRange: with 20, a phone of 1170 x 2532 real pixels zooms out a step, to 2, and the map memory holds,
+    without thrash, the chunks near its view on a large base map at that zoom. A value out of range (99, "x") is
+    left for 14. The page is loaded again with a game file that says it, and then again as it was."""
+    result = []
+    added = []
+    try:
+        for value in (99, "x"):
+            added.append(session.cdp.call("Page.addScriptToEvaluateOnNewDocument", source=game_file_says(value))["identifier"])
+            load_page_again(session)
+            # The login button takes taps once the game file was read.
+            session.until("the game file read", lambda: session.read("controlDisabled('loginButton')") is False, 10)
+            got = session.read("zoom()")["viewRange"]
+            session.cdp.call("Page.removeScriptToEvaluateOnNewDocument", identifier=added.pop())
+            if got != VIEW_RANGE:
+                raise Failure("a game file's viewRange of %r gave a view range of %r, not %d" % (value, got, VIEW_RANGE))
+        result.append("viewRange 99 and \"x\" left for %d" % VIEW_RANGE)
+        added.append(session.cdp.call("Page.addScriptToEvaluateOnNewDocument", source=game_file_says(20))["identifier"])
+        load_page_again(session)
+        login_slot(session)
+        log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+        session.frames(3)
+        z = set_zoom_step(session, -10)
+        view = session.read("view()")
+        automatic, least, most = expected_zoom(view, 20)
+        if (z["viewRange"], z["automatic"], z["least"], z["shown"]) != (20, automatic, least, least):
+            raise Failure("with viewRange 20 the zoom is %r; worked out here automatic %d, least %d" % (z, automatic, least))
+        if view["width"] == 1170 and view["height"] == 2532 and least != 2:
+            raise Failure("with viewRange 20 a phone of 1170 x 2532 cannot zoom out to 2: least %d" % least)
+        result.append("viewRange 20: on %dx%d the least zoom is %d (automatic %d)" % (view["width"], view["height"], least, automatic))
+        if session.js("window.webClient.dataHas(%s)" % json.dumps("maps/%s.tmx" % LARGE_MAP)):
+            played = session.read("state()")["map"]
+            me = session.read("player()")
+            try:
+                view_map(session, LARGE_MAP, (5, 5))
+                session.wait(0.5)
+                session.js("window.webClient.resetMapDrawing()")
+                size = session.read("mapDrawing()")
+                rows_down = max(1, int(view["height"] / least / 32))
+                frames, seconds = sweep_map(session, LARGE_MAP, list(range(rows_down // 2, size["height"], rows_down)) + [size["height"] - 1])
+                d = session.read("mapDrawing()")
+                result.append("%s (%dx%d) swept at a zoom of %d in %d frames: %d chunks at most against a budget of %d; %d "
+                              "painted of %d places, %d freed; worst frame %.1f ms" % (
+                                  LARGE_MAP, size["width"], size["height"], least, frames, d["chunksMost"], d["chunkBudget"],
+                                  d["chunksPainted"], d["chunksDistinct"], d["chunksFreed"], d["worstFrameMs"]))
+                if d["chunksMost"] > d["chunkBudget"]:
+                    raise Failure("%s; more than the budget" % "; ".join(result))
+                if d["chunksPainted"] > 2 * d["chunksDistinct"]:
+                    raise Failure("%s; chunks freed while near the view and painted again" % "; ".join(result))
+            finally:
+                view_map(session, None)
+            if session.read("state()")["map"] != played:
+                raise Failure("the map played (%s) did not come back" % played)
+            del me
+    finally:
+        for identifier in added:
+            session.cdp.call("Page.removeScriptToEvaluateOnNewDocument", identifier=identifier)
+        load_page_again(session)
+        login_slot(session)
+        log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+        session.frames(3)
+    if session.read("zoom()")["viewRange"] != VIEW_RANGE:
+        raise Failure("the page loaded again with the game's own file has a view range of %r" % session.read("zoom()")["viewRange"])
+    set_zoom_step(session, 0)
+    return "; ".join(result)
+
+
 def step_camera_shake(session, args):
     """The camera shake: the local player's death, fed, swings the smooth camera around its place for less than a
     second and a half and leaves it where it was; a death told again while dead does not shake again; with the
@@ -16470,6 +16547,7 @@ STEPS = [
     Step("pinch", step_pinch, "map walking windows"),
     Step("zoom keys", step_zoom_keys, "map keys windows"),
     Step("zoom setting", step_zoom_setting, "map windows"),
+    Step("view range from the game file", step_game_view_range, "map"),
     Step("camera shake", step_camera_shake, "map effects"),
     Step("death", step_death, "windows chat party items connection"),
     Step("hud bars", step_hud_bars, "windows party connection"),
