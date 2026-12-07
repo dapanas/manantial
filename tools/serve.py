@@ -113,7 +113,8 @@ SERVER_FILES = re.compile(r"/servers/([0-9]{1,2})/(?:data/(.+)|(index/items\.jso
 # connection's own address, not by a header, so nothing about the player's address is passed on.
 BRIDGE_HEADERS = ("host", "upgrade", "connection", "origin")
 MAX_SERVERS = 100                                     # the two digits a path can carry
-SERVER_KEYS = {"name", "description", "gameHost", "gamePort", "bridge", "data", "trade"}
+SERVER_KEYS = {"name", "description", "gameHost", "gamePort", "bridge", "data", "trade", "viewRange"}
+VIEW_RANGE = (5, 40)                                  # a server's viewRange: its area_size, as the page takes it
 IPV4 = re.compile(r"(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])")
 
 mimetypes.add_type("text/javascript", ".js")
@@ -407,12 +408,13 @@ def packed_index(folders):
 
 
 def listed_server(name="", description="", game_host="", game_port=6901, bridge=None, bridge_url=None,
-                  data=None, trade=None):
+                  data=None, trade=None, view_range=None):
     """A server as the file server knows it. bridge: (IP, port) of the WebSocket-TCP bridge that connections for
     this server are passed on to, or None when none is; bridge_url: the address the browser reaches its bridge
-    at by itself; data: its own data folders, or None for the common ones; trade: False turns trading off."""
+    at by itself; data: its own data folders, or None for the common ones; trade: False turns trading off;
+    view_range: its area_size, or None for the game's."""
     return types.SimpleNamespace(name=name, description=description, game_host=game_host, game_port=game_port,
-                                 bridge=bridge, bridge_url=bridge_url, data=data, trade=trade,
+                                 bridge=bridge, bridge_url=bridge_url, data=data, trade=trade, view_range=view_range,
                                  game_target="/%s/%d" % (game_host, game_port), index=None, index_gzip=None)
 
 
@@ -438,6 +440,7 @@ def read_servers(file):
       data         a folder, or a list of folders in order of priority, with client data of its own (a
                    relative one is looked for from the folder the server is started in)
       trade        false turns trading between players off on it
+      viewRange    its area_size (battle_athena.conf), when it is not the game's: a whole number from 5 to 40
     Returns the servers as listed_server() makes them, in the file's order."""
     def fail(text):
         raise SystemExit("FAIL: --servers %s: %s" % (file, text))
@@ -485,7 +488,10 @@ def read_servers(file):
         trade = entry.get("trade")
         if trade is not None and type(trade) is not bool:
             fail("%s: \"trade\" must be true or false" % where)
-        servers.append(listed_server(name, description.strip(), host, port, passed, direct, data, trade))
+        view_range = entry.get("viewRange")
+        if view_range is not None and (type(view_range) is not int or not VIEW_RANGE[0] <= view_range <= VIEW_RANGE[1]):
+            fail("%s: \"viewRange\" must be its area_size, a whole number from %d to %d" % ((where,) + VIEW_RANGE))
+        servers.append(listed_server(name, description.strip(), host, port, passed, direct, data, trade, view_range))
     return servers
 
 
@@ -924,6 +930,8 @@ def configure(server, args, data, index):
             # Each entry says its own: the page fills what an entry leaves out from the keys outside the list,
             # which repeat the first server.
             entry["trade"] = not (listed.trade is False or (listed.trade is None and args.no_trade))
+            if listed.view_range is not None:
+                entry["viewRange"] = listed.view_range
             entries.append(entry)
         first = servers[0]
         server.config = {"gameHost": first.game_host, "gamePort": first.game_port, "data": "data/", "servers": entries}

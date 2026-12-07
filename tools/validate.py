@@ -649,6 +649,10 @@ BAD_SERVER_LISTS = [
     ("a port that is a text", [dict(GOOD_SERVER, gamePort="6901")]), ("a port out of range", [dict(GOOD_SERVER, gamePort=70000)]),
     ("an unknown key", [dict(GOOD_SERVER, gamehost="127.0.0.1")]), ("a data folder that is missing", [dict(GOOD_SERVER, data="/nonexistent/folder")]),
     ("trade that is not a switch", [dict(GOOD_SERVER, trade="no")]),
+    ("a view range that is a text", [dict(GOOD_SERVER, viewRange="20")]),
+    ("a view range that is not whole", [dict(GOOD_SERVER, viewRange=20.5)]),
+    ("a view range under 5", [dict(GOOD_SERVER, viewRange=4)]), ("a view range over 40", [dict(GOOD_SERVER, viewRange=41)]),
+    ("a view range that is a switch", [dict(GOOD_SERVER, viewRange=True)]),
 ]
 
 
@@ -676,7 +680,7 @@ def validate_server_list():
             listed = [
                 {"name": "First", "description": "The first one", "gameHost": "127.0.0.1", "bridge": "127.0.0.1:%d" % a.port},
                 {"name": "Second", "gameHost": "127.0.0.2", "gamePort": 7001, "bridge": "127.0.0.1:%d" % b.port,
-                 "data": [str(temp / "own")], "trade": False},
+                 "data": [str(temp / "own")], "trade": False, "viewRange": 20},
                 {"name": "Third", "gameHost": "127.0.0.3", "bridge": "wss://bridge.example/"},
             ]
             file = temp / "servers.json"
@@ -693,7 +697,7 @@ def validate_server_list():
                     {"name": "First", "description": "The first one", "gameHost": "127.0.0.1", "gamePort": 6901,
                      "bridge": "bridge/0/", "data": "data/"},
                     {"name": "Second", "description": "", "gameHost": "127.0.0.2", "gamePort": 7001, "bridge": "bridge/1/",
-                     "data": "servers/1/data/", "itemIndex": "servers/1/index/items.json", "trade": False},
+                     "data": "servers/1/data/", "itemIndex": "servers/1/index/items.json", "trade": False, "viewRange": 20},
                     {"name": "Third", "description": "", "gameHost": "127.0.0.3", "gamePort": 6901,
                      "bridge": "wss://bridge.example/", "data": "data/", "trade": True},
                 ]
