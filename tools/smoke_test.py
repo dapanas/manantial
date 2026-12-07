@@ -3210,6 +3210,8 @@ def step_game_view_range(session, args):
     if args.servers_url:
         other = Session(args.cdp_port, args.servers_url)
         try:
+            other.until("the page", lambda: other.js("typeof window.webClient === 'object' "
+                                                     "&& !document.body.classList.contains('loading')"), 15)
             other.until("the server choice", lambda: other.read("controlBox('serverOption:1')"), 15)
             seen = []
             for at in (1, 0):
