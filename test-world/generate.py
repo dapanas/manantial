@@ -104,9 +104,9 @@ def shop_line(npc, name, npc_class):
 def suffixed_scripts(world):
     """--unnamed-npc and --suffixed-npc: two NPCs whose names the client shows only up to their first # (none for
     the first, which starts with it), as the Mana client does. Each says a line to those around (npctalk, which
-    the server signs with the whole name) and opens a dialog."""
+    tmwAthena signs with the name cut at its #, "Guard", and leaves unsigned for #Sign) and opens a dialog."""
     text = ("\n// --unnamed-npc, --suffixed-npc: names shown up to their first # (the first none at all). Each says a\n"
-            "// line around it, signed by the server with its whole name, and opens a dialog of one line.\n")
+            "// line around it (signed \"Guard : \" by the server, unsigned for #Sign) and opens a dialog of one line.\n")
     for key in ("unnamed", "suffixed"):
         npc = world["npcs"][key]
         text += """%s|script|%s|%d

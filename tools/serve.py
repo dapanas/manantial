@@ -64,8 +64,8 @@ With --servers FILE, in place of --game-host, --game-port, --bridge and --bridge
 servers of the same game. FILE is a JSON list of objects (see read_servers): "name" and "description", "gameHost"
 (the IPv4 address its game servers announce) and "gamePort" (its login server's, 6901 when absent), "bridge" (IP:PORT
 of its WebSocket-TCP bridge, which this server passes connections on to, or a ws:// or wss:// address the browser
-reaches by itself) and, optionally, "data" (folders with client data of its own, as --data) and "trade" (false
-turns trading off on it). A WebSocket connection is passed on only when its path is /bridge/N/IP/port with N a
+reaches by itself) and, optionally, "data" (folders with client data of its own, as --data), "trade" (false
+turns trading off on it) and "viewRange" (its area_size when it is not the game's, 5 to 40). A WebSocket connection is passed on only when its path is /bridge/N/IP/port with N a
 server of the list that names an IP:PORT bridge and IP that server's "gameHost"; it goes to that server's
 bridge and nowhere else. A path without a number (/IP/port, /bridge/IP/port, /bridge/game) means the first
 server. Nothing in a request chooses a bridge or a game host that the file does not name.

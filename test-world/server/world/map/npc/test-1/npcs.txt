@@ -343,7 +343,7 @@ OnInit:
 }
 
 // --unnamed-npc, --suffixed-npc: names shown up to their first # (the first none at all). Each says a
-// line around it, signed by the server with its whole name, and opens a dialog of one line.
+// line around it (signed "Guard : " by the server, unsigned for #Sign) and opens a dialog of one line.
 test-1,30,28,0|script|#Sign|200
 {
     npctalk "#Sign", "A sign says hello.";

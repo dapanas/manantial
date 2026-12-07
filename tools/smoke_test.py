@@ -3254,7 +3254,8 @@ def step_npc_names(session, args):
                                                                     names[sign["id"]].get("nameBox"), unnamed))
     result.append("%s shows %r under it, %s nothing" % (suffixed, shown, unnamed))
 
-    # Talked to: each says its line around it, signed by the server with its whole name, and opens its dialog.
+    # Talked to: each says its line around it (tmwAthena signs it with the name cut at its #, "Guard : ", and
+    # leaves #Sign's unsigned) and opens its dialog.
     for npc, full, wanted in ((guard, suffixed, shown), (sign, unnamed, "")):
         before = len(chat_lines(session))
         tap_being(session, npc["id"], lambda: session.read("dialog()")["open"], "the dialog of %s" % full)
