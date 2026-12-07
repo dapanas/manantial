@@ -789,7 +789,8 @@ How many real pixels of the screen one pixel of the art takes: the automatic zoo
 whole number, so the art stays sharp; only during a pinch, and the glide that settles one, is it between two. Only
 the map and what is drawn on it in art pixels (tiles, sprites, particles) take it: names, bars, markers, speech
 bubbles and the HUD keep their size. It changes when the screen does (a phone turned, a window resized) and when
-the player zooms.
+the player zooms. The browser's own zoom of the page (Ctrl or ⌘ and `+`, `-`, `0`) is not the zoom: it stays the
+browser's, also while playing, so that whoever needs it can make the HUD and the windows larger.
 _Avoid_: scale, magnification
 
 **Automatic zoom**:
@@ -816,9 +817,10 @@ _Avoid_: sight radius, draw distance, area (alone)
 Zooming by moving two fingers together or apart on the map, or by a trackpad's pinch (which a browser hands over
 as the wheel with Ctrl, or as Safari's gesture events). While it lasts the map follows the fingers, around the
 middle of the screen, between whole zooms; when it ends the zoom settles on the nearest zoom step. A second
-finger on the map cancels what the first one started (a tap, guiding the character), and none of the fingers
-of a pinch taps, walks or opens anything until all are lifted. Over a window it does nothing, and the page itself
-never zooms.
+finger on the map cancels what the first one started (a tap; guiding the character, which stops), a third changes
+nothing, and none of the fingers of a pinch taps, walks or opens anything until all are lifted. Over a window it
+does nothing, and while playing the page itself never zooms. Of the wheel with Ctrl, a burst of turns: a step every
+so many pixels of turns, and a mouse's notch a step whatever its size.
 _Avoid_: pinch-zoom, zoom gesture, spread, two-finger zoom
 
 **Camera**:
