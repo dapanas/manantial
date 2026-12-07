@@ -2320,7 +2320,24 @@ def zoom_of(session):
     return session.read("zoom()")
 
 
-def expected_zoom(view, view_range=VIEW_RANGE):
+def deployed_view_range(session, game_too=True):
+    """The view range the deployment gives the server chosen, worked out here from its own files, as the page is
+    meant to read them: the server's viewRange in /config.json (its entry, or the keys outside the list), else the
+    game file's (unless game_too is False), else 14; each counts only as a whole number from 5 to 40."""
+    return session.js(
+        "(async () => { const ok = (v) => v !== undefined && Number.isInteger(Number(v)) && Number(v) >= 5 && Number(v) <= 40;"
+        " const read = async (file) => { try { const r = await fetch(file, { cache: 'no-store' }); return r.ok ? await r.json() : {}; }"
+        " catch { return {}; } };"
+        " const config = await read('config.json'); const chosen = window.webClient.servers().chosen;"
+        " const entries = Array.isArray(config.servers) && config.servers.length ? config.servers : [{}];"
+        " const entry = entries.find((e) => typeof e.name === 'string' && e.name.trim() === chosen) || entries[0];"
+        " const own = entry.viewRange !== undefined ? entry.viewRange : config.viewRange;"
+        " if (ok(own)) return Number(own);"
+        " if (%s) { const game = await read('game.json'); if (ok(game.viewRange)) return Number(game.viewRange); }"
+        " return %d; })()" % ("true" if game_too else "false", VIEW_RANGE))
+
+
+def expected_zoom(view, view_range):
     """The automatic, least and most zoom of a screen of view()'s real pixels, worked out here: the automatic one
     fits about eleven tiles along the short side; zooming out stops where half the long side would show more than
     the view range around the player's tile (or at 1), zooming in two steps above the automatic one."""
@@ -2492,14 +2509,16 @@ def step_pinch(session, args):
     reduced_motion(session, False)
     start = set_zoom_step(session, 0)
     view = session.read("view()")
-    automatic, least, most = expected_zoom(view)
+    view_range = deployed_view_range(session)
+    automatic, least, most = expected_zoom(view, view_range)
     got = (start["automatic"], start["least"], start["most"], start["viewRange"])
-    if got != (automatic, least, most, VIEW_RANGE):
+    if got != (automatic, least, most, view_range):
         raise Failure("on a %dx%d screen the zoom is automatic %r, least %r, most %r with a view range of %r; worked "
-                      "out here: %r, %r, %r and %r" % ((view["width"], view["height"]) + got + (automatic, least, most, VIEW_RANGE)))
+                      "out here: %r, %r, %r and %r" % ((view["width"], view["height"]) + got + (automatic, least, most, view_range)))
     if start["shown"] != automatic or start["step"] != 0:
         raise Failure("with a zoom step of 0 the zoom is %r, not the automatic %r" % (start["shown"], automatic))
-    result = ["%dx%d: automatic %d, least %d, most %d" % (view["width"], view["height"], automatic, least, most)]
+    result = ["%dx%d with a view range of %d: automatic %d, least %d, most %d" % (
+        view["width"], view["height"], view_range, automatic, least, most)]
     if not session.js("!document.dispatchEvent(new Event('gesturestart', { cancelable: true, bubbles: true }))"):
         raise Failure("the page leaves Safari's gesture events to the browser, which zooms the page on a pinch")
 
@@ -2608,6 +2627,7 @@ def step_pinch(session, args):
     zoom_at_rest(session)
     if not two_left["gesture"] or two_left["shown"] >= third - 0.3:
         raise Failure("the two fingers left after one of a pinch was lifted did not pinch on: %r after %r" % (two_left, third))
+    z1 = zoom_of(session)["shown"]
     touches(session, "touchStart", {1: (cx - 50, cy)})
     touches(session, "touchStart", {1: (cx - 50, cy), 2: (cx + 50, cy)})
     touches(session, "touchEnd", {1: (cx - 50, cy)})
@@ -2619,8 +2639,9 @@ def step_pinch(session, args):
     anew = zoom_of(session)
     touches(session, "touchEnd", {})
     zoom_at_rest(session)
-    if not anew["gesture"] or anew["shown"] < automatic + 1:
-        raise Failure("a finger landing beside the one left of a pinch did not pinch anew: %r" % anew)
+    # 80 px apart, then 140: the zoom it began at times 1.75, or the most.
+    if not anew["gesture"] or anew["shown"] < min(most, z1 * 1.6):
+        raise Failure("a finger landing beside the one left of a pinch did not pinch anew from %r: %r" % (z1, anew))
     session.wait(0.4)
     nothing_done(session, before, at, "three fingers, and fingers lifted and landing in a pinch")
     set_zoom_step(session, 0)
@@ -2803,7 +2824,7 @@ def step_zoom_keys(session, args):
     try:
         start = set_zoom_step(session, 0)
         view = session.read("view()")
-        automatic, least, most = expected_zoom(view)
+        automatic, least, most = expected_zoom(view, deployed_view_range(session))
         if (start["automatic"], start["least"], start["most"]) != (automatic, least, most):
             raise Failure("on a %dx%d screen the zoom is automatic %r, least %r, most %r; worked out here %r, %r, %r" % (
                 view["width"], view["height"], start["automatic"], start["least"], start["most"], automatic, least, most))
@@ -2989,7 +3010,8 @@ def step_zoom_setting(session, args):
     clear_windows(session)
     close_chat(session)
     set_zoom_step(session, 0)
-    automatic, least, most = expected_zoom(session.read("view()"))
+    view_range = deployed_view_range(session)
+    automatic, least, most = expected_zoom(session.read("view()"), view_range)
     session.tap_control("settings")
     session.until("the settings window", lambda: window_open(session, "settings"), 4)
     result = []
@@ -3054,7 +3076,7 @@ def step_zoom_setting(session, args):
                 session.until("the screen of the %s" % label, lambda: abs(session.read("view()")["width"]
                               - shape["width"] * shape["deviceScaleFactor"]) <= 2, 3)
                 session.frames(3)
-                a, lo, hi = expected_zoom(session.read("view()"))
+                a, lo, hi = expected_zoom(session.read("view()"), view_range)
                 z = zoom_at_rest(session)
                 if (z["automatic"], z["least"], z["most"], z["shown"]) != (a, lo, hi, a + 1):
                     raise Failure("%s: automatic %r, least %r, most %r, zoom %r; wanted %r, %r, %r and %r with the step "
@@ -3076,7 +3098,7 @@ def step_zoom_setting(session, args):
             shows(least - automatic, "a step of -3 on the phone")
             session.cdp.call("Emulation.setDeviceMetricsOverride", **DESKTOP)
             session.until("the computer's screen", lambda: session.read("view()")["width"] == DESKTOP["width"], 3)
-            a, lo, hi = expected_zoom(session.read("view()"))
+            a, lo, hi = expected_zoom(session.read("view()"), view_range)
             if zoom_at_rest(session)["shown"] != max(lo, a - 3):
                 raise Failure("a step of -3 on a computer shows the zoom %r, not %r" % (zoom_of(session)["shown"], max(lo, a - 3)))
         finally:
@@ -3129,6 +3151,10 @@ def step_game_view_range(session, args):
     left for 14. The page is loaded again with a game file that says it, and then again as it was."""
     result = []
     added = []
+    own = deployed_view_range(session)              # what the deployment says, before any of this step's changes
+    fallback = deployed_view_range(session, game_too=False)   # without the game file's: the server's, or 14
+    if session.read("zoom()")["viewRange"] != own:
+        raise Failure("the page has a view range of %r; the deployment's files say %d" % (session.read("zoom()")["viewRange"], own))
     try:
         for value in (99, "x"):
             added.append(session.cdp.call("Page.addScriptToEvaluateOnNewDocument", source=game_file_says(value))["identifier"])
@@ -3137,9 +3163,9 @@ def step_game_view_range(session, args):
             session.until("the game file read", lambda: session.read("controlDisabled('loginButton')") is False, 10)
             got = session.read("zoom()")["viewRange"]
             session.cdp.call("Page.removeScriptToEvaluateOnNewDocument", identifier=added.pop())
-            if got != VIEW_RANGE:
-                raise Failure("a game file's viewRange of %r gave a view range of %r, not %d" % (value, got, VIEW_RANGE))
-        result.append("viewRange 99 and \"x\" left for %d" % VIEW_RANGE)
+            if got != fallback:
+                raise Failure("a game file's viewRange of %r gave a view range of %r, not %d" % (value, got, fallback))
+        result.append("the deployment's %d read; viewRange 99 and \"x\" in the game file left for %d" % (own, fallback))
         added.append(session.cdp.call("Page.addScriptToEvaluateOnNewDocument", source=game_file_says(20))["identifier"])
         load_page_again(session)
         login_slot(session)
@@ -3160,17 +3186,17 @@ def step_game_view_range(session, args):
         log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
         session.frames(3)
         z = set_zoom_step(session, -10)
-        own = expected_zoom(view, 18)[1]
-        if (z["viewRange"], z["least"]) != (18, own):
+        least_18 = expected_zoom(view, 18)[1]
+        if (z["viewRange"], z["least"]) != (18, least_18):
             raise Failure("with viewRange 20 in the game file and 18 in the server's entry, the view range is %r and the "
-                          "least zoom %r, not 18 and %d" % (z["viewRange"], z["least"], own))
+                          "least zoom %r, not 18 and %d" % (z["viewRange"], z["least"], least_18))
         session.cdp.call("Page.removeScriptToEvaluateOnNewDocument", identifier=added.pop())
         load_page_again(session)
         login_slot(session)
         log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
         session.frames(3)
         z = set_zoom_step(session, -10)
-        result.append("18 in the server's entry of config.json won over the game file: least zoom %d" % own)
+        result.append("18 in the server's entry of config.json won over the game file: least zoom %d" % least_18)
         if session.js("window.webClient.dataHas(%s)" % json.dumps("maps/%s.tmx" % LARGE_MAP)):
             played = session.read("state()")["map"]
             me = session.read("player()")
@@ -3182,6 +3208,8 @@ def step_game_view_range(session, args):
                 rows_down = max(1, int(view["height"] / least / 32))
                 frames, seconds = sweep_map(session, LARGE_MAP, list(range(rows_down // 2, size["height"], rows_down)) + [size["height"] - 1])
                 d = session.read("mapDrawing()")
+                d["chunksPainted"] -= size["chunksPainted"]
+                d["chunksFreed"] -= size["chunksFreed"]
                 result.append("%s (%dx%d) swept at a zoom of %d in %d frames: %d chunks at most against a budget of %d; %d "
                               "painted of %d places, %d freed; worst frame %.1f ms" % (
                                   LARGE_MAP, size["width"], size["height"], least, frames, d["chunksMost"], d["chunkBudget"],
@@ -3202,8 +3230,9 @@ def step_game_view_range(session, args):
         login_slot(session)
         log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
         session.frames(3)
-    if session.read("zoom()")["viewRange"] != VIEW_RANGE:
-        raise Failure("the page loaded again with the game's own file has a view range of %r" % session.read("zoom()")["viewRange"])
+    if session.read("zoom()")["viewRange"] != own:
+        raise Failure("the page loaded again with the game's own file has a view range of %r, not %d" % (
+            session.read("zoom()")["viewRange"], own))
     set_zoom_step(session, 0)
     # Through the file server: its server list (serve.py --servers, the test world's servers.json) gives the
     # test world's server a viewRange of 16, and none to the other, which keeps the game's.
@@ -11572,6 +11601,8 @@ def step_map_memory(session, args):
                 rows = list(range(rows_down // 2, size["height"], rows_down)) + [size["height"] - 1]
                 frames, seconds = sweep_map(session, name, rows)
                 d = session.read("mapDrawing()")
+                d["chunksPainted"] -= size["chunksPainted"]     # this sweep's: its paints and its places (chunksDistinct)
+                d["chunksFreed"] -= size["chunksFreed"]
                 # Thrash: chunks freed while the sweep still needed them and painted again. A sweep's row reaches the
                 # chunks of its view and those 8 tiles around it, and the next row, coming back the other way,
                 # some of the same: with the budget holding what is near the view, a chunk is painted at most twice.
