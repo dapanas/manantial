@@ -1294,6 +1294,7 @@ export class World {
         const name = p.text('char name');
         if (being) {
           being.name = being.type === 'npc' ? npcName(name) : name;
+          being.serverName = name;       // as the server gave it: what it signs the being's lines with
           being.named = true;            // the server answered: an empty name is the name (an NPC's "#...")
         }
         // Players have the ids of their accounts, which start where tmwAthena's START_ACCOUNT_NUM puts them.
@@ -1437,9 +1438,13 @@ export class World {
         const kind = being === this.localPlayer ? 'local' : !being || being.type === 'player' ? 'player' : 'npc';
         const npc = !!being && being.type === 'npc';
         let cut = known && known.length < 4 && !npc ? -1 : text.indexOf(' : ');
-        // An NPC's signature is its name as the server has it, which may be longer than the one shown (cut at its
-        // #, or none at all): once its name is known, it is one when it cuts to that name.
-        if (npc && being.named && cut > 0 && npcName(text.slice(0, cut)) !== known) cut = -1;
+        // An NPC's signature is the name the server gave it, which may be longer than the one shown (cut at its #)
+        // or empty (then it signs nothing), and only one of 4 letters or more (clif_message_sub). Before its name
+        // arrives any "x : " of 4 letters or more is taken for one, which tmwAthena's NPCs always are.
+        if (npc) {
+          const signed = being.named ? being.serverName.length >= 4 && text.startsWith(`${being.serverName} : `) : cut >= 4;
+          cut = signed ? (being.named ? being.serverName.length : cut) : -1;
+        }
         const speaker = npc ? npcName(known || (cut > 0 ? text.slice(0, cut) : ''))
           : known || (cut > 0 ? text.slice(0, cut) : (being && being.name) || '');
         if (kind === 'player' && this.events.ignores(speaker)) break;    // an ignored player: neither line nor bubble
@@ -1720,10 +1725,12 @@ export class World {
     return this._walkTo(destination) ? destination : false;
   }
 
-  /** Stops the character on the tile where its current step ends (when the movement keys are released). */
+  /** Stops the character on the tile where its current step ends (when the movement keys are released), also
+   *  a walk asked for that the server has not answered yet (a slow connection): it walks back to where it is. */
   stop() {
     // Not while dead or without a connection: the server stopped the walk itself, or hears nothing.
-    if (this.viewing || this.offline || this.localPlayer.dead || !this.localPlayer.isMoving()) return;
+    if (this.viewing || this.offline || this.localPlayer.dead) return;
+    if (!this.localPlayer.isMoving() && !this.awaitingArrival) return;
     const c = this.localPlayer.tile();
     this.finalDestination = null;
     this.pendingAction = null;

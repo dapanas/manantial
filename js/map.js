@@ -28,6 +28,9 @@ const REPAINT_WHOLE_CHUNK = 96;
 const CHUNK_BUDGET = 32;
 const CHUNK_SPARE = 8;
 const CHUNK_BUDGET_MOST = 128;
+// A view that shrinks (zoomed in) lowers the budget only once it has kept that size for this long: zoomed out
+// again meanwhile (a pinch back and forth) nothing is painted again, which would be dozens of chunks in a frame.
+const BUDGET_SHRINKS_AFTER_MS = 3000;
 const NEAR_VIEW = 8;
 
 function dirOf(path) { return path.slice(0, path.lastIndexOf('/') + 1); }
@@ -133,6 +136,7 @@ export class GameMap {
     m.kept = 0;                    // chunks kept with a canvas (the others in chunks are null: nothing to paint)
     m.chunkBudget = CHUNK_BUDGET;
     m.nearKept = true;               // the budget holds every chunk near the view (_budgetFor)
+    m.smallerSince = null;           // since when the view's budget is smaller than the one kept (page clock)
     m.drawn = 0;                   // how many times the map was drawn: each chunk keeps when it last was
     m.lastView = null;
     // For the test API: chunks painted, freed, most kept at once, and the places painted at least once.
@@ -596,9 +600,19 @@ export class GameMap {
     const { x0, y0, x1, y1 } = view;
     this.drawn++;
     this.lastView = view;            // before the chunks: those painted now make room away from it
-    // The budget of this view's size; a view that shrank (the zoom in again) frees what it no longer covers.
-    this.chunkBudget = this._budgetFor(view);
-    if (this.kept > this.chunkBudget) this._evict(view, this.chunkBudget);
+    // The budget of this view's size: at once when it grows; when it shrinks (zoomed in), once it stayed smaller
+    // for BUDGET_SHRINKS_AFTER_MS, and then what it no longer covers is freed.
+    const budget = this._budgetFor(view), now = performance.now();
+    if (budget >= this.chunkBudget) {
+      this.chunkBudget = budget;
+      this.smallerSince = null;
+    } else if (this.smallerSince === null) {
+      this.smallerSince = now;
+    } else if (now - this.smallerSince >= BUDGET_SHRINKS_AFTER_MS) {
+      this.chunkBudget = budget;
+      this.smallerSince = null;
+      if (this.kept > this.chunkBudget) this._evict(view, this.chunkBudget);
+    }
     this._drawChunks(ctx, 'lower', this.shownLower, view);
     // The beings are painted row by row, down to a few tiles below the view: sprites are taller
     // than a tile.

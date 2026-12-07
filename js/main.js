@@ -108,6 +108,16 @@ function bridgeAddress(text) {
  * outside the list. Every address is one the page itself can reach; a data folder is a path of the page's
  * server.
  */
+/** A server's viewRange in config.json: a whole number from VIEW_RANGE_LEAST to VIEW_RANGE_MOST, or null (the
+ *  game's), with a warning for anything else. */
+function serverViewRange(value) {
+  if (value === undefined) return null;
+  const range = Number(value);
+  if (Number.isInteger(range) && range >= VIEW_RANGE_LEAST && range <= VIEW_RANGE_MOST) return range;
+  console.warn(`config.json: viewRange must be the server's area_size, a whole number from ${VIEW_RANGE_LEAST} to ${VIEW_RANGE_MOST}; using the game's`);
+  return null;
+}
+
 async function loadConfig() {
   let c = {};
   try {
@@ -137,6 +147,8 @@ async function loadConfig() {
       news: typeof e.news === 'string' ? e.news : null,
       // "updateHostNews": false: the news is never read from the update host this server announces.
       updateHostNews: e.updateHostNews !== false,
+      // The server's area_size (viewRange), when it is not the game's (the game file's viewRange, or 14).
+      viewRange: serverViewRange(e.viewRange),
     };
   };
   const { servers: listed, ...common } = c;
@@ -287,7 +299,7 @@ async function loadGame() {
   }
   if (game.viewRange !== undefined) {
     const range = Number(game.viewRange);
-    if (Number.isInteger(range) && range >= VIEW_RANGE_LEAST && range <= VIEW_RANGE_MOST) gameViewRange = viewRange = range;
+    if (Number.isInteger(range) && range >= VIEW_RANGE_LEAST && range <= VIEW_RANGE_MOST) gameViewRange = range;
     else console.warn(`game.json: viewRange must be the server's area_size, a whole number from ${VIEW_RANGE_LEAST} to ${VIEW_RANGE_MOST}; using ${VIEW_RANGE}`);
   }
   if (typeof game.soundFallback === 'string') {
@@ -1991,7 +2003,7 @@ function resizeCanvas() {
 // tmwAthena tells a client of the beings and floor items within area_size tiles of its player each way, a
 // square (map.hpp, AREA_SIZE; clif.cpp, map_foreachinarea), 14 unless the server's battle_athena.conf changes it
 // (tools/config.py's default). The server never tells the client: a game whose server changed it says so in its
-// game file (viewRange). Zooming out stops where half the long side of the screen would show more than that
+// game file (viewRange), or a deployment for one of its servers in config.json. Zooming out stops where half the long side of the screen would show more than that
 // around the player's tile.
 const VIEW_RANGE = 14;
 const VIEW_RANGE_LEAST = 5, VIEW_RANGE_MOST = 40;   // what the game file may say
@@ -2008,7 +2020,12 @@ const WHEEL_BURST_ENDS_MS = 160;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 let gameViewRange = VIEW_RANGE;  // the game file's viewRange, or tmwAthena's default
-let viewRange = VIEW_RANGE;      // the one in use: the game's, or one the test API simulates
+let testViewRange = null;        // one the test API simulates
+
+/** The view range in use: one the test API simulates, the server's (its entry in config.json), or the game's. */
+function viewRange() {
+  return testViewRange || (config && config.viewRange) || gameViewRange;
+}
 let zoomLimits = { automatic: 2, least: 1, most: 2 + ZOOM_STEPS_IN };
 let zoomGoal = 0;                // the whole zoom of the step chosen, where the zoom ends (0: none yet)
 let zoomGlide = null;            // {from, start}: the zoom gliding from `from` to zoomGoal since `start` (page clock)
@@ -2027,7 +2044,7 @@ function wholeZoom(wanted) {
  *  it. A step the screen does not allow shows as the nearest one it does, and stays kept as it was. */
 function fitZoom(width, height) {
   const automatic = Math.max(1, Math.round(Math.min(width, height) / (TILES_ON_SHORT_SIDE * TILE)));
-  const reach = Math.max(1, Math.ceil(Math.max(width, height) / (2 * (viewRange + 0.5) * TILE)));
+  const reach = Math.max(1, Math.ceil(Math.max(width, height) / (2 * (viewRange() + 0.5) * TILE)));
   const limits = { automatic, least: Math.min(automatic, reach), most: automatic + ZOOM_STEPS_IN };
   const changed = limits.automatic !== zoomLimits.automatic || limits.least !== zoomLimits.least;
   zoomLimits = limits;
@@ -6680,7 +6697,7 @@ function recallTyped(by) {
 function completableNames() {
   const names = new Set();
   for (const being of world.beings.values()) {
-    if (being !== world.localPlayer && being.name && being.type !== 'monster') names.add(being.name.replace(/#.*$/, '').trim());
+    if (being !== world.localPlayer && being.name && being.type !== 'monster') names.add(being.name);   // an NPC's as shown: cut at its #, none for #Sign
   }
   for (const line of world.chatHistory) {
     for (const name of [line.speaker, line.to]) if (name && name !== world.status.name && line.kind !== 'announcement') names.add(name);
@@ -8431,9 +8448,10 @@ window.webClient = {
    *  page's own zoom (`pageScale`, the browser's: 1 unless the page itself was zoomed) and the `frame`. */
   zoom: () => ({ shown: zoom, goal: zoomGoal, automatic: zoomLimits.automatic, least: zoomLimits.least,
     most: zoomLimits.most, step: zoomGoal - zoomLimits.automatic, gesture: !!zoomGesture, gliding: !!zoomGlide,
-    viewRange, pageScale: window.visualViewport ? visualViewport.scale : 1, frame: frameCount }),
-  /** Simulates a server whose view range is `tiles` (null: the game file's viewRange, or 14, tmwAthena's). */
-  setViewRange: (tiles) => { viewRange = tiles > 0 ? Number(tiles) : gameViewRange; resizeCanvas(); },
+    viewRange: viewRange(), pageScale: window.visualViewport ? visualViewport.scale : 1, frame: frameCount }),
+  /** Simulates a server whose view range is `tiles` (null: the server's viewRange in config.json, the game file's,
+   *  or 14, tmwAthena's). */
+  setViewRange: (tiles) => { testViewRange = tiles > 0 ? Number(tiles) : null; resizeCanvas(); },
   /** Changes a setting as moving its control would (a volume from 0 to 100, or a switch); the zoom step as its
    *  buttons would (the zoom glides there), but to any step, kept as it is even where the screen allows less. */
   setSetting: (name, value) => {
