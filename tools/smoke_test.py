@@ -20,6 +20,7 @@ Usage:
                 [--summoner NAME] [--announcer NAME] [--painter NAME --painter-item ID]
                 [--test-news]
                 [--storage-chest NAME] [--banker NAME --unstorable-item ID]
+                [--unnamed-npc NAME --suffixed-npc NAME]
                 [--gender-npc NAME [--gendered-item ID]]
                 [--teacher NAME [--teacher-texts FILE]] [--outfitter NAME --outfitter-items KEY=ID,...]
                 [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
@@ -77,6 +78,10 @@ Usage:
                       label) and a lone @@; ##1, a link whose label sets ##2, and text after it; text that would be markup in a page; a separator; ###keyTalk; and a
                       key nobody has. Then a text prompt whose answer it says back, and a choice whose options
                       carry codes
+  --unnamed-npc NAME, --suffixed-npc NAME
+                      two NPCs whose names start with # (#Sign) and carry one (Guard#2), each as NAME@x,y with its
+                      whole name: each says a line around it (npctalk) and opens a dialog. The npc names step checks
+                      that the client shows the name up to its #, and none for the first
   --storage-chest NAME
                       an NPC that opens the storage with no dialog (openstorage and nothing else). The storage
                       steps store and retrieve what the character carries (a piece of equipment and 3 or more
