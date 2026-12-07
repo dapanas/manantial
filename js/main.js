@@ -2368,6 +2368,8 @@ function draw(ms) {
     x0: Math.max(0, Math.floor(camera.x / TILE)), y0: Math.max(0, Math.floor(camera.y / TILE)),
     x1: Math.min(map.width - 1, Math.floor((camera.x + viewWidth) / TILE)),
     y1: Math.min(map.height - 1, Math.floor((camera.y + viewHeight) / TILE)),
+    // How many tiles the screen spans, also where the map ends first: the chunks' budget is of that size.
+    across: Math.ceil(viewWidth / TILE) + 1, down: Math.ceil(viewHeight / TILE) + 1,
   };
 
   // Beings and floor items grouped by row, so that what is lower down covers what is above.
@@ -8309,7 +8311,7 @@ window.webClient = {
     return { map: map.name, width: map.width, height: map.height, animatedTiles: map.animations.size,
       animationStamp: map.animationStamp, chunks: chunks.length, animatedInChunks: chunks.reduce((sum, c) => sum + c.animated.length, 0),
       chunkPixels: chunks.reduce((sum, c) => sum + c.canvas.width * c.canvas.height, 0),
-      chunksPainted: map.stats.painted, chunksFreed: map.stats.freed, chunksMost: map.stats.most,
+      chunksPainted: map.stats.painted, chunksDistinct: map.stats.places.size, chunksFreed: map.stats.freed, chunksMost: map.stats.most,
       chunkBudget: map.chunkBudget ?? null, chunksNear: map.chunksNear ? map.chunksNear() : null, worstFrameMs: worstFrame,
       mask: map.mask, layers: map.layers(),
       ambientLayers: map.ambientLayers.map((l) => ({ kind: l.kind, image: l.path, mask: l.mask,

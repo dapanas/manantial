@@ -18,9 +18,16 @@ const REPAINT_WHOLE_CHUNK = 96;
 // which a phone's browser may answer by killing the tab. Past CHUNK_BUDGET the least recently drawn are freed,
 // except those within NEAR_VIEW tiles of the view: a walk back to where the player just was paints nothing again,
 // and at 150 ms a tile 8 tiles are 1.2 s of walking. Painting a chunk again costs 3 to 6.5 ms (see
-// REPAINT_WHOLE_CHUNK). A phone's view (11 tiles across, about 25 down) and that margin span at most 12 places of
-// chunks, 24 chunks with those over the beings: the budget keeps a few more of those left behind.
+// REPAINT_WHOLE_CHUNK). The budget follows the view, which the zoom makes larger or smaller: it holds every place of
+// chunks within NEAR_VIEW tiles of a view of that size, however it sits on the grid, with those over the beings, and
+// CHUNK_SPARE more for those left behind, never under CHUNK_BUDGET. A phone's view at its automatic zoom (12 tiles
+// across, 27 down) spans 12 places, 24 chunks: 32, 32 MiB. Zoomed out it grows: the same phone at a zoom of 2 (19 x
+// 40 tiles) 48 chunks, at a zoom of 1 (37 x 80) 88; a computer's 1440 x 900 window at 2 (23 x 15) 32. Never over
+// CHUNK_BUDGET_MOST (128 MiB), unless the view itself needs more to be drawn at all: past it, only the chunks in
+// the view are kept from being freed, and a walk back paints again what it left.
 const CHUNK_BUDGET = 32;
+const CHUNK_SPARE = 8;
+const CHUNK_BUDGET_MOST = 128;
 const NEAR_VIEW = 8;
 
 function dirOf(path) { return path.slice(0, path.lastIndexOf('/') + 1); }
@@ -125,9 +132,11 @@ export class GameMap {
     m.chunks = new Map();
     m.kept = 0;                    // chunks kept with a canvas (the others in chunks are null: nothing to paint)
     m.chunkBudget = CHUNK_BUDGET;
+    m.nearKept = true;               // the budget holds every chunk near the view (_budgetFor)
     m.drawn = 0;                   // how many times the map was drawn: each chunk keeps when it last was
     m.lastView = null;
-    m.stats = { painted: 0, freed: 0, most: 0 };   // for the test API: chunks painted, freed, most kept at once
+    // For the test API: chunks painted, freed, most kept at once, and the places painted at least once.
+    m.stats = { painted: 0, freed: 0, most: 0, places: new Set() };
     let pastFringe = false;
     for (const node of root.querySelectorAll(':scope > layer')) {
       const layerName = (node.getAttribute('name') || '').toLowerCase();
@@ -463,6 +472,7 @@ export class GameMap {
         chunk = { canvas, x0, y0, xFrom, x1, y1, layers, animated: [], paintedAt: this.animationStamp };
         this.kept++;
         this.stats.painted++;
+        this.stats.places.add(key);
         this.stats.most = Math.max(this.stats.most, this.kept);
         if (this.animations.size) {
           for (const layer of layers) {
@@ -586,6 +596,9 @@ export class GameMap {
     const { x0, y0, x1, y1 } = view;
     this.drawn++;
     this.lastView = view;            // before the chunks: those painted now make room away from it
+    // The budget of this view's size; a view that shrank (the zoom in again) frees what it no longer covers.
+    this.chunkBudget = this._budgetFor(view);
+    if (this.kept > this.chunkBudget) this._evict(view, this.chunkBudget);
     this._drawChunks(ctx, 'lower', this.shownLower, view);
     // The beings are painted row by row, down to a few tiles below the view: sprites are taller
     // than a tile.
@@ -652,8 +665,24 @@ export class GameMap {
     return (out.length - start) / 4;
   }
 
-  /** The places of chunks (cx0..cx1, cy0..cy1) within NEAR_VIEW tiles of a view. */
+  /** The chunks the budget keeps for a view of its size (see CHUNK_BUDGET): its `across` and `down` tiles where it
+   *  gives them (the screen's, also where the map ends), else those it shows. Sets nearKept: whether the budget
+   *  holds every chunk near the view, or only those in it. */
+  _budgetFor(view) {
+    const across = view.across || view.x1 - view.x0 + 1, down = view.down || view.y1 - view.y0 + 1;
+    const places = (tiles, margin) => Math.ceil((tiles + 2 * margin) / CHUNK) + 1;
+    const near = 2 * places(across, NEAR_VIEW) * places(down, NEAR_VIEW) + CHUNK_SPARE;
+    const inView = 2 * places(across, 0) * places(down, 0);
+    this.nearKept = near <= CHUNK_BUDGET_MOST;
+    return Math.max(inView, Math.min(CHUNK_BUDGET_MOST, Math.max(CHUNK_BUDGET, near)));
+  }
+
+  /** The places of chunks (cx0..cx1, cy0..cy1) within NEAR_VIEW tiles of a view (within the view where the budget
+   *  cannot hold those near it). */
   _nearView(view) {
+    if (this.nearKept === false) {
+      return { cx0: Math.floor(view.x0 / CHUNK), cy0: Math.floor(view.y0 / CHUNK), cx1: Math.floor(view.x1 / CHUNK), cy1: Math.floor(view.y1 / CHUNK) };
+    }
     return { cx0: Math.floor(Math.max(0, view.x0 - NEAR_VIEW) / CHUNK), cy0: Math.floor(Math.max(0, view.y0 - NEAR_VIEW) / CHUNK),
       cx1: Math.floor((view.x1 + NEAR_VIEW) / CHUNK), cy1: Math.floor((view.y1 + NEAR_VIEW) / CHUNK) };
   }
