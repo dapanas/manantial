@@ -10,6 +10,7 @@ monsters and items rows of The Mana World's server data.
 
 Written, next to this file:
   client/maps/NAME.tmx                    the maps the client draws (they name the base's tilesets)
+  client/maps/test-large.tmx              a map as large as a whole town, only drawn (largeMap)
   client/catalogs*/…xml                   two tiny sets of client data, to test how catalog files include others
   client/skills.xml, client/skills.d/     the skills the skills window describes, in front of the base's
   server/world/map/data/NAME.wlk          where the server lets beings walk
@@ -20,10 +21,12 @@ Written, next to this file:
 Usage: generate.py [--check]    --check writes nothing and fails if a file is not what would be written
 Uses only the Python 3 standard library.
 """
+import base64
 import json
 import struct
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -81,6 +84,41 @@ def tmx(world, name):
                   "   </properties>",
                   "  </object>"]
     lines += [" </objectgroup>", "</map>"]
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def large_tmx(world):
+    """The large map, only drawn (the test API's viewMap): six layers of the size of a whole town, base64 and zlib
+    as map makers write them, with many different tiles in patterns that repeat (so the file stays small): two
+    of ground, trees on the fringe layer, a layer over it, a roof shown only with a bit of the map's mask east of
+    a column, and the collision layer."""
+    large = world["largeMap"]
+    width, height = large["width"], large["height"]
+    ground = lambda x, y: 3 + (x * 7 + y * 3) % 23 + 16 * ((x // 5 + y // 7) % 6)
+    detail = lambda x, y: 3 + 128 + (x + y * 2) % 37 if (x * 13 + y * 7) % 11 < 3 else 0
+    trees = lambda x, y: 259 + 200 + (x // 3 + y) % 24 if x % 9 == 4 and y % 8 == 6 else 0
+    over = lambda x, y: 259 + 60 + (x + y) % 19 if (x % 17) < 2 and y % 6 < 2 else 0
+    roof = lambda x, y: 259 + 100 + (x * 5 + y) % 29 if x >= large["maskedFromX"] and (x // 4 + y // 3) % 3 else 0
+    collision = lambda x, y: COLLISION_WALL if x < BORDER or y < BORDER or x >= width - BORDER or y >= height - BORDER else 0
+    layers = [("Ground", ground, None), ("Detail", detail, None), ("Fringe", trees, None), ("Over", over, None),
+              ("Roof", roof, large["mask"]), ("Collision", collision, None)]
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>',
+             "<!-- %s -->" % NOTE,
+             '<map version="1.5" orientation="orthogonal" renderorder="right-down" width="%d" height="%d" '
+             'tilewidth="32" tileheight="32" infinite="0" nextlayerid="%d" nextobjectid="1">'
+             % (width, height, len(layers) + 1),
+             " <properties>",
+             '  <property name="name" value="%s"/>' % large["name"],
+             " </properties>"]
+    lines += [' <tileset firstgid="%d" source="%s"/>' % tileset for tileset in TILESETS]
+    for number, (layer, value, mask) in enumerate(layers, 1):
+        data = struct.pack("<%dI" % (width * height), *(value(x, y) for y in range(height) for x in range(width)))
+        lines.append(' <layer id="%d" name="%s" width="%d" height="%d">' % (number, layer, width, height))
+        if mask is not None:
+            lines += ["  <properties>", '   <property name="Mask" type="int" value="%d"/>' % mask, "  </properties>"]
+        lines += ['  <data encoding="base64" compression="zlib">',
+                  "   " + base64.b64encode(zlib.compress(data, 9)).decode("ascii"), "  </data>", " </layer>"]
+    lines.append("</map>")
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
@@ -614,6 +652,7 @@ def catalog_files():
 def files(world):
     """Every generated file: {path relative to this folder: bytes}."""
     out = {"client/%s" % path: text for path, text in catalog_files().items()}
+    out["client/maps/%s.tmx" % world["largeMap"]["map"]] = large_tmx(world)
     out.update(skills_files(world))
     maps = sorted(world["maps"])
     mob, start = world["monsters"], world["start"]

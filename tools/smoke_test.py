@@ -11685,6 +11685,78 @@ LARGE_MAP = "031-3"                  # a base map of 320 x 320 tiles, swept zoom
 MASK_MAP, MASK_AT, MASK_TILE, MASK_BIT = "029-2", (31, 22), (31, 27), 4   # a base map's carpet shown by mask 4
 
 
+# The test world's map as large as a whole town (test-world/world.json, largeMap): only drawn, never played. Its
+# layer Roof shows with bit 2 of the map's mask, from column 600 east; the view is put well west of it.
+LARGE_FIELD, LARGE_FIELD_AT, LARGE_FIELD_BIT = "test-large", (100, 100), 2
+LARGE_FIELD_ENTRY_MS = 90          # the most a frame may cost as the large map is entered (its first chunks painted)
+LARGE_FIELD_MASK_MS = 30           # the most a frame may cost after a mask change that shows or hides the roof
+MINIMAP_SLICE_MS = 8               # the most the minimap image's build may take of one frame
+
+
+def minimap_built(session, what, builds=0, timeout=20):
+    """Waits for the minimap image to be built (`builds` builds done, at least); returns the map's drawing."""
+    return session.until("the minimap image (%s)" % what, lambda: (lambda d: d if d.get("minimap")
+                         and d["minimap"]["ready"] and d["minimap"]["builds"] >= builds else None)(
+                         session.read("mapDrawing()")), timeout, step=0.1)
+
+
+def step_large_minimap(session, args):
+    """The minimap image of a map as large as a whole town (880 x 810 tiles, six layers): built a part per frame,
+    never stalling one, as the map is entered and when a mask change shows or hides a layer; and then the same,
+    pixel by pixel, as one built at once from every tile and layer (the average color of what is painted on each
+    tile). The worst frame on entering it (its first chunks are painted then too) and after each mask change, and
+    the largest part of a frame the build took."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    result = []
+    mask = lambda value: feed(session, "SMSG_MAP_MASK", {"mask": value, "unused": 0})
+    try:
+        session.js("window.webClient.resetMapDrawing()")
+        if view_map(session, LARGE_FIELD, LARGE_FIELD_AT) != LARGE_FIELD:
+            raise Failure("the client did not draw %s" % LARGE_FIELD)
+        session.frames(5, 2.0)
+        session.wait(1.0)
+        drawing = session.read("mapDrawing()")
+        if drawing["worstFrameMs"] > LARGE_FIELD_ENTRY_MS:
+            raise Failure("entering %s (%dx%d) a frame cost %.1f ms (at most %d)" % (
+                LARGE_FIELD, drawing["width"], drawing["height"], drawing["worstFrameMs"], LARGE_FIELD_ENTRY_MS))
+        drawing = minimap_built(session, "entering %s" % LARGE_FIELD, 1)
+        entry, built = drawing["worstFrameMs"], drawing["minimap"]
+        wrong = session.read("minimapMismatch()")
+        if wrong:
+            raise Failure("the minimap image of %s differs from one built at once in %d pixels" % (LARGE_FIELD, wrong))
+        result.append("%s (%dx%d): worst frame on entry %.1f ms; minimap image built in %d frames, %.1f ms of work, "
+                      "at most %.1f ms in one, as built at once" % (LARGE_FIELD, drawing["width"], drawing["height"],
+                      entry, built["slices"], built["ms"], built["worstSliceMs"]))
+        slices = [built["worstSliceMs"]]
+        for value, what in ((1 | LARGE_FIELD_BIT, "the roof shown"), (1, "the roof hidden")):
+            builds = session.read("mapDrawing()")["minimap"]["builds"]
+            session.js("window.webClient.resetMapDrawing()")
+            mask(value)
+            session.until("mask %d" % value, lambda: session.read("mapDrawing()")["mask"] == value, 3)
+            drawing = minimap_built(session, what, builds + 1)
+            session.frames(3, 1.0)
+            drawing = session.read("mapDrawing()")
+            if drawing["worstFrameMs"] > LARGE_FIELD_MASK_MS:
+                raise Failure("with %s (mask %d) a frame cost %.1f ms (at most %d)" % (
+                    what, value, drawing["worstFrameMs"], LARGE_FIELD_MASK_MS))
+            wrong = session.read("minimapMismatch()")
+            if wrong:
+                raise Failure("with %s the minimap image differs from one built at once in %d pixels" % (what, wrong))
+            built = drawing["minimap"]
+            slices.append(built["worstSliceMs"])
+            result.append("%s: worst frame %.1f ms, the minimap built again in %d frames (%d tiles), as built at once" % (
+                what, drawing["worstFrameMs"], built["slices"], built["tiles"]))
+        if max(slices) > MINIMAP_SLICE_MS:
+            raise Failure("%s; the minimap's build took %.1f ms of a frame (at most %d)" % (
+                "; ".join(result), max(slices), MINIMAP_SLICE_MS))
+    finally:
+        mask(1)
+        session.js("window.webClient.viewMap(null)")
+    return "; ".join(result)
+
+
 def step_layer_masks(session, args):
     """The server turns layers marked with a Mask on and off (SMSG_MAP_MASK, the Mana client's Map::setMask: a
     layer shows when its mask and the map's share a bit; 1 by default). On a base map whose script lays a carpet
@@ -16798,6 +16870,7 @@ STEPS = [
     Step("wide tiles", step_wide_tiles, "map"),
     Step("map effects", step_map_effects, "map effects"),
     Step("layer masks", step_layer_masks, "map"),
+    Step("large minimap", step_large_minimap, "map"),
     Step("covered beings", step_covered_beings, "map beings"),
     Step("viewed map", step_viewed_map, "map connection"),
     Step("map memory", step_map_memory, "map"),

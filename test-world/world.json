@@ -4,6 +4,8 @@
     "test-1": {"name": "Test field", "width": 64, "height": 64},
     "test-2": {"name": "Test room", "width": 24, "height": 24}
   },
+  "largeMap": {"map": "test-large", "name": "Large field", "width": 880, "height": 810, "maskedFromX": 600, "mask": 2,
+               "comment": "Only drawn, never played (the server has no such map): as large as a whole town, for what grows with a map's size. Its layer Roof shows with the map's mask bit 2, east of maskedFromX."},
   "start": {"map": "test-1", "x": 17, "y": 34},
   "npcs": {
     "greeter": {"name": "Greeter", "map": "test-1", "x": 21, "y": 34, "class": 200},
