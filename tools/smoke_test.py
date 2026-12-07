@@ -2394,6 +2394,8 @@ def pinch(session, centre, start, end, moves=8, pause=0.03, apart_ms=60, middle=
     the last move, with both fingers still down; its value is returned. Then the first finger is lifted, and the
     second `last_held_ms` later."""
     cx, cy = centre["x"], centre["y"]
+    if not 8 <= cx - max(start, end) / 2 and cx + max(start, end) / 2 <= session.js("innerWidth") - 8:
+        raise Failure("a pinch %d pixels wide around x=%d does not fit on the screen" % (max(start, end), cx))
     down = {1: (cx - start / 2, cy)}
     session.cdp.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=touch_points(down))
     session.wait(apart_ms / 1000.0)
@@ -2432,6 +2434,11 @@ def tile_on_screen(session, x, y):
     cam, view = camera(session), session.read("view()")
     z = zoom_of(session)["shown"]
     return {"x": (x * 32 + 16 - cam["x"]) * z / view["density"], "y": (y * 32 + 16 - cam["y"]) * z / view["density"]}
+
+
+def middle_at(session, tile):
+    """The middle of the screen across, at the height of a tile: room for the widest pinch on a phone."""
+    return {"x": session.js("innerWidth") / 2, "y": session.read("tilePoint(%d, %d)" % tile)["y"]}
 
 
 def nothing_done(session, before, at, what):
@@ -2483,7 +2490,7 @@ def step_pinch(session, args):
     ground = free_ground_near(session, me)
     if not ground:
         raise Skip("no free ground near the player to pinch over")
-    centre = session.read("tilePoint(%d, %d)" % ground)
+    centre = middle_at(session, ground)
     before = sent_of(session, ACTION_PACKETS)
     names = name_heights(session)
     hud = ui_boxes(session)
@@ -2546,7 +2553,7 @@ def step_pinch(session, args):
         me = session.read("player()")
         at = (me["x"], me["y"])
         ground = free_ground_near(session, me) or ground
-        centre = session.read("tilePoint(%d, %d)" % ground)
+        centre = middle_at(session, ground)
         before = sent_of(session, ACTION_PACKETS)
 
     # Far past the least: the least, which on a phone held upright is the automatic one.
@@ -2597,15 +2604,22 @@ def step_pinch(session, args):
         session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
     result.append("a pinch over a window did nothing")
 
-    # The browser's own pinch, through its input: the map zooms, the page does not.
-    session.cdp.call("Input.synthesizePinchGesture", x=centre["x"], y=centre["y"], scaleFactor=(automatic + 1.2) / automatic,
-                     relativeSpeed=600, gestureSourceType="touch")
-    rest = zoom_at_rest(session, 4)
-    if rest["shown"] != automatic + 1 or rest["pageScale"] != 1:
-        raise Failure("the browser's own pinch gesture, %.2f times, left the zoom at %r and the page at a scale of %r"
-                      % ((automatic + 1.2) / automatic, rest["shown"], rest["pageScale"]))
-    nothing_done(session, before, at, "the browser's pinch gesture")
-    result.append("the browser's own pinch zoomed the map one step and not the page")
+    # The browser's own pinch, through its input (its fingers move past the touch slop that the browser's own
+    # zoom of the page would not count, so the map may zoom a step more than the scale asked): the map zooms in
+    # and back out, the page never.
+    seen = []
+    for scale in (1.4, 0.5):
+        session.cdp.call("Input.synthesizePinchGesture", x=centre["x"], y=centre["y"], scaleFactor=scale,
+                         relativeSpeed=600, gestureSourceType="touch")
+        rest = zoom_at_rest(session, 4)
+        seen.append(rest["shown"])
+        if rest["pageScale"] != 1:
+            raise Failure("the browser's own pinch gesture, %.1f times, zoomed the page to a scale of %r" % (scale, rest["pageScale"]))
+    if not seen[0] > automatic or not seen[1] < seen[0]:
+        raise Failure("the browser's own pinch gestures, in and out, left the zoom at %r and then %r" % tuple(seen))
+    nothing_done(session, before, at, "the browser's own pinch gesture")
+    result.append("the browser's own pinch zoomed the map to %d and back to %d, and never the page" % tuple(seen))
+    set_zoom_step(session, 1)
 
     # Reduced motion: the zoom jumps.
     reduced_motion(session, True)
@@ -2766,6 +2780,7 @@ def step_zoom_keys(session, args):
                 "['gesturechange', 1.1], ['gesturechange', %f]]) { const e = new Event(type, { bubbles: true, cancelable: true }); "
                 "Object.defineProperty(e, 'scale', { value: scale }); at.dispatchEvent(e); } })()")
         session.js(fire % (point["x"], point["y"], (automatic + 0.7) / automatic))
+        session.frames(2)
         middle = zoom_of(session)
         session.js("(() => { const e = new Event('gestureend', { bubbles: true, cancelable: true }); "
                    "Object.defineProperty(e, 'scale', { value: %f }); document.elementFromPoint(%f, %f).dispatchEvent(e); })()"
@@ -16185,12 +16200,12 @@ class Step:
 
 GROUPS = {
     "core": "the page, the login and the last look at the session: always run, whatever is chosen",
-    "walking": "walking by touch and by key, sitting, turning, a stall while walking, the smooth camera",
+    "walking": "walking by touch and by key, sitting, turning, a stall while walking, the smooth camera, a pinch",
     "keys": "everything played with the keys of a computer",
     "windows": "the windows and the screen: bag, status, quests, settings, license notice, install card, hover card, screen changes, the death card, the HUD's bars",
     "notices": "what the client tells the player: notices of refusals, announcements, the message of the day",
     "effects": "particles: effects, status effects, floating text, missiles",
-    "map": "what a map shows and keeps: tiles, chunks, masks, covered beings, map effects, ambient layers, a map change, the camera",
+    "map": "what a map shows and keeps: tiles, chunks, masks, covered beings, map effects, ambient layers, a map change, the camera, the zoom",
     "beings": "how beings are drawn: names, sprites, replacements, covered beings, the hover card",
     "gender": "the three genders: players in view of each, the local player's own followed from the server",
     "attacking": "attacking monsters and players: the fight, PvP, missiles, floating text",
