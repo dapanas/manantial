@@ -285,6 +285,11 @@ async function loadGame() {
     if (Number.isInteger(line) && line >= 30 && line <= 512) chatMaxLine = line;
     else console.warn('game.json: chatMaxLine must be the server\'s chat_maxline, a whole number from 30 to 512; using 255');
   }
+  if (game.viewRange !== undefined) {
+    const range = Number(game.viewRange);
+    if (Number.isInteger(range) && range >= VIEW_RANGE_LEAST && range <= VIEW_RANGE_MOST) gameViewRange = viewRange = range;
+    else console.warn(`game.json: viewRange must be the server's area_size, a whole number from ${VIEW_RANGE_LEAST} to ${VIEW_RANGE_MOST}; using ${VIEW_RANGE}`);
+  }
   if (typeof game.soundFallback === 'string') {
     sound = new Sound({ fallback: game.soundFallback.toLowerCase(), dataUrl: config ? config.data : undefined });
   }
@@ -1985,9 +1990,11 @@ function resizeCanvas() {
 
 // tmwAthena tells a client of the beings and floor items within area_size tiles of its player each way, a
 // square (map.hpp, AREA_SIZE; clif.cpp, map_foreachinarea), 14 unless the server's battle_athena.conf changes it
-// (tools/config.py's default) and nothing tells the client otherwise. Zooming out stops where half the long side
-// of the screen would show more than that around the player's tile.
+// (tools/config.py's default). The server never tells the client: a game whose server changed it says so in its
+// game file (viewRange). Zooming out stops where half the long side of the screen would show more than that
+// around the player's tile.
 const VIEW_RANGE = 14;
+const VIEW_RANGE_LEAST = 5, VIEW_RANGE_MOST = 40;   // what the game file may say
 const ZOOM_GLIDE_MS = 220;
 const ZOOM_GIVE = 0.25;          // how far past a limit, in steps, a pinch still shows the zoom before it holds
 // Ctrl and the wheel come in bursts: a mouse's notch (one event of 100 or 120 CSS pixels in Chrome, 48 or three
@@ -2000,7 +2007,8 @@ const WHEEL_NOTCH = 40;
 const WHEEL_BURST_ENDS_MS = 160;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
-let viewRange = VIEW_RANGE;      // the test API may simulate a server with another
+let gameViewRange = VIEW_RANGE;  // the game file's viewRange, or tmwAthena's default
+let viewRange = VIEW_RANGE;      // the one in use: the game's, or one the test API simulates
 let zoomLimits = { automatic: 2, least: 1, most: 2 + ZOOM_STEPS_IN };
 let zoomGoal = 0;                // the whole zoom of the step chosen, where the zoom ends (0: none yet)
 let zoomGlide = null;            // {from, start}: the zoom gliding from `from` to zoomGoal since `start` (page clock)
@@ -8424,8 +8432,8 @@ window.webClient = {
   zoom: () => ({ shown: zoom, goal: zoomGoal, automatic: zoomLimits.automatic, least: zoomLimits.least,
     most: zoomLimits.most, step: zoomGoal - zoomLimits.automatic, gesture: !!zoomGesture, gliding: !!zoomGlide,
     viewRange, pageScale: window.visualViewport ? visualViewport.scale : 1, frame: frameCount }),
-  /** Simulates a server whose view range is `tiles` (null: the one tmwAthena has unless changed, 14). */
-  setViewRange: (tiles) => { viewRange = tiles > 0 ? Number(tiles) : VIEW_RANGE; resizeCanvas(); },
+  /** Simulates a server whose view range is `tiles` (null: the game file's viewRange, or 14, tmwAthena's). */
+  setViewRange: (tiles) => { viewRange = tiles > 0 ? Number(tiles) : gameViewRange; resizeCanvas(); },
   /** Changes a setting as moving its control would (a volume from 0 to 100, or a switch); the zoom step as its
    *  buttons would (the zoom glides there), but to any step, kept as it is even where the screen allows less. */
   setSetting: (name, value) => {
