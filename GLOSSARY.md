@@ -230,7 +230,9 @@ _Avoid_: GM (except in the server's own names), admin, moderator
 
 **Name**:
 A being's name, drawn under its feet over the map. Names that would overlap are stacked: a name goes below the
-names in its way. A dead monster has none; a dead player keeps its own.
+names in its way. A dead monster has none; a dead player keeps its own. An NPC's name is what the server calls it
+up to its first `#`, as the Mana client shows it: the rest only tells the server's NPCs apart (`Guard#2` is
+Guard), and an NPC whose name starts with `#` has none, shown nowhere.
 _Avoid_: label, tag, nameplate
 
 **NPC**:
