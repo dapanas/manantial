@@ -362,7 +362,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   with a view range of 20 tiles allows it, 48; at a zoom of 1, 88; a 1440 x 900 window at 2: 32. A view that
   grows raises the budget at once; one that shrinks (zoomed in) lowers it only once it stayed smaller for 3 s
   (`BUDGET_SHRINKS_AFTER_MS`), and then frees what it no longer covers, so a pinch back and forth paints nothing
-  again (some 50 chunks in one frame otherwise, 170 to 360 ms on a Raspberry Pi 5). Measured on the base map `031-3` (320 x 320
+  again (dozens of chunks in one frame otherwise, a hitch of a few hundred ms on a slow machine). Measured on the base map `031-3` (320 x 320
   tiles) swept at a zoom of 1 on the phone, with a view range of 40 simulated: before, 43 chunks kept against a
   budget of 32 and 769 painted; now 88 at most against 88, 711 painted for 576 places. Painting a
   freed chunk again costs what its first paint did, 3 to 6.5 ms. A mask change and the animated tiles work on
