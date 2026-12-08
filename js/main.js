@@ -1708,6 +1708,7 @@ function logOut() {
 /** Back to the page (a phone unlocked, a tab shown again) or back on the network: the connection is checked at
  *  once, and a reconnection that waits tries now. */
 function onBackToPage() {
+  if (world) world.visibilityChanged();   // a ping out across it measures nothing
   if (!world || document.visibilityState === 'hidden') return;
   if (!world.offline) world.probe();
   else if (!takenOver && (reconnection.status === 'waiting' || reconnection.status === 'given up')) reconnection.tryNow();

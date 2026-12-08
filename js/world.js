@@ -22,6 +22,9 @@ const MAX_PATH_LEG = 40;       // the server accepts paths of up to 48 steps (MA
 // refuses; since the client asks only for legs its own search takes, no answer is slowness, said by nothing.
 const LEG_ANSWER_MS = 800;
 const GIVEN_UP_KEPT_MS = 15000; // an answer this late to a leg given up still brings the walk on
+const PING_SAMPLE_MOST = 5000;  // ms: a round trip counted as no more than this (a stall, not the link)
+const PINGS_KEPT = 8;           // pings waiting for their answer, at most
+const PING_SPACING_MS = 150;    // the least time between two pings
 // After asking the map server to go back to the character selection (CMSG_PLAYER_REBOOT 1), how long to wait for
 // its yes (SMSG_CHAR_SWITCH_RESPONSE) or no (SMSG_MAP_QUIT_RESPONSE: the player acted a moment ago).
 const SWITCH_WAIT_MS = 5000;
@@ -543,7 +546,8 @@ export class World {
     this._leg = null;              // the leg asked for last: {destination, range, retried, goal}
     this._givenUp = null;          // the last leg given up unanswered: {leg, finalDestination, at}
     this.roundTrip = 0;            // ms: the round trip of the pings, smoothed (0: none measured yet)
-    this._pingSent = 0;
+    this._pingsSent = [];          // the pings not answered yet, oldest first: {at, shown}
+    this._shownEpoch = 0;          // counts the page's hiding and showing
     this.target = null;            // id of the target: the monster attacked, or a being picked with a key
     // The target is a player picked by opening its player menu: a target for spells only, which the attack keys
     // leave alone (they go for a player only when it was picked with a key, Q).
@@ -652,9 +656,19 @@ export class World {
   }
 
   _ping() {
-    this._pingSent = performance.now();
+    // The server drops a ping that comes within 100 ms of the one before (clif_check_packet_flood's default rate)
+    // and then one answer would be missing: none closer than PING_SPACING_MS.
+    const last = this._pingsSent[this._pingsSent.length - 1];
+    if (last && performance.now() - last.at < PING_SPACING_MS) return;
+    // Answered in order (one TCP stream): each answer is the oldest ping's. One sent while the page was shown and
+    // answered after it was hidden (a phone that put the page away) measures the suspension, not the link.
+    this._pingsSent.push({ at: performance.now(), shown: this._shownEpoch });
+    if (this._pingsSent.length > PINGS_KEPT) this._pingsSent.shift();
     this.connection.send('CMSG_MAP_PING', { 'client tick': Date.now() >>> 0 });
   }
+
+  /** The page was hidden or shown again: a ping out meanwhile measures nothing. */
+  visibilityChanged() { this._shownEpoch++; }
 
   /** ms a leg waits for the server's answer (LEG_ANSWER_MS). */
   legWaitMs() {
@@ -666,7 +680,9 @@ export class World {
   probe() {
     if (this.offline || this._probe) return;
     const asked = performance.now();
-    this._ping();
+    // A ping out for less than PROBE_MS will bring bytes all the same: no second one on its heels.
+    const last = this._pingsSent[this._pingsSent.length - 1];
+    if (!last || asked - last.at > PROBE_MS) this._ping();
     this._probe = setTimeout(() => {
       this._probe = null;
       if (!this.offline && this.connection.lastReceived < asked) this._lost();
@@ -991,9 +1007,10 @@ export class World {
         break;
       }
       case 'SMSG_SERVER_PING': {
-        if (!this._pingSent) break;
-        const sample = performance.now() - this._pingSent;
-        this._pingSent = 0;
+        const ping = this._pingsSent.shift();
+        const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+        if (!ping || ping.shown !== this._shownEpoch || hidden) break;
+        const sample = Math.min(PING_SAMPLE_MOST, performance.now() - ping.at);
         // Up at once (a walk must not be given up on a link that just got slow), down slowly.
         this.roundTrip = sample >= this.roundTrip ? sample : this.roundTrip * 0.7 + sample * 0.3;
         break;
@@ -1681,6 +1698,7 @@ export class World {
     this._walking = false;       // becomes true when the server accepts the leg
     this._waited = 0;
     this._leg = { destination, range, retried, goal };
+    this._givenUp = null;
     return true;
   }
 
@@ -2449,14 +2467,23 @@ export class World {
         if (this._waited > this.legWaitMs()) {
           const leg = this._leg;
           if (!(leg && !leg.retried && this._walkTo(leg.destination, leg.range, true))) {
-            // Given up, quietly: its answer, if it comes after all, brings the walk on (SMSG_WALK_RESPONSE).
+            // Given up, quietly: its answer, if it comes after all, brings the walk on (SMSG_WALK_RESPONSE), and
+            // what is pending (a talk, a pick-up, an attack) waits for it; with no answer in GIVEN_UP_KEPT_MS it
+            // goes on from where the player is.
             this._givenUp = leg ? { leg, finalDestination: this.finalDestination, at: this.clock } : null;
             this._leg = null;
             this.finalDestination = null;
-            this._onArrival();
+            this.awaitingArrival = false;
+            if (!this._givenUp) this._onArrival();
           }
         }
       }
+    }
+
+    // A leg given up for good: what was pending goes on from where the player is.
+    if (this._givenUp && !this.awaitingArrival && this.clock - this._givenUp.at > GIVEN_UP_KEPT_MS) {
+      this._givenUp = null;
+      this._onArrival();
     }
 
     // A target that died or left is dropped; the monster being attacked moved: follow it.
