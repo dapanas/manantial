@@ -2348,8 +2348,9 @@ def walk_marker(session):
 
 def step_no_way(session, args):
     """Where the player taps a tile no path leads to, the walk marker shows there crossed out, and nothing is sent;
-    a walk the server does not answer is asked once more and then given up, the marker crossed out at its
-    destination (before, a long walk asked for its leg again every 800 ms for good); the marker shakes, unless the
+    a walk the server does not answer is asked once more and then given up quietly (before, a long walk asked for
+    its leg again every 800 ms for good); how long a leg waits follows the round trip the pings measure, and an
+    answer later than that still brings the walk, a long one all the way; the marker shakes, unless the
     device asks for reduced motion. A long walk's leg ends where the server's own search finds its way: on a map
     of walls where the client's shortest path is one the server would refuse, the leg asked for is a shorter part
     of it that the server takes. --pocket X,Y: a walkable tile no path reaches."""
@@ -2401,23 +2402,75 @@ def step_no_way(session, args):
     result.append("a tap on the pocket %s sent nothing and crossed the walk marker out there (shaking, still with "
                   "reduced motion)" % (pocket,))
 
-    # A walk the server never answers (its packets lost on the way): asked once more, then given up.
+    # A walk the server never answers (its packets lost on the way): asked once more, then given up, quietly (the
+    # leg was one the server's own search takes: no answer is slowness, not "no way").
     goal = next(((here[0] + dx, here[1] + dy) for dx, dy in ((3, 0), (-3, 0), (0, -3), (3, -3), (-3, -3))
                  if session.read("walkable(%d, %d)" % (here[0] + dx, here[1] + dy))), None)
     if goal is None:
         raise Failure("no walkable tile 3 tiles from %s" % (here,))
+    wait = session.read("connection()")["legWaitMs"]
     before = asked()
+    crossed_seen = []
     session.js("window.webClient.loseMapPackets(['CMSG_PLAYER_CHANGE_DEST'], [])")
     try:
         session.tap(session.read("tilePoint(%d, %d)" % goal))
-        crossed(goal, "the walk given up, the marker crossed out at its destination")
-        session.wait(2.0)
+        end = time.time() + 2 * wait / 1000 + 1.5
+        while time.time() < end:
+            m = walk_marker(session)
+            if m and m["refused"]:
+                crossed_seen.append(m)
+            session.wait(0.05)
         sent = asked() - before
     finally:
         session.js("window.webClient.loseMapPackets()")
     if sent != 2:
         raise Failure("a walk the server never answered was asked for %d times, not twice" % sent)
-    result.append("a walk never answered asked twice and given up, crossed out at %s" % (goal,))
+    if crossed_seen:
+        raise Failure("a walk the server only did not answer crossed the walk marker out: %r" % crossed_seen[0])
+    result.append("a walk never answered asked twice (%d ms apart at most) and given up quietly" % wait)
+
+    # A slow connection: its round trip measured by the pings sets how long a leg waits; answers held back longer
+    # than that still bring the walk, with no crossed-out marker, and a long walk goes all the way.
+    session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 900)")
+    try:
+        session.js("window.webClient.ping()")
+        measured = session.until("the round trip measured", lambda: (lambda c: c if c["roundTrip"] and c["roundTrip"] > 600
+                                 else None)(session.read("connection()")), 4)
+    finally:
+        session.js("window.webClient.delayMapPackets([], 0)")
+    if measured["legWaitMs"] < 3 * 600:
+        raise Failure("with a round trip of %d ms a leg waits only %d ms" % (measured["roundTrip"], measured["legWaitMs"]))
+    result.append("a round trip of %d ms measured: a leg waits %d ms" % (measured["roundTrip"], measured["legWaitMs"]))
+    session.js("window.webClient.ping()")
+    session.until("the round trip quick again", lambda: session.read("connection()")["legWaitMs"] < 1600, 30, step=0.5)
+    session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE'], 2000)")
+    try:
+        start = position(session)
+        far = next(((start[0] + dx, start[1] + dy) for dx, dy in ((4, 0), (-4, 0), (0, -4), (4, -4), (-4, -4))
+                    if session.read("walkable(%d, %d)" % (start[0] + dx, start[1] + dy))), None)
+        crossed_seen = []
+        session.tap(session.read("tilePoint(%d, %d)" % far))
+        end = time.time() + 6
+        while time.time() < end and not (position(session) == far and not session.read("player()")["moving"]):
+            m = walk_marker(session)
+            if m and m["refused"]:
+                crossed_seen.append(m)
+            session.wait(0.05)
+        if position(session) != far or crossed_seen:
+            raise Failure("with the walk's answer 2 s late the player is on %s, not %s%s" % (
+                position(session), far, ", and the walk marker was crossed out" if crossed_seen else ""))
+        # A long walk, in legs, each answer 2 s late: it goes all the way.
+        spot = session.read("player()")
+        target = next(((x, y) for x, y in ((spot["x"] + 44, spot["y"]), (spot["x"] - 44, spot["y"]), (spot["x"], spot["y"] - 44),
+                                           (spot["x"] + 30, spot["y"] - 30), (spot["x"] - 30, spot["y"] - 30)) if session.read("walkable(%d, %d)" % (x, y))), None)
+        if target is None:
+            raise Failure("no walkable tile 44 tiles from %s for a long walk" % ((spot["x"], spot["y"]),))
+        session.js("window.webClient.goTo(%d, %d)" % target)
+        session.until("the long walk to %s with every answer 2 s late" % (target,), lambda: position(session) == target
+                      and not session.read("player()")["moving"], 30, step=0.2)
+    finally:
+        session.js("window.webClient.delayMapPackets([], 0)")
+    result.append("the walk's answers 2 s late: the walk arrived, never crossed out, and a long walk to %s went all the way" % (target,))
     return "; ".join(result)
 
 
