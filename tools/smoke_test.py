@@ -11879,6 +11879,44 @@ def valid_landmarks(session, map_name):
             and isinstance(l.get("y"), int) and 0 <= l["x"] < width and 0 <= l["y"] < height]
 
 
+LANDMARK_ICON = re.compile(r"^[\w./-]+\.(png|webp|gif|svg)$")
+
+
+def landmark_icon_served(session, landmark):
+    """Whether a landmark of the game file has an icon the client takes and the game serves."""
+    icon = landmark.get("icon")
+    if not isinstance(icon, str) or not LANDMARK_ICON.match(icon) or ".." in icon:
+        return False
+    try:
+        fetch(session.url, "game/" + icon)
+        return True
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+def check_landmark_names(shot, landmarks, what):
+    """The enlarged minimap's names, as `shot` (minimap()) gives them: a name per landmark; one whose sign is drawn
+    is drawn too unless it found no room (no box), and one whose sign is out of view is not; no two drawn names
+    overlap, and some name is drawn where some sign is. Returns how many are drawn."""
+    labels = {lb["name"]: lb for lb in shot["labels"]}
+    if sorted(labels) != sorted(l["name"] for l in landmarks):
+        raise Failure("%s the enlarged minimap has the names %r, not those of the landmarks %r" % (
+            what, sorted(labels), sorted(l["name"] for l in landmarks)))
+    signs = {sg["name"]: sg for sg in shot["signs"] if sg["kind"] == "landmark"}
+    for name, label in labels.items():
+        if signs[name]["shown"] and label["box"] and not label["shown"]:
+            raise Failure("%s the name %r of a landmark in view, with room, is not drawn" % (what, name))
+        if not signs[name]["shown"] and label["shown"]:
+            raise Failure("%s the name %r of a landmark out of view is drawn" % (what, name))
+    drawn = [lb for lb in labels.values() if lb["shown"]]
+    for a, b in itertools.combinations(drawn, 2):
+        if boxes_overlap(a["box"], b["box"]):
+            raise Failure("%s the names %r and %r overlap on the enlarged minimap" % (what, a["name"], b["name"]))
+    if any(sg["shown"] for sg in signs.values()) and not drawn:
+        raise Failure("%s no landmark's name is drawn, though their signs are" % what)
+    return len(drawn)
+
+
 def large_view(session):
     return session.read("minimap()")["view"]
 
@@ -11940,22 +11978,17 @@ def step_enlarged_minimap(session, args):
         raise Failure("the enlarged minimap shows the landmarks %r; the game file's good ones are %r" % (
             sorted(landmark_signs), sorted(l["name"] for l in landmarks)))
     for l in landmarks:
-        if bool(landmark_signs[l["name"]]["icon"]) != ("icon" in l and l["icon"] == "landmark.png"):
+        if bool(landmark_signs[l["name"]]["icon"]) != landmark_icon_served(session, l):
             raise Failure("the landmark %s has %s icon" % (l["name"], "an" if landmark_signs[l["name"]]["icon"] else "no"))
     portal_signs = {(round(sg["x"]), round(sg["y"])) for sg in shot["signs"] if sg["kind"] == "portal"}
     if set(portals) - portal_signs:
         raise Failure("the enlarged minimap shows no portal sign at %s" % sorted(set(portals) - portal_signs))
-    labels = shot["labels"]
-    if sorted(lb["name"] for lb in labels if lb["shown"]) != sorted(l["name"] for l in landmarks):
-        raise Failure("the enlarged minimap names %r, not the landmarks %r" % (labels, [l["name"] for l in landmarks]))
-    for a, b in itertools.combinations([lb for lb in labels if lb["shown"]], 2):
-        if boxes_overlap(a["box"], b["box"]):
-            raise Failure("the names %r and %r overlap on the enlarged minimap" % (a["name"], b["name"]))
+    named = check_landmark_names(shot, landmarks, "as it opened")
     layouts = shot["layouts"]
     session.wait(0.6)
     if session.read("minimap()")["layouts"] != layouts:
         raise Failure("the names were laid out again while nothing changed")
-    result.append("%d portal signs, %d landmarks named without overlapping, laid out once" % (len(portals), len(landmarks)))
+    result.append("%d portal signs, %d of %d landmarks named without overlapping, laid out once" % (len(portals), named, len(landmarks)))
 
     # A landmark touched: its name and how far it is.
     if landmarks:
@@ -12002,6 +12035,12 @@ def step_enlarged_minimap(session, args):
         view_at_rest(session, "zooming out")
     if not session.read("controlDisabled('minimapZoomOut')"):
         raise Failure("with the whole map in view − still takes taps")
+    session.wait(0.3)
+    whole = session.read("minimap()")
+    off = [sg["name"] for sg in whole["signs"] if sg["kind"] == "landmark" and not sg["shown"]]
+    if off:
+        raise Failure("with the whole map in view the landmark signs %r are not drawn" % off)
+    named_whole = check_landmark_names(whole, landmarks, "with the whole map in view")
     reduced_motion(session, True)
     try:
         session.tap_control("minimapZoomIn")
@@ -12011,7 +12050,8 @@ def step_enlarged_minimap(session, args):
             raise Failure("with reduced motion + glided (or did nothing): %r" % v)
     finally:
         reduced_motion(session, False)
-    result.append("+ and − glide (at once with reduced motion) and stop at the whole map and at %.1f px" % view["most"])
+    result.append("+ and − glide (at once with reduced motion) and stop at the whole map (%d of %d landmarks named) and at %.1f px"
+                  % (named_whole, len(landmarks), view["most"]))
 
     # A pinch, a drag and the wheel: the minimap only.
     canvas_box = session.read("controlBox('minimapMap')")
