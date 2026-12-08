@@ -23,7 +23,7 @@ Usage:
                 [--unnamed-npc NAME --suffixed-npc NAME]
                 [--gender-npc NAME [--gendered-item ID]]
                 [--teacher NAME [--teacher-texts FILE]] [--outfitter NAME --outfitter-items KEY=ID,...]
-                [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]]
+                [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]] [--pocket X,Y]
                 [--second-user USER [--second-character NAME]]
                 [--creation-user USER [--creation-character NAME]] [--screenshots DIR]
                 [--servers-url URL --server NAME --silent-server NAME]
@@ -2273,6 +2273,152 @@ def step_collision_tiles(session, args):
         raise Failure("the server did not let the player stand on %s: it is on %s" % (target, position(session)))
     return "the %d collision tiles of %s holding a tileset's first gid are free to the client, and the player " \
            "stood on %s" % (len(tiles), name, target)
+
+# A map of walls where the client's shortest path (37 steps, from (35, 14) to (18, 23)) is one tmwAthena's search
+# finds no way along (its own path, cheaper by its 14 a diagonal, is 48 steps or more), found by trying random walls
+# against path.cpp's search translated (js/path-search.js); the server would refuse it without a word.
+REFUSED_LEG_MAP = [
+    "............................................................",
+    "............................................................",
+    "............................................................",
+    "..........#.......#.........................................",
+    "..........#.......#.........................................",
+    "..........#.......#.........................................",
+    "..........#.......#.........................................",
+    "..........#.......#.........................................",
+    "..........#.......#.........#...............................",
+    "..........#.......#.........#...............................",
+    "..........#.......#.........#...............................",
+    "..........#.......#.........#...............................",
+    "..........#.......#.........#...............................",
+    "..................#.........#...............................",
+    "...............#..#.........#...............................",
+    "...............#..#.........#............########...........",
+    "...............#..#.........#...............................",
+    "...............#............#...............................",
+    "...............#............#...............................",
+    "...............#.############...............................",
+    "...............#.#....#.....#...............................",
+    ".................#....#.....#...............................",
+    ".................#....#.....................................",
+    ".................#....#.....................................",
+    ".................#....#.....................................",
+    ".................#....#.....................................",
+    ".................#....#.....................................",
+    ".................#....#.....................................",
+    ".................#....#.................................####",
+    ".................#....#.....................................",
+    ".................#....#.....................................",
+    ".................#....#.....................................",
+    ".................#....#..#..................................",
+    ".................#....#..#..................................",
+    ".................#....#..#..................................",
+    ".................#....#..#..................................",
+    ".................#.......#..................................",
+    ".................#.......#..................................",
+    ".................#.......#..................................",
+    ".........................#..................................",
+    ".........................#..................................",
+    ".........................#..................................",
+    ".........................#..................................",
+    ".........................#..................................",
+    ".........................#..................................",
+    ".........................#..................................",
+    ".........................#...#############..................",
+    ".........................#..................................",
+    ".........................#.............#....................",
+    ".........................#.............#................####",
+    ".........................#.............#....................",
+    ".........................#.............#....................",
+    ".........................#.............#....................",
+    ".........................#.............#....................",
+    ".........................#.............#....................",
+    ".......................................#....................",
+    "............................................................",
+    ".....................................................#......",
+    ".....................................................#......",
+    ".....................................................#......"
+]
+REFUSED_LEG = ((35, 14), (18, 23))
+
+
+def walk_marker(session):
+    return session.read("walkMarker()")
+
+
+def step_no_way(session, args):
+    """Where the player taps a tile no path leads to, the walk marker shows there crossed out, and nothing is sent;
+    a walk the server does not answer is asked once more and then given up, the marker crossed out at its
+    destination (before, a long walk asked for its leg again every 800 ms for good); the marker shakes, unless the
+    device asks for reduced motion. A long walk's leg ends where the server's own search finds its way: on a map
+    of walls where the client's shortest path is one the server would refuse, the leg asked for is a shorter part
+    of it that the server takes. --pocket X,Y: a walkable tile no path reaches."""
+    result = []
+    leg = session.read("legFor(%s, %d, %d, %d, %d)" % ((json.dumps(REFUSED_LEG_MAP),) + REFUSED_LEG[0] + REFUSED_LEG[1]))
+    if leg["wholeAccepted"] or not leg["legAccepted"] or not 0 < leg["legSteps"] < leg["steps"]:
+        raise Failure("on a map where the server refuses the client's path of %d steps, the client asks for a leg "
+                      "that is not a shorter one it takes: %r" % (leg["steps"], leg))
+    result.append("a path of %d steps the server would refuse asked for as a leg of %d it takes" % (leg["steps"], leg["legSteps"]))
+    if not session.read("theme()").get("walkMarkerRefused"):
+        raise Failure("the theme has no walkMarkerRefused")
+    if not args.pocket:
+        result.append("SKIP the pocket: no --pocket given")
+        return "; ".join(result)
+    pocket = tile_option(args.pocket)
+    clear_windows(session)
+    close_chat(session)
+    walk_next_to(session, {"x": pocket[0], "y": pocket[1] - 3}, reach=1)
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+    here = position(session)
+    asked = lambda: sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",))["CMSG_PLAYER_CHANGE_DEST"]
+
+    def crossed(where, what):
+        return session.until(what, lambda: (lambda m: m if m and m["refused"] and (m["x"], m["y"]) == tuple(where) else None)(
+            walk_marker(session)), 3, step=0.02)
+
+    for motion in (True, False):
+        reduced_motion(session, not motion)
+        try:
+            before = asked()
+            session.tap(session.read("tilePoint(%d, %d)" % pocket))
+            crossed(pocket, "the walk marker crossed out on the pocket")
+            offsets = []
+            for _ in range(12):
+                m = walk_marker(session)
+                if m:
+                    offsets.append(m["offset"])
+                session.wait(0.03)
+            if asked() != before or position(session) != here:
+                raise Failure("a tap on a tile no path reaches sent %d walks and took the player from %s to %s" % (
+                    asked() - before, here, position(session)))
+            if motion and not any(abs(o) > 0.1 for o in offsets):
+                raise Failure("the crossed-out walk marker did not shake: %r" % offsets)
+            if not motion and any(abs(o) > 0.01 for o in offsets):
+                raise Failure("with reduced motion the crossed-out walk marker shook: %r" % offsets)
+        finally:
+            reduced_motion(session, False)
+        session.until("the walk marker to go", lambda: not walk_marker(session), 3)
+    result.append("a tap on the pocket %s sent nothing and crossed the walk marker out there (shaking, still with "
+                  "reduced motion)" % (pocket,))
+
+    # A walk the server never answers (its packets lost on the way): asked once more, then given up.
+    goal = next(((here[0] + dx, here[1] + dy) for dx, dy in ((3, 0), (-3, 0), (0, -3), (3, -3), (-3, -3))
+                 if session.read("walkable(%d, %d)" % (here[0] + dx, here[1] + dy))), None)
+    if goal is None:
+        raise Failure("no walkable tile 3 tiles from %s" % (here,))
+    before = asked()
+    session.js("window.webClient.loseMapPackets(['CMSG_PLAYER_CHANGE_DEST'], [])")
+    try:
+        session.tap(session.read("tilePoint(%d, %d)" % goal))
+        crossed(goal, "the walk given up, the marker crossed out at its destination")
+        session.wait(2.0)
+        sent = asked() - before
+    finally:
+        session.js("window.webClient.loseMapPackets()")
+    if sent != 2:
+        raise Failure("a walk the server never answered was asked for %d times, not twice" % sent)
+    result.append("a walk never answered asked twice and given up, crossed out at %s" % (goal,))
+    return "; ".join(result)
 
 
 # --- camera -----------------------------------------------------------------------------------------------
@@ -17564,6 +17710,7 @@ STEPS = [
     Step("own updates", step_own_updates, "gender beings"),
     Step("stall", step_stall, "walking"),
     Step("server's path", step_server_path, "walking"),
+    Step("no way", step_no_way, "walking"),
     Step("collision tiles", step_collision_tiles, "walking map"),
     Step("smooth camera", step_smooth_camera, "walking map windows"),
     Step("pinch", step_pinch, "map walking windows"),
@@ -17869,6 +18016,7 @@ def main():
     parser.add_argument("--gendered-item", type=int, default=1202)
     parser.add_argument("--unstorable-item", type=int)
     parser.add_argument("--fight", nargs="?", const=True, default=False, metavar="X,Y")
+    parser.add_argument("--pocket", metavar="X,Y", help="a walkable tile no path reaches, for the no way step")
     parser.add_argument("--portal", metavar="X,Y", help="a portal of the map played, for the map change step")
     parser.add_argument("--portal-back", metavar="X,Y", help="the portal back, on the map --portal leads to")
     parser.add_argument("--second-user")

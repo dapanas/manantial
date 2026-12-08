@@ -58,7 +58,7 @@ def tmx(world, name):
     if world["start"]["map"] == name:
         marked.add((world["start"]["x"], world["start"]["y"]))
     values = {
-        "Ground": lambda x, y: WALL if is_wall(size, x, y) else PATH if (x, y) in marked else GRASS,
+        "Ground": lambda x, y: WALL if is_wall(size, x, y) or pocket_wall(world, name, x, y) else PATH if (x, y) in marked else GRASS,
         "Collision": lambda x, y: collision(world, name, x, y),
     }
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',
@@ -126,13 +126,19 @@ def large_tmx(world):
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
+def pocket_wall(world, name, x, y):
+    """Whether a tile is one of the eight walls round the pocket (a walkable tile no path reaches)."""
+    pocket = world["pocket"]
+    return pocket["map"] == name and max(abs(x - pocket["x"]), abs(y - pocket["y"])) == 1
+
+
 def collision(world, name, x, y):
     """The gid of a map's collision layer at a tile: the wall around the map, and the tiles of collisionFirstGids,
     which hold the first gid of the second and third tilesets."""
     quirks = world["collisionFirstGids"]
     if quirks["map"] == name and [x, y] in quirks["tiles"]:
         return TILESETS[1 + quirks["tiles"].index([x, y])][0]
-    return COLLISION_WALL if is_wall(world["maps"][name], x, y) else 0
+    return COLLISION_WALL if is_wall(world["maps"][name], x, y) or pocket_wall(world, name, x, y) else 0
 
 
 def wlk(world, name):

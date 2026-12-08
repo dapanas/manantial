@@ -11,6 +11,12 @@
     "map": "test-1",
     "tiles": [[6, 44], [7, 44]]
   },
+  "pocket": {
+    "comment": "A tile of test-1 walled in on its eight sides: walkable, and no path leads there. A tap on it walks nowhere and crosses the walk marker out.",
+    "map": "test-1",
+    "x": 10,
+    "y": 56
+  },
   "start": {"map": "test-1", "x": 17, "y": 34},
   "npcs": {
     "greeter": {"name": "Greeter", "map": "test-1", "x": 21, "y": 34, "class": 200},
