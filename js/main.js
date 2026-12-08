@@ -3439,7 +3439,8 @@ function drawLargeMinimap(now) {
     if (!way) { largeLabels.push({ name: sign.name, box: null, shown: false }); continue; }
     const { sx, sy } = v.toCanvas(sign.x, sign.y);
     const box = { x: sx + way.dx, y: sy + way.dy, width: size.width, height: size.height };
-    const shown = box.x + box.width > 0 && box.y + box.height > 0 && box.x < width && box.y < height;
+    // Only beside a sign in view: a name alone at an edge would say nothing of where the place is.
+    const shown = sx >= 0 && sy >= 0 && sx <= width && sy <= height;
     largeLabels.push({ name: sign.name, box, shown });
     if (!shown) continue;
     c.lineWidth = 3 * dpr;
