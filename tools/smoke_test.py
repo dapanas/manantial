@@ -162,6 +162,7 @@ to this file).
 """
 import argparse
 import base64
+import itertools
 import json
 import math
 import os
@@ -6493,7 +6494,7 @@ def step_party_minimap(session, args):
         dot_painted(session, party_dots(session)["Far test"], hex_color(color), "the enlarged minimap")
         if args.screenshots:
             session.screenshot(args.screenshots / "phone-minimap-party-large.png")
-        session.tap_control("minimap")
+        session.tap_control("closeMinimap")
         session.until("the minimap small again", lambda: not minimap_of(session)["large"], 3)
 
         # Gone: a member who leaves the party, one who goes to another map, one who goes offline.
@@ -6533,7 +6534,7 @@ def step_party_minimap(session, args):
                 feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
             session.js("window.webClient.loseMapPackets([], [])")
         if minimap_of(session)["large"]:
-            session.tap_control("minimap")
+            session.tap_control("closeMinimap")
     # The map change fed took away the beings around, which the server does not know it should announce again:
     # the game entered after loading the page again has them back.
     load_page_again(session)
@@ -6690,9 +6691,9 @@ def step_windows_over_cards(session, args):
         session.tap_control("minimap")
         session.until("the enlarged minimap (%s)" % what, lambda: minimap_of(session)["large"], 3)
         session.frames(2)
-        if not on_top("minimap"):
+        if not on_top("minimapWindow"):
             raise Failure("%s: something lies over the enlarged minimap" % what)
-        session.tap_control("minimap")
+        session.tap_control("closeMinimap")
         session.until("the minimap small again (%s)" % what, lambda: not minimap_of(session)["large"], 3)
 
     def screens(cards):
@@ -11866,6 +11867,261 @@ def backing_store(session):
     browser does not say."""
     session.cdp.call("HeapProfiler.collectGarbage")
     return session.cdp.call("Runtime.getHeapUsage").get("backingStorageSize")
+
+
+def valid_landmarks(session, map_name):
+    """The landmarks the game file gives a map, those the client must show: a name, whole x and y inside the map."""
+    game = json.loads(fetch(session.url, "game.json") or b"{}")
+    size = session.read("mapDrawing()")
+    width, height = size["width"], size["height"]
+    return [l for l in (game.get("landmarks") or {}).get(map_name, []) if isinstance(l, dict)
+            and isinstance(l.get("name"), str) and l["name"].strip() and isinstance(l.get("x"), int)
+            and isinstance(l.get("y"), int) and 0 <= l["x"] < width and 0 <= l["y"] < height]
+
+
+def large_view(session):
+    return session.read("minimap()")["view"]
+
+
+def view_at_rest(session, what):
+    """The enlarged minimap's view once its zoom stopped gliding."""
+    return session.until("the minimap zoom to settle (%s)" % what, lambda: (lambda v: v if v and not v["gliding"]
+                         else None)(large_view(session)), 3, step=0.03)
+
+
+def step_enlarged_minimap(session, args):
+    """The enlarged minimap: a window over the map that opens on the local player at a size that can be read (the
+    whole map where it fits), with its own zoom (+ and −, a pinch, the wheel, + and − keys; gliding, at once with
+    reduced motion) from the whole map to a close view, moved by dragging and kept inside the map, and "Centre on
+    me"; none of it walks or changes the zoom of the map played. Portal signs (the map's WARP objects) on both
+    minimaps; the game file's landmarks (`landmarks`, the bad entries left out) with their names on the enlarged one
+    only, laid out without overlapping and only when something changed, and a landmark touched says its name and
+    its distance in tiles. Arrows move it on a computer and Escape closes it; on a phone, sideways and on a
+    computer it fits the screen with its buttons a finger's size. On the large field (drawn only) it opens closer
+    than the whole map, on the player."""
+    clear_windows(session)
+    close_chat(session)
+    result = []
+    name = session.read("state()")["map"]
+    landmarks = valid_landmarks(session, name)
+    portals = [(e["x"] // 32 + e["width"] // 64, e["y"] // 32 + e["height"] // 64)
+               for e in session.read("mapEffects()") if e["portal"]]
+    walks_before = sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",))
+    world_zoom = zoom_of(session)["goal"]
+    here = position(session)
+
+    # The small minimap: signs of the portals and landmarks around, no names.
+    session.wait(0.3)
+    small = session.read("minimap()")
+    if small["large"] or small["labels"]:
+        raise Failure("the small minimap shows names: %r" % small["labels"])
+    near = lambda t: max(abs(t[0] - here[0]), abs(t[1] - here[1])) <= 20
+    for kind, places in (("portal", portals), ("landmark", [(l["x"], l["y"]) for l in landmarks])):
+        shown = {(round(sg["x"]), round(sg["y"])) for sg in small["signs"] if sg["kind"] == kind and sg["shown"]}
+        missing = [p for p in places if near(p) and p not in shown]
+        if missing:
+            raise Failure("the small minimap shows no %s sign at %s (it shows %s)" % (kind, missing, sorted(shown)))
+
+    # Opened: the whole of this small map, or the player at a size that can be read.
+    session.tap_control("minimap")
+    session.until("the enlarged minimap", lambda: session.read("minimap()")["large"], 3)
+    view = view_at_rest(session, "opened")
+    if view["least"] >= view["opening"]:
+        if abs(view["scale"] - view["least"]) > 0.01:
+            raise Failure("a map that fits whole opened at %.2f px a tile, not the whole map's %.2f" % (view["scale"], view["least"]))
+    elif abs(view["scale"] - view["opening"]) > 0.01 or max(abs(view["x"] - here[0] - 0.5), abs(view["y"] - here[1] - 0.5)) > 1:
+        raise Failure("the enlarged minimap opened at %r, not on the player %s at %.1f px a tile" % (view, here, view["opening"]))
+    result.append("opened at %.1f px a tile (whole map %.1f, closest %.1f)" % (view["scale"], view["least"], view["most"]))
+
+    # Signs and names on it.
+    shot = session.read("minimap()")
+    landmark_signs = {sg["name"]: sg for sg in shot["signs"] if sg["kind"] == "landmark"}
+    if sorted(landmark_signs) != sorted(l["name"] for l in landmarks):
+        raise Failure("the enlarged minimap shows the landmarks %r; the game file's good ones are %r" % (
+            sorted(landmark_signs), sorted(l["name"] for l in landmarks)))
+    for l in landmarks:
+        if bool(landmark_signs[l["name"]]["icon"]) != ("icon" in l and l["icon"] == "landmark.png"):
+            raise Failure("the landmark %s has %s icon" % (l["name"], "an" if landmark_signs[l["name"]]["icon"] else "no"))
+    portal_signs = {(round(sg["x"]), round(sg["y"])) for sg in shot["signs"] if sg["kind"] == "portal"}
+    if set(portals) - portal_signs:
+        raise Failure("the enlarged minimap shows no portal sign at %s" % sorted(set(portals) - portal_signs))
+    labels = shot["labels"]
+    if sorted(lb["name"] for lb in labels if lb["shown"]) != sorted(l["name"] for l in landmarks):
+        raise Failure("the enlarged minimap names %r, not the landmarks %r" % (labels, [l["name"] for l in landmarks]))
+    for a, b in itertools.combinations([lb for lb in labels if lb["shown"]], 2):
+        if boxes_overlap(a["box"], b["box"]):
+            raise Failure("the names %r and %r overlap on the enlarged minimap" % (a["name"], b["name"]))
+    layouts = shot["layouts"]
+    session.wait(0.6)
+    if session.read("minimap()")["layouts"] != layouts:
+        raise Failure("the names were laid out again while nothing changed")
+    result.append("%d portal signs, %d landmarks named without overlapping, laid out once" % (len(portals), len(landmarks)))
+
+    # A landmark touched: its name and how far it is.
+    if landmarks:
+        l = landmarks[0]
+        session.tap(landmark_signs[l["name"]]["at"])
+        info = session.until("the landmark's card", lambda: session.read("minimap()")["info"], 2)
+        far = max(abs(l["x"] - here[0]), abs(l["y"] - here[1]))
+        if l["name"] not in info or str(far) not in info:
+            raise Failure("touched, the landmark %s says %r, not its name and %d tiles" % (l["name"], info, far))
+        result.append("touched: %r" % info)
+
+    # Its zoom: + and −, gliding, disabled at the ends.
+    def press_zoom(control, way):
+        before = large_view(session)["scale"]
+        session.tap_control(control)
+        seen = []
+        session.until("the minimap zoom to move (%s)" % control, lambda: (lambda v: seen.append(v["scale"]) or (
+            not v["gliding"] and abs(v["scale"] - before) > 0.01))(large_view(session)), 3, step=0.02)
+        after = large_view(session)["scale"]
+        if (after - before) * way <= 0:
+            raise Failure("%s took the minimap zoom from %.2f to %.2f" % (control, before, after))
+        return before, after, seen
+
+    view = view_at_rest(session, "before +")
+    if view["scale"] < view["most"] - 0.01:
+        before, after, seen = press_zoom("minimapZoomIn", 1)
+        if not any(before + 0.01 < v < after - 0.01 for v in seen):
+            raise Failure("+ jumped from %.2f to %.2f without gliding" % (before, after))
+        press_zoom("minimapZoomOut", -1)
+    for _ in range(12):
+        if large_view(session)["scale"] >= large_view(session)["most"] - 0.01:
+            break
+        session.tap_control("minimapZoomIn")
+        view_at_rest(session, "zooming in")
+    if not session.read("controlDisabled('minimapZoomIn')"):
+        raise Failure("at the closest minimap zoom + still takes taps")
+    for _ in range(12):
+        if large_view(session)["scale"] <= large_view(session)["least"] + 0.01:
+            break
+        session.tap_control("minimapZoomOut")
+        view_at_rest(session, "zooming out")
+    if not session.read("controlDisabled('minimapZoomOut')"):
+        raise Failure("with the whole map in view − still takes taps")
+    reduced_motion(session, True)
+    try:
+        session.tap_control("minimapZoomIn")
+        session.frames(2)
+        v = large_view(session)
+        if v["gliding"] or v["scale"] <= v["least"] + 0.01:
+            raise Failure("with reduced motion + glided (or did nothing): %r" % v)
+    finally:
+        reduced_motion(session, False)
+    result.append("+ and − glide (at once with reduced motion) and stop at the whole map and at %.1f px" % view["most"])
+
+    # A pinch, a drag and the wheel: the minimap only.
+    canvas_box = session.read("controlBox('minimapMap')")
+    middle = {"x": canvas_box["x"] + canvas_box["width"] / 2, "y": canvas_box["y"] + canvas_box["height"] / 2}
+    before = view_at_rest(session, "before the pinch")["scale"]
+    pinch(session, middle, 60, 160)
+    after = view_at_rest(session, "after the pinch")["scale"]
+    if after <= before + 0.01:
+        raise Failure("a pinch apart over the enlarged minimap took its zoom from %.2f to %.2f" % (before, after))
+    start = large_view(session)
+    touches(session, "touchStart", {1: (middle["x"], middle["y"])})
+    for n in range(1, 6):
+        touches(session, "touchMove", {1: (middle["x"] + 12 * n, middle["y"] + 8 * n)})
+        session.wait(0.03)
+    touches(session, "touchEnd", {})
+    session.frames(2)
+    moved = large_view(session)
+    want = (-60 / start["scale"], -40 / start["scale"])
+    if not (moved["x"] < start["x"] - 0.5 or moved["x"] == moved["xLeast"]) or not (moved["y"] < start["y"] - 0.5 or moved["y"] == moved["yLeast"]):
+        raise Failure("a drag right and down moved the enlarged minimap from %r to %r (about %r tiles wanted)" % (start, moved, want))
+    for _ in range(3):              # far past the map's corner: it stops at its edge
+        touches(session, "touchStart", {1: (middle["x"] - 150, middle["y"] - 150)})
+        for n in range(1, 6):
+            touches(session, "touchMove", {1: (middle["x"] - 150 + 60 * n, middle["y"] - 150 + 60 * n)})
+            session.wait(0.02)
+        touches(session, "touchEnd", {})
+    session.frames(2)
+    edge = large_view(session)
+    if abs(edge["x"] - edge["xLeast"]) > 0.01 or abs(edge["y"] - edge["yLeast"]) > 0.01:
+        raise Failure("dragged far past the map's corner, the enlarged minimap is at %r, past its edge" % edge)
+    session.tap_control("minimapCentre")
+    centred = view_at_rest(session, "centred")
+    clamp = lambda v, lo, hi: min(max(v, lo), hi)
+    if abs(centred["x"] - clamp(here[0] + 0.5, centred["xLeast"], centred["xMost"])) > 1 or abs(
+            centred["y"] - clamp(here[1] + 0.5, centred["yLeast"], centred["yMost"])) > 1:
+        raise Failure("Centre on me left the enlarged minimap at %r, the player is at %s" % (centred, here))
+    before = centred["scale"]
+    if before >= centred["most"] - 0.01:
+        session.tap_control("minimapZoomOut")
+        before = view_at_rest(session, "before the wheel")["scale"]
+    wheel(session, middle, -120)
+    after = view_at_rest(session, "after the wheel")["scale"]
+    if after <= before + 0.01:
+        raise Failure("the wheel turned up over the enlarged minimap took its zoom from %.2f to %.2f" % (before, after))
+    if sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",)) != walks_before or position(session) != here:
+        raise Failure("the enlarged minimap's gestures walked the player (%r, now on %s)" % (
+            sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",)), position(session)))
+    if zoom_of(session)["goal"] != world_zoom:
+        raise Failure("the enlarged minimap's gestures changed the zoom of the map from %r to %r" % (world_zoom, zoom_of(session)["goal"]))
+    result.append("a pinch, a drag (stopped at the map's edge), the wheel and Centre on me moved it, never the player nor the zoom")
+
+    # On three screens: inside the screen, on top, its buttons a finger's size.
+    def fits(what):
+        session.until("the enlarged minimap redrawn (%s)" % what, lambda: session.read("minimap()")["large"], 2)
+        box = session.read("controlBox('minimapWindow')")
+        width, height = session.js("innerWidth"), session.js("innerHeight")
+        if not box or box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > width + 0.5 or box["y"] + box["height"] > height + 0.5:
+            raise Failure("on %s the enlarged minimap %r leaves the screen %dx%d" % (what, box, width, height))
+        for control in ("closeMinimap", "minimapZoomIn", "minimapZoomOut", "minimapCentre"):
+            b = session.read("controlBox(%s)" % json.dumps(control))
+            if not b or b["width"] < 43.9 or b["height"] < 43.9 or not session.read("controlOnTop(%s)" % json.dumps(control)):
+                raise Failure("on %s the control %s of the enlarged minimap is %r, not a finger's size on top" % (what, control, b))
+    three_screens(session, args, fits, "minimap-large")
+    result.append("fits a phone, sideways and a computer")
+
+    # By keyboard on a computer: the arrows move it, + and − zoom it (not the map), Escape closes it.
+    session.desktop(True)
+    try:
+        view_at_rest(session, "on a computer")
+        start = large_view(session)
+        if start["x"] >= start["xMost"] - 0.01:
+            press(session, "ArrowLeft")
+        start = large_view(session)
+        press(session, "ArrowRight")
+        session.frames(2)
+        if large_view(session)["x"] <= start["x"] + 0.01:
+            raise Failure("the right arrow did not move the enlarged minimap: %r, then %r" % (start, large_view(session)))
+        if position(session) != here:
+            raise Failure("an arrow walked the player while the enlarged minimap was open")
+        before = view_at_rest(session, "before the key")["scale"]
+        key = "+" if before < large_view(session)["most"] - 0.01 else "_"
+        zoom_key(session, key, "Equal" if key == "+" else "Minus", 187 if key == "+" else 189, MODIFIERS["Shift"])
+        after = view_at_rest(session, "after the key")["scale"]
+        if abs(after - before) < 0.01 or zoom_of(session)["goal"] != world_zoom:
+            raise Failure("%s with the enlarged minimap open took its zoom from %.2f to %.2f and the map's to %r" % (
+                key, before, after, zoom_of(session)["goal"]))
+        press(session, "Escape")
+        session.until("Escape to close the enlarged minimap", lambda: not session.read("minimap()")["large"], 2)
+    finally:
+        session.desktop(False)
+    result.append("arrows, + and − on a computer, Escape closes")
+
+    # The large field, drawn only: it opens closer than the whole map, on the player.
+    if session.js("window.webClient.dataHas('maps/%s.tmx')" % LARGE_FIELD):
+        try:
+            view_map(session, LARGE_FIELD, LARGE_FIELD_AT)
+            session.tap_control("minimap")
+            session.until("the enlarged minimap of the large field", lambda: session.read("minimap()")["large"], 3)
+            view = view_at_rest(session, "the large field")
+            if not view["least"] < view["scale"] or abs(view["x"] - LARGE_FIELD_AT[0] - 0.5) > 1 or abs(view["y"] - LARGE_FIELD_AT[1] - 0.5) > 1:
+                raise Failure("on the large field the enlarged minimap opened at %r, not on the player %s closer than the whole map" % (view, LARGE_FIELD_AT))
+            labels = [lb for lb in session.read("minimap()")["labels"] if lb["shown"]]
+            for a, b in itertools.combinations(labels, 2):
+                if boxes_overlap(a["box"], b["box"]):
+                    raise Failure("on the large field the names %r and %r overlap" % (a["name"], b["name"]))
+            result.append("on the large field (%dx%d tiles) it opened on the player at %.1f px a tile, the whole map being "
+                          "%.2f; %d names close together, none overlapping" % (view["mapWidth"], view["mapHeight"],
+                                                                                view["scale"], view["least"], len(labels)))
+        finally:
+            if session.read("minimap()")["large"]:
+                session.tap_control("closeMinimap")
+            view_map(session, None)
+    return "; ".join(result)
 
 
 def step_large_minimap(session, args):
@@ -17087,6 +17343,7 @@ STEPS = [
     Step("map effects", step_map_effects, "map effects"),
     Step("layer masks", step_layer_masks, "map"),
     Step("large minimap", step_large_minimap, "map"),
+    Step("enlarged minimap", step_enlarged_minimap, "map windows"),
     Step("covered beings", step_covered_beings, "map beings"),
     Step("viewed map", step_viewed_map, "map connection"),
     Step("map memory", step_map_memory, "map"),

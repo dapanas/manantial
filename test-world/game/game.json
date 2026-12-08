@@ -6,9 +6,69 @@
   "style": "theme.css",
   "news": "news.txt",
   "credits": [
-    { "text": "Tilesets, NPC classes, monsters, items and sounds: The Mana World client data and server data, GPLv2 (their COPYING); each graphic's authors and license (GPLv2, CC BY-SA, CC0) are in the client data's license file", "url": "https://git.themanaworld.org/tmw/clientdata" }
+    {
+      "text": "Tilesets, NPC classes, monsters, items and sounds: The Mana World client data and server data, GPLv2 (their COPYING); each graphic's authors and license (GPLv2, CC BY-SA, CC0) are in the client data's license file",
+      "url": "https://git.themanaworld.org/tmw/clientdata"
+    }
   ],
   "texts": {
     "login.tagline": "A world for testing the client"
+  },
+  "landmarks": {
+    "test-1": [
+      {
+        "x": 20,
+        "y": 37,
+        "name": "Fountain"
+      },
+      {
+        "x": 21,
+        "y": 37,
+        "name": "The old well by the long road"
+      },
+      {
+        "x": 30,
+        "y": 45,
+        "name": "Meadow",
+        "icon": "landmark.png"
+      },
+      {
+        "x": "far",
+        "y": 3,
+        "name": "A landmark with no place"
+      },
+      {
+        "x": 5,
+        "y": 5
+      },
+      {
+        "x": 500,
+        "y": 5,
+        "name": "Outside the map"
+      }
+    ],
+    "test-large": [
+      {
+        "x": 100,
+        "y": 100,
+        "name": "Square"
+      },
+      {
+        "x": 101,
+        "y": 100,
+        "name": "Church"
+      },
+      {
+        "x": 102,
+        "y": 101,
+        "name": "Market"
+      },
+      {
+        "x": 99,
+        "y": 101,
+        "name": "Bakery",
+        "icon": "../outside.png"
+      }
+    ]
   }
 }
