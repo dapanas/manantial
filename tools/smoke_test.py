@@ -441,34 +441,89 @@ def walk_ends(session, start, begins=0.8, ends=4.0):
     return position(session) != start
 
 
+WALK_LEG_MOST = 40                 # steps of a leg: within tmwAthena's 48 a path may have (MAX_WALKPATH), as the client's
+WALK_GRID_MARGIN = 24              # tiles read around the player and the target to find the way between them
+WALK_GRID_MOST = 400               # the largest side read; farther walks go the old way, straight at the target
+
+
+def walkable_grid(session, x0, y0, x1, y1):
+    """The walkable tiles of the rectangle (x0, y0)-(x1, y1), read in one call: free(x, y)."""
+    rows = json.loads(session.js(
+        "JSON.stringify((() => { const rows = []; for (let y = %d; y <= %d; y++) { let row = ''; "
+        "for (let x = %d; x <= %d; x++) row += window.webClient.walkable(x, y) ? '1' : '0'; rows.push(row); } "
+        "return rows; })())" % (y0, y1, x0, x1)))
+    return lambda x, y: x0 <= x <= x1 and y0 <= y <= y1 and rows[y - y0][x - x0] == "1"
+
+
+def way_to(free, start, target, reach):
+    """The tiles of a shortest walk from start to within `reach` tiles of target (8 directions, no corner cut, as
+    the client's and the server's paths), start excluded; None if there is none."""
+    goal = lambda t: max(abs(t[0] - target[0]), abs(t[1] - target[1])) <= reach
+    if goal(start):
+        return []
+    previous = {start: None}
+    queue = [start]
+    for at in queue:
+        for dx, dy in ((0, 1), (1, 0), (0, -1), (-1, 0), (1, 1), (-1, 1), (1, -1), (-1, -1)):
+            nxt = (at[0] + dx, at[1] + dy)
+            if nxt in previous or not free(*nxt) or (dx and dy and not (free(at[0] + dx, at[1]) and free(at[0], at[1] + dy))):
+                continue
+            previous[nxt] = at
+            if goal(nxt):
+                path = [nxt]
+                while previous[path[-1]] != start:
+                    path.append(previous[path[-1]])
+                return path[::-1]
+            queue.append(nxt)
+    return None
+
+
 def walk_next_to(session, target, reach=3, taps=30):
-    """Walks by tapping the ground until the player is within `reach` tiles of a being or of a tile. A tile whose
-    tap walked nowhere (it landed on something that is not ground: an NPC taller than its tile, a chest that
-    opens the storage) is not tapped again from the same place."""
+    """Walks by tapping the ground until the player is within `reach` tiles of a being or of a tile. The way is
+    found on the map first, and walked in legs: each tap on the farthest tile of the way that shows on the map
+    (not under a control of the HUD) and lies at most WALK_LEG_MOST steps ahead, so that the server takes it (it
+    refuses a path longer than its 48 steps, without a word) and the walk goes round what is in between. A tile
+    whose tap walked nowhere (it landed on something that is not ground: an NPC taller than its tile, a chest that
+    opens the storage) is not tapped again from the same place. Without a way within the tiles read, it walks
+    straight at the target, five tiles a tap, as far as that goes."""
     useless = set()
     for _ in range(taps):
         clear_windows(session)       # a tap may have landed on an NPC: a shop or a dialog left open hides the HUD
         x, y = position(session)
         if max(abs(target["x"] - x), abs(target["y"] - y)) <= reach:
             return
-        dx, dy = target["x"] - x, target["y"] - y
-        longest = max(abs(dx), abs(dy))
-        step = min(5, longest - reach + 1)
-        goal = (x + round(dx * step / longest), y + round(dy * step / longest))
-        # A tap that lands on someone talks to them, or attacks them, instead of walking: tap the free tile
-        # closest to the goal (a being covers its own tile and the two above it).
         others = [b for b in session.read("beings()") if not b["dead"]]
+        # A tap that lands on someone talks to them, or attacks them, instead of walking (a being covers its own
+        # tile and the two above it).
         covered = lambda tx, ty: any(abs(b["x"] - tx) <= 1 and 0 <= b["y"] - ty <= 2 for b in others)
-        ring = sorted(((ox, oy) for ox in range(-4, 5) for oy in range(-4, 5)), key=lambda o: abs(o[0]) + abs(o[1]))
-        # ...and that is nearer to the target than the player already is: otherwise the tap can land on the
-        # player's own tile and the walk never advances.
-        nearer = lambda tx, ty: max(abs(target["x"] - tx), abs(target["y"] - ty)) < longest
-        goal = next(((goal[0] + ox, goal[1] + oy) for ox, oy in ring
-                     if not covered(goal[0] + ox, goal[1] + oy) and nearer(goal[0] + ox, goal[1] + oy)
-                     and (x, y, goal[0] + ox, goal[1] + oy) not in useless), goal)
-        session.tap(session.read("tilePoint(%d, %d)" % goal))
+        goal = None
+        x0, x1 = min(x, target["x"]) - WALK_GRID_MARGIN, max(x, target["x"]) + WALK_GRID_MARGIN
+        y0, y1 = min(y, target["y"]) - WALK_GRID_MARGIN, max(y, target["y"]) + WALK_GRID_MARGIN
+        if x1 - x0 <= WALK_GRID_MOST and y1 - y0 <= WALK_GRID_MOST:
+            way = way_to(walkable_grid(session, x0, y0, x1, y1), (x, y), (target["x"], target["y"]), reach)
+            if way:
+                ahead = way[:WALK_LEG_MOST]
+                on_map = json.loads(session.js(
+                    "JSON.stringify(%s.map(([x, y]) => { const p = window.webClient.tilePoint(x, y); "
+                    "const e = p && document.elementFromPoint(p.x, p.y); return !!e && e.id === 'game-canvas'; }))"
+                    % json.dumps(ahead)))
+                goal = next((t for t, shown in zip(ahead[::-1], on_map[::-1])
+                             if shown and not covered(*t) and (x, y) + t not in useless), None)
+        if goal is None:
+            dx, dy = target["x"] - x, target["y"] - y
+            longest = max(abs(dx), abs(dy))
+            step = min(5, longest - reach + 1)
+            goal = (x + round(dx * step / longest), y + round(dy * step / longest))
+            ring = sorted(((ox, oy) for ox in range(-4, 5) for oy in range(-4, 5)), key=lambda o: abs(o[0]) + abs(o[1]))
+            # ...and that is nearer to the target than the player already is: otherwise the tap can land on the
+            # player's own tile and the walk never advances.
+            nearer = lambda tx, ty: max(abs(target["x"] - tx), abs(target["y"] - ty)) < longest
+            goal = next(((goal[0] + ox, goal[1] + oy) for ox, oy in ring
+                         if not covered(goal[0] + ox, goal[1] + oy) and nearer(goal[0] + ox, goal[1] + oy)
+                         and (x, y, goal[0] + ox, goal[1] + oy) not in useless), goal)
+        session.tap(session.read("tilePoint(%d, %d)" % tuple(goal)))
         if not walk_ends(session, (x, y)):
-            useless.add((x, y) + goal)
+            useless.add((x, y) + tuple(goal))
     raise Failure("could not walk next to %s" % target.get("name", "(%d, %d)" % (target["x"], target["y"])))
 
 
@@ -10739,6 +10794,9 @@ def step_map_change(session, args):
         if session.read("state()")["map"] not in (played, None):
             go_through_portal(session, tile_option(args.portal_back), "the way back after a failure")   # never left there
         session.wait(max(0.0, 5.5 - (time.time() - joined)))   # the server refuses @pvp again for 5 s
+        clear_windows(session)            # what a stray tap on the way opened hides the chat's button
+        if session.read("playerMenu()")["open"]:
+            session.tap_control("closePlayerMenu")
         send_chat(session, "@pvp")
         close_chat(session)
     session.until("the channel to go back to 0", lambda: session.read("player()")["pvpChannel"] == 0, 6)
