@@ -1266,7 +1266,7 @@ _Avoid_: color token, design token, CSS variable (any custom property), palette 
 **Panel**:
 A light surface the client lays text and controls on: the forms of the first screens, an NPC's dialog, every
 window but the chat (which is dark, over the map), the enlarged minimap, the license notice, the news and the
-install steps and card. What sits on a panel (a secondary button, a card, an item slot)
+install steps. What sits on a panel (a secondary button, a card, an item slot)
 is raised on it.
 _Avoid_: card (a card is the death card, the trade request, an item's or a monster's), box, sheet, dialog (that
 is an NPC's)
