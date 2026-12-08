@@ -196,7 +196,8 @@ How to read it:
 - **It walks before acting.** It goes to the NPC before talking to it and chases the monster that moves away; the
   Mana client sends the request from wherever it is and stops attacking if the monster leaves the range.
 - **Tap on a blocked tile.** If the tapped tile cannot be stepped on, it goes to the nearest free one.
-- **Long paths.** It splits the route into stretches of 40 steps and chains them.
+- **Long paths.** It splits the path into legs of at most 40 steps, each ending where the server's own search finds its way, and chains them; a leg not answered is asked once more and then given up.
+- **No way, said.** A tap where no path leads crosses the walk marker out there; the Mana client does nothing.
 - **Login in one step.** Creating an account, creating a character and logging in with a single form, with an
   automatic retry.
 - **Shop in one window** with tabs, the total on the button and a notice of how much is missing; in the Mana

@@ -24,7 +24,7 @@ the test room (24 x 24), joined by a portal each way. Two tiles of the field's c
 `.wlk` (`generate.py` makes them the same way), and so to the client (`collisionFirstGids` in `world.json`). The
 game file (`game/game.json`) names landmarks on the field and on the large field, three close together there, one
 with an icon (`game/landmark.png`, made for this world) and some bad entries the client leaves out. On
-the field:
+the field (and a tile walled in on its eight sides, `pocket` in `world.json`, which no path reaches):
 
 | NPC | Smoke test option | What it does |
 |---|---|---|

@@ -528,6 +528,17 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - Walking by tapping the ground, or by holding the finger (or the mouse button) down: the character goes toward
   where the finger is and follows it. Talking to an NPC by tapping it (text, "Next", choices); attacking a
   monster by tapping it; picking up a floor item by tapping it.
+- A walk of the local player goes in legs of at most 40 steps of its path, each ending on a tile the server's own
+  search finds its way to (`GameMap.legOf`, with `serverPath`): tmwAthena refuses, without a word, a walk its
+  search finds no path for (one of more than 47 steps by its own path, which may take more steps than the
+  client's shortest; or round more than its search looks at), so the leg is shortened along the client's path
+  until the server takes it. A leg the server does not answer in 800 ms is asked once more, then given up (before,
+  a walk of several legs asked for the same leg again every 800 ms for good); what was pending (talking, picking
+  up, attacking) goes on from where the player is, as before.
+- Where a tap (or a guiding finger) points at a tile no path leads to (a walled-in spot, the far side of a river
+  beyond the 48 tiles the client looks), and where the server refused a walk twice, the walk marker shows there
+  crossed out, in `--walk-marker-refused`, for 0.7 s, with a short shake (none where the device asks for reduced
+  motion); nothing is sent. No text: the marker says it where the finger is.
 - Every being, the local player too, walks the path the server walks it along: tmwAthena's own path search
   (`path.cpp`, `path_search`, translated with its quirks in `js/path-search.js`), from the two tiles the walk's
   packet gives (`SMSG_WALK_RESPONSE`, `SMSG_BEING_MOVE`, `SMSG_PLAYER_MOVE`). Across open ground it goes

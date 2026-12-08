@@ -167,6 +167,7 @@ step measures them); a theme that changes the surface should look at these too.
 | `--target-ring` | The ring under the target | `#fff3b0` |
 | `--target-ring-attacking` | The ring while attacking it | `#ff6b5e` |
 | `--walk-marker` | The mark where a tap sends the player | `#ffffff` |
+| `--walk-marker-refused` | The walk marker crossed out, where no path leads | `#ff6b5e` |
 | `--floor-item` | A floor item that has no icon | `#e8c36a` |
 | `--being-placeholder` | A being whose sprite has not loaded | `#4d7fd1` |
 | `--being-placeholder-monster` | A monster whose sprite has not loaded | `#c25a4a` |
