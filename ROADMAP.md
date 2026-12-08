@@ -63,7 +63,16 @@ Without these a game built on the base data cannot be played whole.
   (`being.cpp` `updateName`); here nothing marks it. Choosing a gender is not the client's to offer: the
   protocol has no field for it at character creation and the server ignores a new account's; a script of the
   game gives it.
-- **Game controller** (`joystick.cpp`).
+- **Game controller** (`joystick.cpp`), to explore after the phone's ring and fan of shortcuts, which a
+  controller would reuse (the right stick choosing in the ring). Browsers read it through the Gamepad API (Safari on
+  iPhone and iPad with Xbox, PlayStation and MFi controllers, Chrome, Firefox), polled every frame. In stages:
+  walking with the left stick or the pad (as the keys walk, with a dead zone) and the main actions (attack or talk
+  to the target, cancel, pick up, sit, change target, zoom, the minimap, the shortcuts through a held shoulder
+  button); then every window walked with the pad, a visible focus, one button to choose and one to go back (the
+  bag, equipment, shop, trade, storage, skills, settings, a dialog's choices, the enlarged minimap); last, buttons
+  that can be changed, the controller's own button marks in the texts, and vibration where the browser has it.
+  Writing in the chat stays the device's keyboard. The tests can feed a controller's state; the feel of a real one
+  is tried on a device.
 - **Deleting the account**, which the Mana client offers beside the password change.
 
 ## 3. What a browser client needs and the Mana client never had
