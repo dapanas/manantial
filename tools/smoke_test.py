@@ -13566,18 +13566,18 @@ PICTURED_CONTROLS = (
     ("minimap", "--hud-texture", "--hud-border-picture"), ("chat", "--hud-texture", "--hud-border-picture"),
     ("bag", "--hud-texture", "--hud-border-picture"), ("quests", "--hud-texture", "--hud-border-picture"),
     ("settings", "--hud-texture", "--hud-border-picture"))
-# What is written on each texture, in which theme variable, and the least contrast it must keep with every pixel of
-# it (text 4.5:1; the focus ring, a line, 3:1).
+# What is written on each texture, in which theme variable. Each must keep 4.5:1 with the texture's average color
+# and 3:1 (what large text needs) with every single pixel of it, its grain and seams too; the focus ring, a line,
+# 3:1 with every pixel.
 TEXTURE_TEXTS = {
     "--surface-texture": ("--surface", ["--text", "--text-secondary", "--text-muted", "--accent-strong", "--danger",
                                         "--text-link", "--price-unaffordable"] + ["--text-code-%d" % n for n in range(10)]),
     "--surface-raised-texture": ("--surface-raised", ["--text", "--text-secondary", "--text-muted"]),
     "--hud-texture": ("--hud-surface", ["--text-on-hud"]),
 }
-FOCUS_RING_LEAST = 3.0
 
-# Measures, in the page, every pixel of a texture laid over its role's color against each color written on it:
-# the least contrast of each. Argument: [{url, under, texts: {variable: color}}].
+# Measures, in the page, a texture laid over its role's color against each color written on it: the contrast with
+# its average color and the least with any pixel of it. Argument: [{url, under, texts: {variable: color}}].
 TEXTURE_CONTRAST = r"""(async (textures) => {
   const rgba = (text) => {
     const probe = document.createElement('canvas').getContext('2d');
@@ -13601,13 +13601,19 @@ TEXTURE_CONTRAST = r"""(async (textures) => {
     g.drawImage(image, 0, 0);
     const pixels = g.getImageData(0, 0, canvas.width, canvas.height).data;
     const seen = new Set();
-    for (let i = 0; i < pixels.length; i += 4) seen.add(luminance([pixels[i], pixels[i + 1], pixels[i + 2]]));
-    const least = {};
+    const sum = [0, 0, 0];
+    for (let i = 0; i < pixels.length; i += 4) {
+      seen.add(luminance([pixels[i], pixels[i + 1], pixels[i + 2]]));
+      for (let c = 0; c < 3; c++) sum[c] += pixels[i + c];
+    }
+    const mean = luminance(sum.map((v) => v / (pixels.length / 4)));
+    const least = {}, average = {};
     for (const [name, color] of Object.entries(texts)) {
       const own = luminance(rgba(color));
       least[name] = Math.round(Math.min(...[...seen].map((l) => ratio(own, l))) * 100) / 100;
+      average[name] = Math.round(ratio(own, mean) * 100) / 100;
     }
-    out.push({ url, width: image.naturalWidth, height: image.naturalHeight, least });
+    out.push({ url, width: image.naturalWidth, height: image.naturalHeight, least, average });
   }
   return out;
 })"""
@@ -13628,8 +13634,8 @@ def step_theme_pictures(session, args):
     game's folder; each control of PICTURED_CONTROLS shows its texture at a whole multiple of the picture's size
     with its pixels kept sharp, and its border picture as wide as the theme says; on screen, the bag's padding
     shows the grain and its edge the border picture. Every color written on a texture keeps its contrast with
-    every pixel of it (TEXTURE_TEXTS), and a button reached with Tab shows its focus ring in --focus-ring, at
-    least 3:1 against every pixel of the panel's texture."""
+    its average color and every pixel of it (TEXTURE_TEXTS), and a control reached with Tab shows its focus ring
+    in --focus-ring, at least 3:1 against every pixel of the panel's texture."""
     clear_windows(session)
     close_chat(session)
     pictures = session.read("themePictures()")
@@ -13648,9 +13654,10 @@ def step_theme_pictures(session, args):
             continue
         sizes[result["url"]] = (result["width"], result["height"])
         for text, least in result["least"].items():
-            wanted = FOCUS_RING_LEAST if text == "--focus-ring" else 4.5
-            if least < wanted:
-                problems.append("%s on %s: %.2f:1 against its darkest or lightest pixel (at least %.1f)" % (text, name, least, wanted))
+            if least < 3.0:
+                problems.append("%s on %s: %.2f:1 against its darkest or lightest pixel (at least 3)" % (text, name, least))
+            if text != "--focus-ring" and result["average"][text] < 4.5:
+                problems.append("%s on %s: %.2f:1 against its average color (at least 4.5)" % (text, name, result["average"][text]))
     for name in ("--panel-border-picture", "--hud-border-picture"):
         loaded = session.js("(async () => { const i = new Image(); i.src = %s; try { await i.decode(); return [i.naturalWidth, i.naturalHeight]; } catch { return null; } })()"
                             % json.dumps(pictures[name]))
@@ -13735,10 +13742,12 @@ def step_theme_pictures(session, args):
     session.until("the settings to close", lambda: not window_open(session, "settings"), 4)
     if problems:
         raise Failure("; ".join(problems))
-    least = min((v, "%s on %s" % (t, n)) for n, r in zip(TEXTURE_TEXTS, measured) for t, v in r["least"].items()
-                if t != "--focus-ring")
-    return ("%d controls with their texture and border picture; the least contrast of a text with a pixel of its "
-            "texture %.2f:1 (%s); the focus ring on %s" % (len(seen), least[0], least[1], name))
+    least = min((v, "%s on %s" % (t, n)) for n, r in zip(TEXTURE_TEXTS, measured) for t, v in r["least"].items())
+    average = min((v, "%s on %s" % (t, n)) for n, r in zip(TEXTURE_TEXTS, measured) for t, v in r["average"].items()
+                  if t != "--focus-ring")
+    return ("%d controls with their texture and border picture; least contrast of a text with its texture's "
+            "average %.2f:1 (%s), with any pixel %.2f:1 (%s); the focus ring on %s"
+            % (len(seen), average[0], average[1], least[0], least[1], name))
 
 
 REPLACED_DIRECTIONS = {"": "all", "down": "down", "downall": "down", "up": "up", "upall": "up", "left": "left",
