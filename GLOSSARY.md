@@ -789,13 +789,13 @@ _Avoid_: route, way
 **Leg**:
 The part of a long walk the client asks the server for at once: at most 40 steps of the path, ending on a tile the
 server's own search finds its way to (it refuses, without a word, a walk it finds no path for: one of more than
-47 steps, or round more than its search looks at). One the server does not answer is asked once more, and then
-given up.
+47 steps, or round more than its search looks at). One the server does not answer in time (a few of the link's
+round trips) is asked once more, and then given up quietly; an answer that comes after all brings the walk on.
 _Avoid_: stretch, segment, hop
 
 **Walk marker**:
 The ring that shows for a moment on the tile the player tapped to walk to. Crossed out, and in a color of its own,
-where no path leads there, or where the server refused the walk twice; it shakes a little, unless the device asks
+where no path leads there; it shakes a little, unless the device asks
 for reduced motion.
 _Avoid_: target marker (that is the ring under the target), cursor, destination pin
 
