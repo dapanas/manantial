@@ -271,11 +271,21 @@ a variable-length packet;
 `windows()` says whether `party` and `partyInvitation` show; `theme()` carries `nameParty`. A party larger than
 the test's accounts is fed with `receivePacket('SMSG_PARTY_INFO', {'party name': …}, bytes)`, the members as
 the bytes of the packet's repeated part (a list of numbers).
-For the minimap: `minimap()` gives whether it is `large` (enlarged) and the `dots` it last drew: each one's
+For the minimap: `minimap()` gives whether the enlarged minimap is open (`large`) and what the minimap showing
+(the small one, or the enlarged one while open) last drew: its `dots`, each one's
 `kind` (`localPlayer`, `npc`, `monster`, `player` or `party`), the being's or the party member's `id` and `name`, its
 `color`, the tile it stands for (`x`, `y`, with fractions while a being walks), whether it falls inside what
-the minimap shows (`shown`), where it is on screen (`at`, CSS pixels) and, for a party dot, whether the member
-is in sight (`seen`); `theme()` carries `minimapParty`. A member's place is fed with
+the minimap shows (`shown`), where it is on screen (`at`, CSS pixels, or `null` when not shown) and, for a party dot, whether the member
+is in sight (`seen`); its `signs`, each one's `kind` (`portal` or `landmark`), `name` (a landmark's), tile (`x`, `y`),
+whether it is drawn (`shown`), where (`at`) and whether as its `icon`; the landmarks' names on the enlarged minimap
+(`labels`: `name`, its `box` on screen, whether it is drawn, `shown`: one with no room is not), how many times they
+were laid out (`layouts`), the enlarged minimap's `view` (`scale`: CSS pixels a tile; `least`, the whole map;
+`most`; `opening`; the tile at its middle, `x` and `y`, with their limits `xLeast`, `xMost`, `yLeast`, `yMost`;
+whether it is `gliding`; the map's `mapWidth` and `mapHeight`; `null` while closed) and the text of the card of
+the sign touched (`info`, or `null`). Its controls: `minimap` (the small one), `minimapWindow`, `minimapMap` (the
+enlarged one's canvas), `closeMinimap`, `minimapZoomIn`, `minimapZoomOut`, `minimapCentre` and `minimapInfo`;
+`windows()` says whether `minimapLarge` shows; `theme()` carries `minimapParty`, `minimapPortal`,
+`minimapLandmark` and `minimapName`. A member's place is fed with
 `receivePacket('SMSG_PARTY_UPDATE_COORDS', {'account id': id, x, y})`.
 `controlOnTop(name)` says whether a touch anywhere on a control would reach it (a grid of points over it, each
 with the control or something inside it on top; `null` when it does not show); `stacksOver(name, other)` whether

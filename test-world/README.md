@@ -21,7 +21,9 @@ data, and its monsters and items are rows of The Mana World's server data.
 `test-1`, the test field (64 x 64 tiles of grass inside a wall), where every character starts, and `test-2`,
 the test room (24 x 24), joined by a portal each way. Two tiles of the field's collision layer, (6, 44) and
 (7, 44), hold the first gid of another tileset: free to the server, as tmwAthena's `tmx_converter.py` makes its
-`.wlk` (`generate.py` makes them the same way), and so to the client (`collisionFirstGids` in `world.json`). On
+`.wlk` (`generate.py` makes them the same way), and so to the client (`collisionFirstGids` in `world.json`). The
+game file (`game/game.json`) names landmarks on the field and on the large field, three close together there, one
+with an icon (`game/landmark.png`, made for this world) and some bad entries the client leaves out. On
 the field:
 
 | NPC | Smoke test option | What it does |

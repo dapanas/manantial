@@ -39,6 +39,8 @@ Without these a game built on the base data cannot be played whole.
 - **Parties, the rest.** Passing the leadership on (tmwAthena has it only as an administrator's command); a
   sound or a mark for a party line that arrives with the chat closed; a party member on another map said on
   the enlarged minimap, or a map of the maps.
+- **The enlarged minimap, the rest.** Where a portal leads (its `dest_map`, and that map's name, would need the
+  other map's file); following the local player as it walks while it shows.
 - **Death, the rest.** A dead player cannot be tapped (no player menu on it: whispering to it goes through the
   chat); the Mana client's 27 phrases are one here; nothing counts down or respawns by itself.
 - **Chat.** Degrees of ignoring and friends (`playerrelations.cpp`), Page Up and Page Down to scroll, links to

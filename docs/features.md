@@ -1142,7 +1142,29 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   on-screen keyboard before the player chose to answer. The loose messages of scripts (`smsg`) appear in the chat. When attacking, the weapon's range is
   respected.
 - Minimap: at the top right it shows the surroundings, with one dot per being (the local player in white, NPCs in
-  yellow, monsters in red, other players in blue); tapping it enlarges it and shows the whole map. The terrain
+  yellow, monsters in red, other players in blue), a portal sign on every portal (a diamond, `--minimap-portal`:
+  the map's objects of type `WARP`) and a landmark sign on every landmark the game file names for the map (its
+  icon, or a rounded square in `--minimap-landmark`), without names. Tapping it (or `F6`) opens the enlarged
+  minimap, a window over the map:
+  - It opens on the local player at 3 CSS pixels a tile, where a town's streets can be told apart; a map whose
+    whole fits the window at that size or larger opens whole (`js/minimap-view.js`).
+  - Its own minimap zoom, from the whole map to 8 CSS pixels a tile (a small map, two steps of 1.5 closer than
+    its whole): − and + (a step of 1.5, off at each end), a pinch, the wheel with or without Ctrl (a trackpad's
+    pinch; around the pointer), Safari's gesture events, and + and − (also = and -) on a keyboard. Each step
+    glides in 220 ms, as the zoom of the map, at once where the device asks for reduced motion.
+  - Dragging it (a finger or the mouse) moves it; it stops at the map's edges (a map narrower than the window
+    stays centred). The arrows move it 48 pixels a press while it is open. "Centre on me" puts the local player
+    back in its middle, as far as the edges allow.
+  - None of it walks the character nor changes the zoom of the map played: its touches, wheel and keys stay its
+    own.
+  - The landmarks' names, beside their signs: to the right, else left, under or over, wherever a name covers no
+    other name nor sign, the game file's order deciding who keeps the room; one with no room is not written.
+    They are laid out again only when the minimap zoom, the map or its landmarks change, never as the view
+    moves. A touch on a sign (22 pixels around it) says what it is and how far it is from the local player, in
+    tiles (the steps of a walk across open ground: the larger of the two distances): "Fountain · 17 tiles away".
+  - ✕, Escape and `F6` close it; it closes on a lost connection. On a phone, sideways and on a computer it
+    fits the screen, its buttons a finger's size.
+  The terrain
   is the real map in miniature, one pixel per tile (`GameMap.minimapImage()`): the average color of what is painted
   on each tile. It is built a part per frame, at most 3 ms of one (`GameMap.buildMinimap`), so a map as large as a
   whole town (880 x 810 tiles, six layers: about 70 ms of work on a Raspberry Pi 5) stalls no frame; while the first
@@ -1367,7 +1389,7 @@ The death card is no overlay: while dead the chat and the windows open as always
 | `F1` | The keys window |
 | `F2`, `F3` | The status, the bag (on a wide screen, beside the equipment or outfits window when one is open) |
 | `F5` | The skills window (never the browser's reload while playing, also in a text field) |
-| `F6` | Enlarge or shrink the minimap |
+| `F6` | Open or close the enlarged minimap. While it is open the arrows move it and + and − (also = and -) zoom it, not the map |
 | `F9` | The settings |
 | `F11` | The party window. A browser goes full screen with this key: while playing the client always cancels that, also from a text field or over a dialog, where the key does nothing (what a real browser then does is for a test by hand; `keys.html` asks for it) |
 | `F7` | Open or close the chat |
