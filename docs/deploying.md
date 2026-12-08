@@ -251,6 +251,10 @@ The client is under **AGPL-3.0 or later**. Why:
 - The dyes in `js/resources.js` (`paletteColor`, `applyDye`), the particle engine in `js/particles.js` and the
   ambient layers, animated tiles and layer masks in `js/map.js` are translations of code of the Mana client,
   GPL-2.0 or later: they are derived works.
+- `js/path-search.js` is a translation of tmwAthena's path search (`src/map/path.cpp`), GPL-3.0 or later: a
+  derived work too. The AGPL and the GPL, version 3, let a work combine the two (section 13 of each).
+- The GPL asks that its text go with the code: `LICENSES/GPL-2.0-or-later.txt` and
+  `LICENSES/GPL-3.0-or-later.txt`, beside the client's own `LICENSE`.
 - Since the modules are loaded together in the browser, the served client is under AGPL-3.0 or later. Serving it
   is distributing it: it requires a license notice, accessible source and a visible link to the code from the
   client.
@@ -260,7 +264,8 @@ What the client does about it:
 - **The license notice.** "License and source", under the login form and at the bottom of the settings window,
   opens a dialog over any screen (`<dialog id="license">`, `js/main.js` "license notice"): what the program is,
   its copyright line, the AGPL notice with its "without any warranty" sentence (in both languages; the Spanish
-  one says it is a courtesy translation), a link to the full `LICENSE` (English), where the source is, the
+  one says it is a courtesy translation), a link to the full `LICENSE` (English) and to the texts of the GPL,
+  versions 2 and 3, of the code it translates (`LICENSES/`, English), where the source is, the
   credits and the game's own lines (`credits` in the game file). It takes the focus, keeps Tab inside, closes
   with Escape or its button and gives the focus back to what opened it; on a phone its text scrolls inside it.
 - **The credits** come from `CREDITS.md` and nowhere else: the server serves that file and the notice shows it
@@ -276,13 +281,15 @@ What the client does about it:
   `AGPL-3.0-or-later AND GPL-2.0-or-later` and carry the Mana client's copyright lines; `js/path-search.js` says
   `AGPL-3.0-or-later AND GPL-3.0-or-later` and carries those of tmwAthena's `path.cpp`; `js/packets.js` gets its
   header from `tools/packets.py`. `tools/validate.py` fails on a code file without them, and on a file of
-  `CREDITS.md`'s table whose header does not point there. `manifest.webmanifest` is JSON, which has no comments:
+  `CREDITS.md`'s table whose header does not point there, and when a header names a license whose text is not in
+  `LICENSES/` or that `CREDITS.md` does not name. `manifest.webmanifest` is JSON, which has no comments:
   it has none.
 
 **What it asks of you.** If you serve the client as it is in this repository, the default link is enough. If you
 change it, however little, the AGPL (section 13) asks you to offer your players the source of the version they
 are using: publish it and set `sourceUrl` in your game file to it. A server other than `serve.py` must also
-serve `LICENSE` and `CREDITS.md` beside the page, since the notice reads them. The game's own content (maps,
+serve `LICENSE`, `CREDITS.md` and the two files of `LICENSES/` beside the page, since the notice reads and links
+them. The game's own content (maps,
 art, texts, the game file, a theme) is not part of the client and keeps whatever license the game gives it.
 
 A tmwAthena server that was modified has the same duty on its own: tmwAthena is under a combination of GPL-3.0

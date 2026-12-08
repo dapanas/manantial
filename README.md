@@ -127,7 +127,8 @@ in the server's trade, the password length, everyone arriving from the bridge's 
 ## License and credits
 
 manantial is free software under the **GNU Affero General Public License, version 3 or later**
-([LICENSE](LICENSE)). Parts of it derive from tmwAthena and from the Mana client; [CREDITS.md](CREDITS.md) says
+([LICENSE](LICENSE)). Parts of it derive from tmwAthena and from the Mana client, under the GNU GPL, versions 3
+and 2 or later, whose texts are in [LICENSES/](LICENSES); [CREDITS.md](CREDITS.md) says
 which, and the client shows it to every player in its license notice. If you serve a modified version, the
 license asks you to offer its source to your players: see [docs/deploying.md](docs/deploying.md#license).
 

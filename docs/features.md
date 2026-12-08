@@ -283,7 +283,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   random, as in the Mana client. The stats are not distributed: every character starts with the game file's
   `startingStats`. What the server refuses (a name that is taken or not valid, a hair it does not accept)
   shows on the screen, and the person tries again without logging in again.
-- Map with layers, collision and a camera that follows the character, at a whole zoom: the automatic zoom of the
+- Map with layers, collision (free where the server's `.wlk` is, as tmwAthena's `tmx_converter.py` makes it from
+  the collision layer: a gid of 0 or the first gid of any tileset; every other gid blocks, air and water as walls)
+  and a camera that follows the character, at a whole zoom: the automatic zoom of the
   screen (about eleven tiles along its short side) plus the player's zoom step (see "Zoom" below).
   The camera never leaves the map, and a map smaller than the screen is centred. The smooth camera (a setting, on
   by default) catches up with the local player with a soft delay, as the Mana client's (`gui/viewport.cpp`,

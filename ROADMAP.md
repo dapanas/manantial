@@ -111,6 +111,20 @@ They are described in [docs/deploying.md](docs/deploying.md): "[Known limits](do
 (two tabs of one account changing the password at once, among others) and
 "[Known server risks](docs/deploying.md#known-server-risks)", which whoever runs a game should know.
 
+Where the client's map and the server's may still part (the client walks beings along the server's own path,
+`js/path-search.js`, which needs the same free tiles on both):
+- `SMSG_MAP_SET_TILES_TYPE` (tmwAthena's `sendcollision`, `clif_update_collision`; also its automod `autoblock`
+  of a sitting player) is read and not applied. The server's own walking does not use it (the server keeps no
+  such change: `map_setcell` has no caller), so applying it to the paths followed would part them from the
+  server's; a client that should refuse to plan through such tiles, as ManaPlus does, would apply it only to the
+  paths it asks for. The server stops a walk into an `autoblock`ed player and puts the walker back with a warp,
+  which the client follows.
+- The server's step check (`map_getcell`) takes the last column and the last row of a map for walls while its
+  path search (`read_gatp`) does not: a path into them is planned and then refused tile by tile. Maps keep a wall
+  there; the client follows the path search.
+- The collision layer is the one named exactly `Collision` (any case); `tmx_converter.py` takes any layer whose
+  name starts with it, and compares gids with their flip flags.
+
 Not checked: the attack animations specific to each weapon (bow, spear) on a player (a monster drawn with a
 player's sprites plays its `attack_bow`) and the pieces of the `misc1` and `misc2` equipment positions. On real devices: Right Ctrl with a number on a computer's browser (a page may take
 it, but a browser or a system could keep it), dragging with a touchpad, and dragging by finger on a tablet (a hold
