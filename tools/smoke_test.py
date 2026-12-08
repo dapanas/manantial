@@ -2059,6 +2059,70 @@ def step_stall(session, args):
 
 
 
+def server_line(start, goal):
+    """The tiles tmwAthena's path search walks from `start` to `goal` across open ground (path.cpp, path_search,
+    its first try): diagonally while both coordinates differ, then straight."""
+    x, y = start
+    tiles = []
+    while (x, y) != tuple(goal):
+        x += (goal[0] > x) - (goal[0] < x)
+        y += (goal[1] > y) - (goal[1] < y)
+        tiles.append((x, y))
+    return tiles
+
+
+def step_server_path(session, args):
+    """The local player is drawn on the path the server walks: tmwAthena goes diagonally first and then straight
+    (path.cpp, path_search), and a walk drawn on another path of the same length is off by tiles halfway, which the
+    next answer of the server (to a finger that guides, to a tap while walking) puts right with a jump. A walk four
+    tiles across and seven along, asked again halfway as a guiding finger asks, must pass the server's tiles one
+    after another, never more than a tile in one frame."""
+    for dx, dy in ((4, -7), (-4, -7), (4, 7), (-4, 7)):
+        session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+        start = position(session)
+        goal = (start[0] + dx, start[1] + dy)
+        across = range(min(start[0], goal[0]), max(start[0], goal[0]) + 1)
+        along = range(min(start[1], goal[1]), max(start[1], goal[1]) + 1)
+        if not all(session.read("walkable(%d, %d)" % (x, y)) for x in across for y in along):
+            continue
+        # A tap near a being would talk to it, open its shop or attack it, not walk: such a way is skipped.
+        if any(max(abs(b["x"] - goal[0]), abs(b["y"] - goal[1])) <= 2 for b in session.read("beings()")):
+            continue
+        point = session.read("tilePoint(%d, %d)" % goal)
+        # The tiles the player stands on, frame by frame, from the first tap until well after the walk.
+        session.cdp.call("Runtime.evaluate", expression=(
+            "(() => { const seen = window.smokeWalkTiles = []; const end = performance.now() + 4500; const next = () => { "
+            "const p = window.webClient.player(); const last = seen[seen.length - 1]; "
+            "if (!last || last[0] !== p.x || last[1] !== p.y) seen.push([p.x, p.y]); "
+            "if (performance.now() < end) requestAnimationFrame(next); }; next(); })()"))
+        session.tap(point)
+        try:
+            session.until("the player to walk three tiles", lambda: (lambda at: max(
+                abs(at[0] - start[0]), abs(at[1] - start[1])) >= 3)(position(session)), 3, step=0.03)
+        except Failure:
+            continue
+        # The same tile asked again, where the camera has it now, as a guiding finger asks.
+        session.tap(session.read("tilePoint(%d, %d)" % goal))
+        session.until("the player to stand still", lambda: not session.read("player()")["moving"], 6)
+        session.wait(0.3)
+        seen = [tuple(t) for t in session.js("window.smokeWalkTiles")]
+        end = position(session)
+        for a, b in zip(seen, seen[1:]):
+            if max(abs(a[0] - b[0]), abs(a[1] - b[1])) > 1:
+                raise Failure("walking from %s to %s the player jumped from %s to %s in one frame; it stood on %s" % (
+                    start, goal, a, b, seen))
+        # The second tap lands where the camera had the goal a moment before (it may have moved on): the walk is the
+        # server's path to the goal up to the tile where the server took the second tap, and from there its path to
+        # wherever that tap landed.
+        first = [start] + server_line(start, goal)
+        if not any(seen == first[:k + 1] + server_line(first[k], end) for k in range(len(first))):
+            raise Failure("walking from %s to %s (asked again halfway, ended on %s) the player stood on %s, not on "
+                          "the server's path %s" % (start, goal, end, seen, first))
+        return "a walk from %s to %s asked again halfway (ended on %s) passed the server's tiles one by one: %s" % (
+            start, goal, end, seen)
+    raise Failure("found no open ground four tiles across and seven along to walk")
+
+
 # --- camera -----------------------------------------------------------------------------------------------
 
 def camera(session):
@@ -16924,6 +16988,7 @@ STEPS = [
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
     Step("stall", step_stall, "walking"),
+    Step("server's path", step_server_path, "walking"),
     Step("smooth camera", step_smooth_camera, "walking map windows"),
     Step("pinch", step_pinch, "map walking windows"),
     Step("zoom keys", step_zoom_keys, "map keys windows"),
