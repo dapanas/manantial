@@ -1149,18 +1149,27 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   - It opens on the local player at 3 CSS pixels a tile, where a town's streets can be told apart; a map whose
     whole fits the window at that size or larger opens whole (`js/minimap-view.js`).
   - Its own minimap zoom, from the whole map to 8 CSS pixels a tile (a small map, two steps of 1.5 closer than
-    its whole): − and + (a step of 1.5, off at each end), a pinch, the wheel with or without Ctrl (a trackpad's
-    pinch; around the pointer), Safari's gesture events, and + and − (also = and -) on a keyboard. Each step
-    glides in 220 ms, as the zoom of the map, at once where the device asks for reduced motion.
-  - Dragging it (a finger or the mouse) moves it; it stops at the map's edges (a map narrower than the window
-    stays centred). The arrows move it 48 pixels a press while it is open. "Centre on me" puts the local player
-    back in its middle, as far as the edges allow.
+    its whole): − and + (a step of 1.5, off at each end), a pinch, Ctrl and the wheel (also a trackpad's pinch,
+    which comes so; around the pointer), Safari's gesture events, and the zoom's keys of the map played (+,
+    Shift and - (_), the number pad's + and -; = and - alone stay the shortcut bar's 11 and 12). Each step glides
+    in 220 ms, as the zoom of the map, at once where the device asks for reduced motion.
+  - Dragging it (a finger or the mouse) moves it; so does the wheel alone (a trackpad's two fingers, a mouse's
+    notch: down the map, as a page scrolls, since the wheel alone does nothing to the map played either); it
+    stops at the map's edges (a map narrower than the window stays centred). The arrows move it 48 pixels a
+    press while it is open (an arrow held as it opens stops walking). "Centre on me" puts the local player back
+    in its middle, as far as the edges allow. Another map entered while it shows (a map change) shows on the
+    local player there.
+  - A window among the windows: it takes the place of the one open and another takes its place; H closes it
+    with them, a dialog or a shop the server opens closes it, and so does leaving the game. Opened, the focus
+    goes into it; closed, back to the minimap that opened it, or nowhere when a key did (so Enter opens the chat).
   - None of it walks the character nor changes the zoom of the map played: its touches, wheel and keys stay its
     own.
   - The landmarks' names, beside their signs: to the right, else left, under or over, wherever a name covers no
     other name nor sign, the game file's order deciding who keeps the room; one with no room is not written.
-    They are laid out again only when the minimap zoom, the map or its landmarks change, never as the view
-    moves. A touch on a sign (22 pixels around it) says what it is and how far it is from the local player, in
+    They are laid out again only when the minimap zoom it goes to, the map or its landmarks change, never as the
+    view moves: once for a glide (at the zoom it ends on), at most every 150 ms while a finger moves it. Only the
+    part of the minimap image in view is scaled into it (a town's whole image at 8 pixels a tile would be
+    millions of pixels a frame). A touch on a sign (22 pixels around it) says what it is and how far it is from the local player, in
     tiles (the steps of a walk across open ground: the larger of the two distances): "Fountain · 17 tiles away".
   - ✕, Escape and `F6` close it; it closes on a lost connection. On a phone, sideways and on a computer it
     fits the screen, its buttons a finger's size.
@@ -1384,12 +1393,12 @@ The death card is no overlay: while dead the chat and the windows open as always
 | Space | Press the dialog's "Next" or "Close", or pick the highlighted option of a choice |
 | Up, Down | In a choice, move the highlight through the options and "Leave" (going round) |
 | `1` to `9` | In a choice, pick that option. While a dialog shows, the number keys do nothing else (no shortcut) |
-| Escape | Close the item card, else the window on top (keys, bag, equipment, outfits, status, quests, settings, party), else the chat, else the shop, else the enlarged minimap. In a dialog: "Leave" on a choice, "Close" on its last step |
+| Escape | Close the item card, else the window on top (keys, bag, equipment, outfits, status, quests, settings, party, the enlarged minimap), else the chat, else the shop. In a dialog: "Leave" on a choice, "Close" on its last step |
 | `H` | Close the windows (not the chat, a dialog or a shop) |
 | `F1` | The keys window |
 | `F2`, `F3` | The status, the bag (on a wide screen, beside the equipment or outfits window when one is open) |
 | `F5` | The skills window (never the browser's reload while playing, also in a text field) |
-| `F6` | Open or close the enlarged minimap. While it is open the arrows move it and + and − (also = and -) zoom it, not the map |
+| `F6` | Open or close the enlarged minimap. While it is open the arrows move it and + and Shift + `-` (or the number pad's) zoom it, not the map |
 | `F9` | The settings |
 | `F11` | The party window. A browser goes full screen with this key: while playing the client always cancels that, also from a text field or over a dialog, where the key does nothing (what a real browser then does is for a test by hand; `keys.html` asks for it) |
 | `F7` | Open or close the chat |
