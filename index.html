@@ -133,10 +133,23 @@
 <main id="game-screen" class="screen" hidden>
   <canvas id="game-canvas"></canvas>
 
-  <button id="minimap" type="button" data-t-aria="hud.minimap" aria-expanded="false">
+  <button id="minimap" type="button" data-t-aria="hud.minimap" aria-expanded="false" aria-controls="minimap-window">
     <canvas id="minimap-canvas"></canvas>
     <span id="minimap-title"></span>
   </button>
+  <section id="minimap-window" hidden aria-labelledby="minimap-window-title">
+    <header>
+      <h2 id="minimap-window-title"></h2>
+      <button id="close-minimap" class="close" type="button" data-t-aria="minimap.close">✕</button>
+    </header>
+    <canvas id="minimap-map" role="img" data-t-aria="minimap.map"></canvas>
+    <p id="minimap-info" role="status" hidden></p>
+    <div id="minimap-buttons">
+      <button id="minimap-zoom-out" type="button" data-t-aria="minimap.zoomOut">−</button>
+      <button id="minimap-centre" type="button" data-t="minimap.centre">Centre on me</button>
+      <button id="minimap-zoom-in" type="button" data-t-aria="minimap.zoomIn">+</button>
+    </div>
+  </section>
 
   <header id="hud">
     <button id="player-card" type="button" data-t-aria="hud.status">

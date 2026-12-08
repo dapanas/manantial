@@ -26,6 +26,7 @@ import { IgnoreList } from './ignored.js';
 import { Sound } from './audio.js';
 import { Settings, ZOOM_STEPS_IN } from './settings.js';
 import { theme, readTheme, rainbow } from './theme.js';
+import { MinimapView, layOutNames } from './minimap-view.js';
 import { VersionCheck, pageVersion } from './version.js';
 import { installSteps, isInstalledApp, installedModeQueries, InstallNotNow, installPrompt } from './install.js';
 
@@ -86,6 +87,7 @@ let sound = new Sound();         // music and sound effects; made again once the
 // address of its own (a game that changes the client must name where its changed source is).
 const CLIENT_SOURCE = 'https://github.com/dapanas/manantial';
 let gameLicense = { sourceUrl: CLIENT_SOURCE, credits: [] };   // what the game file says for the license notice
+let gameLandmarks = new Map();  // the game file's landmarks: map name -> [{x, y, name, icon}] (readLandmarks)
 let gameReady = Promise.resolve();   // the game file read (or given up): set by init()
 
 // --- configuration ---------------------------------------------------------------------------------------
@@ -269,6 +271,42 @@ function setUpServerChoice() {
   $('server-check').addEventListener('click', checkServers);
 }
 
+const LANDMARK_ICON = /^[\w./-]+\.(png|webp|gif|svg)$/;
+
+/**
+ * The game file's landmarks: {"map name": [{"x": 12, "y": 30, "name": "Fountain", "icon": "icons/fountain.png"}]},
+ * x and y a tile of that map, the name shown, and an icon (optional; a picture inside the game's folder). An entry
+ * without a name or without whole x and y is left out, an icon that is no such path too, each with a warning; one
+ * outside its map is left out when the map is played (its size is known then).
+ */
+function readLandmarks(value) {
+  const landmarks = new Map();
+  if (value === undefined) return landmarks;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    console.warn('game.json: landmarks must be {"map name": [{"x", "y", "name", "icon"}]}');
+    return landmarks;
+  }
+  for (const [mapName, list] of Object.entries(value)) {
+    if (!Array.isArray(list)) { console.warn(`game.json: landmarks of ${mapName} must be a list`); continue; }
+    const kept = [];
+    for (const entry of list) {
+      const name = entry && typeof entry.name === 'string' ? entry.name.trim() : '';
+      if (!name || !Number.isInteger(entry.x) || !Number.isInteger(entry.y) || entry.x < 0 || entry.y < 0) {
+        console.warn(`game.json: a landmark of ${mapName} needs a name and whole x and y: ${JSON.stringify(entry)}`);
+        continue;
+      }
+      let icon = null;
+      if (entry.icon !== undefined) {
+        if (typeof entry.icon === 'string' && LANDMARK_ICON.test(entry.icon) && !entry.icon.includes('..')) icon = `game/${entry.icon}`;
+        else console.warn(`game.json: the icon of the landmark ${name} must be a picture inside the game's folder`);
+      }
+      kept.push({ x: entry.x, y: entry.y, name, icon });
+    }
+    landmarks.set(mapName, kept);
+  }
+  return landmarks;
+}
+
 /**
  * What belongs to the game that uses this client (game.json, optional): name, language, the texts it changes,
  * its theme's style sheet and the stats its new characters start with. Without that file the client works with
@@ -308,6 +346,7 @@ async function loadGame() {
   applySoundSettings();
   $('settings-sound-note').hidden = sound.supported;
   gameLicense = readGameLicense(game);
+  gameLandmarks = readLandmarks(game.landmarks);
   news.gameFile = gameNewsFile(game.news);
   news.fromUpdateHost = game.updateHostNews !== false;
   if (game.news !== undefined && !news.gameFile) console.warn('game.json: news must be a path inside the game\'s folder');
@@ -1457,7 +1496,7 @@ function onConnectionLost({ takenOver: taken, code }) {
   attackHeld = false;
   closeChat();
   hideWindows();
-  if ($('minimap').classList.contains('large')) $('minimap').click();
+  toggleMinimap(false);
   if (taken) {
     takenOver = t(`reconnect.takenOver.${code}`);
     drawReconnection();
@@ -2803,7 +2842,7 @@ const KEY_ACTIONS = {
   f5: () => { toggleWindow('skills', openedSkills); return true; },
   f9: () => toggleWindow('settings', drawSettings),
   f11: () => toggleWindow('party', drawPartyWindow),
-  f6: () => { if ($('minimap').hidden) return false; $('minimap').click(); return true; },
+  f6: () => { if ($('minimap').hidden && !minimapOpen()) return false; toggleMinimap(); return true; },
   f7: () => toggleChat(),
 };
 
@@ -2909,7 +2948,7 @@ function closeTopWindow() {
   if (open) { $(open).hidden = true; updateButtons(); return true; }
   if (!$('chat').hidden) { closeChat(); return true; }
   if (world.shop) { world.shopClose(); return true; }
-  if ($('minimap').classList.contains('large')) { $('minimap').click(); return true; }
+  if (minimapOpen()) { toggleMinimap(false); return true; }
   if (deathCard.asking) { deathCard.asking = false; drawDeathCard(); return true; }
   return false;
 }
@@ -3095,6 +3134,10 @@ function onKeyDown(e) {
     e.preventDefault();
     return;
   }
+  if (minimapKeys(e)) {
+    e.preventDefault();
+    return;
+  }
   if (ARROWS[key]) {
     pressedKeys.add(key);
     e.preventDefault();          // so the arrows do not scroll the page
@@ -3174,11 +3217,15 @@ function followKeys(now) {
 }
 
 // --- minimap ---------------------------------------------------------------------------------------------
-// Small, it shows the character's surroundings; tapped, it grows and shows the whole map. The terrain comes
-// from GameMap.minimapImage() (one pixel per tile) and dots go on top: oneself, NPCs, monsters and other players,
-// and a party dot for each party member on the map: where its being is while in sight, and where the server
-// last told while not (party.js, places). The Mana client's minimap (gui/minimap.cpp) gives a party member in
-// sight its party color and knows nothing of those out of sight.
+// Small, it shows the character's surroundings; tapped, it opens the enlarged minimap, a window over the map with
+// the whole map, its own zoom (+ and −, a pinch, the wheel, + and − keys) and a drag to move it, which never walk
+// the character nor change the zoom of the map played (minimap-view.js keeps its view). The terrain comes from
+// GameMap.minimapImage() (one pixel per tile); over it the portal signs (the map's WARP objects) and the landmark
+// signs (the game file's landmarks), then dots: oneself, NPCs, monsters and other players, and a party dot for each
+// party member on the map: where its being is while in sight, and where the server last told while not
+// (party.js, places). The Mana client's minimap (gui/minimap.cpp) gives a party member in sight its party color
+// and knows nothing of those out of sight, nor of portals or landmarks. Only the enlarged minimap names the
+// landmarks.
 
 const MINI_RADIUS = 22;          // tiles visible to each side in the small minimap
 const MINI_EVERY_MS = 150;       // no need to redraw it every frame
@@ -3186,66 +3233,363 @@ const MINI_EVERY_MS = 150;       // no need to redraw it every frame
 // built in some forty frames on a Raspberry Pi 5 instead of stalling one for 150 ms.
 const MINIMAP_SLICE_MS = 3;
 const MINI_COLOR = { npc: 'minimapNpc', monster: 'minimapMonster', player: 'minimapPlayer' };   // names in theme
+const SIGN_SMALL = 7;            // CSS pixels of a sign on the small minimap
+const SIGN_LARGE = 14;           // and on the enlarged one
+const SIGN_TOUCH = 22;           // how near a touch must land to a sign on the enlarged minimap (CSS pixels)
+const MINIMAP_PAN_KEY = 48;      // CSS pixels an arrow moves the enlarged minimap
+const NAME_FONT = 12;            // CSS pixels of a landmark's name
 let miniNextTime = 0;
-let miniDots = [];               // what the minimap last drew, for the test API
+let miniDots = [];               // what the small minimap or the enlarged one last drew, for the test API
+let miniSigns = [];              // the signs it last drew, for the test API
+const minimapView = new MinimapView();
+let largeNextTime = 0;           // the enlarged minimap's next redraw for its dots (a change of view redraws at once)
+let largeDirty = true;           // its view changed: redraw in this frame
+let mapSignsFor = null;          // the map the signs below were found for
+let mapSigns = [];               // the signs of the map shown: {kind: 'portal' | 'landmark', x, y (tiles), name, icon}
+let names = { key: '', ways: [], layouts: 0, sizes: new Map() };   // the landmarks' names laid out (layOutNames)
+let largeLabels = [];            // the names the enlarged minimap last drew, for the test API: {name, box, shown}
+let minimapInfo = null;          // the sign touched on the enlarged minimap: {sign}, or null
+const landmarkIcons = new Map(); // icon path -> HTMLImageElement (loaded once, drawn once it is)
 
-function drawMinimap(now) {
-  if (now < miniNextTime) return;
-  miniNextTime = now + MINI_EVERY_MS;
-  const button = $('minimap');
-  const miniCanvas = $('minimap-canvas');
-  const side = Math.round(miniCanvas.clientWidth * (window.devicePixelRatio || 1));
-  if (!side) { miniDots = []; return; }      // hidden behind a window: it shows no dot
-  if (miniCanvas.width !== side) miniCanvas.width = miniCanvas.height = side;
-  const map = world.map;
-  const large = button.classList.contains('large');
-  // Part of the map shown, in tiles: the whole map, or a square around the character.
-  const tiles = large ? Math.max(map.width, map.height) : MINI_RADIUS * 2 + 1;
-  const x0 = large ? (map.width - tiles) / 2 : world.localPlayer.px / TILE - tiles / 2;
-  const y0 = large ? (map.height - tiles) / 2 : world.localPlayer.py / TILE - tiles / 2;
-  const scale = side / tiles;
-  const c = miniCanvas.getContext('2d');
-  c.imageSmoothingEnabled = false;
-  c.fillStyle = theme.mapBackground;
-  c.fillRect(0, 0, side, side);
-  c.drawImage(map.minimapImage(), -x0 * scale, -y0 * scale, map.width * scale, map.height * scale);
+function minimapOpen() { return !$('minimap-window').hidden; }
+
+/** The portal signs and landmark signs of the map shown, found once per map. */
+function signsOfMap(map) {
+  if (mapSignsFor === map) return mapSigns;
+  mapSignsFor = map;
+  mapSigns = map.effects.filter((e) => e.portal).map((e) => ({
+    kind: 'portal', x: (e.x + e.width / 2) / TILE, y: (e.y + e.height / 2) / TILE, name: '', icon: null }));
+  for (const l of gameLandmarks.get(map.name) || []) {
+    if (l.x >= map.width || l.y >= map.height) { console.warn(`game.json: the landmark ${l.name} is outside ${map.name}`); continue; }
+    mapSigns.push({ kind: 'landmark', x: l.x + 0.5, y: l.y + 0.5, name: l.name, icon: l.icon });
+    if (l.icon && !landmarkIcons.has(l.icon)) {
+      const image = new Image();
+      image.addEventListener('load', () => { largeDirty = true; });
+      image.addEventListener('error', () => console.warn(`game.json: the icon ${l.icon} did not load`));
+      image.src = l.icon;
+      landmarkIcons.set(l.icon, image);
+    }
+  }
+  names.key = '';
+  minimapInfo = null;
+  return mapSigns;
+}
+
+/** Draws a sign at (x, y) of a minimap's canvas, `size` real pixels across. */
+function drawSign(c, sign, x, y, size) {
+  const icon = sign.icon && landmarkIcons.get(sign.icon);
+  if (icon && icon.complete && icon.naturalWidth) {
+    c.imageSmoothingEnabled = true;
+    c.drawImage(icon, x - size / 2, y - size / 2, size, size);
+    c.imageSmoothingEnabled = false;
+    return;
+  }
+  const r = size / 2;
+  c.beginPath();
+  if (sign.kind === 'portal') {        // a diamond
+    c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.closePath();
+  } else {                             // a square with rounded corners
+    c.roundRect(x - r * 0.8, y - r * 0.8, r * 1.6, r * 1.6, r * 0.35);
+  }
+  c.fillStyle = sign.kind === 'portal' ? theme.minimapPortal : theme.minimapLandmark;
+  c.fill();
+  c.lineWidth = Math.max(1, size / 8);
+  c.strokeStyle = theme.barBackdrop;
+  c.stroke();
+}
+
+/** The dots of the beings and party members, drawn with `place(px, py)` -> canvas point or null when outside. */
+function drawDots(c, place, radius) {
   const dots = [];
-  const dot = (px, py, color, radius, what) => {
-    const x = (px / TILE - x0) * scale, y = (py / TILE - 0.5 - y0) * scale;
-    const shown = !(x < 0 || y < 0 || x > side || y > side);
-    dots.push({ ...what, color, shown, px, py, x: x / side, y: y / side });
-    if (!shown) return;
+  const dot = (px, py, color, r, what) => {
+    const at = place(px / TILE, py / TILE - 0.5);
+    dots.push({ ...what, color, shown: !!at, px, py, at });
+    if (!at) return;
     c.beginPath();
-    c.arc(x, y, radius, 0, Math.PI * 2);
+    c.arc(at.x, at.y, r, 0, Math.PI * 2);
     c.fillStyle = color;
     c.fill();
-    c.lineWidth = Math.max(1, radius / 3);
+    c.lineWidth = Math.max(1, r / 3);
     c.strokeStyle = theme.barBackdrop;
     c.stroke();
   };
-  const radius = large ? Math.max(3, side / 110) : Math.max(2, side / 45);
   const party = world.viewing ? [] : world.party.places();
-  const members = new Set(party.filter((place) => place.seen).map((place) => place.id));
+  const members = new Set(party.filter((p) => p.seen).map((p) => p.id));
   for (const being of world.beings.values()) {
     // A party member in sight has its party dot instead, dead or not: that is where to go and help.
     if (being === world.localPlayer || being.dead || members.has(being.id)) continue;
     dot(being.px, being.py, theme[MINI_COLOR[being.type]] || theme.minimapSelf, radius, { kind: being.type, id: being.id, name: being.name });
   }
   // Over the other beings, under the local player; a little larger than another player's.
-  for (const place of party) {
-    dot(place.px, place.py, theme.minimapParty, radius * 1.25, { kind: 'party', id: place.id, name: place.name, seen: place.seen });
-  }
+  for (const p of party) dot(p.px, p.py, theme.minimapParty, radius * 1.25, { kind: 'party', id: p.id, name: p.name, seen: p.seen });
   dot(world.localPlayer.px, world.localPlayer.py, theme.minimapSelf, radius * 1.5, { kind: 'localPlayer', id: world.localPlayer.id, name: world.status.name });
-  miniDots = dots;
+  return dots;
+}
+
+function drawMinimap(now) {
+  if (minimapOpen()) { drawLargeMinimap(now); return; }
+  if (now < miniNextTime) return;
+  miniNextTime = now + MINI_EVERY_MS;
+  const miniCanvas = $('minimap-canvas');
+  const dpr = window.devicePixelRatio || 1;
+  const side = Math.round(miniCanvas.clientWidth * dpr);
+  if (!side) { miniDots = []; miniSigns = []; return; }      // hidden behind a window: it shows no dot
+  if (miniCanvas.width !== side) miniCanvas.width = miniCanvas.height = side;
+  const map = world.map;
+  // A square around the character, in tiles.
+  const tiles = MINI_RADIUS * 2 + 1;
+  const x0 = world.localPlayer.px / TILE - tiles / 2;
+  const y0 = world.localPlayer.py / TILE - 0.5 - tiles / 2;
+  const scale = side / tiles;
+  const c = miniCanvas.getContext('2d');
+  c.imageSmoothingEnabled = false;
+  c.fillStyle = theme.mapBackground;
+  c.fillRect(0, 0, side, side);
+  c.drawImage(map.minimapImage(), -x0 * scale, -y0 * scale, map.width * scale, map.height * scale);
+  const place = (x, y) => {
+    const at = { x: (x - x0) * scale, y: (y - y0) * scale };
+    return at.x < 0 || at.y < 0 || at.x > side || at.y > side ? null : at;
+  };
+  miniSigns = signsOfMap(map).map((sign) => {
+    const at = place(sign.x, sign.y);
+    if (at) drawSign(c, sign, at.x, at.y, SIGN_SMALL * dpr);
+    return { sign, at, canvas: miniCanvas, side };
+  });
+  miniDots = drawDots(c, place, Math.max(2, side / 45)).map((d) => ({ ...d, canvas: miniCanvas }));
   $('minimap-title').textContent = map.title;
 }
 
-function setUpMinimap() {
-  $('minimap').addEventListener('click', () => {
-    const large = $('minimap').classList.toggle('large');
-    $('minimap').setAttribute('aria-expanded', String(large));
-    miniNextTime = 0;
+/** Where the names of the landmarks go at the zoom shown: laid out again only when the zoom, the map, the
+ *  landmarks or the font changed. */
+function layOutLandmarkNames(c, signs, dpr) {
+  const landmarks = signs.filter((sign) => sign.kind === 'landmark');
+  const key = `${world.map.name}|${minimapView.scale.toFixed(3)}|${landmarks.length}|${theme.fontUi}|${dpr}`;
+  if (key === names.key) return;
+  c.font = `600 ${NAME_FONT * dpr}px ${theme.fontUi}`;
+  const places = landmarks.map((l) => {
+    const font = `${c.font}|${l.name}`;
+    if (!names.sizes.has(font)) names.sizes.set(font, c.measureText(l.name).width / dpr + 4);
+    return { x: l.x, y: l.y, width: names.sizes.get(font), height: NAME_FONT + 4 };
   });
+  names = { key, ways: layOutNames(places, minimapView.scale, SIGN_LARGE), layouts: names.layouts + 1, sizes: names.sizes, places };
+}
+
+function drawLargeMinimap(now) {
+  const changed = minimapView.update(now);
+  if (!changed && !largeDirty && now < largeNextTime) return;
+  largeNextTime = now + MINI_EVERY_MS;
+  largeDirty = false;
+  const large = $('minimap-map');
+  const dpr = window.devicePixelRatio || 1;
+  const width = large.clientWidth, height = large.clientHeight;
+  if (!width || !height) return;
+  if (large.width !== Math.round(width * dpr) || large.height !== Math.round(height * dpr)) {
+    large.width = Math.round(width * dpr);
+    large.height = Math.round(height * dpr);
+  }
+  const map = world.map;
+  if (minimapView.width !== width || minimapView.height !== height || minimapView.mapWidth !== map.width || minimapView.mapHeight !== map.height) {
+    minimapView.resize(width, height, map.width, map.height);
+  }
+  const v = minimapView;
+  const c = large.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.imageSmoothingEnabled = false;
+  c.fillStyle = theme.mapBackground;
+  c.fillRect(0, 0, large.width, large.height);
+  const origin = v.toCanvas(0, 0);
+  c.drawImage(map.minimapImage(), origin.sx * dpr, origin.sy * dpr, map.width * v.scale * dpr, map.height * v.scale * dpr);
+  const place = (x, y) => {
+    const { sx, sy } = v.toCanvas(x, y);
+    return sx < 0 || sy < 0 || sx > width || sy > height ? null : { x: sx * dpr, y: sy * dpr };
+  };
+  const signs = signsOfMap(map);
+  miniSigns = signs.map((sign) => {
+    const at = place(sign.x, sign.y);
+    if (at) drawSign(c, sign, at.x, at.y, SIGN_LARGE * dpr);
+    return { sign, at, canvas: large, large: true };
+  });
+  // The landmarks' names, with an outline so they read over any ground.
+  layOutLandmarkNames(c, signs, dpr);
+  c.font = `600 ${NAME_FONT * dpr}px ${theme.fontUi}`;
+  c.textBaseline = 'middle';
+  c.lineJoin = 'round';
+  largeLabels = [];
+  let i = 0;
+  for (const sign of signs) {
+    if (sign.kind !== 'landmark') continue;
+    const way = names.ways[i], size = names.places[i];
+    i++;
+    if (!way) { largeLabels.push({ name: sign.name, box: null, shown: false }); continue; }
+    const { sx, sy } = v.toCanvas(sign.x, sign.y);
+    const box = { x: sx + way.dx, y: sy + way.dy, width: size.width, height: size.height };
+    const shown = box.x + box.width > 0 && box.y + box.height > 0 && box.x < width && box.y < height;
+    largeLabels.push({ name: sign.name, box, shown });
+    if (!shown) continue;
+    c.lineWidth = 3 * dpr;
+    c.strokeStyle = theme.nameOutline;
+    c.strokeText(sign.name, (box.x + 2) * dpr, (box.y + box.height / 2) * dpr);
+    c.fillStyle = theme.minimapName;
+    c.fillText(sign.name, (box.x + 2) * dpr, (box.y + box.height / 2) * dpr);
+  }
+  miniDots = drawDots(c, place, Math.max(3, 4 * dpr)).map((d) => ({ ...d, canvas: large }));
+  drawMinimapControls();
+}
+
+/** The window's title, its zoom buttons off at their ends, and the card of the sign touched. */
+function drawMinimapControls() {
+  const v = minimapView;
+  $('minimap-window-title').textContent = world.map.title;
+  const focused = document.activeElement;
+  $('minimap-zoom-in').disabled = v.goal >= v.most - 1e-6;
+  $('minimap-zoom-out').disabled = v.goal <= v.least + 1e-6;
+  if (focused && focused.disabled) $('minimap-centre').focus();
+  const info = $('minimap-info');
+  if (!minimapInfo) { info.hidden = true; return; }
+  const sign = minimapInfo.sign, me = world.localPlayer;
+  const tiles = Math.max(Math.abs(Math.floor(sign.x) - me.x), Math.abs(Math.floor(sign.y) - me.y));
+  const text = sign.kind === 'portal' ? t('minimap.portalFar', { n: tiles }) : t('minimap.landmarkFar', { name: sign.name, n: tiles });
+  if (info.textContent !== text) info.textContent = text;
+  info.hidden = false;
+}
+
+/** Opens or closes the enlarged minimap. */
+function toggleMinimap(open = !minimapOpen()) {
+  if (open === minimapOpen()) return;
+  $('minimap-window').hidden = !open;
+  $('minimap').setAttribute('aria-expanded', String(open));
+  minimapInfo = null;
+  miniNextTime = 0;
+  if (open) {
+    const map = world.map, large = $('minimap-map');
+    minimapView.resize(large.clientWidth, large.clientHeight, map.width, map.height);
+    minimapView.open(world.localPlayer.px / TILE, world.localPlayer.py / TILE - 0.5);
+    largeDirty = true;
+  } else if ($('minimap-window').contains(document.activeElement)) {
+    $('minimap').focus();
+  }
+}
+
+/** The view changed by the player's hand: redrawn in this frame. */
+function minimapMoved() { largeDirty = true; }
+
+/** A step of the minimap zoom, gliding (at once where the device asks for reduced motion). */
+function minimapZoomStep(way, sx, sy) {
+  minimapView.step(way, !reducedMotion.matches, sx, sy);
+  minimapMoved();
+}
+
+function setUpMinimap() {
+  $('minimap').addEventListener('click', () => toggleMinimap());
+  $('close-minimap').addEventListener('click', () => toggleMinimap(false));
+  $('minimap-zoom-in').addEventListener('click', () => minimapZoomStep(1));
+  $('minimap-zoom-out').addEventListener('click', () => minimapZoomStep(-1));
+  $('minimap-centre').addEventListener('click', () => {
+    minimapView.centreOn(world.localPlayer.px / TILE, world.localPlayer.py / TILE - 0.5);
+    minimapMoved();
+  });
+  const large = $('minimap-map');
+  const local = (e) => { const box = large.getBoundingClientRect(); return { x: e.clientX - box.left, y: e.clientY - box.top }; };
+  // The fingers (or the mouse) on it: one drags, two pinch; a touch that did not move picks a sign.
+  const fingers = new Map();
+  let gesture = null;     // {moved, pinch: {apart, scale}}
+  const apart = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+  const middle = () => { const [a, b] = [...fingers.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  large.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    large.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId, local(e));
+    if (fingers.size === 1) gesture = { moved: false, pinch: null, start: local(e) };
+    else if (fingers.size === 2) {
+      gesture.moved = true;
+      minimapView.glide = null;
+      gesture.pinch = { apart: apart(), scale: minimapView.scale, middle: middle() };
+    }
+  });
+  large.addEventListener('pointermove', (e) => {
+    const before = fingers.get(e.pointerId);
+    if (!before || !gesture) return;
+    const now = local(e);
+    if (fingers.size === 1) {
+      if (!gesture.moved && Math.hypot(now.x - gesture.start.x, now.y - gesture.start.y) < 6) return;
+      gesture.moved = true;
+      fingers.set(e.pointerId, now);
+      minimapView.panBy(now.x - before.x, now.y - before.y);
+    } else if (fingers.size === 2) {
+      fingers.set(e.pointerId, now);
+      const mid = middle();
+      minimapView.panBy(mid.x - gesture.pinch.middle.x, mid.y - gesture.pinch.middle.y);
+      gesture.pinch.middle = mid;
+      minimapView.zoomTo(gesture.pinch.scale * apart() / gesture.pinch.apart, false, mid.x, mid.y);
+    }
+    minimapMoved();
+  });
+  const lift = (e) => {
+    if (!fingers.has(e.pointerId)) return;
+    const at = fingers.get(e.pointerId);
+    fingers.delete(e.pointerId);
+    if (fingers.size === 1 && gesture) gesture.pinch = null;   // the finger left drags on
+    if (fingers.size || !gesture) return;
+    if (!gesture.moved && e.type === 'pointerup') pickSign(at);
+    gesture = null;
+  };
+  large.addEventListener('pointerup', lift);
+  large.addEventListener('pointercancel', lift);
+  large.addEventListener('lostpointercapture', lift);
+  // The wheel, with Ctrl or without (a trackpad's pinch comes as Ctrl and the wheel): zooms around the pointer.
+  large.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+    if (!pixels) return;
+    const at = local(e);
+    const notch = Math.abs(pixels) >= 40;
+    minimapView.zoomTo((notch ? minimapView.goal : minimapView.scale) * Math.exp(-pixels / 250),
+      notch && !reducedMotion.matches, at.x, at.y);
+    minimapMoved();
+  }, { passive: false });
+  // Safari's gesture events (a trackpad's pinch on a Mac).
+  let gestureScale = null;
+  for (const kind of ['gesturestart', 'gesturechange', 'gestureend']) {
+    large.addEventListener(kind, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (kind === 'gesturestart') gestureScale = minimapView.scale;
+      else if (gestureScale && kind === 'gesturechange') {
+        const at = local(e);
+        minimapView.zoomTo(gestureScale * e.scale, false, at.x, at.y);
+        minimapMoved();
+      } else gestureScale = null;
+    });
+  }
+}
+
+/** A touch on the enlarged minimap that did not move: the sign nearest to it, if near enough, says what it is. */
+function pickSign(at) {
+  let best = null, bestDistance = SIGN_TOUCH;
+  for (const { sign } of miniSigns) {
+    const { sx, sy } = minimapView.toCanvas(sign.x, sign.y);
+    const distance = Math.hypot(sx - at.x, sy - at.y);
+    if (distance <= bestDistance) { best = sign; bestDistance = distance; }
+  }
+  minimapInfo = best ? { sign: best } : null;
+  minimapMoved();
+}
+
+/** The keys while the enlarged minimap shows: the arrows move it, + and − (also = and -) zoom it. Returns whether
+ *  the key was its. */
+function minimapKeys(e) {
+  if (!minimapOpen() || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (move) {
+    minimapView.panBy(-move[0] * MINIMAP_PAN_KEY, -move[1] * MINIMAP_PAN_KEY);
+    minimapMoved();
+    return true;
+  }
+  const way = e.key === '+' || e.key === '=' ? 1 : e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract' ? -1 : 0;
+  if (!way) return false;
+  minimapZoomStep(way);
+  return true;
 }
 
 // --- touches ---------------------------------------------------------------------------------------------
@@ -7145,7 +7489,9 @@ const TEST_TYPES = { player: 'player', npc: 'npc', monster: 'monster' };
 const TEST_CONTROLS = {
   bag: 'open-bag', closeBag: 'close-bag', status: 'player-card', hpBar: 'hp-bar', mpBar: 'mp-bar', experienceBar: 'experience-bar', closeStatus: 'close-status', statusIcons: 'status-icons',
   quests: 'open-quests', closeQuests: 'close-quests', chat: 'open-chat', sit: 'action-sit',
-  attack: 'action-attack', pickUp: 'action-pick-up', minimap: 'minimap', closeShop: 'close-shop',
+  attack: 'action-attack', pickUp: 'action-pick-up', minimap: 'minimap', minimapWindow: 'minimap-window', minimapMap: 'minimap-map',
+  closeMinimap: 'close-minimap', minimapZoomIn: 'minimap-zoom-in', minimapZoomOut: 'minimap-zoom-out',
+  minimapCentre: 'minimap-centre', minimapInfo: 'minimap-info', closeShop: 'close-shop',
   shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', shopLess: 'shop-less', overlayButton: 'overlay-button',
   settings: 'open-settings', closeSettings: 'close-settings', settingSound: 'setting-sound',
   settingMusic: 'setting-music-input', settingEffects: 'setting-effects-input', settingNames: 'setting-names',
@@ -7771,7 +8117,7 @@ window.webClient = {
     login: !$('login-screen').hidden, characterCreation: !$('creation-screen').hidden,
     game: !$('game-screen').hidden, dialog: !$('dialog').hidden, bag: !$('bag').hidden,
     status: !$('status').hidden, quests: !$('quests').hidden, shop: !$('shop').hidden, chat: !$('chat').hidden,
-    overlay: !$('overlay').hidden, minimapLarge: $('minimap').classList.contains('large'), keys: !$('keys').hidden,
+    overlay: !$('overlay').hidden, minimapLarge: minimapOpen(), keys: !$('keys').hidden,
     settings: !$('settings').hidden, characterSelection: !$('selection-screen').hidden, trade: !$('trade').hidden,
     gameWorldChoice: !$('game-world-screen').hidden,
     tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open, news: $('news').open,
@@ -7848,16 +8194,39 @@ window.webClient = {
   },
   /** Takes every outfit of this account off the device and out of the session. */
   forgetOutfits: () => { if (outfits) outfits.forget(); outfitsDrawn = ''; drawOutfits(); return true; },
-  /** The minimap: whether it is enlarged, and the dots it last drew, each with its kind (localPlayer, npc, monster,
-   *  player or party), the being's or the member's id and name, its color, the tile it stands for (x, y; with
-   *  fractions while a being walks), whether it falls inside what the minimap shows (shown), where it is on
-   *  screen (at, in CSS pixels) and, for a party dot, whether the member is in sight (seen). */
+  /** The minimap: whether it is enlarged (`large`), and what the minimap showing (the small one, or the enlarged
+   *  one while open) last drew: its dots, each with its kind (localPlayer, npc, monster, player or party), the
+   *  being's or the member's id and name, its color, the tile it stands for (x, y; with fractions while a being
+   *  walks), whether it falls inside what the minimap shows (shown), where it is on screen (at, in CSS pixels)
+   *  and, for a party dot, whether the member is in sight (seen); its `signs`, each with its kind (portal or
+   *  landmark), name, tile (x, y), whether it is drawn (shown), where (at) and whether it is drawn as its `icon`;
+   *  the landmarks' names on the enlarged minimap (`labels`: name, its box on screen, whether it is drawn: one
+   *  with no room is not) and how many times they were laid out (`layouts`); the enlarged minimap's `view`
+   *  (`scale`: CSS pixels a tile, its limits `least` (the whole map) and `most`, the `opening` one, the tile at its
+   *  middle `x`, `y` with their limits `xLeast`, `xMost`, `yLeast`, `yMost`, whether it is `gliding`, and the
+   *  map's `mapWidth` and `mapHeight`), and the text of the card of the sign touched (`info`), or null. */
   minimap: () => {
-    const box = $('minimap-canvas').getBoundingClientRect();
+    const open = minimapOpen();
+    const screenAt = (canvasElement, at) => {
+      if (!at) return null;
+      const box = canvasElement.getBoundingClientRect();
+      return { x: box.left + at.x * box.width / canvasElement.width, y: box.top + at.y * box.height / canvasElement.height };
+    };
+    const v = minimapView;
+    const largeBox = $('minimap-map').getBoundingClientRect();
     // What was drawn, as it was drawn: at most a redraw old (MINI_EVERY_MS).
-    return { large: $('minimap').classList.contains('large'),
+    return { large: open,
       dots: miniDots.map((d) => ({ kind: d.kind, id: d.id, name: d.name, color: d.color, shown: d.shown, seen: d.seen ?? null,
-        x: d.px / TILE - 0.5, y: d.py / TILE - 1, at: { x: box.left + d.x * box.width, y: box.top + d.y * box.height } })) };
+        x: d.px / TILE - 0.5, y: d.py / TILE - 1, at: screenAt(d.canvas, d.at) })),
+      signs: miniSigns.map(({ sign, at, canvas: drawnOn }) => ({ kind: sign.kind, name: sign.name, x: Math.floor(sign.x),
+        y: Math.floor(sign.y), shown: !!at, at: screenAt(drawnOn, at),
+        icon: !!(sign.icon && landmarkIcons.get(sign.icon)?.naturalWidth) })),
+      labels: open ? largeLabels.map((l) => ({ name: l.name, shown: l.shown,
+        box: l.box && { x: largeBox.left + l.box.x, y: largeBox.top + l.box.y, width: l.box.width, height: l.box.height } })) : [],
+      layouts: names.layouts,
+      view: open ? { scale: v.scale, least: v.least, most: v.most, opening: v.opening, x: v.x, y: v.y, ...v.limits(),
+        gliding: !!v.glide, mapWidth: v.mapWidth, mapHeight: v.mapHeight } : null,
+      info: open && !$('minimap-info').hidden ? $('minimap-info').textContent : null };
   },
   /** The death card: whether it shows, its text, whether it asks before respawning (in a party), and whether
    *  the respawn was asked of the server and its answer is awaited. Its controls: deathCard, deathRespawn,

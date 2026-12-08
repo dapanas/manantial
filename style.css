@@ -124,6 +124,9 @@
   --minimap-player: #7fd4ff;
   --minimap-self: #ffffff;
   --minimap-party: var(--name-party);
+  --minimap-portal: #c58cff;
+  --minimap-landmark: #ffb347;
+  --minimap-name: #ffffff;
   --damage-hit-by-local-player: #00ff00;
   --damage-hit-by-other: #0064ff;
   --damage-hit-on-player: #ff3232;
@@ -515,31 +518,36 @@ button.danger:active { background: var(--danger-strong); }
 #minimap-canvas { display: block; width: 100%; height: 100%; border-radius: 9px; image-rendering: pixelated; }
 #minimap-title { display: none; }
 
-#minimap.large {
+/* The enlarged minimap: a window over the map, as wide as a phone allows and as tall as the screen does; the canvas
+   takes what its header and buttons leave. Over the cards, as every window. */
+#minimap-window {
+  position: absolute;
   top: 50%;
   left: 50%;
-  right: auto;
-  width: min(92vw, 70vh, 640px);
-  height: auto;
-  aspect-ratio: 1;
-  transform: translate(-50%, -50%);
-  z-index: 6;                    /* over the cards, as every window (see #dialog, #bag…) */
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(calc(100vw - 16px), 640px);
+  height: min(calc(100vw - 16px + 116px), calc(100vh - 16px - var(--safe-top) - var(--safe-bottom)), 760px);
+  padding: 10px 12px 12px;
+  border-radius: var(--radius-large);
+  background: var(--surface);
   box-shadow: var(--shadow);
+  transform: translate(-50%, -50%);
+  user-select: none;
+  -webkit-user-select: none;
 }
-
-#minimap.large #minimap-title {
-  display: block;
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 8px;
-  color: var(--text-on-overlay);
-  font-size: 14px;
-  font-weight: 600;
-  text-align: center;
-  text-shadow: 0 1px 2px var(--outline), 0 0 4px var(--outline);
-  pointer-events: none;
-}
+#minimap-window[hidden] { display: none; }
+#minimap-window header { display: flex; justify-content: space-between; align-items: center; }
+#minimap-window h2 { margin: 0; font-size: 15px; color: var(--accent-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#minimap-window .close { min-width: 44px; min-height: 44px; margin: -6px -6px -6px 0; padding: 0 14px; background: none; color: var(--text); }
+#minimap-map { flex: 1 1 auto; min-height: 0; width: 100%; border-radius: 9px; touch-action: none; cursor: grab; image-rendering: pixelated; }
+#minimap-info { margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--surface-tinted); font-size: 14px; font-weight: 600; }
+#minimap-buttons { display: flex; gap: 8px; }
+#minimap-buttons button { min-width: 44px; min-height: 44px; font-size: 20px; }
+#minimap-buttons #minimap-centre { flex: 1 1 auto; font-size: 15px; }
+#minimap-buttons button:disabled { opacity: 0.4; }
 
 #notices {
   position: absolute;

@@ -18,6 +18,7 @@ const VARIABLES = {
   beingPlaceholderMonster: '--being-placeholder-monster',
   minimapNpc: '--minimap-npc', minimapMonster: '--minimap-monster', minimapPlayer: '--minimap-player',
   minimapSelf: '--minimap-self', minimapParty: '--minimap-party',
+  minimapPortal: '--minimap-portal', minimapLandmark: '--minimap-landmark', minimapName: '--minimap-name',
   // The floating text of a blow, by its kind (world.js, damageKind): a color, or "rainbow".
   hitByLocalPlayer: '--damage-hit-by-local-player',    // the local player's hit on a monster
   hitByOther: '--damage-hit-by-other',                  // another player's hit on a monster
