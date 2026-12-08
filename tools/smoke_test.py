@@ -11981,9 +11981,12 @@ def step_enlarged_minimap(session, args):
 
     view = view_at_rest(session, "before +")
     if view["scale"] < view["most"] - 0.01:
+        layouts = session.read("minimap()")["layouts"]
         before, after, seen = press_zoom("minimapZoomIn", 1)
         if not any(before + 0.01 < v < after - 0.01 for v in seen):
             raise Failure("+ jumped from %.2f to %.2f without gliding" % (before, after))
+        if session.read("minimap()")["layouts"] - layouts > 1:
+            raise Failure("a glide of + laid the names out %d times" % (session.read("minimap()")["layouts"] - layouts))
         press_zoom("minimapZoomOut", -1)
     for _ in range(12):
         if large_view(session)["scale"] >= large_view(session)["most"] - 0.01:
@@ -12014,8 +12017,11 @@ def step_enlarged_minimap(session, args):
     canvas_box = session.read("controlBox('minimapMap')")
     middle = {"x": canvas_box["x"] + canvas_box["width"] / 2, "y": canvas_box["y"] + canvas_box["height"] / 2}
     before = view_at_rest(session, "before the pinch")["scale"]
-    pinch(session, middle, 60, 160)
+    layouts = session.read("minimap()")["layouts"]
+    pinch(session, middle, 60, 160, moves=12)
     after = view_at_rest(session, "after the pinch")["scale"]
+    if session.read("minimap()")["layouts"] - layouts > 6:
+        raise Failure("a pinch of 12 moves laid the names out %d times" % (session.read("minimap()")["layouts"] - layouts))
     if after <= before + 0.01:
         raise Failure("a pinch apart over the enlarged minimap took its zoom from %.2f to %.2f" % (before, after))
     start = large_view(session)
@@ -12049,10 +12055,41 @@ def step_enlarged_minimap(session, args):
     if before >= centred["most"] - 0.01:
         session.tap_control("minimapZoomOut")
         before = view_at_rest(session, "before the wheel")["scale"]
-    wheel(session, middle, -120)
-    after = view_at_rest(session, "after the wheel")["scale"]
+    page_scale = zoom_of(session)["pageScale"]
+    wheel(session, middle, -120, MODIFIERS["Control"])
+    after = view_at_rest(session, "after Ctrl and the wheel")["scale"]
     if after <= before + 0.01:
-        raise Failure("the wheel turned up over the enlarged minimap took its zoom from %.2f to %.2f" % (before, after))
+        raise Failure("Ctrl and the wheel turned up over the enlarged minimap took its zoom from %.2f to %.2f" % (before, after))
+    # The wheel alone (a trackpad's two fingers, a mouse's notch) moves it, as it scrolls a page.
+    still = view_at_rest(session, "before the wheel alone")
+    if still["yLeast"] == still["yMost"]:
+        session.tap_control("minimapZoomIn")
+        still = view_at_rest(session, "closer, for the wheel alone")
+    if still["y"] >= still["yMost"] - 0.01:
+        wheel(session, middle, -100)
+        session.frames(2)
+        still = large_view(session)
+    wheel(session, middle, 100)
+    session.frames(2)
+    scrolled = large_view(session)
+    if abs(scrolled["scale"] - still["scale"]) > 0.01 or scrolled["y"] <= still["y"] + 0.01:
+        raise Failure("the wheel alone turned down over the enlarged minimap went from %r to %r, not down the map" % (still, scrolled))
+    # Safari's gesture events (a trackpad's pinch there), fed over it: its zoom, not the map's nor the page's.
+    before = view_at_rest(session, "before Safari's gesture")["scale"]
+    if before >= large_view(session)["most"] - 0.01:
+        session.tap_control("minimapZoomOut")
+        before = view_at_rest(session, "before Safari's gesture")["scale"]
+    session.js("(() => { const at = document.elementFromPoint(%f, %f); for (const [type, scale] of [['gesturestart', 1], "
+               "['gesturechange', 1.1], ['gesturechange', 1.3], ['gestureend', 1.3]]) { const e = new Event(type, "
+               "{ bubbles: true, cancelable: true }); Object.defineProperty(e, 'scale', { value: scale }); "
+               "Object.defineProperty(e, 'clientX', { value: %f }); Object.defineProperty(e, 'clientY', { value: %f }); "
+               "at.dispatchEvent(e); } })()" % (middle["x"], middle["y"], middle["x"], middle["y"]))
+    session.frames(2)
+    after = view_at_rest(session, "after Safari's gesture")["scale"]
+    if after <= before + 0.01:
+        raise Failure("Safari's gesture events fed over the enlarged minimap took its zoom from %.2f to %.2f" % (before, after))
+    if zoom_of(session)["pageScale"] != page_scale:
+        raise Failure("Ctrl and the wheel or a gesture over the enlarged minimap zoomed the page: %r" % zoom_of(session)["pageScale"])
     if sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",)) != walks_before or position(session) != here:
         raise Failure("the enlarged minimap's gestures walked the player (%r, now on %s)" % (
             sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",)), position(session)))
@@ -12096,18 +12133,70 @@ def step_enlarged_minimap(session, args):
             raise Failure("%s did not move the enlarged minimap: %r, then %r" % (arrow, start, large_view(session)))
         if position(session) != here:
             raise Failure("an arrow walked the player while the enlarged minimap was open")
+        # = and - stay the shortcuts' 11 and 12: they do not zoom it.
+        before = large_view(session)["scale"]
+        sent = session.read("packetsSent()")
+        zoom_key(session, "=", "Equal", 187)
+        session.frames(2)
+        if abs(large_view(session)["scale"] - before) > 0.01:
+            raise Failure("= zoomed the enlarged minimap: it is the shortcut bar's twelfth place")
+        if not session.read("minimap()")["large"]:
+            raise Failure("= closed the enlarged minimap")
+        if not session.js("document.getElementById('minimap-window').contains(document.activeElement)"):
+            raise Failure("the focus is not in the enlarged minimap while it is open: %r" % session.js("document.activeElement.id"))
         press(session, "Escape")
         session.until("Escape to close the enlarged minimap", lambda: not session.read("minimap()")["large"], 2)
+        # Another window opened takes its place, as the windows take each other's.
+        press(session, "F6")
+        session.until("F6 to open the enlarged minimap", lambda: session.read("minimap()")["large"], 2)
+        press(session, "F2")
+        session.until("the status window in its place", lambda: window_open(session, "status")
+                      and not session.read("minimap()")["large"], 2)
+        press(session, "F6")
+        session.until("F6 to open it in the status window's place", lambda: session.read("minimap()")["large"]
+                      and not window_open(session, "status"), 2)
+        press(session, "h")
+        session.until("H to close it with the windows", lambda: not session.read("minimap()")["large"], 2)
+        # An arrow held as it opens stops walking.
+        start = position(session)
+        session.key("ArrowLeft", True)
+        try:
+            session.wait(0.25)
+            press(session, "F6")
+            session.until("F6 with an arrow held", lambda: session.read("minimap()")["large"], 2)
+            session.wait(1.2)
+        finally:
+            session.key("ArrowLeft", False)
+        session.until("the player to stand still", lambda: not session.read("player()")["moving"], 4)
+        if abs(position(session)[0] - start[0]) > 3:
+            raise Failure("an arrow held as the enlarged minimap opened walked on from %s to %s" % (start, position(session)))
+        here = position(session)
+        press(session, "Escape")
     finally:
         session.desktop(False)
-    result.append("arrows, + and − on a computer, Escape closes")
+    result.append("arrows, + and − on a computer (= and - left to the shortcut bar), the focus inside it, Escape "
+                  "closes; another window or H closes it; an arrow held as it opens stops")
 
-    # The large field, drawn only: it opens closer than the whole map, on the player.
+    # A dialog the server opens closes it.
+    session.tap_control("minimap")
+    session.until("the enlarged minimap before a dialog", lambda: session.read("minimap()")["large"], 3)
+    npc = 0x7fffff00 + 12
+    feed(session, "SMSG_NPC_MESSAGE", {"block id": npc}, "A line over the map.\0")
+    feed(session, "SMSG_NPC_CLOSE", {"block id": npc})
+    session.until("the fed dialog in the enlarged minimap's place", lambda: session.read("dialog()")["open"]
+                  and not session.read("minimap()")["large"], 3)
+    session.tap_control("dialogButton:0")
+    session.until("the fed dialog closed", lambda: not session.read("dialog()")["open"], 3)
+    result.append("a dialog closes it")
+
+    # The large field, drawn only, entered with it open: it shows that map on the player, closer than the whole.
     if session.js("window.webClient.dataHas('maps/%s.tmx')" % LARGE_FIELD):
         try:
-            view_map(session, LARGE_FIELD, LARGE_FIELD_AT)
             session.tap_control("minimap")
-            session.until("the enlarged minimap of the large field", lambda: session.read("minimap()")["large"], 3)
+            session.until("the enlarged minimap before the large field", lambda: session.read("minimap()")["large"], 3)
+            view_map(session, LARGE_FIELD, LARGE_FIELD_AT)
+            session.until("the enlarged minimap of the large field", lambda: (lambda v: v and v["mapWidth"] != view["mapWidth"])(
+                large_view(session)), 3)
             view = view_at_rest(session, "the large field")
             if not view["least"] < view["scale"] or abs(view["x"] - LARGE_FIELD_AT[0] - 0.5) > 1 or abs(view["y"] - LARGE_FIELD_AT[1] - 0.5) > 1:
                 raise Failure("on the large field the enlarged minimap opened at %r, not on the player %s closer than the whole map" % (view, LARGE_FIELD_AT))
@@ -12122,6 +12211,21 @@ def step_enlarged_minimap(session, args):
             if session.read("minimap()")["large"]:
                 session.tap_control("closeMinimap")
             view_map(session, None)
+
+    # Leaving the game with it open (any way out: here the settings' button, pressed under it): the game entered
+    # again shows the HUD's small minimap, not the enlarged one.
+    session.tap_control("minimap")
+    session.until("the enlarged minimap before leaving", lambda: session.read("minimap()")["large"], 3)
+    character = session.read("player()")["name"]
+    session.js("document.getElementById('change-character').click()")
+    session.until("the character selection", lambda: at_selection(session) and not selection(session)["status"]["busy"]
+                  and selection(session)["characters"], 30)
+    login_made()
+    enter_with(session, character)
+    session.wait(0.5)
+    if session.read("minimap()")["large"] or session.read("windows()")["minimapLarge"]:
+        raise Failure("the game entered again shows the enlarged minimap left open")
+    result.append("closed by leaving the game")
     return "; ".join(result)
 
 
