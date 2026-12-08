@@ -153,6 +153,7 @@ export class Connection {
     this.lastReceived = 0;     // performance.now() of the last bytes that arrived
     this.silent = false;       // see goSilent()
     this.lost = { sent: [], received: [] };   // for tests: names of packets lost on the way, each way
+    this.delayed = { names: [], ms: 0 };       // for tests: packets received that come this much later
   }
 
   /**
@@ -306,6 +307,11 @@ export class Connection {
 
   _deliver(packet) {
     if (this.lost.received.includes(packet.name)) return;
+    if (this.delayed.names.includes(packet.name) && !packet.delayed) {
+      packet.delayed = true;
+      setTimeout(() => { if (!this.closed) this._deliver(packet); }, this.delayed.ms);
+      return;
+    }
     for (let i = 0; i < this.waiters.length; i++) {
       const w = this.waiters[i];
       if (w.names.includes(packet.name)) {

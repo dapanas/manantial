@@ -16,7 +16,12 @@ import { plainText } from './text-codes.js';
 const DEFAULT_WALK_SPEED = 150;  // ms per tile (tmwa/src/mmo/consts.hpp, DEFAULT_WALK_SPEED)
 const ANIMATION_MAX_MS = 100;    // the most a sprite's animation moves on in one update
 const MAX_PATH_LEG = 40;       // the server accepts paths of up to 48 steps (MAX_WALKPATH)
-const LEG_ANSWER_MS = 800;     // a leg the server has not answered in this long it refused (path.cpp found no way)
+// How long a leg waits for the server's answer before it is asked again, and then given up: at least LEG_ANSWER_MS,
+// and three round trips (the pings measure it) and a diagonal step more on a slow connection (the server answers
+// a new destination taken while walking when its step ends, pc_walktoxy). tmwAthena never answers a walk it
+// refuses; since the client asks only for legs its own search takes, no answer is slowness, said by nothing.
+const LEG_ANSWER_MS = 800;
+const GIVEN_UP_KEPT_MS = 15000; // an answer this late to a leg given up still brings the walk on
 // After asking the map server to go back to the character selection (CMSG_PLAYER_REBOOT 1), how long to wait for
 // its yes (SMSG_CHAR_SWITCH_RESPONSE) or no (SMSG_MAP_QUIT_RESPONSE: the player acted a moment ago).
 const SWITCH_WAIT_MS = 5000;
@@ -535,7 +540,10 @@ export class World {
     // them in order, or not at all (an item gone or too far: clif_parse_TakeItem).
     this.pickUpsAsked = [];
     this.finalDestination = null;  // tile to reach when the path goes in legs
-    this._leg = null;              // the leg asked for last: {destination, range, retried}
+    this._leg = null;              // the leg asked for last: {destination, range, retried, goal}
+    this._givenUp = null;          // the last leg given up unanswered: {leg, finalDestination, at}
+    this.roundTrip = 0;            // ms: the round trip of the pings, smoothed (0: none measured yet)
+    this._pingSent = 0;
     this.target = null;            // id of the target: the monster attacked, or a being picked with a key
     // The target is a player picked by opening its player menu: a target for spells only, which the attack keys
     // leave alone (they go for a player only when it was picked with a key, Q).
@@ -635,6 +643,7 @@ export class World {
     for (const p of this.connection.queue.splice(0)) this._receive(p);
     if (this.offline) return;          // what was queued already ended the session (SMSG_CONNECTION_PROBLEM)
     this.connection.send('CMSG_MAP_LOADED');
+    this._ping();                      // a first round trip, for how long a walk's answer may take
     clearInterval(this._heartbeat);
     this._heartbeat = setInterval(() => {
       this._ping();
@@ -642,7 +651,15 @@ export class World {
     }, PING_EVERY);
   }
 
-  _ping() { this.connection.send('CMSG_MAP_PING', { 'client tick': Date.now() >>> 0 }); }
+  _ping() {
+    this._pingSent = performance.now();
+    this.connection.send('CMSG_MAP_PING', { 'client tick': Date.now() >>> 0 });
+  }
+
+  /** ms a leg waits for the server's answer (LEG_ANSWER_MS). */
+  legWaitMs() {
+    return Math.max(LEG_ANSWER_MS, this.roundTrip ? 3 * this.roundTrip + this.localPlayer.speed * 1.4 : 0);
+  }
 
   /** Asks the connection whether it is still there (coming back to the page, a long silence): the server
    *  answers a ping at once; with no answer within PROBE_MS, the connection is lost. */
@@ -962,7 +979,23 @@ export class World {
       case 'SMSG_WALK_RESPONSE': {
         const r = p.pos2('pos2');
         this._move(this.localPlayer, r.x0, r.y0, r.x1, r.y1);
+        // An answer to a leg given up as unanswered (a slow connection): the walk goes on, a long one to its end.
+        const given = this._givenUp;
+        if (!this.awaitingArrival && given && this.clock - given.at < GIVEN_UP_KEPT_MS
+          && given.leg.goal.x === r.x1 && given.leg.goal.y === r.y1) {
+          this.finalDestination = given.finalDestination;
+          this.awaitingArrival = true;
+        }
+        this._givenUp = null;
         this._walking = true;
+        break;
+      }
+      case 'SMSG_SERVER_PING': {
+        if (!this._pingSent) break;
+        const sample = performance.now() - this._pingSent;
+        this._pingSent = 0;
+        // Up at once (a walk must not be given up on a link that just got slow), down slowly.
+        this.roundTrip = sample >= this.roundTrip ? sample : this.roundTrip * 0.7 + sample * 0.3;
         break;
       }
       case 'SMSG_PLAYER_STOP': {
@@ -1647,7 +1680,7 @@ export class World {
     this.awaitingArrival = true;
     this._walking = false;       // becomes true when the server accepts the leg
     this._waited = 0;
-    this._leg = { destination, range, retried };
+    this._leg = { destination, range, retried, goal };
     return true;
   }
 
@@ -1762,6 +1795,7 @@ export class World {
     this.finalDestination = null;
     this.pendingAction = null;
     this._leg = null;            // a stop is not asked for again
+    this._givenUp = null;
     this.connection.send('CMSG_PLAYER_CHANGE_DEST', { pos: new Uint8Array(buildPos1(c.x, c.y)) });
   }
 
@@ -2409,15 +2443,16 @@ export class World {
       if (this._walking) {
         if (!this.localPlayer.isMoving()) this._onArrival();
       } else {
-        // The server did not accept the leg (something got in the way): asked once more, then given up; what is
-        // pending goes on from where it is, and a walk with nothing pending says it found no way.
+        // No answer to the leg (slowness, or something in the way the client did not know): asked once more, then
+        // given up quietly; what is pending goes on from where it is.
         this._waited += Math.min(ms, ANIMATION_MAX_MS);   // a stall is no answer from the server
-        if (this._waited > LEG_ANSWER_MS) {
+        if (this._waited > this.legWaitMs()) {
           const leg = this._leg;
           if (!(leg && !leg.retried && this._walkTo(leg.destination, leg.range, true))) {
+            // Given up, quietly: its answer, if it comes after all, brings the walk on (SMSG_WALK_RESPONSE).
+            this._givenUp = leg ? { leg, finalDestination: this.finalDestination, at: this.clock } : null;
             this._leg = null;
             this.finalDestination = null;
-            if (leg && !this.pendingAction) this.events.noWay(leg.destination.x, leg.destination.y);
             this._onArrival();
           }
         }

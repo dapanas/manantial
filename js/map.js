@@ -944,14 +944,30 @@ export class GameMap {
   }
 
   /**
-   * How many steps of `path` (from origin, origin not included) a leg takes: the most, up to `most`, whose last
-   * tile the server's own search finds its way to from origin (serverPath); 0 when it finds none.
+   * How many steps of `path` (from origin, origin not included) a leg takes: up to `most`, the longest whose last
+   * tile the server's own search finds its way to from origin (serverPath), looked for down by 8 and then up
+   * within those 8 (the lengths it takes need not be all those below one it takes: this finds a long one, in
+   * some ten searches at most); 0 when it finds none. The same leg asked again is answered from the last time.
    */
   legOf(origin, path, most) {
-    for (let steps = Math.min(most, path.length); steps > 0; steps--) {
-      if (this.serverPath(origin, path[steps - 1]) !== null) return steps;
+    const longest = Math.min(most, path.length);
+    const end = path[path.length - 1];
+    const key = `${origin.x},${origin.y}>${end.x},${end.y}|${longest}`;
+    if (this._legKey === key) return this._legSteps;     // the same leg asked again (a finger that guides)
+    const takes = (steps) => this.serverPath(origin, path[steps - 1]) !== null;
+    let steps = 0;
+    if (takes(longest)) steps = longest;
+    else {
+      // Down by 8 until a length the server takes, then up again within those 8: some ten searches, not forty.
+      let found = 0;
+      for (let k = longest - 8; k > 0 && !found; k -= 8) if (takes(k)) found = k;
+      if (!found) for (let k = Math.min(7, longest - 1); k > 0 && !found; k--) if (takes(k)) found = k;
+      steps = found;
+      for (let k = Math.min(found + 7, longest - 1); found && k > found; k--) if (takes(k)) { steps = k; break; }
     }
-    return 0;
+    this._legKey = key;
+    this._legSteps = steps;
+    return steps;
   }
 
   /**

@@ -8742,7 +8742,14 @@ window.webClient = {
     text: $('overlay').hidden ? '' : $('overlay-text').textContent,
     detail: $('overlay').hidden ? '' : $('overlay-detail').textContent,
     error: !$('overlay').hidden && $('overlay-detail').classList.contains('error'), comebacks: reconnection.comebacks,
-    earlierSessions }),
+    earlierSessions, roundTrip: world.roundTrip, legWaitMs: world.legWaitMs() }),
+  /** Sends a ping to the map server now (its answer measures the round trip). */
+  ping: () => { world._ping(); return true; },
+  /** Holds the map server's packets of those names back for `ms` before the client reads them (a slow link for
+   *  them alone); `delayMapPackets([], 0)` ends it. */
+  delayMapPackets: (names = [], ms = 0) => { world.connection.delayed = { names, ms }; return true; },
+  /** Walks to a tile as a tap there would, however far (a long walk goes in legs). */
+  goTo: (x, y) => !!world.goTo(x, y),
   /** The held connections this page opened again, oldest first (at most 20): which one (login, char or map),
    *  after how many ms of opening it was given up, and when (the page's clock, ms). */
   heldConnections: () => heldConnections.map((entry) => ({ ...entry })),
