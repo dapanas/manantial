@@ -12077,24 +12077,25 @@ def step_enlarged_minimap(session, args):
     # By keyboard on a computer: the arrows move it, + and − zoom it (not the map), Escape closes it.
     session.desktop(True)
     try:
-        view_at_rest(session, "on a computer")
-        start = large_view(session)
-        if start["x"] >= start["xMost"] - 0.01:
-            press(session, "ArrowLeft")
-        start = large_view(session)
-        press(session, "ArrowRight")
-        session.frames(2)
-        if large_view(session)["x"] <= start["x"] + 0.01:
-            raise Failure("the right arrow did not move the enlarged minimap: %r, then %r" % (start, large_view(session)))
-        if position(session) != here:
-            raise Failure("an arrow walked the player while the enlarged minimap was open")
-        before = view_at_rest(session, "before the key")["scale"]
+        before = view_at_rest(session, "on a computer")["scale"]
         key = "+" if before < large_view(session)["most"] - 0.01 else "_"
         zoom_key(session, key, "Equal" if key == "+" else "Minus", 187 if key == "+" else 189, MODIFIERS["Shift"])
         after = view_at_rest(session, "after the key")["scale"]
         if abs(after - before) < 0.01 or zoom_of(session)["goal"] != world_zoom:
             raise Failure("%s with the enlarged minimap open took its zoom from %.2f to %.2f and the map's to %r" % (
                 key, before, after, zoom_of(session)["goal"]))
+        if large_view(session)["xLeast"] == large_view(session)["xMost"]:
+            zoom_key(session, "+", "Equal", 187, MODIFIERS["Shift"])
+            view_at_rest(session, "closer, to move it")
+        start = large_view(session)
+        arrow = "ArrowLeft" if start["x"] >= start["xMost"] - 0.01 else "ArrowRight"
+        press(session, arrow)
+        session.frames(2)
+        moved = large_view(session)["x"] - start["x"]
+        if moved * (1 if arrow == "ArrowRight" else -1) <= 0.01:
+            raise Failure("%s did not move the enlarged minimap: %r, then %r" % (arrow, start, large_view(session)))
+        if position(session) != here:
+            raise Failure("an arrow walked the player while the enlarged minimap was open")
         press(session, "Escape")
         session.until("Escape to close the enlarged minimap", lambda: not session.read("minimap()")["large"], 2)
     finally:
