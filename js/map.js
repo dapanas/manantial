@@ -944,6 +944,17 @@ export class GameMap {
   }
 
   /**
+   * How many steps of `path` (from origin, origin not included) a leg takes: the most, up to `most`, whose last
+   * tile the server's own search finds its way to from origin (serverPath); 0 when it finds none.
+   */
+  legOf(origin, path, most) {
+    for (let steps = Math.min(most, path.length); steps > 0; steps--) {
+      if (this.serverPath(origin, path[steps - 1]) !== null) return steps;
+    }
+    return 0;
+  }
+
+  /**
    * Path of tiles from origin (not included) to destination, or until within `near` tiles of it
    * (to approach a being that stands on a blocked tile). 8 neighbours, without cutting corners, like the
    * server's search. Returns null if there is no path within the radius.

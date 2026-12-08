@@ -16,6 +16,7 @@ import { plainText } from './text-codes.js';
 const DEFAULT_WALK_SPEED = 150;  // ms per tile (tmwa/src/mmo/consts.hpp, DEFAULT_WALK_SPEED)
 const ANIMATION_MAX_MS = 100;    // the most a sprite's animation moves on in one update
 const MAX_PATH_LEG = 40;       // the server accepts paths of up to 48 steps (MAX_WALKPATH)
+const LEG_ANSWER_MS = 800;     // a leg the server has not answered in this long it refused (path.cpp found no way)
 // After asking the map server to go back to the character selection (CMSG_PLAYER_REBOOT 1), how long to wait for
 // its yes (SMSG_CHAR_SWITCH_RESPONSE) or no (SMSG_MAP_QUIT_RESPONSE: the player acted a moment ago).
 const SWITCH_WAIT_MS = 5000;
@@ -534,6 +535,7 @@ export class World {
     // them in order, or not at all (an item gone or too far: clif_parse_TakeItem).
     this.pickUpsAsked = [];
     this.finalDestination = null;  // tile to reach when the path goes in legs
+    this._leg = null;              // the leg asked for last: {destination, range, retried}
     this.target = null;            // id of the target: the monster attacked, or a being picked with a key
     // The target is a player picked by opening its player menu: a target for spells only, which the attack keys
     // leave alone (they go for a player only when it was picked with a key, Q).
@@ -1625,21 +1627,27 @@ export class World {
     this.events.pvp();
   }
 
-  _walkTo(destination, range = 0) {
+  /** Walks towards destination (within range tiles of it), a leg at a time. retried: this leg is asked for the
+   *  second time. Returns false when no path leads there, or none the server would take. */
+  _walkTo(destination, range = 0, retried = false) {
     if (this.localPlayer.sitting) {  // walking stands you up: the server does it on its own, without saying so
       this.localPlayer.sitting = false;
       this.events.change();
     }
-    const path = this.map.findPath(this.localPlayer.tile(), destination, range);
+    const from = this.localPlayer.tile();
+    const path = this.map.findPath(from, destination, range);
     if (path === null) return false;
     if (path.length === 0) { this._onArrival(); return true; }
-    const leg = path.slice(0, MAX_PATH_LEG);
-    this.finalDestination = path.length > leg.length ? { destination, range } : null;
-    const goal = leg[leg.length - 1];
+    // The leg ends where the server's own search finds its way (it refuses a walk it does not, without a word).
+    const steps = this.map.legOf(from, path, MAX_PATH_LEG);
+    if (!steps) return false;
+    this.finalDestination = path.length > steps ? { destination, range } : null;
+    const goal = path[steps - 1];
     this.connection.send('CMSG_PLAYER_CHANGE_DEST', { pos: new Uint8Array(buildPos1(goal.x, goal.y)) });
     this.awaitingArrival = true;
     this._walking = false;       // becomes true when the server accepts the leg
     this._waited = 0;
+    this._leg = { destination, range, retried };
     return true;
   }
 
@@ -1731,13 +1739,17 @@ export class World {
       && !this.trade.windowOpen && !this.storage.open;
   }
 
+  /** Walks to a tile (the nearest walkable one, up to 3 away). Where no path leads, the interface is told
+   *  (events.noWay, at the tile asked for) and it returns false. */
   goTo(x, y) {
     if (!this.canAct()) return false;
     const destination = this.map.nearestWalkable({ x, y });
-    if (!destination) return false;
+    if (!destination) { this.events.noWay(x, y); return false; }
     this._stopAttack();
     this.pendingAction = null;
-    return this._walkTo(destination) ? destination : false;
+    if (this._walkTo(destination)) return destination;
+    this.events.noWay(x, y);
+    return false;
   }
 
   /** Stops the character on the tile where its current step ends (when the movement keys are released), also
@@ -1749,6 +1761,7 @@ export class World {
     const c = this.localPlayer.tile();
     this.finalDestination = null;
     this.pendingAction = null;
+    this._leg = null;            // a stop is not asked for again
     this.connection.send('CMSG_PLAYER_CHANGE_DEST', { pos: new Uint8Array(buildPos1(c.x, c.y)) });
   }
 
@@ -2396,9 +2409,18 @@ export class World {
       if (this._walking) {
         if (!this.localPlayer.isMoving()) this._onArrival();
       } else {
-        // The server did not accept the leg (something got in the way): what is pending goes on from where it is.
+        // The server did not accept the leg (something got in the way): asked once more, then given up; what is
+        // pending goes on from where it is, and a walk with nothing pending says it found no way.
         this._waited += Math.min(ms, ANIMATION_MAX_MS);   // a stall is no answer from the server
-        if (this._waited > 800) this._onArrival();
+        if (this._waited > LEG_ANSWER_MS) {
+          const leg = this._leg;
+          if (!(leg && !leg.retried && this._walkTo(leg.destination, leg.range, true))) {
+            this._leg = null;
+            this.finalDestination = null;
+            if (leg && !this.pendingAction) this.events.noWay(leg.destination.x, leg.destination.y);
+            this._onArrival();
+          }
+        }
       }
     }
 

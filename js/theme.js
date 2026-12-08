@@ -14,6 +14,7 @@ const VARIABLES = {
   hp: '--hp', questNew: '--quest-new', questActive: '--quest-active', questMark: '--quest-mark',
   speechBubble: '--speech-bubble', speechText: '--speech-text',
   targetRing: '--target-ring', targetRingAttacking: '--target-ring-attacking', walkMarker: '--walk-marker',
+  walkMarkerRefused: '--walk-marker-refused',
   floorItem: '--floor-item', beingPlaceholder: '--being-placeholder',
   beingPlaceholderMonster: '--being-placeholder-monster',
   minimapNpc: '--minimap-npc', minimapMonster: '--minimap-monster', minimapPlayer: '--minimap-player',

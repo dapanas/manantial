@@ -64,7 +64,7 @@ let canvas = null;
 let ctx = null;
 let zoom = 2;                    // real pixels per art pixel
 let camera = { x: 0, y: 0 };     // the camera drawn: the map pixel at the top left of the screen (updateCamera)
-let walkMarker = null;           // "heading there" sign: {x, y, age}
+let walkMarker = null;           // the walk marker: {x, y, age, refused: crossed out where no path leads}
 let selectedSlot = null;         // bag slot being looked at (inventory index)
 let shortcutBar = null;          // the items of the shortcut bar, for the character being played
 let ignored = null;              // the players the account ignores (ignored.js)
@@ -1423,6 +1423,7 @@ async function startGame(session, user, say) {
   outfitsDrawn = '';
   if (!settings.get('keepWhispers')) keptWhispers.forget();   // kept before the setting was turned off
   world = new World({ resources, data, map, session, trading: config.trade, chatMaxLine, events: {
+    noWay: showNoWay,
     dialog: onDialog,
     change: drawHud,
     shop: drawShop,
@@ -2765,8 +2766,40 @@ function outlinedText(text, x, y, color, dpr) {
   ctx.fillText(text, x, y);
 }
 
+const NO_WAY_MS = 700;           // how long the crossed-out walk marker shows
+const NO_WAY_SHAKE = 3;          // map pixels it shakes each way, three times, unless the device asks for reduced motion
+
+/** No path leads to (x, y), or the server refused the walk there twice: the walk marker shows there crossed out.
+ *  The same tile asked again while it shows (a guiding finger) does not start it again. */
+function showNoWay(x, y) {
+  if (walkMarker && walkMarker.refused && walkMarker.x === x && walkMarker.y === y) return;
+  walkMarker = { x, y, age: 0, refused: true, offset: 0 };
+}
+
+/** How far the crossed-out walk marker is from its place now (map pixels): a short shake, never with reduced
+ *  motion. */
+function noWayOffset(age) {
+  if (reducedMotion.matches || age >= NO_WAY_MS / 2) return 0;
+  return NO_WAY_SHAKE * Math.sin((age / (NO_WAY_MS / 2)) * Math.PI * 6) * (1 - age / (NO_WAY_MS / 2));
+}
+
 function drawWalkMarker(ms) {
   walkMarker.age += ms;
+  if (walkMarker.refused) {
+    if (walkMarker.age > NO_WAY_MS) { walkMarker = null; return; }
+    walkMarker.offset = noWayOffset(walkMarker.age);
+    const cx = walkMarker.x * TILE + TILE / 2 + walkMarker.offset, cy = walkMarker.y * TILE + TILE / 2 + 4;
+    ctx.globalAlpha = Math.min(1, 2 * (1 - walkMarker.age / NO_WAY_MS));
+    ctx.strokeStyle = theme.walkMarkerRefused;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 11, 6, 0, 0, Math.PI * 2);
+    ctx.moveTo(cx - 7, cy - 4); ctx.lineTo(cx + 7, cy + 4);
+    ctx.moveTo(cx + 7, cy - 4); ctx.lineTo(cx - 7, cy + 4);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    return;
+  }
   if (walkMarker.age > 600) { walkMarker = null; return; }
   const f = walkMarker.age / 600;
   ctx.globalAlpha = 1 - f;
@@ -8285,6 +8318,25 @@ window.webClient = {
       view: open ? { scale: v.scale, least: v.least, most: v.most, opening: v.opening, x: v.x, y: v.y, ...v.limits(),
         gliding: !!v.glide, mapWidth: v.mapWidth, mapHeight: v.mapHeight } : null,
       info: open && !$('minimap-info').hidden ? $('minimap-info').textContent : null };
+  },
+  /** The walk marker: the tile it is on (x, y), whether it is crossed out (`refused`), how long it has shown (`age`,
+   *  ms) and how far it is shaken from its place (`offset`, map pixels), or null. */
+  walkMarker: () => (walkMarker ? { x: walkMarker.x, y: walkMarker.y, refused: !!walkMarker.refused, age: walkMarker.age,
+    offset: walkMarker.offset || 0 } : null),
+  /** The leg the client would ask the server for on a map of walls `rows` ('#' a wall, anything else free), from
+   *  (x0, y0) towards (x1, y1): {steps: the client's path, legSteps: the leg's, leg: {x, y}, legAccepted: whether the
+   *  server's search finds the leg's end, wholeAccepted: and the path's}. */
+  legFor: (rows, x0, y0, x1, y1) => {
+    const map = Object.create(GameMap.prototype);
+    map.width = rows[0].length;
+    map.height = rows.length;
+    map.blocked = Uint8Array.from(rows.join(''), (c) => (c === '#' ? 1 : 0));
+    const from = { x: x0, y: y0 }, path = map.findPath(from, { x: x1, y: y1 });
+    if (!path) return null;
+    const legSteps = map.legOf(from, path, 40);
+    const leg = legSteps ? path[legSteps - 1] : null;
+    return { steps: path.length, legSteps, leg, legAccepted: !!leg && map.serverPath(from, leg) !== null,
+      wholeAccepted: map.serverPath(from, path[path.length - 1]) !== null };
   },
   /** The death card: whether it shows, its text, whether it asks before respawning (in a party), and whether
    *  the respawn was asked of the server and its answer is awaited. Its controls: deathCard, deathRespawn,
