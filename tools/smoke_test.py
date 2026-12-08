@@ -2072,22 +2072,64 @@ def server_line(start, goal):
     return tiles
 
 
+SERVER_PATH_WAYS = [(dx, dy) for dx in (4, -4, 3, -3) for dy in (-7, 7, -6, 6)]   # across, along: on a phone's screen
+SERVER_PATH_REACH = 15             # how far from the player a walk may start
+
+
+def server_path_walks(session):
+    """Walks to try for the server's path step, nearest first: (start, goal, free) with start within
+    SERVER_PATH_REACH tiles of the player, goal one of SERVER_PATH_WAYS from it, every tile of the server's line
+    between them walkable and no being by the goal or on the start; free(x, y) says whether a tile around is
+    walkable. The walkable tiles are read in one call."""
+    here = position(session)
+    reach = SERVER_PATH_REACH + 8
+    x0, y0 = here[0] - reach, here[1] - reach
+    rows = json.loads(session.js(
+        "JSON.stringify((() => { const rows = []; for (let y = %d; y <= %d; y++) { let row = ''; "
+        "for (let x = %d; x <= %d; x++) row += window.webClient.walkable(x, y) ? '1' : '0'; rows.push(row); } "
+        "return rows; })())" % (y0, y0 + 2 * reach, x0, x0 + 2 * reach)))
+    free = lambda x, y: 0 <= y - y0 < len(rows) and 0 <= x - x0 < len(rows[0]) and rows[y - y0][x - x0] == "1"
+    others = [(b["x"], b["y"]) for b in session.read("beings()") if not b["dead"]]
+    near = lambda t, d: any(max(abs(bx - t[0]), abs(by - t[1])) <= d for bx, by in others)
+    walks = []
+    for sy in range(here[1] - SERVER_PATH_REACH, here[1] + SERVER_PATH_REACH + 1):
+        for sx in range(here[0] - SERVER_PATH_REACH, here[0] + SERVER_PATH_REACH + 1):
+            start = (sx, sy)
+            if not free(sx, sy) or near(start, 0):
+                continue
+            for dx, dy in SERVER_PATH_WAYS:
+                goal = (sx + dx, sy + dy)
+                # A tap near a being would talk to it, open its shop or attack it, not walk.
+                if all(free(*t) for t in server_line(start, goal)) and not near(goal, 2):
+                    walks.append((max(abs(sx - here[0]), abs(sy - here[1])), start, goal))
+                    break
+    walks.sort()
+    return [(start, goal, free) for _, start, goal in walks]
+
+
 def step_server_path(session, args):
     """The local player is drawn on the path the server walks: tmwAthena goes diagonally first and then straight
     (path.cpp, path_search), and a walk drawn on another path of the same length is off by tiles halfway, which the
-    next answer of the server (to a finger that guides, to a tap while walking) puts right with a jump. A walk four
-    tiles across and seven along, asked again halfway as a guiding finger asks, must pass the server's tiles one
-    after another, never more than a tile in one frame."""
-    for dx, dy in ((4, -7), (-4, -7), (4, 7), (-4, 7)):
+    next answer of the server (to a finger that guides, to a tap while walking) puts right with a jump. A walk three
+    or four tiles across and six or seven along, over open ground near the player (it walks to its start first),
+    asked again halfway as a guiding finger asks, must pass the server's tiles one after another, never more than a
+    tile in one frame. SKIP where no such walk is open within 15 tiles."""
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+    walks = server_path_walks(session)
+    if not walks:
+        raise Skip("no open ground within %d tiles for a walk of 3 or 4 tiles across and 6 or 7 along"
+                   % SERVER_PATH_REACH)
+    tried = []
+    for start, goal, free in walks[:4]:
+        if position(session) != start:
+            try:
+                walk_next_to(session, {"x": start[0], "y": start[1]}, reach=0)
+            except Failure:
+                tried.append("could not reach %s" % (start,))
+                continue
         session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
-        start = position(session)
-        goal = (start[0] + dx, start[1] + dy)
-        across = range(min(start[0], goal[0]), max(start[0], goal[0]) + 1)
-        along = range(min(start[1], goal[1]), max(start[1], goal[1]) + 1)
-        if not all(session.read("walkable(%d, %d)" % (x, y)) for x in across for y in along):
-            continue
-        # A tap near a being would talk to it, open its shop or attack it, not walk: such a way is skipped.
-        if any(max(abs(b["x"] - goal[0]), abs(b["y"] - goal[1])) <= 2 for b in session.read("beings()")):
+        if position(session) != start:
+            tried.append("stopped on %s, not %s" % (position(session), start))
             continue
         point = session.read("tilePoint(%d, %d)" % goal)
         # The tiles the player stands on, frame by frame, from the first tap until well after the walk.
@@ -2101,6 +2143,7 @@ def step_server_path(session, args):
             session.until("the player to walk three tiles", lambda: (lambda at: max(
                 abs(at[0] - start[0]), abs(at[1] - start[1])) >= 3)(position(session)), 3, step=0.03)
         except Failure:
+            tried.append("a tap on %s from %s did not walk" % (goal, start))
             continue
         # The same tile asked again, where the camera has it now, as a guiding finger asks.
         session.tap(session.read("tilePoint(%d, %d)" % goal))
@@ -2114,14 +2157,21 @@ def step_server_path(session, args):
                     start, goal, a, b, seen))
         # The second tap lands where the camera had the goal a moment before (it may have moved on): the walk is the
         # server's path to the goal up to the tile where the server took the second tap, and from there its path to
-        # wherever that tap landed.
+        # wherever that tap landed: its straight line where that is open, and otherwise some path to it.
         first = [start] + server_line(start, goal)
-        if not any(seen == first[:k + 1] + server_line(first[k], end) for k in range(len(first))):
+
+        def then(k):
+            rest = server_line(first[k], end)
+            if all(free(*t) for t in rest):
+                return seen[k:] == [first[k]] + rest
+            return seen[-1] == end
+
+        if not any(seen[:k + 1] == first[:k + 1] and then(k) for k in range(len(first))):
             raise Failure("walking from %s to %s (asked again halfway, ended on %s) the player stood on %s, not on "
                           "the server's path %s" % (start, goal, end, seen, first))
         return "a walk from %s to %s asked again halfway (ended on %s) passed the server's tiles one by one: %s" % (
             start, goal, end, seen)
-    raise Failure("found no open ground four tiles across and seven along to walk")
+    raise Failure("none of the open walks near the player could be walked: %s" % "; ".join(tried))
 
 
 def collision_first_gids(tmx):
@@ -14003,8 +14053,18 @@ def client_source(url):
     return found.group(1)
 
 
+LICENSE_OPENERS = {"loginLicense": "login-license", "settingsLicense": "settings-license"}
+
+
+def reveal_license_opener(session, opener):
+    """Scrolls the control that opens the license notice into view, as a person scrolls to it: the settings
+    window's is at its foot, below a phone's screen where a game's texts make the window taller."""
+    session.js("document.getElementById(%s).scrollIntoView({block: 'nearest'})" % json.dumps(LICENSE_OPENERS[opener]))
+
+
 def check_license(session, opener, where, screenshot=None):
     """Opens the license notice from the control `opener` and checks what it says and how it behaves."""
+    reveal_license_opener(session, opener)
     session.tap_control(opener)
     session.until("the license notice to open from the %s" % where,
                   lambda: session.read("windows()")["license"] and session.read("license()")["ready"], 6)
@@ -14073,6 +14133,7 @@ def check_license(session, opener, where, screenshot=None):
     finally:
         session.desktop(False)
     # And by finger: open again, close with the button.
+    reveal_license_opener(session, opener)
     session.tap_control(opener)
     session.until("the license notice to open again (%s)" % where, lambda: session.read("windows()")["license"], 4)
     session.tap_control("closeLicense")
