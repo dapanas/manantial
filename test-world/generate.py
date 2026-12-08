@@ -59,7 +59,7 @@ def tmx(world, name):
         marked.add((world["start"]["x"], world["start"]["y"]))
     values = {
         "Ground": lambda x, y: WALL if is_wall(size, x, y) else PATH if (x, y) in marked else GRASS,
-        "Collision": lambda x, y: COLLISION_WALL if is_wall(size, x, y) else 0,
+        "Collision": lambda x, y: collision(world, name, x, y),
     }
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',
              "<!-- %s -->" % NOTE,
@@ -126,12 +126,23 @@ def large_tmx(world):
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
+def collision(world, name, x, y):
+    """The gid of a map's collision layer at a tile: the wall around the map, and the tiles of collisionFirstGids,
+    which hold the first gid of the second and third tilesets."""
+    quirks = world["collisionFirstGids"]
+    if quirks["map"] == name and [x, y] in quirks["tiles"]:
+        return TILESETS[1 + quirks["tiles"].index([x, y])][0]
+    return COLLISION_WALL if is_wall(world["maps"][name], x, y) else 0
+
+
 def wlk(world, name):
     """The map as the server reads it (tmwa, map_readmap): width and height as two little-endian uint16, then
-    a byte per tile by rows from the top, 0 walkable and 1 wall."""
+    a byte per tile by rows from the top, 0 walkable and 1 wall. Made from the collision layer as tmwAthena's
+    tmx_converter.py makes it: a tile is free when its gid is 0 or the first gid of any tileset."""
     size = world["maps"][name]
+    free = {0} | {first for first, _ in TILESETS}
     return struct.pack("<HH", size["width"], size["height"]) + bytes(
-        1 if is_wall(size, x, y) else 0 for y in range(size["height"]) for x in range(size["width"]))
+        0 if collision(world, name, x, y) in free else 1 for y in range(size["height"]) for x in range(size["width"]))
 
 
 def place(npc):

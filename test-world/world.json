@@ -6,6 +6,11 @@
   },
   "largeMap": {"map": "test-large", "name": "Large field", "width": 880, "height": 810, "maskedFromX": 600, "mask": 2, "absurdX": 101, "absurdY": 103,
                "comment": "Only drawn, never played (the server has no such map): as large as a whole town, for what grows with a map's size. Its layer Roof shows with the map's mask bit 2, east of maskedFromX. The tile at absurdX, absurdY has the largest gid a map can name, of no tileset."},
+  "collisionFirstGids": {
+    "comment": "Tiles of test-1's collision layer that hold the first tile of another tileset: tmwAthena's tmx_converter.py counts the first tile of any tileset as free, so the server walks there, and so must the client. The first takes the second tileset's first gid, the second the third's.",
+    "map": "test-1",
+    "tiles": [[6, 44], [7, 44]]
+  },
   "start": {"map": "test-1", "x": 17, "y": 34},
   "npcs": {
     "greeter": {"name": "Greeter", "map": "test-1", "x": 21, "y": 34, "class": 200},

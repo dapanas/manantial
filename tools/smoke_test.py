@@ -179,6 +179,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -2121,6 +2122,51 @@ def step_server_path(session, args):
         return "a walk from %s to %s asked again halfway (ended on %s) passed the server's tiles one by one: %s" % (
             start, goal, end, seen)
     raise Failure("found no open ground four tiles across and seven along to walk")
+
+
+def collision_first_gids(tmx):
+    """The tiles of a map's collision layer that hold the first gid of a tileset: [(x, y)]. tmwAthena's
+    tmx_converter.py counts them free (only gid 0 and the first gid of each tileset are), as it does the rest."""
+    root = ET.fromstring(tmx)
+    firsts = {int(t.get("firstgid")) for t in root.findall("tileset")}
+    width = int(root.get("width"))
+    layer = next((l for l in root.findall("layer") if (l.get("name") or "").lower().startswith("collision")), None)
+    if layer is None:
+        return []
+    data = layer.find("data")
+    if data.get("encoding") == "csv":
+        gids = [int(v) for v in data.text.replace("\n", "").split(",") if v.strip()]
+    else:
+        raw = base64.b64decode(data.text.strip())
+        raw = zlib.decompress(raw, 16 + zlib.MAX_WBITS if data.get("compression") == "gzip" else zlib.MAX_WBITS) \
+            if data.get("compression") else raw
+        gids = list(struct.unpack("<%dI" % (len(raw) // 4), raw))
+    return [(i % width, i // width) for i, gid in enumerate(gids) if gid and gid in firsts]
+
+
+def step_collision_tiles(session, args):
+    """Where the client may walk is where the server may: a tile of the collision layer that holds the first tile
+    of some tileset is free on the server (tmx_converter.py, which makes its .wlk), so the client walks there too,
+    and the server lets the player stand on it. SKIP on a map that has no such tile."""
+    name = session.read("state()")["map"]
+    tmx = session.js("window.webClient.dataFile(%s)" % json.dumps("maps/%s.tmx" % name))
+    tiles = collision_first_gids(tmx) if tmx else []
+    if not tiles:
+        raise Skip("the map %s has no collision tile holding a tileset's first gid" % name)
+    blocked = [t for t in tiles if not session.read("walkable(%d, %d)" % t)]
+    if blocked:
+        raise Failure("the client takes for walls the tiles %s of %s, which the server lets players walk" % (blocked, name))
+    here = position(session)
+    target = min(tiles, key=lambda t: max(abs(t[0] - here[0]), abs(t[1] - here[1])))
+    walk_next_to(session, {"x": target[0], "y": target[1]}, reach=3)
+    session.tap(session.read("tilePoint(%d, %d)" % target))
+    session.until("the player on %s" % (target,), lambda: position(session) == target
+                  and not session.read("player()")["moving"], 5)
+    session.wait(1.0)                    # a server that refused it would have put the player back by now
+    if position(session) != target:
+        raise Failure("the server did not let the player stand on %s: it is on %s" % (target, position(session)))
+    return "the %d collision tiles of %s holding a tileset's first gid are free to the client, and the player " \
+           "stood on %s" % (len(tiles), name, target)
 
 
 # --- camera -----------------------------------------------------------------------------------------------
@@ -13976,6 +14022,14 @@ def check_license(session, opener, where, screenshot=None):
         problems.append("the copyright %r is not the one of CREDITS.md %r" % (shown["copyright"], copyright_lines))
     if not shown["license"] or not fetch(session.url, shown["license"]).lstrip().startswith(b"GNU AFFERO GENERAL PUBLIC LICENSE"):
         problems.append("the link to the full license (%r) does not give the AGPL" % shown["license"])
+    # The licenses of the code the client translates (CREDITS.md's table: GPL-2.0 and GPL-3.0, or later), each
+    # linked to its text, which the server serves.
+    wanted_texts = {"GPL-2.0-or-later": b"Version 2, June 1991", "GPL-3.0-or-later": b"Version 3, 29 June 2007"}
+    linked = {Path(urllib.parse.urlparse(href).path).stem: href for href in shown.get("otherLicenses") or []}
+    for spdx_id, version in wanted_texts.items():
+        text = fetch(session.url, linked[spdx_id]) if spdx_id in linked else None
+        if not text or not text.lstrip().startswith(b"GNU GENERAL PUBLIC LICENSE") or version not in text[:200]:
+            problems.append("the notice does not link to the text of %s (links: %r)" % (spdx_id, shown.get("otherLicenses")))
     derived = re.findall(r"^\| `([^`]+)`", credits, re.M)
     if not derived or any(not any(name in shown_credit for shown_credit in shown["credits"]) for name in derived):
         problems.append("the credits show %r, CREDITS.md lists %r" % (shown["credits"], derived))
@@ -16989,6 +17043,7 @@ STEPS = [
     Step("own updates", step_own_updates, "gender beings"),
     Step("stall", step_stall, "walking"),
     Step("server's path", step_server_path, "walking"),
+    Step("collision tiles", step_collision_tiles, "walking map"),
     Step("smooth camera", step_smooth_camera, "walking map windows"),
     Step("pinch", step_pinch, "map walking windows"),
     Step("zoom keys", step_zoom_keys, "map keys windows"),
