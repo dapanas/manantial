@@ -2349,8 +2349,10 @@ def walk_marker(session):
 def step_no_way(session, args):
     """Where the player taps a tile no path leads to, the walk marker shows there crossed out, and nothing is sent;
     a walk the server does not answer is asked once more and then given up quietly (before, a long walk asked for
-    its leg again every 800 ms for good); how long a leg waits follows the round trip the pings measure, and an
-    answer later than that still brings the walk, a long one all the way; the marker shakes, unless the
+    its leg again every 800 ms for good); how long a leg waits follows the round trip the pings measure (not those
+    answered across the page hidden, each held to 5 s, two at once each taken for its own), and an answer later
+    than that still brings the walk, a long one all the way, and what was pending (a talk) once there; the marker
+    shakes, unless the
     device asks for reduced motion. A long walk's leg ends where the server's own search finds its way: on a map
     of walls where the client's shortest path is one the server would refuse, the leg asked for is a shorter part
     of it that the server takes. --pocket X,Y: a walkable tile no path reaches."""
@@ -2471,6 +2473,90 @@ def step_no_way(session, args):
     finally:
         session.js("window.webClient.delayMapPackets([], 0)")
     result.append("the walk's answers 2 s late: the walk arrived, never crossed out, and a long walk to %s went all the way" % (target,))
+
+    def quick_again():
+        """Pings until the round trip is back to a quick link's (each answer eases it down)."""
+        for _ in range(40):
+            if session.read("connection()")["legWaitMs"] < 1000:
+                return
+            session.js("window.webClient.ping()")
+            session.wait(0.15)
+        raise Failure("the round trip did not come down again: %r" % session.read("connection()"))
+
+    # A ping answered after the page was hidden (a phone that put it away for minutes) measures nothing; a sample
+    # is held to 5 s; a second ping while one is out is not taken for its answer.
+    quick_again()
+    before = session.read("connection()")["roundTrip"]
+    session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 2000)")
+    try:
+        session.js("window.webClient.ping()")
+        session.js("Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true}); "
+                   "document.dispatchEvent(new Event('visibilitychange'))")
+        session.wait(0.4)
+        session.js("delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))")
+        session.wait(2.8)
+    finally:
+        session.js("window.webClient.delayMapPackets([], 0)")
+    after = session.read("connection()")["roundTrip"]
+    if after > before + 100:
+        raise Failure("a ping answered across the page hidden took the round trip from %d to %d ms" % (before, after))
+    session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 7000)")
+    try:
+        session.js("window.webClient.ping()")
+        capped = session.until("the ping's answer 7 s late", lambda: (lambda c: c["roundTrip"] if c["roundTrip"] > 2000
+                               else None)(session.read("connection()")), 10)
+    finally:
+        session.js("window.webClient.delayMapPackets([], 0)")
+    if capped > 5000:
+        raise Failure("a ping answered 7 s late took the round trip to %d ms, past 5000" % capped)
+    quick_again()
+    session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 700)")
+    try:
+        session.js("window.webClient.ping()")
+        session.wait(0.35)
+        session.js("window.webClient.ping()")
+        session.wait(1.2)
+        overlapped = session.read("connection()")["roundTrip"]
+    finally:
+        session.js("window.webClient.delayMapPackets([], 0)")
+    if overlapped < 600:
+        raise Failure("two pings 350 ms apart, each answered 700 ms late, measured a round trip of %d ms" % overlapped)
+    quick_again()
+    result.append("a ping across the page hidden measured nothing, one 7 s late counted %d ms, two at once %d ms"
+                  % (capped, overlapped))
+
+    # Talking to an NPC with the walk's answers late: the talk waits for the walk, and goes once the player is near.
+    if args.npc:
+        npc_name, _, npc_at = args.npc.partition("@")
+        npc = session.until("the NPC %s in view" % npc_name, lambda: being(session, npc_name), 1) if being(session, npc_name) else None
+        if npc is None:
+            x, y = (int(n) for n in npc_at.split(","))
+            walk_next_to(session, {"x": x, "y": y + 6}, reach=1)
+            npc = session.until("the NPC %s in view" % npc_name, lambda: being(session, npc_name), 8)
+        if max(abs(npc["x"] - position(session)[0]), abs(npc["y"] - position(session)[1])) < 5:
+            walk_next_to(session, {"x": npc["x"], "y": npc["y"] + 6}, reach=1)
+        talks = lambda: sent_of(session, ("CMSG_NPC_TALK",))["CMSG_NPC_TALK"]
+        before = talks()
+        session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE'], 2000)")
+        try:
+            session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+            camera_at_rest(session)
+            session.tap(session.read("beingPoint(%d)" % npc["id"]))
+            end = time.time() + 12
+            at = None
+            while time.time() < end and at is None:
+                if talks() > before:
+                    at = position(session)
+                session.wait(0.05)
+        finally:
+            session.js("window.webClient.delayMapPackets([], 0)")
+        if at is None:
+            raise Failure("tapping %s with the walk's answers 2 s late never talked to it" % npc_name)
+        if max(abs(npc["x"] - at[0]), abs(npc["y"] - at[1])) > 2:
+            raise Failure("with the walk's answers 2 s late the talk to %s went from %s, before the walk got there" % (npc_name, at))
+        session.until("the dialog", lambda: session.read("dialog()")["open"], 6)
+        close_dialog(session)
+        result.append("a talk to %s with the walk's answers late went once the player was next to it, from %s" % (npc_name, at))
     return "; ".join(result)
 
 
