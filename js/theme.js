@@ -75,6 +75,32 @@ export function readTheme() {
   return theme;
 }
 
+/** The theme variables that hold a picture (a texture, a border picture): `none`, or url() of a file. */
+export const PICTURES = ['--surface-texture', '--surface-raised-texture', '--panel-border-picture', '--hud-texture',
+  '--hud-border-picture'];
+
+/** A picture variable's url() as the page applies it: the first address it names, made whole, or null. */
+export function pictureAddress(variable) {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(variable);
+  const m = value.match(/url\(\s*(['"]?)(.*?)\1\s*\)/);
+  return m ? new URL(m[2], document.baseURI).href : null;
+}
+
+/** Makes the addresses of a theme's pictures whole, from the address of the sheet that wrote them. A url() in a
+ *  variable is not read where it was written but where the variable is used (style.css, which the client may
+ *  serve from another folder), and browsers differ on which base they take: written whole on the page, the
+ *  address is the same everywhere. */
+export function placePictures(sheetAddress) {
+  const root = document.documentElement;
+  for (const variable of PICTURES) {
+    const value = getComputedStyle(root).getPropertyValue(variable).trim();
+    if (!value.includes('url(')) continue;
+    const whole = value.replace(/url\(\s*(['"]?)(.*?)\1\s*\)/g, (_, quote, address) =>
+      `url(${JSON.stringify(new URL(address, sheetAddress).href)})`);
+    root.style.setProperty(variable, whole);
+  }
+}
+
 /** The rainbow of a critical hit or a dodge, as the Mana client's: it goes through the hues while it rises
  *  (`age` in ms). */
 export function rainbow(age) {

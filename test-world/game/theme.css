@@ -2,14 +2,74 @@
    Copyright © 2026 Daniel Pérez and contributors */
 /* The test world's theme: an example of a game's theme sheet. It only gives values to some of the client's
    theme variables (docs/theme.md); the ones left out keep the client's defaults. Loaded through "style" in
-   game.json; tools/validate.py --theme checks that it redefines nothing else. */
+   game.json; tools/validate.py --theme checks that it redefines nothing else.
+
+   Light wood in horizontal planks, made to try a theme's pictures: the panels, what is raised on them and the HUD
+   pieces have a texture (drawn at twice its size), and the panels and the HUD pieces a border picture. The
+   pictures are drawn by test-world/generate.py. The colors written on the wood are dark enough for every pixel
+   of it, the text codes' too (the smoke test's "theme pictures" step measures them). */
 :root {
-  --page-background: #20303a;
-  --screen-background: linear-gradient(#2c4250, var(--page-background));
-  --surface: #eef3f5;
-  --border: #b7c7cf;
-  --text: #17232a;
-  --accent: #1f6f8b;
-  --accent-strong: #15506a;
-  --highlight: #f0b429;
+  --page-background: #1f2a1c;
+  --screen-background: linear-gradient(#2e3d29, var(--page-background));
+  /* panels */
+  --surface: #dcc293;
+  --surface-texture: url("wood.png");
+  --surface-texture-size: 128px 64px;
+  --panel-border-picture: url("wood-border.png");
+  --panel-border-slice: 6;
+  --panel-border-width: 12px;
+  --surface-raised: #f0e0bd;
+  --surface-raised-texture: url("wood-raised.png");
+  --surface-raised-texture-size: 64px 32px;
+  --surface-input: #fbf5e6;
+  --surface-pressed: #c9ab7a;
+  --surface-selected: #f7e9bf;
+  --surface-tinted: #e6d1a5;
+  --preview-background: #e9d8b2;
+  --border: #a88758;
+  --border-strong: #6e5232;
+  /* text on the wood */
+  --text: #2a1a0b;
+  --text-secondary: #4a3217;
+  --text-muted: #54391c;
+  --accent: #24481a;
+  --accent-strong: #1a3412;
+  --accent-surface: #dfe8cf;
+  --focus-ring: var(--accent-strong);
+  --highlight: #e0a526;
+  --highlight-surface: #fbefc4;
+  --danger: #8a0f0f;
+  --danger-strong: #6a0a0a;
+  --success: #1d4f18;
+  --warning: #8a3a00;
+  --warning-surface: #f7dfb8;
+  --warning-text: #5a2400;
+  --text-code-1: #8a0f0f;
+  --text-code-2: #174d17;
+  --text-code-3: #1a2fb0;
+  --text-code-4: #6b3400;
+  --text-code-5: #4f4100;
+  --text-code-6: #7d0a63;
+  --text-code-7: #5a14a8;
+  --text-code-8: #45403b;
+  --text-code-9: #643410;
+  /* HUD pieces: the same wood, a narrower border picture drawn at its own size (over the pieces' edges), dark
+     text */
+  --hud-surface: #dcc293;
+  --hud-surface-pressed: #c4a272;
+  --hud-texture: url("wood.png");
+  --hud-texture-size: 128px 64px;
+  --hud-border-picture: url("wood-border-small.png");
+  --hud-border-slice: 3;
+  --hud-border-width: 3px;
+  --text-on-hud: #2a1a0b;
+  --hud-text-shadow: none;
+  --hud-bar-track: color-mix(in srgb, #3a2410 70%, transparent);
+  --party-dead-on-overlay: #8a0f0f;
+  /* square corners and a hard shadow, as pixel art */
+  --radius-small: 2px;
+  --radius: 3px;
+  --radius-large: 0px;
+  --radius-panel: 0px;
+  --shadow: 0 4px 0 rgb(30 18 6 / 45%);
 }

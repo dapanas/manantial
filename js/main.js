@@ -25,7 +25,7 @@ import { Outfits, OUTFITS, itemsToWear } from './outfits.js';
 import { IgnoreList } from './ignored.js';
 import { Sound } from './audio.js';
 import { Settings, ZOOM_STEPS_IN } from './settings.js';
-import { theme, readTheme, rainbow } from './theme.js';
+import { theme, readTheme, rainbow, PICTURES, pictureAddress, placePictures } from './theme.js';
 import { MinimapView, layOutNames } from './minimap-view.js';
 import { VersionCheck, pageVersion } from './version.js';
 import { installSteps, isInstalledApp, installedModeQueries, InstallNotNow, installPrompt } from './install.js';
@@ -359,7 +359,7 @@ async function loadGame() {
     // The login screen waits for the theme (it stays hidden while the body is "loading"), so that it never shows
     // the neutral look for an instant; the drawing reads the theme again once it is there.
     await new Promise((resolve) => {
-      sheet.addEventListener('load', resolve);
+      sheet.addEventListener('load', () => { placePictures(sheet.href); resolve(); });
       sheet.addEventListener('error', () => { console.warn(`game.json: the style sheet ${game.style} did not load`); resolve(); });
       document.head.append(sheet);
     });
@@ -2869,6 +2869,9 @@ const KEY_ACTIONS = {
   escape: () => closeTopWindow(),
   ' ': () => pressDialogButton(),
   f1: () => toggleWindow('keys', drawKeys),
+  // ? as well: by the character, whatever keys type it (Shift and / on a US keyboard, Shift and the key beside 0
+  // on a Spanish one); Firefox's quick find, which some take for it, is cancelled with it.
+  '?': () => toggleWindow('keys', drawKeys),
   f2: () => toggleWindow('status', drawStatus),
   f3: () => toggleWindow('bag', drawBag),
   f4: () => toggleWindow('equipment', openedEquipment),
@@ -2893,7 +2896,7 @@ const KEYS_HELP = [
   [['S'], 'keys.sit'], [['keys.leftShift'], 'keys.stopAttack'], [['1 – 0', '-', '='], 'keys.shortcuts'],
   [['keys.enter'], 'keys.chat'], [['keys.space'], 'keys.dialog'], [['keys.upDown'], 'keys.dialogChoose'],
   [['1 – 9'], 'keys.dialogNumber'], [['keys.escape'], 'keys.closeWindow'],
-  [['H'], 'keys.hide'], [['F1'], 'keys.help'], [['F2'], 'keys.status'], [['F3'], 'keys.bag'], [['F4'], 'keys.equipment'],
+  [['H'], 'keys.hide'], [['F1', '?'], 'keys.help'], [['F2'], 'keys.status'], [['F3'], 'keys.bag'], [['F4'], 'keys.equipment'],
   [['O'], 'keys.outfits'], [['keys.outfitKeys'], 'keys.putOnOutfit'], [['F5'], 'keys.skills'],
   [['F9'], 'keys.settings'], [['F11'], 'keys.party'], [['F6'], 'keys.minimap'], [['F7'], 'keys.chatWindow'], [['[', ']'], 'keys.chatTabs'], [['Alt + 1 – 0', '-', '='], 'keys.emotes'],
   [['keys.altArrows'], 'keys.turn'], [['+', 'keys.zoomOutKey'], 'keys.zoom'],
@@ -8905,6 +8908,35 @@ window.webClient = {
     });
     probe.remove();
     return colors;
+  },
+  /** The pictures of the theme as the page applies them: by variable, the whole address, or null for none. */
+  themePictures: () => Object.fromEntries(PICTURES.map((variable) => [variable, pictureAddress(variable)])),
+  /** A length theme variable in CSS pixels (themeLength('--panel-border-width')), or null if it is none. */
+  themeLength: (name) => {
+    const probe = document.createElement('span');
+    probe.style.cssText = `position: absolute; visibility: hidden; width: var(${name})`;
+    document.body.append(probe);
+    const width = parseFloat(getComputedStyle(probe).width);
+    probe.remove();
+    return Number.isFinite(width) ? width : null;
+  },
+  /** How a named control is drawn, shown or not: its texture (the whole address, or null), the size it is drawn
+   *  at, its image-rendering, its border picture, how wide that is drawn (borderPictureWidth, as CSS writes it)
+   *  and the widths of its border (top, right, bottom, left, CSS pixels: the room made for it), its colors, and its outline and whether it has the focus from a keyboard (focusVisible). */
+  controlLook: (name) => {
+    const element = testElement(name);
+    if (!element) return null;
+    const style = getComputedStyle(element);
+    const address = (value) => { const m = value.match(/url\("?(.*?)"?\)/); return m ? new URL(m[1], document.baseURI).href : null; };
+    return {
+      texture: address(style.backgroundImage), textureSize: style.backgroundSize, rendering: style.imageRendering,
+      borderPicture: address(style.borderImageSource),
+      borderWidths: ['Top', 'Right', 'Bottom', 'Left'].map((side) => parseFloat(style[`border${side}Width`]) || 0),
+      borderPictureWidth: style.borderImageWidth,
+      backgroundColor: style.backgroundColor, color: style.color,
+      outline: { style: style.outlineStyle, width: parseFloat(style.outlineWidth) || 0, color: style.outlineColor },
+      focusVisible: element === document.activeElement && element.matches(':focus-visible'),
+    };
   },
   /** Sets a theme variable on the page (setThemeVariable('--name-player', '#ff00ff')), or removes what this set
    *  with null, and has the drawing read the theme again, as when a game's style sheet loads. */

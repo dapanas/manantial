@@ -17,6 +17,8 @@ Written, next to this file:
   server/world/map/data/test-resnametable.txt
   server/world/map/npc/test-scripts.conf  the list of maps and scripts
   server/world/map/npc/NAME/*.txt         portals, monsters, map flags and NPC scripts
+  game/wood*.png                          the pictures of the test world's theme (game/theme.css): textures of
+                                          light wood in horizontal planks and border pictures, drawn here
 
 Usage: generate.py [--check]    --check writes nothing and fails if a file is not what would be written
 Uses only the Python 3 standard library.
@@ -670,9 +672,111 @@ def catalog_files():
     return out
 
 
+# --- the theme's pictures (game/theme.css) -------------------------------------------------------------------
+# Light wood in horizontal planks, with a soft grain, drawn pixel by pixel from a few colors and a fixed sequence
+# of numbers, so that the files are the same on every machine. Each texture repeats edge to edge both ways; each
+# border picture is cut in nine by the theme at its slice, with nothing in the middle.
+
+def png(rows):
+    """A PNG of RGBA pixels: rows of (r, g, b, a) tuples."""
+    raw = b"".join(b"\0" + bytes(c for pixel in row for c in pixel) for row in rows)
+    chunk = lambda kind, data: (struct.pack(">I", len(data)) + kind + data
+                                + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+    head = struct.pack(">IIBBBBB", len(rows[0]), len(rows), 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+
+
+def rgb(text, alpha=255):
+    return (int(text[1:3], 16), int(text[3:5], 16), int(text[5:7], 16), alpha)
+
+
+def numbers(seed):
+    """A fixed sequence of numbers from 0 to 1."""
+    while True:
+        seed = (seed * 1103515245 + 12345) % 2 ** 31
+        yield seed / 2 ** 31
+
+
+def planks(width, plank, count, colors, seed):
+    """A texture of `count` horizontal planks `plank` pixels tall: a light line along each plank's top, a seam at
+    its foot, a few grain lines that wander a pixel up or down, a knot and the end of a board."""
+    base, light, grain, seam, knot = (rgb(colors[k]) for k in ("base", "light", "grain", "seam", "knot"))
+    rows = [[base] * width for _ in range(plank * count)]
+    rnd = numbers(seed)
+    for p in range(count):
+        top = p * plank
+        for x in range(width):
+            rows[top][x] = light
+            rows[top + plank - 1][x] = seam
+        for line in range(plank // 5):
+            y = top + 3 + line * 4 + int(next(rnd) * 2)
+            for x in range(width):
+                if next(rnd) < 0.1:
+                    y = max(top + 2, min(top + plank - 3, y + (1 if next(rnd) < 0.5 else -1)))
+                if next(rnd) < 0.7:
+                    rows[y][x] = grain
+        kx, ky = int(next(rnd) * (width - 6)) + 3, top + plank // 2
+        for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, -1), (2, 0), (-2, 0)):
+            rows[ky + dy][(kx + dx) % width] = knot
+        end = (int(next(rnd) * width) + width // 2 * p) % width
+        for y in range(top + 1, top + plank - 1):
+            rows[y][end] = seam
+    return rows
+
+
+def border(size, colors):
+    """A border picture `size` pixels square for a slice of size // 3: a dark outline, a rim of darker wood lit
+    from the top left, a dark inner line and a nail in each corner; the middle is empty."""
+    edge, rim, lit, shade, nail = (rgb(colors[k]) for k in ("edge", "rim", "lit", "shade", "nail"))
+    slice_, empty = size // 3, (0, 0, 0, 0)
+    rows = []
+    for y in range(size):
+        row = []
+        for x in range(size):
+            d = min(x, y, size - 1 - x, size - 1 - y)            # how far in from the outside
+            if d == 0:
+                pixel = edge
+            elif d == slice_ - 1:
+                pixel = edge
+            elif d >= slice_:
+                pixel = empty
+            elif d == 1 and (x == 1 or y == 1):
+                pixel = lit
+            elif d == slice_ - 2 and (x == size - slice_ + 1 or y == size - slice_ + 1):
+                pixel = lit
+            elif d == 1 or d == slice_ - 2:
+                pixel = shade
+            else:
+                pixel = rim
+            row.append(pixel)
+        rows.append(row)
+    # A nail in each corner, where the rim is widest.
+    if slice_ >= 5:
+        for cx in (slice_ // 2, size - 1 - slice_ // 2):
+            for cy in (slice_ // 2, size - 1 - slice_ // 2):
+                rows[cy][cx] = nail
+    return rows
+
+
+WOOD = {"base": "#dcc293", "light": "#e7d3aa", "grain": "#d0b382", "seam": "#b8956a", "knot": "#c4a272"}
+WOOD_RAISED = {"base": "#f0e0bd", "light": "#f6ead0", "grain": "#e8d4ab", "seam": "#d6bd92", "knot": "#e1c99c"}
+FRAME = {"edge": "#3a2410", "rim": "#9c7444", "lit": "#c49a62", "shade": "#7a5530", "nail": "#2a1a0b"}
+
+
+def theme_pictures():
+    """The test world theme's pictures: {path: bytes}."""
+    return {
+        "game/wood.png": png(planks(64, 16, 2, WOOD, 7)),              # panels and HUD pieces, drawn at 2x
+        "game/wood-raised.png": png(planks(32, 8, 2, WOOD_RAISED, 11)),  # what is raised on a panel, at 2x
+        "game/wood-border.png": png(border(18, FRAME)),               # panels: slice 6, at 2x (12 px)
+        "game/wood-border-small.png": png(border(9, FRAME)),          # HUD pieces: slice 3, at its size (3 px)
+    }
+
+
 def files(world):
     """Every generated file: {path relative to this folder: bytes}."""
     out = {"client/%s" % path: text for path, text in catalog_files().items()}
+    out.update(theme_pictures())
     out["client/maps/%s.tmx" % world["largeMap"]["map"]] = large_tmx(world)
     out.update(skills_files(world))
     maps = sorted(world["maps"])

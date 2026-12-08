@@ -18,6 +18,18 @@
   --preview-background: #dde3ea;
   --border: #cbd2db;
   --border-strong: #8d98a8;
+  /* pictures over the surfaces (none in the neutral look): a texture repeated behind the panels, behind what is
+     raised on them and behind the HUD pieces, at the size given (a whole multiple of the picture's), and a border
+     picture around the panels and the HUD pieces, cut in nine at the slice given and drawn as wide as given */
+  --surface-texture: none;
+  --surface-texture-size: auto;
+  --surface-raised-texture: none;
+  --surface-raised-texture-size: auto;
+  --panel-border-picture: none;
+  --panel-border-slice: 0;
+  --panel-border-width: 0px;
+  --panel-border-repeat: stretch;
+  --texture-rendering: pixelated;
   /* text */
   --text: #1b1f27;
   --text-secondary: #465061;
@@ -29,6 +41,7 @@
   --accent: #2d62a6;
   --accent-strong: #1e4577;
   --accent-surface: #dfe9f6;
+  --focus-ring: var(--accent);
   --highlight: #f0b72f;
   --highlight-surface: #fff3c7;
   --danger: #b42318;
@@ -49,6 +62,18 @@
   --overlay-hud: color-mix(in srgb, var(--overlay) 72%, transparent);
   --overlay-panel: color-mix(in srgb, var(--overlay) 86%, transparent);
   --overlay-cover: rgb(10 12 16 / 78%);
+  /* the HUD pieces: the player card, the coins, the minimap, the HUD's buttons, the shortcuts, the party list */
+  --hud-surface: var(--overlay-hud);
+  --hud-surface-pressed: color-mix(in srgb, var(--overlay) 85%, transparent);
+  --hud-texture: none;
+  --hud-texture-size: auto;
+  --hud-border-picture: none;
+  --hud-border-slice: 0;
+  --hud-border-width: 0px;
+  --hud-border-repeat: stretch;
+  --text-on-hud: var(--text-on-overlay);
+  --hud-text-shadow: var(--text-shadow);
+  --hud-bar-track: color-mix(in srgb, var(--text-on-overlay) 20%, transparent);
   --callout: #1a1f27;
   --outline: #000000;
   --text-shadow: 0 1px 1px color-mix(in srgb, var(--outline) 60%, transparent);
@@ -151,6 +176,13 @@
   /* where the trade request and the party invitation go: under the party's place of the HUD. The code sets it
      as that place moves (main.js, placeCards): part of the layout, not of a theme */
   --cards-top: calc(212px + var(--safe-top));
+  /* each role's color with its texture over it, as one background (not part of a theme: made of its variables) */
+  --panel-fill: var(--surface-texture) 0 0 / var(--surface-texture-size) padding-box var(--surface);
+  --raised-fill: var(--surface-raised-texture) 0 0 / var(--surface-raised-texture-size) padding-box var(--surface-raised);
+  --hud-fill: var(--hud-texture) 0 0 / var(--hud-texture-size) padding-box var(--hud-surface);
+  /* a window's padding at its sides and foot: a border picture takes its place (as much of it as it is wide), so
+     that what the window holds keeps its room */
+  --panel-padding: max(0px, 16px - var(--panel-border-width));
   font: 16px/1.4 var(--font-ui);
   color: var(--text);
 }
@@ -187,6 +219,8 @@ button {
 
 button:active { background: var(--accent-strong); }
 button:disabled { opacity: 0.6; }
+/* What a keyboard reached shows a ring in the theme's color, whatever the surface under it. */
+:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
 
 /* --- login --- */
 #login-screen {
@@ -201,9 +235,9 @@ button:disabled { opacity: 0.6; }
   display: grid;
   gap: 8px;
   width: min(100%, 360px);
-  padding: 24px 20px;
+  padding: max(0px, 24px - var(--panel-border-width)) max(0px, 20px - var(--panel-border-width));
   border-radius: var(--radius-panel);
-  background: var(--surface);
+  background: var(--panel-fill);
   box-shadow: var(--shadow);
 }
 
@@ -240,12 +274,12 @@ button:disabled { opacity: 0.6; }
   padding: 4px 12px;
   border: 2px solid var(--border);
   border-radius: var(--radius-small);
-  background: var(--surface-raised);
+  background: var(--raised-fill);
   font-weight: 400;
   cursor: pointer;
 }
 #login-form .server-option:has(input:checked) { border-color: var(--accent); background: var(--surface-selected); }
-#login-form .server-option:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 1px; }
+#login-form .server-option:has(input:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
 #server-choice:disabled .server-option { opacity: 0.6; cursor: default; }
 .server-option input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
 .server-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; }
@@ -278,9 +312,9 @@ button:disabled { opacity: 0.6; }
   display: grid;
   gap: 8px;
   width: min(100%, 360px);
-  padding: 20px;
+  padding: max(0px, 20px - var(--panel-border-width));
   border-radius: var(--radius-panel);
-  background: var(--surface);
+  background: var(--panel-fill);
   box-shadow: var(--shadow);
 }
 
@@ -294,18 +328,18 @@ button:disabled { opacity: 0.6; }
   min-height: 56px;
   padding: 8px 14px;
   border: 2px solid var(--border);
-  background: var(--surface-raised);
+  background: var(--raised-fill);
   color: var(--text);
   font-weight: 400;
   text-align: left;
 }
 .game-world:active { background: var(--surface-pressed); }
 .game-world[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-selected); }
-.game-world:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.game-world:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
 .game-world strong { min-width: 0; overflow-wrap: anywhere; font-size: 16px; }
 .game-world small { flex: none; color: var(--text-muted); font-size: 13px; }
 #game-world-status { min-height: 1.4em; margin: 4px 0 0; text-align: center; font-size: 14px; }
-#game-world-form button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#game-world-form button.secondary { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 
 /* --- character creation --- */
 #creation-screen {
@@ -320,9 +354,9 @@ button:disabled { opacity: 0.6; }
   display: grid;
   gap: 8px;
   width: min(100%, 360px);
-  padding: 20px;
+  padding: max(0px, 20px - var(--panel-border-width));
   border-radius: var(--radius-panel);
-  background: var(--surface);
+  background: var(--panel-fill);
   box-shadow: var(--shadow);
 }
 
@@ -352,7 +386,7 @@ button:disabled { opacity: 0.6; }
 #creation-name:focus { outline: 0; border-color: var(--accent); }
 .creation-row { display: flex; align-items: center; gap: 8px; }
 .creation-row .creation-label { flex: 1; margin: 0; }
-.creation-row button, #creation-back { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+.creation-row button, #creation-back { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 #creation-style-count { min-width: 4em; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 #creation-colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
 
@@ -381,9 +415,9 @@ button:disabled { opacity: 0.6; }
   display: grid;
   gap: 8px;
   width: min(100%, 560px);
-  padding: 20px;
+  padding: max(0px, 20px - var(--panel-border-width));
   border-radius: var(--radius-panel);
-  background: var(--surface);
+  background: var(--panel-fill);
   box-shadow: var(--shadow);
 }
 
@@ -398,7 +432,7 @@ button:disabled { opacity: 0.6; }
   min-height: 0;
   padding: 8px 6px 10px;
   border: 2px solid var(--border);
-  background: var(--surface-raised);
+  background: var(--raised-fill);
   color: var(--text);
   font-weight: 400;
 }
@@ -411,7 +445,7 @@ button:disabled { opacity: 0.6; }
 #selection-empty, #selection-places { margin: 0; color: var(--text-muted); font-size: 14px; text-align: center; }
 .selection-row { display: flex; gap: 8px; }
 .selection-row button { flex: 1 1 0; }
-#selection-form button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#selection-form button.secondary { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 button.danger { background: var(--danger); }
 button.danger:active { background: var(--danger-strong); }
 #selection-delete-box { display: grid; gap: 8px; padding: 10px; border: 2px solid var(--danger-border); border-radius: var(--radius); background: var(--danger-surface); }
@@ -419,7 +453,7 @@ button.danger:active { background: var(--danger-strong); }
 #selection-delete-name {
   width: 100%; min-height: 48px; padding: 0 12px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input);
 }
-#selection-password-box { display: grid; gap: 6px; padding: 10px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+#selection-password-box { display: grid; gap: 6px; padding: 10px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--raised-fill); }
 #selection-password-box label { font-size: 14px; font-weight: 600; }
 #selection-password-box input {
   width: 100%; min-height: 48px; padding: 0 12px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input);
@@ -462,10 +496,9 @@ button.danger:active { background: var(--danger-strong); }
 }
 
 #player-card { position: relative; display: block; padding: 6px 10px 8px; min-width: 150px; min-height: 0; text-align: left; font-weight: 400; pointer-events: auto; }
-#player-card:active { background: color-mix(in srgb, var(--overlay) 85%, transparent); }
 #hp-bar, #mp-bar, #experience-bar { display: block; }
 /* MP and experience: two thin bars under the HP bar, without numbers (those are the status window's). */
-#mp-bar, #experience-bar { height: 4px; margin-top: 3px; border-radius: 2px; background: color-mix(in srgb, var(--text-on-overlay) 20%, transparent); overflow: hidden; }
+#mp-bar, #experience-bar { height: 4px; margin-top: 3px; border-radius: 2px; background: var(--hud-bar-track); overflow: hidden; }
 #mp-fill, #experience-fill { display: block; height: 100%; width: 0; transition: width 0.2s; }
 #mp-fill { background: var(--mp); }
 #experience-fill { background: var(--experience); }
@@ -492,12 +525,13 @@ button.danger:active { background: var(--danger-strong); }
   position: relative;
   height: 16px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--text-on-overlay) 20%, transparent);
+  background: var(--hud-bar-track);
   overflow: hidden;
 }
 
 #hp-fill { position: absolute; inset: 0 auto 0 0; width: 100%; background: var(--hp); transition: width 0.2s; }
-#hp-text { position: absolute; inset: 0; font: 600 11px/16px var(--font-ui); text-align: center; }
+#hp-text { position: absolute; inset: 0; font: 600 11px/16px var(--font-ui); text-align: center; color: var(--text-on-overlay);
+  text-shadow: var(--text-shadow); }
 #coins { padding: 6px 12px; font-weight: 600; font-size: 14px; }
 #coins::before { content: "● "; color: var(--highlight); }
 
@@ -515,7 +549,6 @@ button.danger:active { background: var(--danger-strong); }
   overflow: hidden;
 }
 
-#minimap:active { background: var(--overlay-hud); }
 #minimap-canvas { display: block; width: 100%; height: 100%; border-radius: 9px; image-rendering: pixelated; }
 #minimap-title { display: none; }
 
@@ -531,9 +564,9 @@ button.danger:active { background: var(--danger-strong); }
   gap: 8px;
   width: min(calc(100vw - 16px), 640px);
   height: min(calc(100vw - 16px + 116px), calc(100vh - 16px - var(--safe-top) - var(--safe-bottom)), 760px);
-  padding: 10px 12px 12px;
+  padding: max(0px, 10px - var(--panel-border-width)) max(0px, 12px - var(--panel-border-width)) max(0px, 12px - var(--panel-border-width));
   border-radius: var(--radius-large);
-  background: var(--surface);
+  background: var(--panel-fill);
   box-shadow: var(--shadow);
   transform: translate(-50%, -50%);
   user-select: none;
@@ -541,7 +574,7 @@ button.danger:active { background: var(--danger-strong); }
 }
 #minimap-window[hidden] { display: none; }
 #minimap-window:focus { outline: none; }
-#minimap-window:focus-visible { outline: 3px solid var(--accent); }
+#minimap-window:focus-visible { outline: 3px solid var(--focus-ring); }
 #minimap-window header { display: flex; justify-content: space-between; align-items: center; }
 #minimap-window h2 { margin: 0; font-size: 15px; color: var(--accent-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #minimap-window .close { min-width: 44px; min-height: 44px; margin: -6px -6px -6px 0; padding: 0 14px; background: none; color: var(--text); }
@@ -727,7 +760,6 @@ button.danger:active { background: var(--danger-strong); }
   background: var(--overlay-hud);
 }
 
-.shortcut:active { background: color-mix(in srgb, var(--overlay) 90%, transparent); }
 /* An empty place before a shortcut: an outline that holds the later ones where they were. */
 .shortcut.empty { background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-on-overlay) 22%, transparent); }
 .shortcut canvas { width: 32px; height: 32px; image-rendering: pixelated; pointer-events: none; }
@@ -745,6 +777,7 @@ button.danger:active { background: var(--danger-strong); }
   bottom: 1px;
   font-size: 12px;
   font-weight: 700;
+  color: var(--text-on-overlay);
   text-shadow: 0 0 2px var(--outline), 0 0 2px var(--outline);
   pointer-events: none;
 }
@@ -762,6 +795,7 @@ button.danger:active { background: var(--danger-strong); }
   font-weight: 700;
   text-align: center;
   text-transform: uppercase;
+  text-shadow: 0 0 2px var(--outline), 0 0 2px var(--outline);   /* readable on whatever HUD piece */
   pointer-events: none;
 }
 
@@ -814,11 +848,10 @@ button.danger:active { background: var(--danger-strong); }
   padding: 6px 8px 7px; border-radius: var(--radius-small); background: var(--overlay-hud); text-align: left;
   font-weight: 400; text-shadow: var(--text-shadow);
 }
-#party-list:active { background: color-mix(in srgb, var(--overlay) 85%, transparent); }
 #party-rows { display: grid; gap: 5px; }
 .party-row { display: block; min-width: 0; }
 .party-row .name { display: block; overflow: hidden; font: 600 12px/1.2 var(--font-ui); text-overflow: ellipsis; white-space: nowrap; }
-.party-row .bar { display: block; height: 5px; margin-top: 2px; border-radius: 3px; background: color-mix(in srgb, var(--text-on-overlay) 20%, transparent); overflow: hidden; }
+.party-row .bar { display: block; height: 5px; margin-top: 2px; border-radius: 3px; background: var(--hud-bar-track); overflow: hidden; }
 .party-row .fill { display: block; height: 100%; background: var(--hp); transition: width 0.2s; }
 /* A member out of sight: its HP is the last the server told. One offline or on another map: no bar, dimmed. */
 .party-row.stale .fill { opacity: 0.55; }
@@ -1022,9 +1055,9 @@ button.danger:active { background: var(--danger-strong); }
   bottom: calc(10px + var(--safe-bottom));
   max-width: 560px;
   margin: 0 auto;
-  padding: 14px 16px 16px;
+  padding: max(0px, 14px - var(--panel-border-width)) var(--panel-padding) var(--panel-padding);
   border-radius: var(--radius-large);
-  background: var(--surface);
+  background: var(--panel-fill);
   box-shadow: var(--shadow);
   user-select: text;
   -webkit-user-select: text;
@@ -1056,7 +1089,7 @@ button.danger:active { background: var(--danger-strong); }
   padding: 0;
   border: 2px solid var(--border);
   border-radius: var(--radius-small);
-  background: var(--surface-raised);
+  background: var(--raised-fill);
 }
 
 .item-slot:active { background: var(--surface-pressed); }
@@ -1098,7 +1131,7 @@ button.danger:active { background: var(--danger-strong); }
 .item-facts li[data-fact="weight"], .item-facts li[data-fact="effect"] { background: none; border: 1px solid var(--border); font-weight: 400; }
 #bag-buttons, #shop-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 #bag-buttons button, #shop-buttons button { flex: 1 1 auto; }
-#bag-buttons button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#bag-buttons button.secondary { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 
 /* --- status and quests --- */
 .window { user-select: none; -webkit-user-select: none; max-height: 78vh; overflow: auto; }
@@ -1143,7 +1176,7 @@ button.danger:active { background: var(--danger-strong); }
   -webkit-mask-image: linear-gradient(to right, transparent, currentColor 28px, currentColor calc(100% - 28px), transparent);
   mask-image: linear-gradient(to right, transparent, currentColor 28px, currentColor calc(100% - 28px), transparent);
 }
-#skills-tabs button { flex: none; min-height: 40px; padding: 0 12px; background: var(--surface-raised); color: var(--text);
+#skills-tabs button { flex: none; min-height: 40px; padding: 0 12px; background: var(--raised-fill); color: var(--text);
   border: 2px solid var(--border); font-size: 14px; white-space: nowrap; }
 #skills-tabs button[aria-selected="true"] { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
 /* The window keeps its points, its raise and its spells in view: the list of skills scrolls between them. */
@@ -1154,7 +1187,7 @@ button.danger:active { background: var(--danger-strong); }
 .skill-row { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
 .skill-pick { flex: 1 1 auto; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center;
   gap: 10px; min-width: 0; min-height: 52px; padding: 6px 10px; border: 2px solid var(--border);
-  background: var(--surface-raised); color: var(--text); font-weight: 400; text-align: left; }
+  background: var(--raised-fill); color: var(--text); font-weight: 400; text-align: left; }
 .skill-pick canvas { width: 32px; height: 32px; image-rendering: pixelated; }
 .skill-text { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .skill-text strong { font-size: 15px; }
@@ -1166,7 +1199,7 @@ button.danger:active { background: var(--danger-strong); }
 .skill-active { justify-self: start; padding: 1px 8px; border-radius: 999px; background: var(--skill-active);
   color: var(--text-on-accent); font-size: 12px; font-weight: 700; }
 .skill-shortcut { flex: 0 0 auto; max-width: 34%; min-height: 44px; padding: 0 10px; font-size: 13px; overflow-wrap: anywhere; }
-.skill-shortcut[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); border: 2px solid var(--accent); }
+.skill-shortcut[aria-pressed="true"] { background: var(--raised-fill); color: var(--text); border: 2px solid var(--accent); }
 #skills-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
 #skills-numbers { flex: 1 1 auto; min-width: 0; }
 #skills-job { margin: 0; color: var(--text-secondary); font-size: 14px; }
@@ -1211,7 +1244,7 @@ button.danger:active { background: var(--danger-strong); }
   padding: 2px 0; border-top: 1px solid var(--border); }
 #setting-zoom-label { flex: 1 1 auto; }
 #setting-zoom-steps { display: flex; align-items: center; gap: 4px; }
-#setting-zoom button { min-height: 44px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#setting-zoom button { min-height: 44px; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 #setting-zoom-steps button { width: 44px; padding: 0; font-size: 22px; line-height: 1; }
 #setting-zoom-reset { padding: 0 14px; }
 #setting-zoom button:disabled { opacity: 0.4; }
@@ -1219,7 +1252,7 @@ button.danger:active { background: var(--danger-strong); }
 #settings-sound-note { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--accent-surface); color: var(--accent-strong); font-size: 14px; }
 .settings-help { margin: 8px 0 0; color: var(--text-muted); font-size: 13px; }
 #settings-session { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 2px solid var(--border); }
-#settings-session button { flex: 1 1 auto; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#settings-session button { flex: 1 1 auto; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 /* --- party window: the members, the kick asked first, the sharing, leaving --- */
 #party { max-width: 480px; }
 #party-none { margin: 4px 0 8px; color: var(--text-muted); }
@@ -1230,7 +1263,7 @@ button.danger:active { background: var(--danger-strong); }
 #party-members { display: grid; gap: 6px; margin: 4px 0 10px; padding: 0; list-style: none; }
 #party-members li {
   display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 6px 4px 12px;
-  border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-raised);
+  border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--raised-fill);
 }
 #party-members li > span { flex: 1 1 auto; min-width: 0; }
 #party-members strong { display: block; overflow-wrap: anywhere; }
@@ -1238,29 +1271,29 @@ button.danger:active { background: var(--danger-strong); }
 #party-members li:is(.offline, .elsewhere) strong { color: var(--text-secondary); font-weight: 500; }
 #party-members li.dead small { color: var(--party-dead); font-weight: 600; }
 #party-members .leader { flex: none; color: var(--accent-strong); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
-#party-members button { flex: none; min-height: 36px; padding: 0 12px; background: var(--surface-raised); color: var(--danger); border: 2px solid var(--border); font-size: 14px; }
+#party-members button { flex: none; min-height: 36px; padding: 0 12px; background: var(--raised-fill); color: var(--danger); border: 2px solid var(--border); font-size: 14px; }
 #party-kick { margin: 0 0 10px; padding: 10px 12px; border: 2px solid var(--danger-border); border-radius: var(--radius); background: var(--danger-surface); }
 #party-kick p { margin: 0 0 8px; font-weight: 600; }
 #party-kick div { display: flex; gap: 8px; }
 #party-kick button { flex: 1 1 0; }
-#party-kick button.secondary, #party-leave { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#party-kick button.secondary, #party-leave { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 #party-leave { display: block; width: 100%; margin-top: 12px; }
 /* --- player menu --- */
 #player-menu { max-width: 420px; }
 #player-menu-facts { margin: -4px 0 12px; color: var(--text-secondary); }
 #player-menu-buttons { display: grid; gap: 8px; }
-#player-menu-buttons button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#player-menu-buttons button.secondary { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 #keys-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 4px 0 4px; align-items: baseline; }
 #keys-list dt { white-space: nowrap; }
 #keys-list dd { margin: 0; }
 #keys-list kbd {
   display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 2px solid var(--border); border-bottom-width: 3px;
-  border-radius: 6px; background: var(--surface-raised); font: 600 13px var(--font-ui); text-align: center;
+  border-radius: 6px; background: var(--raised-fill); font: 600 13px var(--font-ui); text-align: center;
 }
 #quests-empty { margin: 4px 0 8px; color: var(--text-muted); }
 #quests-list { display: grid; gap: 8px; }
 #quests-list h3 { margin: 6px 0 0; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
-.quest { border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-raised); }
+.quest { border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--raised-fill); }
 .quest summary { min-height: 44px; padding: 10px 12px; font-weight: 700; cursor: pointer; }
 .quest.finished summary { font-weight: 500; color: var(--text-secondary); }
 .quest div { padding: 0 12px 12px; display: grid; gap: 6px; font-size: 15px; }
@@ -1326,7 +1359,7 @@ button.danger:active { background: var(--danger-strong); }
 #trade h3 { margin: 0 0 4px; font-size: 14px; }
 #trade h3 small { display: block; font-weight: 400; color: var(--text-muted); }
 #trade-offers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
-.trade-offer { padding: 8px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); }
+.trade-offer { padding: 8px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--raised-fill); }
 .trade-offer.confirmed { border-color: var(--success-border); background: var(--success-surface); }
 .trade-offer.confirmed h3 small { color: var(--success); font-weight: 700; }
 .trade-offer ul { display: grid; gap: 2px; max-height: 24vh; margin: 0; padding: 0; overflow: auto; list-style: none; }
@@ -1351,21 +1384,23 @@ button.danger:active { background: var(--danger-strong); }
 #trade-pick-name { font-size: 15px; }
 #trade-amount, #trade-coins-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 #trade-amount button:not(#trade-add), #trade-coins-form button {
-  min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border);
+  min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border);
 }
 #trade-add { flex: 1 1 auto; min-height: 44px; }
 #trade-count { min-width: 2em; font-size: 18px; font-weight: 700; text-align: center; }
 #trade-coins-form label { font-size: 14px; font-weight: 600; }
 #trade-coins-input { flex: 1 1 6em; min-width: 0; min-height: 44px; padding: 0 10px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input); font-size: 16px; }
-#trade-buttons { position: sticky; bottom: -16px; display: flex; gap: 8px; margin: 10px -16px -16px; padding: 10px 16px 16px; background: var(--surface); }
+#trade-buttons { position: sticky; bottom: calc(-1 * var(--panel-padding)); display: flex; gap: 8px;
+  margin: 10px calc(-1 * var(--panel-padding)) calc(-1 * var(--panel-padding));
+  padding: 10px var(--panel-padding) var(--panel-padding); background: var(--panel-fill); }
 #trade-buttons button { flex: 1 1 0; }
-#trade-buttons button.secondary { flex: 0 1 auto; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#trade-buttons button.secondary { flex: 0 1 auto; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 #trade-buttons button:disabled { opacity: 0.55; }
 #trade-agree:not(:disabled) { background: var(--success); }
 
 /* --- shop --- */
 #shop-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 10px; }
-#shop-modes button { min-height: 44px; padding: 0 16px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#shop-modes button { min-height: 44px; padding: 0 16px; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 #shop-modes button[aria-selected="true"] { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
 #shop-coins { margin-left: auto; font-weight: 700; color: var(--accent-strong); white-space: nowrap; }
 #shop-slots { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
@@ -1383,7 +1418,7 @@ button.danger:active { background: var(--danger-strong); }
 .item-slot.unaffordable .price { color: var(--price-unaffordable); }
 #shop-slots .item-slot .amount { top: 1px; bottom: auto; }
 #shop-amount { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-#shop-amount button { min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#shop-amount button { min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 #shop-count { min-width: 2.5em; font-size: 18px; font-weight: 700; text-align: center; }
 /* A button off keeps the focus a keyboard or a screen reader gave it: it is marked so, not disabled. */
 #shop-buttons button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
@@ -1417,11 +1452,11 @@ button.danger:active { background: var(--danger-strong); }
   max-width: 420px;
   max-height: calc(100% - 24px - var(--safe-top) - var(--safe-bottom));
   margin: 0 auto;
-  padding: 12px 16px 16px;
+  padding: max(0px, 12px - var(--panel-border-width)) max(0px, 16px - var(--panel-border-width)) max(0px, 16px - var(--panel-border-width));
   overflow: auto;
   overscroll-behavior: contain;
   border-radius: var(--radius-large);
-  background: var(--surface);
+  background: var(--panel-fill);
   color: var(--text);
   box-shadow: var(--shadow);
 }
@@ -1461,7 +1496,7 @@ button.danger:active { background: var(--danger-strong); }
 }
 
 #dialog-buttons { display: grid; gap: 8px; margin-top: 10px; }
-#dialog-buttons button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#dialog-buttons button.secondary { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 #dialog-buttons button.leave { border-style: dashed; color: var(--text-muted); }
 /* The option of a choice that Enter or Space would pick: shown where there is a keyboard, or once an arrow
    was pressed. On a computer's screen each option also shows its number key. */
@@ -1548,7 +1583,7 @@ button.danger:active { background: var(--danger-strong); }
 #storage-hint { margin: 0; color: var(--text-muted); font-size: 14px; text-align: center; }
 #storage-pick-name { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #storage-amount { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-#storage-amount button:not(#storage-move) { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#storage-amount button:not(#storage-move) { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 #storage-amount button:disabled { opacity: 0.55; }
 #storage-move { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 8px; }
 #storage-count { flex: 0 1 4.6em; width: 4.6em; min-width: 3em; min-height: 44px; padding: 0 4px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input); font-size: 18px; font-weight: 700; text-align: center; }
@@ -1585,7 +1620,7 @@ button.link:active { background: var(--surface-pressed); }
   padding: 0;
   border: 0;
   border-radius: var(--radius-large);
-  background: var(--surface);
+  background: var(--panel-fill);
   color: var(--text);
   box-shadow: var(--shadow);
   font-family: var(--font-ui);
@@ -1604,13 +1639,13 @@ button.link:active { background: var(--surface-pressed); }
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-#license-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#license-body:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 #license-body p { margin: 8px 0; }
 #license-body h3 { margin: 16px 0 4px; font-size: 15px; color: var(--accent-strong); }
 #license-body a { color: var(--accent-strong); }
 #license-body small { color: var(--text-secondary); }
 .license-warranty { color: var(--text-secondary); }
-.license-credit { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--surface-raised); }
+.license-credit { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--raised-fill); }
 .license-credit h4 { margin: 0 0 4px; font-size: 14px; }
 .license-credit dl { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 2px 10px; margin: 0; }
 .license-credit dt { color: var(--text-secondary); }
@@ -1625,7 +1660,7 @@ button.link:active { background: var(--surface-pressed); }
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-small);
-  background: var(--surface-raised);
+  background: var(--raised-fill);
 }
 #install-text { margin: 0; font-size: 14px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .install-row { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1641,7 +1676,7 @@ button.link:active { background: var(--surface-pressed); }
   padding: 0;
   border: 0;
   border-radius: var(--radius-large);
-  background: var(--surface);
+  background: var(--panel-fill);
   color: var(--text);
   box-shadow: var(--shadow);
   font-family: var(--font-ui);
@@ -1663,7 +1698,7 @@ button.link:active { background: var(--surface-pressed); }
   list-style: none;
   counter-reset: install-step;
 }
-#install-step-list:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#install-step-list:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .install-step {
   display: grid;
   grid-template-columns: auto 36px minmax(0, 1fr);
@@ -1677,7 +1712,7 @@ button.link:active { background: var(--surface-pressed); }
 .install-step + .install-step { border-top: 1px solid var(--border); }
 .install-step::before { content: counter(install-step) "."; min-width: 1.2em; font-weight: 600; color: var(--text-secondary); }
 .install-step-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius-small); color: var(--accent-strong); }
-.install-step-icon[data-icon] { background: var(--surface-raised); border: 1px solid var(--border); }
+.install-step-icon[data-icon] { background: var(--raised-fill); border: 1px solid var(--border); }
 .install-step-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .install-step-text { overflow-wrap: anywhere; }
 #install-steps-buttons { flex: none; display: grid; gap: 8px; padding: 10px 16px calc(10px + var(--safe-bottom)); border-top: 1px solid var(--border); }
@@ -1693,7 +1728,7 @@ button.link:active { background: var(--surface-pressed); }
   padding: 0;
   border: 0;
   border-radius: var(--radius-large);
-  background: var(--surface);
+  background: var(--panel-fill);
   color: var(--text);
   overflow: hidden;
 }
@@ -1713,7 +1748,7 @@ button.link:active { background: var(--surface-pressed); }
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-#news-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#news-body:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 #news-body p { margin: 6px 0; }
 #news-body p.blank { min-height: 1.45em; }
 #news-body hr { margin: 10px 0; border: 0; border-top: 1px solid var(--border); }
@@ -1731,7 +1766,7 @@ button.link:active { background: var(--surface-pressed); }
   overflow-wrap: anywhere;
 }
 #news-body button.news-link:active { background: var(--surface-pressed); }
-#news-question { flex: none; display: grid; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--surface-raised); }
+#news-question { flex: none; display: grid; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--raised-fill); }
 #news-question[hidden], #news-buttons[hidden], #news-body[hidden] { display: none; }
 #news-question p { margin: 0; font-size: 14px; }
 #news-ask { font-weight: 600; }
@@ -1756,7 +1791,7 @@ button.link:active { background: var(--surface-pressed); }
 #equipment { max-width: 420px; }
 #equipment header { gap: 8px; }
 #equipment header h2 { flex: 1 1 auto; margin: 0; }
-#equipment-outfits, #equipment-bag, #outfits-bag { min-height: 44px; padding: 0 12px; background: var(--surface-raised); color: var(--text);
+#equipment-outfits, #equipment-bag, #outfits-bag { min-height: 44px; padding: 0 12px; background: var(--raised-fill); color: var(--text);
   border: 2px solid var(--border); font-size: 14px; }
 /* The bag beside the window, opened from it: the button goes before the others of the header. */
 #outfits header { gap: 8px; }
@@ -1787,7 +1822,7 @@ button.link:active { background: var(--surface-pressed); }
   padding: 0;
   border: 2px solid var(--border);
   border-radius: var(--radius-small);
-  background: var(--surface-raised);
+  background: var(--raised-fill);
   color: var(--text-muted);
 }
 .equipment-box:active { background: var(--surface-pressed); }
@@ -1851,7 +1886,7 @@ button.link:active { background: var(--surface-pressed); }
 #outfits { max-width: 460px; }
 #outfit-number-row { display: flex; align-items: center; gap: 10px; margin: 2px 0 8px; }
 #outfit-number-row strong { flex: 1 1 auto; text-align: center; font-size: 16px; }
-#outfit-number-row button { min-width: 52px; min-height: 44px; background: var(--surface-raised); color: var(--text);
+#outfit-number-row button { min-width: 52px; min-height: 44px; background: var(--raised-fill); color: var(--text);
   border: 2px solid var(--border); }
 #outfit-empty { margin: 0 0 8px; color: var(--text-muted); font-size: 14px; }
 #outfit-items, #outfit-adding-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; }
@@ -1863,7 +1898,7 @@ button.link:active { background: var(--surface-pressed); }
 #outfits input[type="checkbox"] { width: 26px; height: 26px; margin: 0 4px 0 0; accent-color: var(--accent); }
 #outfit-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 #outfit-buttons button { flex: 1 1 auto; min-height: 44px; }
-#outfit-buttons button.secondary { background: var(--surface-raised); color: var(--text); border: 2px solid var(--border); }
+#outfit-buttons button.secondary { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 #outfit-buttons button:disabled { opacity: 0.55; }
 #outfit-adding { margin-top: 10px; padding-top: 8px; border-top: 2px solid var(--border); }
 #outfit-adding-title, #outfit-adding-none { margin: 0 0 6px; font-size: 14px; color: var(--text-secondary); }
@@ -1879,3 +1914,27 @@ button.link:active { background: var(--surface-pressed); }
 /* What a mouse drags: the item's icon under the pointer. */
 #drag-ghost { position: fixed; z-index: 20; width: 40px; height: 40px; margin: -20px 0 0 -20px; image-rendering: pixelated;
   pointer-events: none; opacity: 0.85; }
+
+/* --- a theme's pictures: the texture of each role over its color, and the border picture of the panels and of
+   the HUD pieces, cut in nine. Last in the sheet, so that they win over each piece's own background and border;
+   in the neutral look there is no picture and the border is 0 wide, as before. A panel makes room for its border
+   picture; a HUD piece draws it over its own edge (its border stays 0 wide), so that the HUD's places, worked out
+   for the pieces as they are, do not move. --- */
+:is(#login-form, #game-world-form, #creation-form, #selection-form, #minimap-window, #dialog, #bag, #shop, #trade,
+  #storage, .window, #item-card, #license, #install-steps, #news) {
+  border: var(--panel-border-width) solid transparent;
+  border-image: var(--panel-border-picture) var(--panel-border-slice) / var(--panel-border-width) / 0 var(--panel-border-repeat);
+  image-rendering: var(--texture-rendering);
+}
+:is(#player-card, #coins, #minimap, #open-quests, #open-equipment, #open-settings, #open-skills, #open-party,
+  #open-chat, #open-bag, #action-sit, #party-list),
+#shortcut-bar .shortcut:not(.empty) {
+  border: 0 solid transparent;
+  border-image: var(--hud-border-picture) var(--hud-border-slice) / var(--hud-border-width) / 0 var(--hud-border-repeat);
+  background: var(--hud-fill);
+  color: var(--text-on-hud);
+  text-shadow: var(--hud-text-shadow);
+  image-rendering: var(--texture-rendering);
+}
+:is(#player-card, #party-list, #shortcut-bar .shortcut:not(.empty)):active { background: var(--hud-surface-pressed); }
+#minimap:active { background: var(--hud-fill); }
