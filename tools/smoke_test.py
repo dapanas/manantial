@@ -1807,6 +1807,125 @@ def step_keyboard_walk(session, args):
             return "key %s moved the player from %s to %s" % (key, start, moved)
     raise Failure("the arrow keys did not move the player")
 
+KEY_WAYS = {"ArrowRight": (1, 0), "ArrowLeft": (-1, 0), "ArrowDown": (0, 1), "ArrowUp": (0, -1)}
+
+
+def record_drawn(session, ms):
+    """Starts recording, every frame for `ms`, where the local player is drawn (in tiles, fractions included, from
+    the camera, the zoom and the being's point on screen). Read back with drawn_track()."""
+    session.cdp.call("Runtime.evaluate", expression=(
+        "(() => { const seen = window.smokeDrawn = []; const id = window.webClient.player().id; "
+        "const end = performance.now() + %d; const next = () => { const c = window.webClient.camera(); "
+        "const z = window.webClient.zoom().shown; const p = window.webClient.beingPoint(id); "
+        "if (p) { const r = devicePixelRatio || 1; seen.push([(c.x + p.x * r / z) / 32 - 0.5, (c.y + (p.y * r) / z + 14) / 32 - 1]); } "
+        "if (performance.now() < end) requestAnimationFrame(next); }; next(); })()" % ms))
+
+
+def drawn_track(session):
+    return [tuple(t) for t in session.js("window.smokeDrawn")]
+
+
+def keys_walk(session, keys, held_s, what, late_tiles=1, then=None):
+    """Holds `keys` (one or two arrows) for held_s seconds (then: other keys held after, for held_s more), lets go
+    and checks the walk: drawn, the player never goes back along any way it walked, and it ends at most late_tiles
+    past the tile it was entering when the keys were let go. Returns (start, end)."""
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+    start = position(session)
+    record_drawn(session, int((held_s * (2 if then else 1) + 3) * 1000))
+    phases = [keys] + ([then] if then else [])
+    for n, held in enumerate(phases):
+        for key in held:
+            session.key(key, True)
+        session.wait(held_s)
+        if n + 1 < len(phases):
+            for key in held:
+                if key not in phases[n + 1]:
+                    session.key(key, False)
+        else:
+            entering = session.read("player()")
+            for key in held:
+                session.key(key, False)
+    released = (entering["x"], entering["y"])
+    way = [0, 0]
+    for key in phases[-1]:
+        way[0] += KEY_WAYS[key][0]
+        way[1] += KEY_WAYS[key][1]
+    session.until("the player to stand still after %s" % what, lambda: not session.read("player()")["moving"], 8)
+    session.wait(0.6)
+    end = position(session)
+    track = drawn_track(session)
+    ways = set()
+    for held in phases:
+        for key in held:
+            ways.add(KEY_WAYS[key])
+    for axis in (0, 1):
+        signs = {w[axis] for w in ways if w[axis]}
+        for sign in signs:
+            if -sign in signs:
+                continue                       # walked both ways along this axis: nothing to check
+            worst = max(((track[i][axis] - track[i + 1][axis]) * sign for i in range(len(track) - 1)), default=0)
+            if worst > 0.05:
+                raise Failure("%s: the player was drawn going back %.2f tiles along %s; drawn %s" % (
+                    what, worst, "x" if axis == 0 else "y", [(round(a, 2), round(b, 2)) for a, b in track[::6]]))
+    for axis in (0, 1):
+        if way[axis]:
+            past = (end[axis] - released[axis]) * way[axis]
+            if past < -0.01 or past > late_tiles:
+                raise Failure("%s: let go entering %s, the player ended on %s (%d tiles past)" % (what, released, end, past))
+    return start, end
+
+
+def step_keys_release(session, args):
+    """Letting the arrows go ends the walk on the tile the player is entering or the next one, never behind: a
+    held arrow, a short press, two arrows at once, a turn to another arrow and a walk into a wall, at the speed of
+    the network here and with the walk's answers and the pings 300 ms late (a tunnel); the server then has the player
+    where the client shows it. The Mana client walks a tile at a time and lets the step end."""
+    clear_windows(session)
+    close_chat(session)
+    result = []
+    session.desktop(True)
+    try:
+        for keys, held, what in ((("ArrowRight",), 1.2, "a held arrow"), (("ArrowLeft",), 0.06, "a short press"),
+                                 (("ArrowLeft",), 1.2, "a held arrow back"), (("ArrowDown", "ArrowRight"), 0.8, "two arrows"),
+                                 (("ArrowUp", "ArrowLeft"), 0.8, "two arrows back")):
+            start, end = keys_walk(session, keys, held, what)
+            result.append("%s: %s to %s" % (what, start, end))
+        start, end = keys_walk(session, ("ArrowRight",), 0.6, "a turn", then=("ArrowDown",))
+        result.append("a turn: %s to %s" % (start, end))
+        # Into a wall: the border of the map, kept walking at.
+        here = position(session)
+        key = "ArrowUp"
+        start, end = keys_walk(session, (key,), 0.25 * (here[1] + 2) + 1.0, "into a wall")
+        result.append("into a wall: %s to %s" % (start, end))
+        start, end = keys_walk(session, ("ArrowDown",), 0.9, "away from the wall")
+        # A tunnel: the walk's answers and the pings 300 ms late.
+        session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE', 'SMSG_SERVER_PING'], 300)")
+        try:
+            session.js("window.webClient.ping()")
+            session.until("the round trip measured", lambda: session.read("connection()")["roundTrip"] >= 280, 4)
+            late = 1 + math.ceil(session.read("connection()")["roundTrip"] / 150)
+            for keys, held, what in ((("ArrowRight",), 1.2, "a held arrow, 300 ms late"),
+                                     (("ArrowLeft",), 0.06, "a short press, 300 ms late"),
+                                     (("ArrowLeft",), 1.0, "a held arrow back, 300 ms late")):
+                start, end = keys_walk(session, keys, held, what, late_tiles=late)
+                result.append("%s: %s to %s" % (what, start, end))
+        finally:
+            session.js("window.webClient.delayMapPackets([], 0)")
+        # Where the server has the player: the lost connection brings it back there.
+        shown = position(session)
+        session.js("window.webClient.dropConnection()")
+        back_in_game(session, "the lost connection after walking by the arrows")
+        session.until("the player to stand still", lambda: not session.read("player()")["moving"], 6)
+        if position(session) != shown:
+            raise Failure("the client showed the player on %s, the server has it on %s" % (shown, position(session)))
+        result.append("the server had it where it was shown, %s" % (shown,))
+    finally:
+        session.desktop(False)
+    while session.read("connection()")["legWaitMs"] > 1000:
+        session.js("window.webClient.ping()")
+        session.wait(0.2)
+    return "; ".join(result)
+
 
 # --- keys of a computer ----------------------------------------------------------------------------------
 # The Mana client's keys (keyboardconfig.cpp) for the actions this client has. Real key presses go through the
@@ -18099,6 +18218,7 @@ STEPS = [
     Step("login", step_login, "core"),
     Step("walk by touch", step_touch_walk, "walking"),
     Step("walk by keyboard", step_keyboard_walk, "walking keys"),
+    Step("keys release", step_keys_release, "walking keys"),
     Step("windows", step_windows, "windows"),
     Step("sit", step_sit, "walking"),
     Step("particles", step_effect, "effects"),
