@@ -532,11 +532,17 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   search finds its way to (`GameMap.legOf`, with `serverPath`): tmwAthena refuses, without a word, a walk its
   search finds no path for (one of more than 47 steps by its own path, which may take more steps than the
   client's shortest; or round more than its search looks at), so the leg is shortened along the client's path
-  until the server takes it. A leg the server does not answer in 800 ms is asked once more, then given up (before,
-  a walk of several legs asked for the same leg again every 800 ms for good); what was pending (talking, picking
-  up, attacking) goes on from where the player is, as before.
+  until the server takes it (looked for down by 8 steps and then up within those 8: some ten searches at most, and
+  none for the same leg asked again). A leg the server does not answer is asked once more, then given up quietly
+  (before, a walk of several legs asked for the same leg again every 800 ms for good): tmwAthena never answers a
+  walk it refuses, but since the client asks only for legs the server's search takes, no answer means a slow
+  link, not "no way". How long a leg waits follows the link: at least 800 ms, and three round trips and a diagonal
+  step more (the round trip of the pings, `CMSG_MAP_PING` and `SMSG_SERVER_PING`, one when the game is entered and
+  every 10 s, taken at once when it grows and eased when it shrinks; the server answers a new destination taken
+  while walking when its step ends). An answer that comes after all (within 15 s) brings the walk on, a long one to
+  its end. What was pending (talking, picking up, attacking) goes on from where the player is, as before.
 - Where a tap (or a guiding finger) points at a tile no path leads to (a walled-in spot, the far side of a river
-  beyond the 48 tiles the client looks), and where the server refused a walk twice, the walk marker shows there
+  beyond the 48 tiles the client looks), or one the server's search would refuse every leg to, the walk marker shows there
   crossed out, in `--walk-marker-refused`, for 0.7 s, with a short shake (none where the device asks for reduced
   motion); nothing is sent. No text: the marker says it where the finger is.
 - Every being, the local player too, walks the path the server walks it along: tmwAthena's own path search
