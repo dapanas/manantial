@@ -13473,7 +13473,10 @@ NEUTRAL_PROBE = r"""(async () => {
     'settingZoomOut']) {
     const look = window.webClient.controlLook ? window.webClient.controlLook(name) : null;
     if (!look) { pictures.push(`${name}: no look`); continue; }
-    if (look.texture || look.borderPicture || look.borderWidths.some((w) => w > 0)) pictures.push(`${name}: ${JSON.stringify(look)}`);
+    const raised = name === 'settingZoomOut';      // a secondary button keeps its line of --border
+    if (look.texture || look.borderPicture || (!raised && look.borderWidths.some((w) => w > 0))) {
+      pictures.push(`${name}: ${JSON.stringify(look)}`);
+    }
   }
   return { defaults: Object.keys(defaults), changed, sheets, gameColors: [...gameColors], found, contrast, pictures,
     hasTheme: typeof window.webClient.theme === 'function' };
@@ -13632,7 +13635,8 @@ def step_theme_pictures(session, args):
     """A theme's pictures: the test world's theme gives the panels, what is raised on them and the HUD pieces a
     texture, and the panels and the HUD pieces a border picture (docs/theme.md). Each picture loads from the
     game's folder; each control of PICTURED_CONTROLS shows its texture at a whole multiple of the picture's size
-    with its pixels kept sharp, and its border picture as wide as the theme says; on screen, the bag's padding
+    with its pixels kept sharp, and its border picture as wide as the theme says (a panel making room for it, a
+    HUD piece drawing it over its own edge, its size unchanged); on screen, the bag's padding
     shows the grain and its edge the border picture. Every color written on a texture keeps its contrast with
     its average color and every pixel of it (TEXTURE_TEXTS), and a control reached with Tab shows its focus ring
     in --focus-ring, at least 3:1 against every pixel of the panel's texture."""
@@ -13683,22 +13687,31 @@ def step_theme_pictures(session, args):
             wide = session.read("themeLength(%s)" % json.dumps(border.replace("-picture", "-width")))
             if look["borderPicture"] != pictures[border]:
                 found.append("%s: border picture %r, not %s" % (control, look["borderPicture"], pictures[border]))
-            if not wide or any(abs(w - wide) > 0.01 for w in look["borderWidths"]):
-                found.append("%s: border %r wide, not %r" % (control, look["borderWidths"], wide))
+            drawn = [float(v[:-2]) for v in look["borderPictureWidth"].split() if v.endswith("px")]
+            if not wide or not drawn or any(abs(w - wide) > 0.01 for w in drawn):
+                found.append("%s: border picture drawn %r wide, not %r" % (control, look["borderPictureWidth"], wide))
+            # A panel makes room for it; a HUD piece draws it over its own edge and keeps its size.
+            room = wide if border == "--panel-border-picture" else 0
+            if any(abs(w - room) > 0.01 for w in look["borderWidths"]):
+                found.append("%s: a border %r wide, not %r" % (control, look["borderWidths"], room))
         return found
 
     seen = []
+    in_bag, in_settings = ("bagWindow", "bagItem:0"), ("settingsWindow", "settingZoomOut")
     for control, texture, border in PICTURED_CONTROLS:
-        if control.startswith("bag"):
-            continue
-        if control.startswith("setting"):
+        if control in in_bag + in_settings:
             continue
         problems += check(control, texture, border)
         seen.append(control)
     session.tap_control("bag")
     session.until("the bag to open", lambda: window_open(session, "bag"), 4)
+    # An item slot of something not worn (a worn one is tinted, without the texture).
+    plain = next((i for i, entry in enumerate(session.read("bag()")["items"]) if not entry["equipped"]), None)
+    if plain is None:
+        raise Failure("the bag holds nothing that is not worn")
     for control, texture, border in PICTURED_CONTROLS:
-        if control in ("bagWindow", "bagItem:0"):
+        if control in in_bag:
+            control = control.replace(":0", ":%d" % plain)
             problems += check(control, texture, border)
             seen.append(control)
     # On screen: the bag's padding shows the texture's grain (several colors in a plain strip of it), its edge the
@@ -13720,7 +13733,7 @@ def step_theme_pictures(session, args):
     session.tap_control("settings")
     session.until("the settings to open", lambda: window_open(session, "settings"), 4)
     for control, texture, border in PICTURED_CONTROLS:
-        if control.startswith("setting"):
+        if control in in_settings:
             problems += check(control, texture, border)
             seen.append(control)
     # The focus ring: Tab until a control of the settings window has the focus.
