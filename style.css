@@ -180,9 +180,9 @@
   --panel-fill: var(--surface-texture) 0 0 / var(--surface-texture-size) padding-box var(--surface);
   --raised-fill: var(--surface-raised-texture) 0 0 / var(--surface-raised-texture-size) padding-box var(--surface-raised);
   --hud-fill: var(--hud-texture) 0 0 / var(--hud-texture-size) padding-box var(--hud-surface);
-  /* a window's padding at its sides and foot: a border picture takes its place (as much of it as it is wide), so
-     that what the window holds keeps its room */
-  --panel-padding: max(0px, 16px - var(--panel-border-width));
+  /* a window's padding at its sides and foot: a border picture takes its place (as much of it as it is wide, down
+     to 6 px left between it and what the window holds), so that what the window holds keeps its room */
+  --panel-padding: max(6px, 16px - var(--panel-border-width));
   font: 16px/1.4 var(--font-ui);
   color: var(--text);
 }
@@ -235,7 +235,7 @@ button:disabled { opacity: 0.6; }
   display: grid;
   gap: 8px;
   width: min(100%, 360px);
-  padding: max(0px, 24px - var(--panel-border-width)) max(0px, 20px - var(--panel-border-width));
+  padding: max(8px, 24px - var(--panel-border-width)) max(8px, 20px - var(--panel-border-width));
   border-radius: var(--radius-panel);
   background: var(--panel-fill);
   box-shadow: var(--shadow);
@@ -312,7 +312,7 @@ button:disabled { opacity: 0.6; }
   display: grid;
   gap: 8px;
   width: min(100%, 360px);
-  padding: max(0px, 20px - var(--panel-border-width));
+  padding: max(8px, 20px - var(--panel-border-width));
   border-radius: var(--radius-panel);
   background: var(--panel-fill);
   box-shadow: var(--shadow);
@@ -354,7 +354,7 @@ button:disabled { opacity: 0.6; }
   display: grid;
   gap: 8px;
   width: min(100%, 360px);
-  padding: max(0px, 20px - var(--panel-border-width));
+  padding: max(8px, 20px - var(--panel-border-width));
   border-radius: var(--radius-panel);
   background: var(--panel-fill);
   box-shadow: var(--shadow);
@@ -415,7 +415,7 @@ button:disabled { opacity: 0.6; }
   display: grid;
   gap: 8px;
   width: min(100%, 560px);
-  padding: max(0px, 20px - var(--panel-border-width));
+  padding: max(8px, 20px - var(--panel-border-width));
   border-radius: var(--radius-panel);
   background: var(--panel-fill);
   box-shadow: var(--shadow);
@@ -564,7 +564,7 @@ button.danger:active { background: var(--danger-strong); }
   gap: 8px;
   width: min(calc(100vw - 16px), 640px);
   height: min(calc(100vw - 16px + 116px), calc(100vh - 16px - var(--safe-top) - var(--safe-bottom)), 760px);
-  padding: max(0px, 10px - var(--panel-border-width)) max(0px, 12px - var(--panel-border-width)) max(0px, 12px - var(--panel-border-width));
+  padding: max(6px, 10px - var(--panel-border-width)) max(6px, 12px - var(--panel-border-width)) max(6px, 12px - var(--panel-border-width));
   border-radius: var(--radius-large);
   background: var(--panel-fill);
   box-shadow: var(--shadow);
@@ -1055,7 +1055,7 @@ button.danger:active { background: var(--danger-strong); }
   bottom: calc(10px + var(--safe-bottom));
   max-width: 560px;
   margin: 0 auto;
-  padding: max(0px, 14px - var(--panel-border-width)) var(--panel-padding) var(--panel-padding);
+  padding: max(6px, 14px - var(--panel-border-width)) var(--panel-padding) var(--panel-padding);
   border-radius: var(--radius-large);
   background: var(--panel-fill);
   box-shadow: var(--shadow);
@@ -1452,7 +1452,7 @@ button.danger:active { background: var(--danger-strong); }
   max-width: 420px;
   max-height: calc(100% - 24px - var(--safe-top) - var(--safe-bottom));
   margin: 0 auto;
-  padding: max(0px, 12px - var(--panel-border-width)) max(0px, 16px - var(--panel-border-width)) max(0px, 16px - var(--panel-border-width));
+  padding: max(6px, 12px - var(--panel-border-width)) max(6px, 16px - var(--panel-border-width)) max(6px, 16px - var(--panel-border-width));
   overflow: auto;
   overscroll-behavior: contain;
   border-radius: var(--radius-large);
