@@ -786,6 +786,19 @@ _Avoid_: blocked tiles, walls, walkability
 The tiles a being walks through, one after another, to reach its destination.
 _Avoid_: route, way
 
+**Leg**:
+The part of a long walk the client asks the server for at once: at most 40 steps of the path, ending on a tile the
+server's own search finds its way to (it refuses, without a word, a walk it finds no path for: one of more than
+47 steps, or round more than its search looks at). One the server does not answer is asked once more, and then
+given up.
+_Avoid_: stretch, segment, hop
+
+**Walk marker**:
+The ring that shows for a moment on the tile the player tapped to walk to. Crossed out, and in a color of its own,
+where no path leads there, or where the server refused the walk twice; it shakes a little, unless the device asks
+for reduced motion.
+_Avoid_: target marker (that is the ring under the target), cursor, destination pin
+
 **Zoom**:
 How many real pixels of the screen one pixel of the art takes: the automatic zoom plus the player's zoom step, a
 whole number, so the art stays sharp; only during a pinch, and the glide that settles one, is it between two. Only
