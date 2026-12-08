@@ -1002,6 +1002,13 @@ What stays on screen over the map while playing: the local player's name and bar
 the coins, the minimap, the party list and the buttons.
 _Avoid_: toolbar, top bar, dashboard
 
+**HUD piece**:
+Each part of the HUD that stands on a background of its own: the player card, the coins, the minimap, the
+HUD's buttons that open a window or the chat or sit, the shortcuts and the party list. A theme may give them a
+texture and a border picture. The chat lines and the notices over the map are not HUD pieces, nor are the
+action buttons (attack, pick up), which keep their own color.
+_Avoid_: chip, widget, HUD frame (a frame is a sprite's)
+
 **Minimap**:
 The small map of the HUD: the ground around the local player and a dot per being in sight, each kind in its
 own color (the local player, NPCs, monsters, other players, party members), and the portal signs and landmark
@@ -1067,7 +1074,7 @@ _Avoid_: portrait, avatar, thumbnail
 **Window**:
 A panel that opens over the map and closes again: bag, equipment, outfits, status, skills, quests, settings,
 party, shop, chat, keys, trade, storage, player menu, item card, monster card.
-_Avoid_: panel, modal, popup
+_Avoid_: panel (a window is one; not every panel is a window), modal, popup
 
 **Bag**:
 The window that shows the inventory.
@@ -1162,7 +1169,8 @@ for the actions this client has.
 _Avoid_: hotkey, keybinding, shortcut (that is an item on the shortcut bar)
 
 **Keys window**:
-The window that lists the keys that work and what each one does.
+The window that lists the keys that work and what each one does. `F1` (the Mana client's key) and `?` (the
+character, whatever keys a keyboard types it with) open and close it.
 _Avoid_: help window, cheat sheet, controls screen
 
 **Settings**:
@@ -1254,6 +1262,32 @@ One CSS custom property of `style.css`'s variables block that names a role of th
 a panel's surface, the text over the map, an administrator's name), never a material or a color: the page and
 the drawing on the canvas take every color, font, radius and shadow from these.
 _Avoid_: color token, design token, CSS variable (any custom property), palette entry
+
+**Panel**:
+A light surface the client lays text and controls on: the forms of the first screens, an NPC's dialog, every
+window but the chat (which is dark, over the map), the enlarged minimap, the license notice, the news and the
+install steps and card. What sits on a panel (a secondary button, a card, an item slot)
+is raised on it.
+_Avoid_: card (a card is the death card, the trade request, an item's or a monster's), box, sheet, dialog (that
+is an NPC's)
+
+**Texture**:
+A small picture of a theme, repeated edge to edge behind the panels, behind what is raised on them, or behind the
+HUD pieces, over the color of that role. It is drawn at a whole multiple of its size with its pixels kept sharp,
+so that pixel art stays pixel art.
+_Avoid_: background image (any CSS background), pattern, skin, wallpaper
+
+**Border picture**:
+A picture of a theme drawn as the edge of every panel, or of every HUD piece: cut in nine (four corners, four
+sides and the middle, which is left out), the corners drawn as they are and the sides stretched along the
+edges, as wide as the theme says.
+_Avoid_: frame (a frame is a sprite's), nine-patch, nine-slice, border (that is the line of the theme variable
+`--border`)
+
+**Focus ring**:
+The line around the control a keyboard reached (with Tab), in a theme variable of its own, so that it shows on
+whatever surface the theme gives.
+_Avoid_: outline (any CSS outline), focus highlight, selection (that is what was chosen)
 
 **Neutral look**:
 The client's own look: the defaults of the theme variables, what a game without a theme gets.
