@@ -32,8 +32,8 @@ source file a rule comes from:
 - The Mana World Athena server (https://git.themanaworld.org/tmw/tmwa, GPL-3.0-or-later and AGPL-3.0-or-later):
   what each packet means, the limits and waits the server enforces, and its answers.
 
-The test world (`test-world/`). Its map layouts, scripts and configuration are written for this repository and
-are under the client's license. It copies no file of another project: it refers by path, number or name to
+The test world (`test-world/`). Its map layouts, scripts and configuration, and the pictures of its theme (drawn
+pixel by pixel by `generate.py`), are written for this repository and are under the client's license. It copies no file of another project: it refers by path, number or name to
 tilesets, NPC classes, a monster, items and sounds of The Mana World's client data
 (https://git.themanaworld.org/tmw/clientdata) and to the tables and configuration of its server data
 (https://git.themanaworld.org/tmw/serverdata), which whoever runs the test world fetches themselves. Those

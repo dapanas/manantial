@@ -73,6 +73,10 @@ Without these a game built on the base data cannot be played whole.
   that can be changed, the controller's own button marks in the texts, and vibration where the browser has it.
   Writing in the chat stays the device's keyboard. The tests can feed a controller's state; the feel of a real one
   is tried on a device.
+- **Theme pictures, the rest.** A theme dresses three roles (panels, what is raised on them, HUD pieces) with a
+  texture and two with a border picture; the Mana client's themes have a picture per kind of control and per state
+  (hovered, pressed, disabled, focused: `resources/theme.cpp`), which a game might want for its buttons, tabs and
+  bars. The action buttons (attack, pick up) and the chat keep their flat colors.
 - **Deleting the account**, which the Mana client offers beside the password change.
 
 ## 3. What a browser client needs and the Mana client never had

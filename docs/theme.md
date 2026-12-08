@@ -43,6 +43,21 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--border` | Borders and separators on panels | `#cbd2db` |
 | `--border-strong` | The border of an equipped item's slot and of a filled equipment box | `#8d98a8` |
 
+**Pictures** (see [Pictures](#pictures) below)
+
+| Variable | Role | Default |
+|---|---|---|
+| `--surface-texture` | The texture of the panels, over `--surface`: `url("…")` of a picture in the game's folder, or `none` | `none` |
+| `--surface-texture-size` | The size it is drawn at, a whole multiple of the picture's (`128px 64px` for a picture of 64 x 32) | `auto` |
+| `--surface-raised-texture` | The texture of what is raised on a panel, over `--surface-raised` (secondary buttons, cards, item slots, empty equipment boxes, quests, trade offers, key caps) | `none` |
+| `--surface-raised-texture-size` | Its size | `auto` |
+| `--panel-border-picture` | The border picture of every panel: `url("…")`, or `none` | `none` |
+| `--panel-border-slice` | Where it is cut in nine, in the picture's own pixels (`border-image-slice`: one number, or four) | `0` |
+| `--panel-border-width` | How wide the border is drawn: the slice times the scale (a slice of 6 at twice its size: `12px`). It takes the place of the panel's padding, as much of it as it is wide, so what the panel holds keeps its room | `0px` |
+| `--panel-border-repeat` | How its sides fill the edges (`border-image-repeat`): `stretch` for sides that are the same along their length | `stretch` |
+| `--texture-rendering` | How the pictures are scaled (`image-rendering`): `pixelated` keeps each pixel a sharp square; `auto` smooths a painted picture | `pixelated` |
+| `--focus-ring` | The ring around the control a keyboard reached (Tab): at least 3:1 with every pixel under it | `var(--accent)` |
+
 **Text**
 
 | Variable | Role | Default |
@@ -85,6 +100,17 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--overlay-hud` | The HUD's chips and buttons, the party list, the chat lines over the map | `color-mix(in srgb, var(--overlay) 72%, transparent)` |
 | `--overlay-panel` | The open chat, the emote picker | `color-mix(in srgb, var(--overlay) 86%, transparent)` |
 | `--overlay-cover` | The overlay that covers the whole screen (a lost connection) | `rgb(10 12 16 / 78%)` |
+| `--hud-surface` | The HUD pieces: the player card, the coins, the minimap, the HUD's buttons (quests, equipment, settings, skills, party, chat, bag, sit), the shortcuts and the party list | `var(--overlay-hud)` |
+| `--hud-surface-pressed` | A HUD piece while pressed (the player card, the party list, a shortcut) | `color-mix(in srgb, var(--overlay) 85%, transparent)` |
+| `--hud-texture` | The texture of the HUD pieces, over `--hud-surface` | `none` |
+| `--hud-texture-size` | Its size | `auto` |
+| `--hud-border-picture` | The border picture of the HUD pieces | `none` |
+| `--hud-border-slice` | Where it is cut in nine | `0` |
+| `--hud-border-width` | How wide it is drawn. It is drawn over the pieces' own edges, inside them, so that the HUD keeps its places: keep it narrow (3 or 4 px) | `0px` |
+| `--hud-border-repeat` | How its sides fill the edges | `stretch` |
+| `--text-on-hud` | Text on the HUD pieces (the HP figures stay in `--text-on-overlay`, over the bar) | `var(--text-on-overlay)` |
+| `--hud-text-shadow` | The shadow of that text | `var(--text-shadow)` |
+| `--hud-bar-track` | The empty part of the HP, MP and experience bars and of the party list's HP bars | `color-mix(in srgb, var(--text-on-overlay) 20%, transparent)` |
 | `--callout` | Announcements, the trade request and the party invitation (mixed at 90 and 92 %) | `#1a1f27` |
 | `--outline` | Shadows and outlines behind text over the map | `#000000` |
 | `--text-shadow` | The shadow of text over the map | `0 1px 1px color-mix(in srgb, var(--outline) 60%, transparent)` |
@@ -199,6 +225,49 @@ step measures them); a theme that changes the surface should look at these too.
 | `--radius-panel` | The forms of the first screens | `14px` |
 | `--shadow` | The shadow of windows and forms | `0 6px 24px rgb(0 0 0 / 35%)` |
 
-The variables `--safe-top`, `--safe-bottom`, `--safe-left` and `--safe-right` (the phone's safe areas) and `--cards-top` (where the trade
+The variables `--panel-fill`, `--raised-fill` and `--hud-fill` are each role's color with its texture over it,
+and `--panel-padding` a window's padding less its border picture, made of the variables above; a theme leaves
+them alone. The variables `--safe-top`, `--safe-bottom`, `--safe-left` and `--safe-right` (the phone's safe areas) and `--cards-top` (where the trade
 request and the party invitation go, which the code sets as the party list grows) are part of the layout, not of
 a theme.
+
+## Pictures
+
+A theme may lay pictures over the surfaces: a **texture**, repeated edge to edge behind the panels, behind what is
+raised on them and behind the HUD pieces, and a **border picture** around the panels and around the HUD pieces.
+In the neutral look there is none, and nothing else changes when a theme gives them: the client keeps its
+controls, its colors and its layout; the pictures only dress them.
+
+- **Where the files go.** In the game's folder, beside the theme's sheet; the sheet names them relative to
+  itself (`url("wood.png")`). The client makes each address whole from the sheet's own when the sheet loads,
+  because a `url()` in a variable is otherwise read where the variable is used, which browsers do not agree on.
+- **A texture** is a picture that repeats both ways without a seam (its left edge goes on into its right, its top
+  into its bottom). It is drawn at a whole multiple of its size (`--surface-texture-size: 128px 64px` for a
+  picture of 64 x 32 drawn at twice), with `--texture-rendering: pixelated`, so that its pixels stay sharp
+  squares; a phone of 3 device pixels per CSS pixel then draws each of the picture's pixels as 6 x 6. Where the
+  picture is translucent, the role's color shows through. A pressed or selected control shows its flat color
+  (`--surface-pressed`, `--surface-selected`, `--hud-surface-pressed`): the change is what tells it.
+- **A border picture** is a square picture cut in nine at its slice (`border-image-slice`): the four corners are
+  drawn as they are, the four sides are stretched along the edges (`--…-border-repeat: stretch`; draw sides that
+  are the same along their length), and the middle is left out, so the texture shows there. It is drawn
+  `--…-border-width` wide: the slice times the scale (a picture of 18 x 18 cut at 6, at twice: `12px`). On a
+  panel it takes the place of the panel's padding (12 to 24 px; the license notice, the news and the install
+  steps have none and grow by it), so what the panel holds keeps its room and a narrow phone loses no width;
+  past the padding, the panel grows. A HUD piece draws it over its own edge, so the HUD's places do not move. The panels'
+  `--radius-large` and `--radius-panel` round only the texture, never the picture: a theme with a border
+  picture sets them to its corners (`0px` for square ones).
+- **Readability.** Every color written on a texture keeps **4.5:1 with the texture's average color and 3:1 with
+  every pixel of it**, its grain and its seams too: `--text`, `--text-secondary`, `--text-muted`,
+  `--accent-strong` (titles, prices), `--danger`, `--text-link`, `--price-unaffordable` and the ten
+  `--text-code-N` on the panels' texture, `--text`, `--text-secondary` and `--text-muted` on the raised one,
+  `--text-on-hud` on the HUD's; and `--focus-ring` 3:1 with every pixel of the panels' texture. A light wood thus
+  wants dark text and the text codes darkened further than the neutral look's (the smoke test's `theme pictures`
+  step measures all of it with the test world's theme). Keep the grain soft: a texture whose darkest and
+  lightest pixels are far apart fails these.
+- **On a phone.** Keep the pictures small (a texture of a few hundred bytes to a few KiB, 64 x 32 or so): they
+  are decoded once and repeated by the browser; nothing is drawn again while playing but a HUD piece whose
+  figures change.
+
+The test world's theme (`test-world/game/theme.css`, pictures drawn by `test-world/generate.py`) is an example:
+light wood in horizontal planks, the same texture on the panels and the HUD, a lighter one raised, a border
+picture of 18 x 18 cut at 6 for the panels and one of 9 x 9 cut at 3, drawn at its own size, for the HUD.

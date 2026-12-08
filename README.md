@@ -62,7 +62,8 @@ python3 tools/serve.py --data YOUR_CLIENT_DATA --data BASE_CLIENT_DATA --game YO
 
 - [docs/game-file.md](docs/game-file.md): `game.json`, where the game gives its name, language, texts, icons,
   theme, credits and the address of its source.
-- [docs/theme.md](docs/theme.md): the theme variables, which are all a theme may change.
+- [docs/theme.md](docs/theme.md): the theme variables, which are all a theme may change, the pictures among them
+  (textures and border pictures over the panels and the HUD pieces).
 - [docs/deploying.md](docs/deploying.md): what to put in front of players, what the license asks of you, how
   devices get a new version of the client, and the server risks to know.
 

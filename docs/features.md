@@ -1361,7 +1361,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - Turning without walking, on a computer: Alt + an arrow, as in the Mana client; the others see the turn. A phone
   has no control for it (the character faces where it walks).
 - Keys, on a computer: the Mana client's factory keys (`keyboardconfig.cpp`) for the actions this client has; see
-  "Keys" below. `F1` opens the keys window, which lists them.
+  "Keys" below. `F1` or `?` opens the keys window, which lists them.
 - It can be "installed" on the phone: the manifest and the icons come from the game's folder (`--game`), where
   the game builds its icons with a tool of its own.
 - The install card, at the foot of the login form (in its flow, under the login's status line: it never covers a
@@ -1418,7 +1418,7 @@ The death card is no overlay: while dead the chat and the windows open as always
 | `1` to `9` | In a choice, pick that option. While a dialog shows, the number keys do nothing else (no shortcut) |
 | Escape | Close the item card, else the window on top (keys, bag, equipment, outfits, status, quests, settings, party, the enlarged minimap), else the chat, else the shop. In a dialog: "Leave" on a choice, "Close" on its last step |
 | `H` | Close the windows (not the chat, a dialog or a shop) |
-| `F1` | The keys window |
+| `F1`, `?` | The keys window. `?` by the character typed, whatever keys type it (Shift and `/` on a US keyboard, Shift and the key beside `0` on a Spanish one; not on a layout that needs AltGr for it); its browser action (Firefox's quick find) is cancelled |
 | `F2`, `F3` | The status, the bag (on a wide screen, beside the equipment or outfits window when one is open) |
 | `F5` | The skills window (never the browser's reload while playing, also in a text field) |
 | `F6` | Open or close the enlarged minimap. While it is open the arrows move it and + and Shift + `-` (or the number pad's) zoom it, not the map |
