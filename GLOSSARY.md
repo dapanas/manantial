@@ -991,15 +991,39 @@ _Avoid_: toolbar, top bar, dashboard
 
 **Minimap**:
 The small map of the HUD: the ground around the local player and a dot per being in sight, each kind in its
-own color (the local player, NPCs, monsters, other players, party members). Touched, it becomes the enlarged
-minimap, which shows the whole map with the same dots; touched again, it shrinks.
+own color (the local player, NPCs, monsters, other players, party members), and the portal signs and landmark
+signs around. Touched, it opens the enlarged minimap.
 _Avoid_: radar, map (that is what is played on), world map, overview
+
+**Enlarged minimap**:
+The minimap opened as a window over the map: the whole map played, with the same dots and signs and the
+landmarks' names, which opens on the local player at a size that can be read (the whole map, where it fits),
+and is moved by dragging and brought nearer or farther by its own zoom, never moving the character nor the
+zoom of the map played. "Centre on me" brings it back to the local player. Escape, its ✕ or the minimap's key
+close it.
+_Avoid_: world map, full map, map window, overview
+
+**Minimap zoom**:
+How many pixels of the screen a tile takes on the enlarged minimap: from the whole map fitting it to a close
+view of a few tiles, by its + and − buttons, a pinch, the wheel or the + and − keys while it is open; it glides
+from one to the next as the zoom does.
+_Avoid_: scale, zoom (that is the map played's), magnification
+
+**Portal sign**:
+The small mark of a portal on the minimap and the enlarged minimap, at every object of type `WARP` of the map.
+_Avoid_: door marker, portal marker (that is the effect on the map), warp icon
+
+**Landmark**:
+A named place of a map that the game file lists (`landmarks`): its landmark sign on the minimap and, on the
+enlarged minimap, its sign and its name. Touched there, it says its name and how many tiles it is from the
+local player.
+_Avoid_: point of interest, POI, pin, place (that is the shortcut bar's), location
 
 **Party dot**:
 The dot of a party member on the minimap, in a color of its own, for every other party member on the map
 played: where the being is while it is in sight, and where the server last told while it is not. It goes
 when the member leaves the party, the map or the game.
-_Avoid_: party marker (a marker is a quest's or a portal's), blip, ping, member pin
+_Avoid_: party marker (a marker is a quest's or a portal's), party sign (a sign is a portal's or a landmark's), blip, ping, member pin
 
 **Wide screen**, **Narrow phone**:
 A screen at least 700 CSS pixels wide (a computer's, a tablet's, a phone held sideways), the width the page's
