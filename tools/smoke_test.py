@@ -193,7 +193,7 @@ NAMED_KEYS = {"ArrowUp": ("ArrowUp", 38, 0), "ArrowDown": ("ArrowDown", 40, 0), 
               "ArrowRight": ("ArrowRight", 39, 0), "Enter": ("Enter", 13, 0), "Escape": ("Escape", 27, 0),
               " ": ("Space", 32, 0), "Control": ("ControlLeft", 17, 1), "Shift": ("ShiftLeft", 16, 1),
               "Tab": ("Tab", 9, 0), "Alt": ("AltLeft", 18, 1), "-": ("Minus", 189, 0), "=": ("Equal", 187, 0),
-              "[": ("BracketLeft", 219, 0), "]": ("BracketRight", 221, 0)}
+              "[": ("BracketLeft", 219, 0), "]": ("BracketRight", 221, 0), "?": ("Slash", 191, 0)}
 NAMED_KEYS.update({"F%d" % n: ("F%d" % n, 111 + n, 0) for n in range(1, 13)})
 MODIFIERS = {"Alt": 1, "Control": 2, "Meta": 4, "Shift": 8}
 PHONE_USER_AGENT = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 "
@@ -1883,8 +1883,24 @@ def step_desktop_keys(session, args):
     listed = session.read("keys()")
     if not listed or any(not row.get("keys") or not row.get("action") for row in listed):
         raise Failure("the keys window lists %r" % (listed,))
+    if not any("?" in row["keys"] for row in listed):
+        raise Failure("the keys window does not list ? among its keys: %r" % (listed,))
     press(session, "Escape")
     session.until("Escape to close the keys window", lambda: not window_open(session, "keys"), 4)
+    # ?: the keys window too, by the character typed, whatever keys type it: Shift and / on a US keyboard, Shift
+    # and the key beside 0 (code Minus, the shortcut 11's place) on a Spanish one.
+    press(session, "?", MODIFIERS["Shift"])
+    session.until("? to open the keys window", lambda: window_open(session, "keys"), 4)
+    session.cdp.call("Input.dispatchKeyEvent", type="keyDown", key="?", code="Minus", windowsVirtualKeyCode=219,
+                     modifiers=MODIFIERS["Shift"])
+    session.cdp.call("Input.dispatchKeyEvent", type="keyUp", key="?", code="Minus", windowsVirtualKeyCode=219,
+                     modifiers=MODIFIERS["Shift"])
+    session.until("? typed with the key beside 0 to close the keys window", lambda: not window_open(session, "keys"), 4)
+    if not cancels(session, "?", "Slash", shiftKey=True):
+        raise Failure("the client did not cancel the browser's action for ?, which it uses (Firefox's quick find)")
+    session.until("the keys window opened by ?", lambda: window_open(session, "keys"), 4)
+    press(session, "?", MODIFIERS["Shift"])
+    session.until("? again to close the keys window", lambda: not window_open(session, "keys"), 4)
     press(session, "F6")
     session.until("F6 to enlarge the minimap", lambda: window_open(session, "minimapLarge"), 4)
     press(session, "F6")
@@ -1897,13 +1913,17 @@ def step_desktop_keys(session, args):
     press(session, "s")
     if cancels(session, "F3", "F3", inside_field=True):
         raise Failure("the client cancelled F3 typed in the chat field")
+    if cancels(session, "?", "Slash", inside_field=True, shiftKey=True):
+        raise Failure("the client cancelled ? typed in the chat field")
     # F5, a reload in a browser, is never the browser's while playing, also typing; nor does it open the skills.
     if not cancels(session, "F5", "F5", inside_field=True):
         raise Failure("F5 typed in the chat field was left to the browser, which reloads the page")
     session.wait(1.0)
-    if session.read("player()")["sitting"] or window_open(session, "bag") or window_open(session, "skills"):
-        raise Failure("a key typed in the chat field played: sitting %r, bag %r, skills %r"
-                      % (session.read("player()")["sitting"], window_open(session, "bag"), window_open(session, "skills")))
+    if (session.read("player()")["sitting"] or window_open(session, "bag") or window_open(session, "skills")
+            or window_open(session, "keys")):
+        raise Failure("a key typed in the chat field played: sitting %r, bag %r, skills %r, keys %r"
+                      % (session.read("player()")["sitting"], window_open(session, "bag"), window_open(session, "skills"),
+                         window_open(session, "keys")))
     press(session, "Escape")
     session.until("Escape to leave the chat", lambda: not session.read("chat()")["open"]
                   and not session.read("chat()")["typing"], 4)
@@ -1949,7 +1969,8 @@ def step_desktop_keys(session, args):
     if errors:
         raise Failure("JavaScript errors: %s" % "; ".join(errors[:3]))
     return ("W and D did not walk; S sat and stood; F3, F2, F1, F6 and F7 opened their windows and Escape closed "
-            "them; Enter put the player in the chat field, where S, F3 and F5 did nothing (F5 not the browser's either); the browser kept Ctrl+R, "
+            "them; ? opened and closed the keys window, with Shift and / or with Shift and the key beside 0; Enter "
+            "put the player in the chat field, where S, ?, F3 and F5 did nothing (F5 not the browser's either); the browser kept Ctrl+R, "
             "Ctrl+L, Cmd+S and F12, and F5 opened the skills; the keys window lists %d rows" % len(listed))
 
 
@@ -13446,7 +13467,15 @@ NEUTRAL_PROBE = r"""(async () => {
     const [hi, lo] = [luminance(text), luminance(behind)].sort((a, b) => b - a);
     contrast.push({ selector: `#dialog-text .text-code-${code}`, ratio: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100 });
   }
-  return { defaults: Object.keys(defaults), changed, sheets, gameColors: [...gameColors], found, contrast,
+  // No picture of a theme: no texture, no border picture, no border on the panels and the HUD pieces.
+  const pictures = [];
+  for (const name of ['bagWindow', 'keysWindow', 'settingsWindow', 'dialogWindow', 'status', 'minimap', 'chat', 'bag',
+    'settingZoomOut']) {
+    const look = window.webClient.controlLook ? window.webClient.controlLook(name) : null;
+    if (!look) { pictures.push(`${name}: no look`); continue; }
+    if (look.texture || look.borderPicture || look.borderWidths.some((w) => w > 0)) pictures.push(`${name}: ${JSON.stringify(look)}`);
+  }
+  return { defaults: Object.keys(defaults), changed, sheets, gameColors: [...gameColors], found, contrast, pictures,
     hasTheme: typeof window.webClient.theme === 'function' };
 })()"""
 
@@ -13458,7 +13487,7 @@ def step_neutral_look(session, args):
     game's theme sheet shows in the main controls of any screen (measured while hidden too), and the text of
     each main control keeps a contrast of at least 4.5:1 with what is behind it (translucent layers over the
     map are measured over the page background), and so does a run of a dialog's line in each of the ten text
-    code colors."""
+    code colors. No panel nor HUD piece has a texture, a border picture or a border."""
     url = args.url + ("&" if "?" in args.url else "?") + "theme=none"
     other = Session(args.cdp_port, url)
     try:
@@ -13479,6 +13508,8 @@ def step_neutral_look(session, args):
         problems.append("variables away from their defaults: %s" % "; ".join(probe["changed"][:6]))
     if probe["found"]:
         problems.append("the game's colors show without its theme: %s" % "; ".join(probe["found"][:6]))
+    if probe["pictures"]:
+        problems.append("pictures or borders without a theme: %s" % "; ".join(probe["pictures"][:4]))
     low = [c for c in probe["contrast"] if c.get("missing") or c["ratio"] < 4.5]
     if low:
         problems.append("contrast under 4.5:1 or control missing: %s" % low)
@@ -13522,6 +13553,192 @@ def step_theme_canvas(session, args):
         raise Failure("%d magenta pixels are left after the variable was put back" % left)
     return "a player's name drawn in %s, then %d magenta pixels with --name-player set to #ff00ff, then %s again" % (
         before["nameColor"], seen, back["nameColor"])
+
+
+# The pictures a theme may give (docs/theme.md), and which controls show each: panels, what is raised on them,
+# HUD pieces.
+THEME_PICTURES = ("--surface-texture", "--surface-raised-texture", "--panel-border-picture", "--hud-texture",
+                  "--hud-border-picture")
+PICTURED_CONTROLS = (
+    ("bagWindow", "--surface-texture", "--panel-border-picture"), ("keysWindow", "--surface-texture", "--panel-border-picture"),
+    ("settingsWindow", "--surface-texture", "--panel-border-picture"), ("bagItem:0", "--surface-raised-texture", None),
+    ("settingZoomOut", "--surface-raised-texture", None), ("status", "--hud-texture", "--hud-border-picture"),
+    ("minimap", "--hud-texture", "--hud-border-picture"), ("chat", "--hud-texture", "--hud-border-picture"),
+    ("bag", "--hud-texture", "--hud-border-picture"), ("quests", "--hud-texture", "--hud-border-picture"),
+    ("settings", "--hud-texture", "--hud-border-picture"))
+# What is written on each texture, in which theme variable, and the least contrast it must keep with every pixel of
+# it (text 4.5:1; the focus ring, a line, 3:1).
+TEXTURE_TEXTS = {
+    "--surface-texture": ("--surface", ["--text", "--text-secondary", "--text-muted", "--accent-strong", "--danger",
+                                        "--text-link", "--price-unaffordable"] + ["--text-code-%d" % n for n in range(10)]),
+    "--surface-raised-texture": ("--surface-raised", ["--text", "--text-secondary", "--text-muted"]),
+    "--hud-texture": ("--hud-surface", ["--text-on-hud"]),
+}
+FOCUS_RING_LEAST = 3.0
+
+# Measures, in the page, every pixel of a texture laid over its role's color against each color written on it:
+# the least contrast of each. Argument: [{url, under, texts: {variable: color}}].
+TEXTURE_CONTRAST = r"""(async (textures) => {
+  const rgba = (text) => {
+    const probe = document.createElement('canvas').getContext('2d');
+    probe.fillStyle = text;
+    probe.fillRect(0, 0, 1, 1);
+    return [...probe.getImageData(0, 0, 1, 1).data];
+  };
+  const luminance = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const ratio = (a, b) => { const [hi, lo] = [a, b].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  const out = [];
+  for (const { url, under, texts } of textures) {
+    const image = new Image();
+    image.src = url;
+    try { await image.decode(); } catch { out.push({ url, error: 'did not load' }); continue; }
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+    const g = canvas.getContext('2d');
+    g.fillStyle = under;                       // the role's color shows where the texture is translucent
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(image, 0, 0);
+    const pixels = g.getImageData(0, 0, canvas.width, canvas.height).data;
+    const seen = new Set();
+    for (let i = 0; i < pixels.length; i += 4) seen.add(luminance([pixels[i], pixels[i + 1], pixels[i + 2]]));
+    const least = {};
+    for (const [name, color] of Object.entries(texts)) {
+      const own = luminance(rgba(color));
+      least[name] = Math.round(Math.min(...[...seen].map((l) => ratio(own, l))) * 100) / 100;
+    }
+    out.push({ url, width: image.naturalWidth, height: image.naturalHeight, least });
+  }
+  return out;
+})"""
+
+
+def px_pair(text):
+    """A background-size as two numbers of CSS pixels ("128px 64px", "128px"); None for anything else."""
+    parts = text.split()
+    if not parts or not all(p.endswith("px") for p in parts):
+        return None
+    numbers = [float(p[:-2]) for p in parts]
+    return (numbers[0], numbers[1] if len(numbers) > 1 else None)
+
+
+def step_theme_pictures(session, args):
+    """A theme's pictures: the test world's theme gives the panels, what is raised on them and the HUD pieces a
+    texture, and the panels and the HUD pieces a border picture (docs/theme.md). Each picture loads from the
+    game's folder; each control of PICTURED_CONTROLS shows its texture at a whole multiple of the picture's size
+    with its pixels kept sharp, and its border picture as wide as the theme says; on screen, the bag's padding
+    shows the grain and its edge the border picture. Every color written on a texture keeps its contrast with
+    every pixel of it (TEXTURE_TEXTS), and a button reached with Tab shows its focus ring in --focus-ring, at
+    least 3:1 against every pixel of the panel's texture."""
+    clear_windows(session)
+    close_chat(session)
+    pictures = session.read("themePictures()")
+    if not pictures or any(not pictures.get(name) for name in THEME_PICTURES):
+        raise Failure("the test world's theme gives every picture, but the page applies %r" % (pictures,))
+    measured = session.js("%s(%s)" % (TEXTURE_CONTRAST, json.dumps([
+        {"url": pictures[name], "under": session.read("themeColor(%s)" % json.dumps(TEXTURE_TEXTS[name][0])),
+         "texts": {text: session.read("themeColor(%s)" % json.dumps(text)) for text in TEXTURE_TEXTS[name][1]
+                   + (["--focus-ring"] if name == "--surface-texture" else [])}}
+        for name in TEXTURE_TEXTS])))
+    problems = []
+    sizes = {}
+    for name, result in zip(TEXTURE_TEXTS, measured):
+        if result.get("error"):
+            problems.append("%s %s" % (name, result["error"]))
+            continue
+        sizes[result["url"]] = (result["width"], result["height"])
+        for text, least in result["least"].items():
+            wanted = FOCUS_RING_LEAST if text == "--focus-ring" else 4.5
+            if least < wanted:
+                problems.append("%s on %s: %.2f:1 against its darkest or lightest pixel (at least %.1f)" % (text, name, least, wanted))
+    for name in ("--panel-border-picture", "--hud-border-picture"):
+        loaded = session.js("(async () => { const i = new Image(); i.src = %s; try { await i.decode(); return [i.naturalWidth, i.naturalHeight]; } catch { return null; } })()"
+                            % json.dumps(pictures[name]))
+        if not loaded:
+            problems.append("%s did not load from %s" % (name, pictures[name]))
+    if problems:
+        raise Failure("; ".join(problems))
+
+    def check(control, texture, border):
+        look = session.read("controlLook(%s)" % json.dumps(control))
+        if not look:
+            return ["%s: no look" % control]
+        found = []
+        if look["texture"] != pictures[texture]:
+            found.append("%s: texture %r, not %s" % (control, look["texture"], pictures[texture]))
+        size, natural = px_pair(look["textureSize"]), sizes.get(pictures[texture])
+        if not size or not natural or any(v is not None and (v / n < 1 or abs(v / n - round(v / n)) > 1e-6)
+                                          for v, n in zip(size, natural)):
+            found.append("%s: texture drawn %s, not a whole multiple of %r" % (control, look["textureSize"], natural))
+        if look["rendering"] != "pixelated":
+            found.append("%s: image-rendering %s" % (control, look["rendering"]))
+        if border:
+            wide = session.read("themeLength(%s)" % json.dumps(border.replace("-picture", "-width")))
+            if look["borderPicture"] != pictures[border]:
+                found.append("%s: border picture %r, not %s" % (control, look["borderPicture"], pictures[border]))
+            if not wide or any(abs(w - wide) > 0.01 for w in look["borderWidths"]):
+                found.append("%s: border %r wide, not %r" % (control, look["borderWidths"], wide))
+        return found
+
+    seen = []
+    for control, texture, border in PICTURED_CONTROLS:
+        if control.startswith("bag"):
+            continue
+        if control.startswith("setting"):
+            continue
+        problems += check(control, texture, border)
+        seen.append(control)
+    session.tap_control("bag")
+    session.until("the bag to open", lambda: window_open(session, "bag"), 4)
+    for control, texture, border in PICTURED_CONTROLS:
+        if control in ("bagWindow", "bagItem:0"):
+            problems += check(control, texture, border)
+            seen.append(control)
+    # On screen: the bag's padding shows the texture's grain (several colors in a plain strip of it), its edge the
+    # border picture (other colors than the padding's).
+    box = session.read("controlBox('bagWindow')")
+    edge = session.read("themeLength('--panel-border-width')")
+    middle = int(box["y"] + box["height"] / 2)
+    inside = session.pixels(int(box["x"] + edge + 2), middle - 24, 8, 48)
+    rim = session.pixels(int(box["x"] + 1), middle - 24, max(1, int(edge) - 2), 48)
+    if len(set(inside)) < 3:
+        problems.append("the bag's padding shows %d colors on screen: no texture drawn" % len(set(inside)))
+    if not set(rim) - set(inside):
+        problems.append("the bag's edge shows no color the padding has not: no border picture drawn")
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+        session.screenshot(args.screenshots / "theme-bag-phone.png")
+    session.tap_control("closeBag")
+    session.until("the bag to close", lambda: not window_open(session, "bag"), 4)
+    session.tap_control("settings")
+    session.until("the settings to open", lambda: window_open(session, "settings"), 4)
+    for control, texture, border in PICTURED_CONTROLS:
+        if control.startswith("setting"):
+            problems += check(control, texture, border)
+            seen.append(control)
+    # The focus ring: Tab until a control of the settings window has the focus.
+    ring = None
+    for _ in range(80):
+        press(session, "Tab")
+        name = session.read("focused()")
+        if name and name.startswith("setting") and name not in ("settings", "settingsWindow"):
+            ring = session.read("controlLook(%s)" % json.dumps(name))
+            break
+    if not ring:
+        problems.append("Tab never reached a control of the settings window")
+    elif (not ring["focusVisible"] or ring["outline"]["style"] in ("none", "") or ring["outline"]["width"] < 2
+          or ring["outline"]["color"] != session.read("themeColor('--focus-ring')")):
+        problems.append("the control %s reached with Tab shows the outline %r, not a ring of 2 px or more in "
+                        "--focus-ring %s" % (name, ring["outline"], session.read("themeColor('--focus-ring')")))
+    session.js("document.activeElement && document.activeElement.blur()")
+    session.tap_control("closeSettings")
+    session.until("the settings to close", lambda: not window_open(session, "settings"), 4)
+    if problems:
+        raise Failure("; ".join(problems))
+    least = min((v, "%s on %s" % (t, n)) for n, r in zip(TEXTURE_TEXTS, measured) for t, v in r["least"].items()
+                if t != "--focus-ring")
+    return ("%d controls with their texture and border picture; the least contrast of a text with a pixel of its "
+            "texture %.2f:1 (%s); the focus ring on %s" % (len(seen), least[0], least[1], name))
 
 
 REPLACED_DIRECTIONS = {"": "all", "down": "down", "downall": "down", "up": "up", "upall": "up", "left": "left",
@@ -17844,6 +18061,7 @@ STEPS = [
     Step("hover card", step_hover_card, "beings windows items"),
     Step("neutral look", step_neutral_look, "theme"),
     Step("theme on canvas", step_theme_canvas, "theme beings"),
+    Step("theme pictures", step_theme_pictures, "theme windows"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
