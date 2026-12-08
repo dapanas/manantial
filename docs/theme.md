@@ -53,7 +53,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--surface-raised-texture-size` | Its size | `auto` |
 | `--panel-border-picture` | The border picture of every panel: `url("…")`, or `none` | `none` |
 | `--panel-border-slice` | Where it is cut in nine, in the picture's own pixels (`border-image-slice`: one number, or four) | `0` |
-| `--panel-border-width` | How wide the border is drawn: the slice times the scale (a slice of 6 at twice its size: `12px`). It takes the place of the panel's padding, as much of it as it is wide, so what the panel holds keeps its room | `0px` |
+| `--panel-border-width` | How wide the border is drawn: the slice times the scale (a slice of 6 at twice its size: `12px`). It takes the place of the panel's padding, down to a gap of 6 px, so what the panel holds keeps most of its room | `0px` |
 | `--panel-border-repeat` | How its sides fill the edges (`border-image-repeat`): `stretch` for sides that are the same along their length | `stretch` |
 | `--texture-rendering` | How the pictures are scaled (`image-rendering`): `pixelated` keeps each pixel a sharp square; `auto` smooths a painted picture | `pixelated` |
 | `--focus-ring` | The ring around the control a keyboard reached (Tab): at least 3:1 with every pixel under it | `var(--accent)` |
@@ -251,9 +251,9 @@ controls, its colors and its layout; the pictures only dress them.
   drawn as they are, the four sides are stretched along the edges (`--…-border-repeat: stretch`; draw sides that
   are the same along their length), and the middle is left out, so the texture shows there. It is drawn
   `--…-border-width` wide: the slice times the scale (a picture of 18 x 18 cut at 6, at twice: `12px`). On a
-  panel it takes the place of the panel's padding (12 to 24 px; the license notice, the news and the install
-  steps have none and grow by it), so what the panel holds keeps its room and a narrow phone loses no width;
-  past the padding, the panel grows. A HUD piece draws it over its own edge, so the HUD's places do not move. The panels'
+  panel it takes the place of the panel's padding (12 to 24 px) down to a gap of 6 px (8 on the forms of the
+  first screens) left between it and what the panel holds, so a narrow phone loses little width; past that the
+  panel grows (the license notice, the news and the install steps have no padding and grow by it). A HUD piece draws it over its own edge, so the HUD's places do not move. The panels'
   `--radius-large` and `--radius-panel` round only the texture, never the picture: a theme with a border
   picture sets them to its corners (`0px` for square ones).
 - **Readability.** Every color written on a texture keeps **4.5:1 with the texture's average color and 3:1 with
