@@ -1596,6 +1596,7 @@ function leaveGame() {
   $('game-screen').classList.remove('local-dead');
   releaseMaps(null);
   forgetTouches();
+  $('minimap-window').hidden = true;
   if (world) world.close();
   world = null;
   viewedMap = null;
@@ -2842,7 +2843,7 @@ const KEY_ACTIONS = {
   f5: () => { toggleWindow('skills', openedSkills); return true; },
   f9: () => toggleWindow('settings', drawSettings),
   f11: () => toggleWindow('party', drawPartyWindow),
-  f6: () => { if ($('minimap').hidden && !minimapOpen()) return false; toggleMinimap(); return true; },
+  f6: () => { if (!minimapOpen() && panelInTheWay()) return false; toggleMinimap(); return true; },
   f7: () => toggleChat(),
 };
 
@@ -2945,6 +2946,7 @@ function closeTopWindow() {
   if (!$('trade').hidden) return false;    // the trade window's own keys (tradeKeys) handle it
   if (!$('storage').hidden) return false;  // and the storage window's (storageKeys)
   const open = WINDOWS.find((id) => !$(id).hidden);
+  if (open === 'minimap-window') { toggleMinimap(false); return true; }
   if (open) { $(open).hidden = true; updateButtons(); return true; }
   if (!$('chat').hidden) { closeChat(); return true; }
   if (world.shop) { world.shopClose(); return true; }
@@ -3244,9 +3246,13 @@ let miniSigns = [];              // the signs it last drew, for the test API
 const minimapView = new MinimapView();
 let largeNextTime = 0;           // the enlarged minimap's next redraw for its dots (a change of view redraws at once)
 let largeDirty = true;           // its view changed: redraw in this frame
+let minimapViewMap = null;
+let minimapOpener = null;        // what had the focus when the enlarged minimap opened       // the map the enlarged minimap's view was opened on
+let minimapGesture = false;      // a finger or a pinch is moving it: the names are laid out at most every NAMES_EVERY_MS
+const NAMES_EVERY_MS = 150;
 let mapSignsFor = null;          // the map the signs below were found for
 let mapSigns = [];               // the signs of the map shown: {kind: 'portal' | 'landmark', x, y (tiles), name, icon}
-let names = { key: '', ways: [], layouts: 0, sizes: new Map() };   // the landmarks' names laid out (layOutNames)
+let names = { key: '', ways: [], layouts: 0, sizes: new Map(), places: [], at: 0 };   // the landmarks' names laid out (layOutNames)
 let largeLabels = [];            // the names the enlarged minimap last drew, for the test API: {name, box, shown}
 let minimapInfo = null;          // the sign touched on the enlarged minimap: {sign}, or null
 const landmarkIcons = new Map(); // icon path -> HTMLImageElement (loaded once, drawn once it is)
@@ -3361,20 +3367,23 @@ function drawMinimap(now) {
 
 /** Where the names of the landmarks go at the zoom shown: laid out again only when the zoom, the map, the
  *  landmarks or the font changed. */
-function layOutLandmarkNames(c, signs, dpr) {
+function layOutLandmarkNames(c, signs, dpr, now) {
   const landmarks = signs.filter((sign) => sign.kind === 'landmark');
-  const key = `${world.map.name}|${minimapView.scale.toFixed(3)}|${landmarks.length}|${theme.fontUi}|${dpr}`;
-  if (key === names.key) return;
+  // At the zoom a glide goes to, so a glide lays them out once; while a finger moves it, now and then.
+  const key = `${world.map.name}|${minimapView.goal.toFixed(3)}|${landmarks.length}|${theme.fontUi}|${dpr}`;
+  if (key === names.key || (minimapGesture && now - names.at < NAMES_EVERY_MS)) return;
   c.font = `600 ${NAME_FONT * dpr}px ${theme.fontUi}`;
   const places = landmarks.map((l) => {
     const font = `${c.font}|${l.name}`;
     if (!names.sizes.has(font)) names.sizes.set(font, c.measureText(l.name).width / dpr + 4);
     return { x: l.x, y: l.y, width: names.sizes.get(font), height: NAME_FONT + 4 };
   });
-  names = { key, ways: layOutNames(places, minimapView.scale, SIGN_LARGE), layouts: names.layouts + 1, sizes: names.sizes, places };
+  names = { key, ways: layOutNames(places, minimapView.goal, SIGN_LARGE), layouts: names.layouts + 1, sizes: names.sizes,
+    places, at: now };
 }
 
 function drawLargeMinimap(now) {
+  if (minimapViewMap !== world.map) openMinimapView();      // another map entered while it shows: on the player there
   const changed = minimapView.update(now);
   if (!changed && !largeDirty && now < largeNextTime) return;
   largeNextTime = now + MINI_EVERY_MS;
@@ -3397,8 +3406,14 @@ function drawLargeMinimap(now) {
   c.imageSmoothingEnabled = false;
   c.fillStyle = theme.mapBackground;
   c.fillRect(0, 0, large.width, large.height);
-  const origin = v.toCanvas(0, 0);
-  c.drawImage(map.minimapImage(), origin.sx * dpr, origin.sy * dpr, map.width * v.scale * dpr, map.height * v.scale * dpr);
+  // Only the part of the image in view (a town's whole image scaled up would be many times the canvas).
+  const from = v.toMap(0, 0), to = v.toMap(width, height);
+  const x0 = Math.max(0, Math.floor(from.tx)), y0 = Math.max(0, Math.floor(from.ty));
+  const x1 = Math.min(map.width, Math.ceil(to.tx)), y1 = Math.min(map.height, Math.ceil(to.ty));
+  if (x1 > x0 && y1 > y0) {
+    const at = v.toCanvas(x0, y0);
+    c.drawImage(map.minimapImage(), x0, y0, x1 - x0, y1 - y0, at.sx * dpr, at.sy * dpr, (x1 - x0) * v.scale * dpr, (y1 - y0) * v.scale * dpr);
+  }
   const place = (x, y) => {
     const { sx, sy } = v.toCanvas(x, y);
     return sx < 0 || sy < 0 || sx > width || sy > height ? null : { x: sx * dpr, y: sy * dpr };
@@ -3410,7 +3425,7 @@ function drawLargeMinimap(now) {
     return { sign, at, canvas: large, large: true };
   });
   // The landmarks' names, with an outline so they read over any ground.
-  layOutLandmarkNames(c, signs, dpr);
+  layOutLandmarkNames(c, signs, dpr, now);
   c.font = `600 ${NAME_FONT * dpr}px ${theme.fontUi}`;
   c.textBaseline = 'middle';
   c.lineJoin = 'round';
@@ -3419,6 +3434,7 @@ function drawLargeMinimap(now) {
   for (const sign of signs) {
     if (sign.kind !== 'landmark') continue;
     const way = names.ways[i], size = names.places[i];
+    if (!size) continue;
     i++;
     if (!way) { largeLabels.push({ name: sign.name, box: null, shown: false }); continue; }
     const { sx, sy } = v.toCanvas(sign.x, sign.y);
@@ -3443,7 +3459,7 @@ function drawMinimapControls() {
   const focused = document.activeElement;
   $('minimap-zoom-in').disabled = v.goal >= v.most - 1e-6;
   $('minimap-zoom-out').disabled = v.goal <= v.least + 1e-6;
-  if (focused && focused.disabled) $('minimap-centre').focus();
+  if (focused && focused.disabled && $('minimap-window').contains(focused)) $('minimap-centre').focus();
   const info = $('minimap-info');
   if (!minimapInfo) { info.hidden = true; return; }
   const sign = minimapInfo.sign, me = world.localPlayer;
@@ -3453,21 +3469,46 @@ function drawMinimapControls() {
   info.hidden = false;
 }
 
-/** Opens or closes the enlarged minimap. */
+/** Opens or closes the enlarged minimap, a window among the windows: it takes the place of the one open, and
+ *  another one takes its place. Opened, it shows the local player; the focus goes into it, and an arrow held
+ *  stops walking (the arrows move the minimap now). */
 function toggleMinimap(open = !minimapOpen()) {
   if (open === minimapOpen()) return;
-  $('minimap-window').hidden = !open;
-  $('minimap').setAttribute('aria-expanded', String(open));
   minimapInfo = null;
   miniNextTime = 0;
-  if (open) {
-    const map = world.map, large = $('minimap-map');
-    minimapView.resize(large.clientWidth, large.clientHeight, map.width, map.height);
-    minimapView.open(world.localPlayer.px / TILE, world.localPlayer.py / TILE - 0.5);
-    largeDirty = true;
-  } else if ($('minimap-window').contains(document.activeElement)) {
-    $('minimap').focus();
+  if (!open) {
+    const inside = $('minimap-window').contains(document.activeElement);
+    $('minimap-window').hidden = true;
+    updateButtons();
+    // The focus goes back where it was when it opened: the minimap that opened it, or nowhere (a key opened it,
+    // and Enter must open the chat again, not press a button the focus was put on).
+    if (inside) {
+      if (minimapOpener && minimapOpener.isConnected && !minimapOpener.hidden && minimapOpener !== document.body) minimapOpener.focus();
+      else document.activeElement.blur();
+    }
+    minimapOpener = null;
+    return;
   }
+  if (!$('chat').hidden) closeChat();
+  if (pressedKeys.size) {
+    pressedKeys.clear();
+    keysRequested = null;
+    world.stop();
+  }
+  minimapOpener = document.activeElement;
+  openWindow('minimap-window', () => {});
+  openMinimapView();
+  $('minimap-window').focus();
+}
+
+/** Puts the enlarged minimap's view on the local player, on the map shown. */
+function openMinimapView() {
+  const map = world.map, large = $('minimap-map');
+  minimapView.resize(large.clientWidth, large.clientHeight, map.width, map.height);
+  minimapView.open(world.localPlayer.px / TILE, world.localPlayer.py / TILE - 0.5);
+  minimapViewMap = map;
+  names.key = '';
+  largeDirty = true;
 }
 
 /** The view changed by the player's hand: redrawn in this frame. */
@@ -3499,6 +3540,7 @@ function setUpMinimap() {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     large.setPointerCapture(e.pointerId);
     fingers.set(e.pointerId, local(e));
+    minimapGesture = true;
     if (fingers.size === 1) gesture = { moved: false, pinch: null, start: local(e) };
     else if (fingers.size === 2) {
       gesture.moved = true;
@@ -3532,15 +3574,25 @@ function setUpMinimap() {
     if (fingers.size || !gesture) return;
     if (!gesture.moved && e.type === 'pointerup') pickSign(at);
     gesture = null;
+    minimapGesture = false;
+    minimapMoved();                          // the names laid out for where it ended
   };
   large.addEventListener('pointerup', lift);
   large.addEventListener('pointercancel', lift);
   large.addEventListener('lostpointercapture', lift);
-  // The wheel, with Ctrl or without (a trackpad's pinch comes as Ctrl and the wheel): zooms around the pointer.
+  // The wheel alone (a trackpad's two fingers, a mouse's notch) moves it, as it scrolls a page and as the wheel
+  // does nothing to the map played; with Ctrl (also a trackpad's pinch, which comes so) it zooms around the
+  // pointer, as Ctrl and the wheel zoom the map played.
   large.addEventListener('wheel', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1;
+    if (!e.ctrlKey) {
+      minimapView.panBy(-e.deltaX * unit, -e.deltaY * unit);
+      minimapMoved();
+      return;
+    }
+    const pixels = e.deltaY * unit;
     if (!pixels) return;
     const at = local(e);
     const notch = Math.abs(pixels) >= 40;
@@ -3576,8 +3628,8 @@ function pickSign(at) {
   minimapMoved();
 }
 
-/** The keys while the enlarged minimap shows: the arrows move it, + and − (also = and -) zoom it. Returns whether
- *  the key was its. */
+/** The keys while the enlarged minimap shows: the arrows move it, + and _ (Shift and -) or the number pad's zoom
+ *  it. Returns whether the key was its. */
 function minimapKeys(e) {
   if (!minimapOpen() || e.ctrlKey || e.metaKey || e.altKey) return false;
   const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -3586,7 +3638,8 @@ function minimapKeys(e) {
     minimapMoved();
     return true;
   }
-  const way = e.key === '+' || e.key === '=' ? 1 : e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract' ? -1 : 0;
+  // The zoom's keys, as for the map played; = and - stay the shortcut bar's.
+  const way = e.key === '+' ? 1 : e.key === '_' || e.code === 'NumpadSubtract' ? -1 : 0;
   if (!way) return false;
   minimapZoomStep(way);
   return true;
@@ -3884,6 +3937,7 @@ function updateButtons() {
   for (const id of ['open-chat', 'bottom-right', 'quests-row', 'open-settings', 'actions', 'minimap']) {
     $(id).hidden = !free;
   }
+  $('minimap').setAttribute('aria-expanded', String(minimapOpen()));
   const beside = !$('bag').hidden && BESIDE_BAG.some((id) => !$(id).hidden);
   $('game-screen').classList.toggle('beside-bag', beside);
   $('equipment-bag').hidden = !BESIDE_ROOM.matches || !$('bag').hidden;
@@ -3992,7 +4046,8 @@ function drawStatus() {
 }
 
 // The windows that take each other's place.
-const WINDOWS = ['bag', 'equipment', 'outfits', 'status', 'skills', 'quests', 'keys', 'settings', 'party', 'player-menu'];
+const WINDOWS = ['bag', 'equipment', 'outfits', 'status', 'skills', 'quests', 'keys', 'settings', 'party', 'player-menu',
+  'minimap-window'];
 // The windows the bag may stay open beside, on a wide screen: an item is dragged from it onto them.
 const BESIDE_BAG = ['equipment', 'outfits'];
 
@@ -5458,6 +5513,7 @@ function drawShop(answer = null) {
   if (box.hidden) {
     box.hidden = false;
     $('bag').hidden = true;
+    $('minimap-window').hidden = true;      // the enlarged minimap would cover it
     shopSelection.key = null;
     updateButtons();
     world.shopRequest('buy');               // it opens showing what there is to buy
@@ -7181,6 +7237,7 @@ function placeDialog() {
   if (!hidden) {
     talk.deafSince = performance.now();     // back in sight without the player's doing
     $('bag').hidden = true;
+    $('minimap-window').hidden = true;      // the enlarged minimap would cover it
   }
   updateButtons();
 }

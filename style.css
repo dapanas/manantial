@@ -539,6 +539,8 @@ button.danger:active { background: var(--danger-strong); }
   -webkit-user-select: none;
 }
 #minimap-window[hidden] { display: none; }
+#minimap-window:focus { outline: none; }
+#minimap-window:focus-visible { outline: 3px solid var(--accent); }
 #minimap-window header { display: flex; justify-content: space-between; align-items: center; }
 #minimap-window h2 { margin: 0; font-size: 15px; color: var(--accent-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #minimap-window .close { min-width: 44px; min-height: 44px; margin: -6px -6px -6px 0; padding: 0 14px; background: none; color: var(--text); }
