@@ -830,16 +830,31 @@ export class World {
     if (max > 0) { being.maxHp = max; being.hp = Math.min(max, p.n('hp')); }
   }
 
-  /** The server says a being goes from (x0, y0) to (x1, y1). */
+  /**
+   * The server says a being goes from (x0, y0) to (x1, y1). It walks the path the server's own search finds
+   * between the two (GameMap.serverPath), the one the server walks it along: another path of as many steps is
+   * tiles away halfway, and the next word of the server would find it there. A being a few tiles from (x0, y0)
+   * (the answer came after the server had moved on) first walks there; one farther off is put there at once.
+   */
   _move(being, x0, y0, x1, y1) {
-    const here = being.tile();
-    let from = here;
+    let here = being.tile();
+    const start = { x: x0, y: y0 }, goal = { x: x1, y: y1 };
     if (Math.max(Math.abs(here.x - x0), Math.abs(here.y - y0)) > 3) {
       being.placeAt(x0, y0);          // the client had fallen behind: it is corrected in one jump
-      from = { x: x0, y: y0 };
+      here = start;
     }
-    const path = this.map.findPath(from, { x: x1, y: y1 });
-    if (path === null) { being.placeAt(x1, y1); return; }
+    // Where the client's map and the server's differ the server's path may not be found here: then any path.
+    const ahead = this.map.serverPath(start, goal) ?? this.map.findPath(start, goal);
+    const toStart = here.x === x0 && here.y === y0 ? []
+      : this.map.serverPath(here, start) ?? this.map.findPath(here, start);
+    if (ahead === null || toStart === null) { being.placeAt(x1, y1); return; }
+    const path = [...toStart, ...ahead];
+    // A path that comes back through the tile the being is on is walked from there: the server's way out and back
+    // (a walk stopped once the server had stepped past where the being is drawn) would show as a step ahead and
+    // a step back, and the being ends where the server does all the same.
+    for (let i = path.length - 1; i >= 0; i--) {
+      if (path[i].x === here.x && path[i].y === here.y) { path.splice(0, i + 1); break; }
+    }
     if (being.step) being.path = path; else being.follow(path);
   }
 

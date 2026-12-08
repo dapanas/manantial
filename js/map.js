@@ -6,6 +6,7 @@
 // height of the beings and a "Collision" layer that is not drawn. The ambient layers follow the Mana client's
 // Map::initializeAmbientLayers and AmbientLayer::update and draw; the animated tiles, its readTileAnimation and
 // SimpleAnimation::update; the layer masks, Map::setMask.
+import { pathSearch } from './path-search.js';
 
 export const TILE = 32;
 const CHUNK = 16;                  // tiles per side of each already painted map chunk
@@ -930,6 +931,15 @@ export class GameMap {
     const own = (map) => [...map.files, ...map.tilesets.map((t) => t.imagePath), ...map.ambientLayers.map((l) => l.path)];
     const kept = new Set(next ? own(next) : []);
     for (const path of own(this)) if (!kept.has(path)) this.resources.forget(path);
+  }
+
+  /**
+   * The path the server walks a being along from origin to destination (origin not included): its own search,
+   * translated in path-search.js. [] on the same tile; null where the server finds none (farther than its 48
+   * steps, or round more than its search looks at).
+   */
+  serverPath(origin, destination) {
+    return pathSearch((x, y) => this.walkable(x, y), origin.x, origin.y, destination.x, destination.y);
   }
 
   /**
