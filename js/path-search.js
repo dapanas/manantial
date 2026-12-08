@@ -16,6 +16,14 @@ const MAX_HEAP = 150;            // path.cpp
 const TABLE = MAX_WALKPATH * MAX_WALKPATH;
 // The eight directions in the order the search tries them, with what a step costs (14 a diagonal, 10 straight).
 const NEIGHBOURS = [[1, -1, 14], [1, 0, 10], [1, 1, 14], [0, 1, 10], [-1, 1, 14], [-1, 0, 10], [-1, -1, 14], [0, -1, 10]];
+// The search's table and heap, made once and cleared at each search: a move of every being in view may search
+// twice, and new arrays each time would leave a phone's memory to collect (some 48 KiB a search).
+const tx = new Int32Array(TABLE), ty = new Int32Array(TABLE), dist = new Int32Array(TABLE);
+const before = new Int32Array(TABLE), cost = new Int32Array(TABLE), flag = new Uint8Array(TABLE);
+// The server's heap holds MAX_HEAP + 1 ints, and one place's eight neighbours can push it past them before the
+// search checks its size: in C that writes beyond the array (undefined behavior), here into the spare places.
+// Either way the search ends right after with no path (heap[0] >= MAX_HEAP - 5), so the overflow changes nothing.
+const heap = new Int32Array(MAX_HEAP + 1 + 8);
 
 /**
  * The tiles a being walks from (x0, y0) to (x1, y1) on the server, the first excluded: [{x, y}, ...], [] when the
@@ -47,9 +55,8 @@ export function pathSearch(walkable, x0, y0, x1, y1) {
 
   // Else an A* search over a table of 48 x 48 places, a tile at (x + y * 48) % 2304: a tile whose place another
   // holds is given up as an error, which ends the search.
-  const tx = new Int32Array(TABLE), ty = new Int32Array(TABLE), dist = new Int32Array(TABLE);
-  const before = new Int32Array(TABLE), cost = new Int32Array(TABLE), flag = new Uint8Array(TABLE);
-  const heap = new Int32Array(MAX_HEAP + 16);   // the server's has MAX_HEAP + 1; the search ends before more matter
+  for (const table of [tx, ty, dist, before, cost, flag]) table.fill(0);
+  heap[0] = 0;
   const index = (x, y) => (x + y * MAX_WALKPATH) % TABLE;
   const costOf = (i) => (Math.abs(x1 - tx[i]) + Math.abs(y1 - ty[i])) * 10 + dist[i];
   const half = (h) => Math.trunc((h - 1) / 2);   // C's division, which rounds -1 / 2 to 0
@@ -63,7 +70,8 @@ export function pathSearch(walkable, x0, y0, x1, y1) {
   const update = (i) => {
     let h = 0;
     while (h < heap[0] && heap[h + 1] !== i) h++;
-    if (h === heap[0]) return false;     // the server stops itself here ("update_heap_path bug")
+    // Never reached: the server ends the whole program here (exit(1), "update_heap_path bug"); here, no path.
+    if (h === heap[0]) return false;
     for (let p = half(h); h > 0 && cost[i] < cost[heap[p + 1]]; p = half(h)) { heap[h + 1] = heap[p + 1]; h = p; }
     heap[h + 1] = i;
     return true;

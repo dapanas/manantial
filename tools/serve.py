@@ -132,7 +132,10 @@ mimetypes.add_type("audio/mpeg", ".mp3")
 # files. Only these are served one by one, plus PUBLIC_DOCUMENTS: not the tools, the documents, the test world,
 # Python's caches, nor a stray file (a screenshot, notes, a backup).
 SERVED_FILES = {"": (".html", ".css", ".webmanifest"), "js": (".js",), "languages": (".js",)}
-PUBLIC_DOCUMENTS = {"/LICENSE": "text/plain; charset=utf-8", "/CREDITS.md": "text/markdown; charset=utf-8"}
+PUBLIC_DOCUMENTS = {"/LICENSE": "text/plain; charset=utf-8", "/CREDITS.md": "text/markdown; charset=utf-8",
+                    # the texts of the licenses of the code the client translates (CREDITS.md)
+                    "/LICENSES/GPL-2.0-or-later.txt": "text/plain; charset=utf-8",
+                    "/LICENSES/GPL-3.0-or-later.txt": "text/plain; charset=utf-8"}
 # What goes under a versioned address (/v/VERSION/PATH): the client's own code, style sheet and languages, the
 # files a browser may keep without asking again. Not the pages, which are asked again every time and carry the
 # version, nor the game's files and the client data (served with their own revalidation; a change of any of them

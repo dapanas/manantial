@@ -7865,11 +7865,12 @@ window.webClient = {
   death: () => ({ shown: !$('death-card').hidden, text: $('death-card').hidden ? '' : $('death-text').textContent,
     asking: deathCard.asking, waiting: !$('death-card').hidden && $('death-respawn').disabled }),
   /** The license notice: whether it is filled (`ready`), all its text, the copyright, the address of the full
-   *  license, the source address it links to, the
+   *  license, those of the other licenses' texts (`otherLicenses`), the source address it links to, the
    *  titles of the credits' boxes and the game's credit lines ({text, url}). */
   license: () => ({
     ready: !!licenseReady && $('license-credits').childElementCount > 0, text: $('license-body').textContent,
     copyright: $('license-copyright').textContent, license: $('license-text').href,
+    otherLicenses: [...document.querySelectorAll('#license-body a.license-other')].map((a) => a.href),
     sourceUrl: $('license-source-url').textContent || null,
     credits: [...document.querySelectorAll('#license-credits .license-credit h4')].map((e) => e.textContent),
     gameCredits: [...$('license-game-credits').children].map((e) => ({ text: e.textContent, url: e.querySelector('a')?.href ?? null })),

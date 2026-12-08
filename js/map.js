@@ -148,7 +148,6 @@ export class GameMap {
     m.tilesets.sort((a, b) => a.firstGid - b.firstGid);
     // The gids from here on are of no tileset (TILESET_TILES_MOST).
     m.gidLimit = (m.tilesets.length ? m.tilesets[m.tilesets.length - 1].firstGid : 1) + TILESET_TILES_MOST;
-    const collision = m.tilesets.find((c) => c.name.toLowerCase() === 'collision');
 
     m.lowerLayers = [];
     m.upperLayers = [];
@@ -177,9 +176,11 @@ export class GameMap {
         m.layerInfo.set(gids, { name: node.getAttribute('name') || '', mask: mask == null ? 1 : parseInt(mask, 10) || 0 });
       }
       if (layerName === 'collision') {
-        // In the collision tileset tile 0 is "free"; any other one blocks walking.
-        const firstGid = collision ? collision.firstGid : 1;
-        for (let i = 0; i < gids.length; i++) m.blocked[i] = gids[i] !== 0 && gids[i] - firstGid !== 0 ? 1 : 0;
+        // Free where the server's .wlk is: tmwAthena's tmx_converter.py counts free a gid of 0 and the first
+        // gid of any tileset (the collision tileset's tile 0, and, as it does, any other tileset's first tile);
+        // every other gid blocks walking (the collision tileset's wall, air and water alike).
+        const free = new Set([0, ...m.tilesets.map((tileset) => tileset.firstGid)]);
+        for (let i = 0; i < gids.length; i++) m.blocked[i] = free.has(gids[i]) ? 0 : 1;
       } else if (layerName === 'fringe') {
         m.fringeLayer = gids;
         pastFringe = true;

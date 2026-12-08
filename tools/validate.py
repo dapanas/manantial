@@ -277,6 +277,19 @@ def validate_headers():
         if name in derived and "CREDITS.md" not in head:
             failures += 1
             print("FAIL: %s: derived from another project (CREDITS.md), its header must say so and point there" % name)
+    # A license besides the client's own (LICENSE, the AGPL) that a header names has its text beside it, in
+    # LICENSES/, which the file server serves and the license notice links to: the GPL asks that its text go with
+    # the code.
+    named = {spdx_id for file in files for spdx_id in re.findall(
+        r"[A-Za-z0-9.+-]+-or-later|[A-Za-z0-9.+-]+-only",
+        (re.search(r"SPDX-License-Identifier:\s*([^\n*]+)", file.read_text(encoding="utf-8")) or [None, ""])[1])}
+    for spdx_id in sorted(named - {"AGPL-3.0-or-later"}):
+        if not (CLIENT / "LICENSES" / ("%s.txt" % spdx_id)).is_file():
+            failures += 1
+            print("FAIL: a header names %s, whose text is not in LICENSES/%s.txt" % (spdx_id, spdx_id))
+        if "LICENSES/%s.txt" % spdx_id not in credits:
+            failures += 1
+            print("FAIL: CREDITS.md does not name LICENSES/%s.txt, the text of a license a header names" % spdx_id)
     for name in derived - {f.relative_to(CLIENT).as_posix() for f in files}:
         failures += 1
         print("FAIL: CREDITS.md: lists %s, which is not a code file of the client" % name)
@@ -312,7 +325,8 @@ RANGES = [
 TARGETS = [
     ("/", 200), ("/index.html", 200), ("/js/main.js", 200), ("/languages/en.js", 200), ("/style.css", 200),
     ("/manifest.webmanifest", 200), ("/keys.html", 200), ("/LICENSE", 200), ("/CREDITS.md", 200),
-    ("/config.json", 200), ("/data/sfx/a.ogg", 200), ("/js/main.js?v=1", 200),
+    ("/LICENSES/GPL-2.0-or-later.txt", 200), ("/LICENSES/GPL-3.0-or-later.txt", 200), ("/LICENSES/", 404),
+    ("/LICENSES/MIT.txt", 404), ("/config.json", 200), ("/data/sfx/a.ogg", 200), ("/js/main.js?v=1", 200),
     ("/./js/main.js", 200), ("/js//main.js", 200), ("/js/%6Dain.js", 200),
     ("/tools/serve.py", 404), ("/./tools/serve.py", 404), ("/js/../tools/smoke_test.py", 404),
     ("//tools/serve.py", 404), ("/tools/", 404), ("/tools", 404), ("/README.md", 404), ("/README.md/", 404),

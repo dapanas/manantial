@@ -17,6 +17,10 @@ Parts derived from other projects:
 | `js/outfits.js` | Mana client, `src/gui/outfitwindow.cpp` | GPL-2.0-or-later | https://git.themanaworld.org/mana/mana @ `780b5225` | Outfits: fifteen, their items without repeats, Unequip first, and which items an outfit puts on (`itemsToEquip`, `equipCapacity`) |
 | `js/path-search.js` | The Mana World Athena, `src/map/path.cpp` (© ????-2004 Athena Dev Teams, © 2004-2011 The Mana World Development Team, © 2011-2014 Ben Longbons, © 2013 Stefan Dombrowski) | GPL-3.0-or-later | https://git.themanaworld.org/tmw/tmwa @ `c7159530` | Translation to JavaScript of the server's path search (`path_search`, with `can_move`, `add_path`, `calc_cost` and its heap), quirks included, so that the client draws beings on the path the server walks them along |
 
+The texts of those licenses are beside the client's own `LICENSE` (the AGPL): `LICENSES/GPL-2.0-or-later.txt`
+(GNU GPL, version 2) and `LICENSES/GPL-3.0-or-later.txt` (GNU GPL, version 3). The file server serves them and
+the license notice links to them.
+
 Behavior taken from other projects. Besides the files above, which carry translated code, the client was written
 by reading two programs to learn what a player of this protocol expects, and many of its comments name the
 source file a rule comes from:
