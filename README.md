@@ -90,6 +90,7 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/resources.js` | Loading of XML and images; dyes for sprite sheets |
 | `js/sprites.js` | Animated sprites in the Mana ecosystem's XML format |
 | `js/map.js` | `.tmx` maps, drawing in chunks, animated tiles and path finding |
+| `js/path-search.js` | The server's path search, translated from tmwAthena's `path.cpp`: the path the server walks a being along |
 | `js/data.js` | Which sprites and which name each NPC, monster and item has, following the data's `<include>`s (a monster's or an NPC's own file is read when it shows up); items come from `/index/items.json` |
 | `js/world.js` | Game state: beings and their clothing, floor items, bag, chat history; incoming packets and the player's actions |
 | `js/main.js` | Screens (login, character selection, character creation, game), drawing loop, touches, keys and interface (HUD, bag, shortcut bar, chat and its commands, speech bubbles, dialog, keys window) |

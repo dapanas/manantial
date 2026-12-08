@@ -526,6 +526,15 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - Walking by tapping the ground, or by holding the finger (or the mouse button) down: the character goes toward
   where the finger is and follows it. Talking to an NPC by tapping it (text, "Next", choices); attacking a
   monster by tapping it; picking up a floor item by tapping it.
+- Every being, the local player too, walks the path the server walks it along: tmwAthena's own path search
+  (`path.cpp`, `path_search`, translated with its quirks in `js/path-search.js`), from the two tiles the walk's
+  packet gives (`SMSG_WALK_RESPONSE`, `SMSG_BEING_MOVE`, `SMSG_PLAYER_MOVE`). Across open ground it goes
+  diagonally first and then straight; a path of as many steps found another way (straight first) was tiles from
+  the server's halfway, and the next answer of the server (to a guiding finger, to a tap or a key while walking)
+  put the character right with a jump of up to several tiles. A being a few tiles from where the server starts it
+  (its answer came after it moved on) first walks there; one more than 3 tiles off is put there at once. A path
+  that comes back through the tile the being is on (a walk stopped once the server had stepped past it) is walked
+  from there, without the step ahead and back.
 - The hover card, on a computer, as the Mana client's being popup (`gui/beingpopup.cpp`, `Viewport::mouseMoved`):
   resting the mouse on a being or a floor item shows a small card by the pointer with its name; for a player,
   also its party (`SMSG_PLAYER_GUILD_PARTY_INFO`, which the server sends after the name of a player in a party)

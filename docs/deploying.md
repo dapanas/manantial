@@ -273,7 +273,8 @@ What the client does about it:
   file gives none.
 - **License headers.** Every code file of the client starts with `SPDX-License-Identifier: AGPL-3.0-or-later` and
   the copyright line of `CREDITS.md`; `js/map.js`, `js/particles.js` and `js/resources.js` say
-  `AGPL-3.0-or-later AND GPL-2.0-or-later` and carry the Mana client's copyright lines; `js/packets.js` gets its
+  `AGPL-3.0-or-later AND GPL-2.0-or-later` and carry the Mana client's copyright lines; `js/path-search.js` says
+  `AGPL-3.0-or-later AND GPL-3.0-or-later` and carries those of tmwAthena's `path.cpp`; `js/packets.js` gets its
   header from `tools/packets.py`. `tools/validate.py` fails on a code file without them, and on a file of
   `CREDITS.md`'s table whose header does not point there. `manifest.webmanifest` is JSON, which has no comments:
   it has none.
