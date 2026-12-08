@@ -1165,7 +1165,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   - None of it walks the character nor changes the zoom of the map played: its touches, wheel and keys stay its
     own.
   - The landmarks' names, beside their signs: to the right, else left, under or over, wherever a name covers no
-    other name nor sign, the game file's order deciding who keeps the room; one with no room is not written.
+    other name nor sign, the game file's order deciding who keeps the room; one with no room is not written,
+    nor one whose sign is out of view.
     They are laid out again only when the minimap zoom it goes to, the map or its landmarks change, never as the
     view moves: once for a glide (at the zoom it ends on), at most every 150 ms while a finger moves it. Only the
     part of the minimap image in view is scaled into it (a town's whole image at 8 pixels a tile would be
