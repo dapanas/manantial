@@ -539,8 +539,13 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   link, not "no way". How long a leg waits follows the link: at least 800 ms, and three round trips and a diagonal
   step more (the round trip of the pings, `CMSG_MAP_PING` and `SMSG_SERVER_PING`, one when the game is entered and
   every 10 s, taken at once when it grows and eased when it shrinks; the server answers a new destination taken
-  while walking when its step ends). An answer that comes after all (within 15 s) brings the walk on, a long one to
-  its end. What was pending (talking, picking up, attacking) goes on from where the player is, as before.
+  while walking when its step ends). Each answer is the oldest ping's (one stream, in order), and pings are never
+  closer than 150 ms (the server drops one within 100 ms of the one before, and an answer would be missing); one
+  sent before the page was hidden, or answered while it is, measures nothing (a phone that put the page away
+  answers it minutes later), and no sample counts for more than 5 s. Coming back to the page asks the server only
+  when no ping is already out. An answer that comes after all (within 15 s) brings the walk on, a long one to its
+  end, and what was pending (talking, picking up, attacking) waits for it and goes once there; with no answer in
+  those 15 s, it goes on from where the player is, as before.
 - Where a tap (or a guiding finger) points at a tile no path leads to (a walled-in spot, the far side of a river
   beyond the 48 tiles the client looks), or one the server's search would refuse every leg to, the walk marker shows there
   crossed out, in `--walk-marker-refused`, for 0.7 s, with a short shake (none where the device asks for reduced
