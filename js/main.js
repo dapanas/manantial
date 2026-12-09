@@ -182,6 +182,7 @@ let serverChecks = 0;              // server checks sent since the page loaded (
 function useServer(server) {
   const otherData = !config || config.data !== server.data || config.itemIndex !== server.itemIndex;
   config = server;
+  faceBeing = null;               // drawn with another server's data, if it has its own
   if (!otherData) return;
   // Another data folder: nothing read from the previous one is kept.
   resources = new Resources(server.data);
@@ -1578,6 +1579,7 @@ function drawReconnection() {
 function leaveGame() {
   reconnection.stop();
   takenOver = null;
+  faceBeing = null;               // the next character's face is its own
   // A shared device: the next account sees nothing of this one's tabs, nor whispers to its partners.
   chatTabs.open = 'general';
   chatTabs.whispers = [];
