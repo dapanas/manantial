@@ -1837,11 +1837,12 @@ def drawn_track(session):
 KEYS_JUMP_MARGIN = 2.2     # how much faster than its walk the player may be drawn moving for a frame (a step shortened)
 
 
-def keys_walk(session, keys, held_s, what, late_tiles=1, then=None):
+def keys_walk(session, keys, held_s, what, late_tiles=1, then=None, after_request=False):
     """Holds `keys` (one or two arrows) for held_s seconds (then: other keys held after, for held_s more), lets go
     and checks the walk: drawn, the player never goes back along any way it walked, and it ends at most late_tiles
     past the tile it was entering when the keys were let go (player() gives the tile last reached: the one being
-    entered is the next). Returns (start, end)."""
+    entered is the next). after_request: let go right after the arrows asked for their next tile, its answer and
+    those before still on their way. Returns (start, end)."""
     session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
     start = position(session)
     record_drawn(session, int((held_s * (2 if then else 1) + 3) * 1000))
@@ -1855,6 +1856,10 @@ def keys_walk(session, keys, held_s, what, late_tiles=1, then=None):
                 if key not in phases[n + 1]:
                     session.key(key, False)
         else:
+            if after_request:
+                asked = sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",))["CMSG_PLAYER_CHANGE_DEST"]
+                session.until("the arrows to ask for their next tile", lambda: sent_of(
+                    session, ("CMSG_PLAYER_CHANGE_DEST",))["CMSG_PLAYER_CHANGE_DEST"] > asked, 2, step=0.005)
             entering = session.read("player()")
             for key in held:
                 session.key(key, False)
@@ -1946,6 +1951,12 @@ def step_keys_release(session, args):
                                      (("ArrowLeft",), 0.06, "a short press, 300 ms late"),
                                      (("ArrowLeft",), 1.0, "a held arrow back, 300 ms late")):
                 start, end = keys_walk(session, keys, held, what, late_tiles=late)
+                result.append("%s: %s to %s" % (what, start, end))
+            # Let go right after a request: the answers to the tiles asked before (the stop's tile among them) are
+            # still on their way, and none of them may draw the player ahead of where it stops.
+            for n, key in enumerate(("ArrowRight", "ArrowLeft", "ArrowRight", "ArrowLeft")):
+                what = "let go right after a request, 300 ms late (%d)" % (n + 1)
+                start, end = keys_walk(session, (key,), 0.9, what, late_tiles=late, after_request=True)
                 result.append("%s: %s to %s" % (what, start, end))
         finally:
             session.js("window.webClient.delayMapPackets([], 0)")
