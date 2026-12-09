@@ -488,7 +488,7 @@ button.danger:active { background: var(--danger-strong); }
 #hud {
   position: absolute;
   top: calc(8px + var(--safe-top));
-  left: 8px;
+  left: max(8px, var(--safe-left));    /* clear of a notch on the left of a phone held sideways */
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -848,11 +848,11 @@ button.danger:active { background: var(--danger-strong); }
    list: the other party members, each with its name and, when the server tells it, its HP. A few rows, narrow,
    clear of the notices in the middle and of the minimap on the right. --- */
 #open-party {
-  position: absolute; top: calc(122px + var(--safe-top)); left: 8px; min-height: 36px; padding: 0 12px;
+  position: absolute; top: calc(122px + var(--safe-top)); left: max(8px, var(--safe-left)); min-height: 36px; padding: 0 12px;
   background: var(--overlay-hud); font-size: 14px;
 }
 #party-list {
-  position: absolute; top: calc(122px + var(--safe-top)); left: 8px; display: grid; gap: 5px; width: 128px; min-height: 0;
+  position: absolute; top: calc(122px + var(--safe-top)); left: max(8px, var(--safe-left)); display: grid; gap: 5px; width: 128px; min-height: 0;
   padding: max(6px, var(--hud-border-width)) max(8px, var(--hud-border-width)) max(7px, var(--hud-border-width)); border-radius: var(--radius-small); background: var(--overlay-hud); text-align: left;
   font-weight: 400; text-shadow: var(--text-shadow);
 }
