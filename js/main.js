@@ -4104,7 +4104,7 @@ function fanLayout(n, size, thumb, left) {
  *  tapPoint: where the finger that opened it is. */
 function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false) {
   if (!world) return;
-  const does = ringButtons(target, world, { skills: skillsDescribed(),
+  const does = ringButtons(target, world, { skills: skillsDescribed(), keys: keyboardFirst(),
     ignored: target.kind === 'player' && !!ignored && ignored.has(target.being.name) });
   if (!does.length) return;
   closeLinkCard();
@@ -4241,6 +4241,7 @@ function doForMe(what) {
   const windows = { bag: ['bag', drawBag], equipment: ['equipment', openedEquipment], skills: ['skills', openedSkills],
     status: ['status', drawStatus], quests: ['quests', drawQuests], settings: ['settings', drawSettings] };
   if (what === 'party') { $('open-party').click(); return; }
+  if (what === 'keys') { toggleWindow('keys', drawKeys); return; }
   if (windows[what]) {
     if (!$('chat').hidden) closeChat();
     openWindow(...windows[what]);
@@ -4294,11 +4295,15 @@ function drawThumb(now) {
   const icon = does === 'ring' ? 'look' : does;
   const button = $('thumb-button');
   const label = t(does === 'ring' ? 'ring.look' : `ring.${does}`);
-  const shown = `${does}:${icon}:${label}`;
+  const shown = `${does}:${icon}:${label}:${keyboardFirst()}`;
   if (shown === thumbShown && does !== 'me') return;
   thumbShown = shown;
   button.dataset.does = does;
   button.setAttribute('aria-label', t('thumb.title', { action: label }));
+  // With a mouse, the pointer resting on it says what it opens and where the keys are told: the HUD has no other
+  // button to find the windows by.
+  if (keyboardFirst()) button.title = t(does === 'me' ? 'thumb.hintMe' : 'thumb.hint', { action: label });
+  else button.removeAttribute('title');
   $('thumb-label').textContent = label;
   let picture;
   if (does === 'me' && !hudIcons.me) {

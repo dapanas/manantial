@@ -13,7 +13,8 @@ const ATTACKER_KEPT_MS = 8000;   // how long a blow taken keeps its attacker as 
  * The ring buttons of a target's action ring, in their order: each what it does (the name of its HUD icon and of
  * its label). The Mana client's menu of a being (gui/popupmenu.cpp) offers a player trade, attack where PvP
  * allows, whisper, invite to a party and ignore; an NPC talk; a monster attack; a floor item pick up.
- * options: {skills: whether the client data describes skills, ignored: whether that player is ignored}.
+ * options: {skills: whether the client data describes skills, ignored: whether that player is ignored, keys:
+ * whether there is a keyboard (the me ring then offers the keys window)}.
  */
 export function ringButtons(target, world, options = {}) {
   switch (target.kind) {
@@ -35,7 +36,7 @@ export function ringButtons(target, world, options = {}) {
     }
     case 'me':
       return [world.localPlayer.sitting ? 'stand' : 'sit', 'emotes', 'bag', 'equipment',
-        ...(options.skills ? ['skills'] : []), 'status', 'quests', 'party', 'settings'];
+        ...(options.skills ? ['skills'] : []), 'status', 'quests', 'party', 'settings', ...(options.keys ? ['keys'] : [])];
     default:
       return [];
   }
