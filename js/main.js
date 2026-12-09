@@ -4554,8 +4554,10 @@ function openWindow(id, draw) {
   closeRing();                                 // what it offered was about the map, which the window covers now
   if (id === 'party') partyKickFor = null;     // the kick's question belongs to the window that asked it
   if (id === 'outfits') outfitAdding = false;
+  const opening = $(id).hidden;
   for (const other of WINDOWS) $(other).hidden = other !== id && ($(other).hidden || !besideEachOther(id, other));
   if (!$('item-card').hidden) closeLinkCard();  // what it offered belonged to the window before
+  if (opening) $(id).scrollTop = 0;            // a window opens at its top, wherever it was left scrolled
   updateButtons();
   draw();
 }
