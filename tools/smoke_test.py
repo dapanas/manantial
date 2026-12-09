@@ -545,6 +545,10 @@ PLAYER_MENU_DEAF_S = 0.6           # a little more than the moment the player me
 BEING_TAP_EVERY = 0.6
 
 
+# The taps on beings that needed more than one try in the step under way: the runner prints a WARN line under the
+# step for each, and counts them in the result, so a ring that opens only now and then cannot hide.
+RETRIED_TAPS = []
+
 # What a being's action ring is opened for by default, by its type: an NPC's talk, a monster's attack, a player's
 # look (its player menu).
 RING_DOES = {"npc": "talk", "monster": "attack", "player": "look"}
@@ -559,7 +563,7 @@ def tap_being(session, being_id, opened, what, does=None):
     if kind is None:
         raise Failure("no being %d in view to tap for %s" % (being_id, what))
     does = does or RING_DOES[kind]
-    for _ in range(3):
+    for attempt in range(3):
         session.wait(max(0.3, BEING_TAP_EVERY - (time.time() - getattr(session, "last_being_tap", 0))))
         try:
             open_ring_on(session, kind, being_id, lambda: session.read("beingPoint(%d)" % being_id))
@@ -578,6 +582,8 @@ def tap_being(session, being_id, opened, what, does=None):
             continue
         if session.read("windows()")["playerMenu"]:
             session.wait(PLAYER_MENU_DEAF_S)     # the player menu takes no tap right after it opens
+        if attempt:
+            RETRIED_TAPS.append("%s took %d tries" % (what, attempt + 1))
         return shown
     raise Failure("tapping the being three times never brought up " + what)
 
@@ -14411,7 +14417,24 @@ def step_thumb_button(session, args):
         if opened["target"]["kind"] != "me":
             raise Failure("the thumb button opened %r" % opened["target"])
         close_ring(session)
-        result.append("nothing around: the me ring, the thumb button showing the local player's face")
+        # By keyboard: the ring takes the focus on its first button, and gives it back to the thumb button on closing.
+        for _ in range(80):
+            press(session, "Tab")
+            if session.read("focused()") == "thumb":
+                break
+        else:
+            raise Failure("Tab never reached the thumb button")
+        press(session, "Enter")
+        session.until("the me ring by keyboard", lambda: ring(session)["open"], 2)
+        session.until("the focus on the ring's first button", lambda: session.read("focused()") == "ringButton:0", 2)
+        if session.read("controlAttribute('actionRing', 'role')") != "menu":
+            raise Failure("the action ring is not a menu to a screen reader")
+        press(session, "Escape")
+        session.until("Escape to close the ring", lambda: not ring(session)["open"], 2)
+        session.until("the focus back on the thumb button", lambda: session.read("focused()") == "thumb", 2)
+        session.js("document.activeElement && document.activeElement.blur()")
+        result.append("nothing around: the me ring, the thumb button showing the local player's face; by keyboard, the "
+                      "focus into the ring and back")
 
         press(session, "s")
         session.until("the player to sit", lambda: session.read("player()")["sitting"], 4)
@@ -14436,10 +14459,29 @@ def step_thumb_button(session, args):
         session.until("no target", lambda: touch_target(session) is None, 3)
         result.append("a monster as the target: attack")
 
-        # Hit by the monster: answer it.
+        # Hit by the monster: answer it, before picking up what lies at its feet.
         feed(session, "SMSG_BEING_ACTION", {"src id": FAKE_MONSTER, "dst id": me["id"], "damage": 1, "damage type": 0})
         session.until("the thumb button to answer the monster that hits", lambda: does() == "attack", 3)
-        result.append("hit by a monster: attack it")
+        feed(session, "SMSG_ITEM_VISIBLE", {"block id": FAKE_ITEM, "name id": 505, "x": near[0], "y": near[1], "amount": 1})
+        session.wait(0.6)
+        if does() != "attack":
+            raise Failure("hit a moment ago with a floor item near, the thumb button %s instead of answering" % does())
+        feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
+        result.append("hit by a monster: attack it, before a pick up")
+        # Its id taken by someone else (it left sight; or the server tells of another being under it): neither the
+        # touch target nor the one answered stays.
+        session.read("pickTouchTarget(%d)" % FAKE_MONSTER)
+        remove_fakes(session)
+        fake_monster_at(session, *near)
+        session.until("the monster that left sight forgotten", lambda: does() != "attack" and touch_target(session) is None, 3)
+        session.read("pickTouchTarget(%d)" % FAKE_MONSTER)
+        feed(session, "SMSG_BEING_ACTION", {"src id": FAKE_MONSTER, "dst id": me["id"], "damage": 1, "damage type": 0})
+        session.until("the thumb button to answer again", lambda: does() == "attack", 3)
+        feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": 120, "speed": 150,
+                                             "pos": pos1(*near), "hp": 0, "max hp": 0})
+        session.until("an NPC told under the monster's id taken for no target and no attacker",
+                      lambda: touch_target(session) is None and does() != "attack", 3)
+        result.append("an id taken by another being: no target, nobody answered")
         remove_fakes(session)
         session.read("forgetAttacker()")
 
@@ -14449,7 +14491,16 @@ def step_thumb_button(session, args):
         session.tap_control("thumb")
         session.until("the thumb button's pick up", lambda: sent(session, "CMSG_ITEM_PICKUP") > pickups, 6)
         feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
-        result.append("a floor item near: pick up")
+        # One farther than a few steps is left alone.
+        far = next(((me["x"] + d * dx, me["y"] + d * dy) for d in (6, 7) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                    if session.read("walkable(%d, %d)" % (me["x"] + d * dx, me["y"] + d * dy))), None)
+        if far:
+            feed(session, "SMSG_ITEM_VISIBLE", {"block id": FAKE_ITEM, "name id": 505, "x": far[0], "y": far[1], "amount": 1})
+            session.wait(0.6)
+            if does() == "pickUp":
+                raise Failure("the thumb button goes for a floor item %d tiles away" % max(abs(far[0] - me["x"]), abs(far[1] - me["y"])))
+            feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
+        result.append("a floor item near: pick up; one 6 tiles away: not")
 
         me = session.read("player()")
         feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_NEIGHBOUR, "species": 120, "speed": 150,
@@ -19283,7 +19334,7 @@ def run(args, steps, notes, last_shared):
     if len(steps) < len(STEPS):
         report.write("steps: %s" % ", ".join(step.name for step in steps))
     run_started = time.time()
-    failed = skipped = played = 0
+    failed = skipped = played = warned = 0
     session = None
     try:
         try:
@@ -19292,7 +19343,18 @@ def run(args, steps, notes, last_shared):
             say("RESULT: FAIL (no step was played: the browser on port %d could not be driven: %s)"
                 % (args.cdp_port, error))
             return 1
+        def warn(name):
+            """The retried taps of the step just played, each on a WARN line under it."""
+            nonlocal warned
+            for retried in RETRIED_TAPS:
+                warned += 1
+                say("WARN  %-24s %s" % (name, retried))
+            del RETRIED_TAPS[:]
+
+        name = None
         for step in steps:
+            if name:
+                warn(name)
             name = step.name
             started = time.time()
             took = lambda: "%5.1fs" % (time.time() - started)
@@ -19300,6 +19362,7 @@ def run(args, steps, notes, last_shared):
                 args.second_session.close()      # its account is about to play in a tab of its own
                 args.second = args.second_session = None
             played += 1
+            del RETRIED_TAPS[:]
             try:
                 result = step.play(session, args)
                 say("PASS  %-24s %s  %s" % (name, took(), result))
@@ -19332,6 +19395,8 @@ def run(args, steps, notes, last_shared):
             if name == last_shared and args.second_session:
                 args.second_session.close()      # the rest is for one player
                 args.second = args.second_session = None
+        if name:
+            warn(name)
     except KeyboardInterrupt:
         say("RESULT: INTERRUPTED after %d of %d steps (%d failed) in %.0f s" % (
             played, len(steps), failed, time.time() - run_started))
@@ -19343,9 +19408,10 @@ def run(args, steps, notes, last_shared):
                     tab.close()
             except (SystemExit, OSError):
                 pass
-    say("RESULT: %s (%d of %d steps failed%s) in %.0f s" % ("FAIL" if failed else "PASS", failed, len(steps),
-                                                           ", %d skipped" % skipped if skipped else "",
-                                                           time.time() - run_started))
+    say("RESULT: %s (%d of %d steps failed%s%s) in %.0f s" % ("FAIL" if failed else "PASS", failed, len(steps),
+                                                             ", %d skipped" % skipped if skipped else "",
+                                                             ", %d taps retried (WARN)" % warned if warned else "",
+                                                             time.time() - run_started))
     return 1 if failed else 0
 
 
