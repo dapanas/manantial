@@ -1612,7 +1612,7 @@ function leaveGame() {
   sound.playMusic(null);
   closeChat();
   hideWindows();
-  for (const id of ['overlay', 'dialog', 'shop', 'trade', 'storage', 'death-card', 'trade-request', 'party-invitation', 'party-list']) $(id).hidden = true;
+  for (const id of ['overlay', 'dialog', 'shop', 'trade', 'storage', 'death-card', 'trade-request', 'party-invitation', 'party-list', 'map-loading']) $(id).hidden = true;
   $('game-screen').classList.remove('storage-open');
   $('chat-log').replaceChildren();
   $('notices').replaceChildren();
@@ -2003,14 +2003,21 @@ function releaseMaps(next) {
   for (const map of new Set([world.map, playedMap()])) if (map !== next) map.release(next);
 }
 
+const MAP_LOADING_AFTER_MS = 300;    // a map change that loads longer than this shows the map loading notice
+
 async function onMapChange(name, x, y) {
   const playing = world;
   // While the map loads the connection may be lost, or the player may go to the login screen: then this map
   // change no longer applies.
   const gone = () => world !== playing || playing.offline;
+  // Past MAP_LOADING_AFTER_MS of loading, a notice says so over the old map: a slow link takes seconds.
+  const notice = setTimeout(() => { if (!gone()) $('map-loading').hidden = false; }, MAP_LOADING_AFTER_MS);
   try {
     const current = playedMap();
-    const map = name === current.name ? current : await GameMap.load(resources, name);
+    const map = name === current.name ? current : await GameMap.load(resources, name).finally(() => {
+      clearTimeout(notice);
+      $('map-loading').hidden = true;
+    });
     if (gone()) return;
     releaseMaps(map);
     viewedMap = null;             // a map the test API was drawing is forgotten: viewMap(null) changes nothing now
@@ -9314,6 +9321,9 @@ window.webClient = {
    *  stop's tile asked for then (`stop`, null when nothing was asked: the walk ends on `before`), the server's lead
    *  in tiles it went by (`lead`) and how many tiles ahead the arrows asked (`ahead`); null before any. */
   keysRelease: () => keysReleased && JSON.parse(JSON.stringify(keysReleased)),
+  /** The map loading notice: whether it shows, its text, and whether its sign moves (not with reduced motion). */
+  mapLoading: () => ({ shown: !$('map-loading').hidden, text: $('map-loading').textContent,
+    moving: getComputedStyle($('map-loading-sign')).animationName !== 'none' }),
   /** The last lines of the diagnostics log (at most 100), sent to the file server or not. */
   diagnostics: () => recentLines(),
   /** Walks to a tile as a tap there would, however far (a long walk goes in legs). */

@@ -10,6 +10,7 @@ export default {
   'login.enter': 'Log in',
   'login.next': 'Continue',
   'login.loadingMap': 'Loading the map…',
+  'game.mapLoading': 'Loading the map…',
   'servers.title': 'Server',
   'servers.check': 'Check again',
   'servers.state.checking': 'checking…',

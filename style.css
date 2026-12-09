@@ -496,7 +496,7 @@ button.danger:active { background: var(--danger-strong); }
   pointer-events: none;
 }
 
-#player-card, #coins, #chat-log li, .notice {
+#player-card, #coins, #chat-log li, .notice, #map-loading {
   background: var(--overlay-hud);
   color: var(--text-on-overlay);
   border-radius: var(--radius-small);
@@ -605,6 +605,33 @@ button.danger:active { background: var(--danger-strong); }
 }
 
 .notice { padding: 6px 14px; font-weight: 600; animation: notice 2.6s forwards; }
+
+/* The map loading notice: over the old map while the next one loads, once that takes more than a moment, where the
+   notices go; a dot that breathes says it is working (still where the device asks for reduced motion). */
+#map-loading {
+  position: absolute;
+  top: calc(76px + var(--safe-top));
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 14px;
+  font-weight: 600;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+#map-loading[hidden] { display: none; }
+#map-loading-sign {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: map-loading 0.9s ease-in-out infinite alternate;
+}
+@keyframes map-loading { from { opacity: 0.25; transform: scale(0.7); } }
+@media (prefers-reduced-motion: reduce) { #map-loading-sign { animation: none; } }
 
 /* The hover card: what lies under a computer's resting pointer (a being's name, a player's party and level, a
    floor item's name). Placed by the code next to the pointer; it never takes the pointer itself. */

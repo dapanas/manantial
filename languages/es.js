@@ -11,6 +11,7 @@ export default {
   'login.enter': 'Entrar',
   'login.next': 'Continuar',
   'login.loadingMap': 'Cargando el mapa…',
+  'game.mapLoading': 'Cargando el mapa…',
   'servers.title': 'Servidor',
   'servers.check': 'Comprobar de nuevo',
   'servers.state.checking': 'comprobando…',
