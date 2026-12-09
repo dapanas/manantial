@@ -244,7 +244,8 @@ _Avoid_: mob, enemy, creature
 
 **Target**:
 The being or floor item the local player has picked to act on: the monster it attacks, the monster, NPC or player
-picked with a key, the one a finger tapped once, or the player whose player menu was opened while not attacking.
+picked with a key, the player a finger tapped once, the being or floor item whose action ring a hold opened, or the
+player whose player menu was opened while not attacking.
 There is one at a time, marked on the map; stopping an attack drops it. A spell shortcut names it (a being). A
 player picked by opening its player menu or by a tap is a target for spells only: the attack keys go for a player
 only when it was picked with a key. A floor item is a target for the touch screen only (its action ring, the thumb
@@ -576,12 +577,22 @@ that player's action ring ("Look") and, on a computer, on clicking the player.
 _Avoid_: popup menu, context menu, being menu
 
 **Action ring**:
-On a touch screen, the round of ring buttons that opens around the target when it is tapped a second time: what can
-be done with it, each a HUD icon with a short label. A monster's: attack and look (its monster card); an NPC's:
+On a touch screen, the round of ring buttons that opens around a being or floor item held under the finger (a hold),
+or around another player tapped a second time: what can be done with it, each a HUD icon with a short label. Each
+button shows where it stands from the first frame, fading in and growing a little (at once where the device asks
+for reduced motion). A monster's: attack and look (its monster card); an NPC's:
 talk; another player's: whisper, trade, invite to the party, attack where PvP allows, ignore and look (its player
 menu); a floor item's: pick up and look (its item card); the local player's is the me ring. Nothing is under the
 finger that opened it: the target stays clear in its middle. A tap outside it closes it and does nothing else.
+What has a single thing to do (an NPC) opens none: a hold does it, as a tap does.
 _Avoid_: radial menu, pie menu, context menu, wheel, popup
+
+**Main action**:
+What a tap on something of the map does at once on a touch screen, as the Mana client's click: a monster is
+attacked (and becomes the target), an NPC talked to, a floor item picked up, and the local player opens the me
+ring. Another player has none: a first tap makes it the target, a second opens its action ring. Anything else
+that can be done with a monster or a floor item (look) is in its action ring, opened by a hold.
+_Avoid_: primary action, default action, quick action, direct action
 
 **Ring button**:
 One button of an action ring or of the action fan: a HUD icon over its label, a finger wide at least.
@@ -594,7 +605,8 @@ _Avoid_: radial menu, quick menu, fan menu
 
 **Me ring**:
 The local player's own action ring: sit or stand, the emote picker, the bag, the equipment, the skills, the
-status, the quests, the party window and the settings. It opens on tapping the local player twice, or from the thumb button when there
+status, the quests, the party window and the settings (and the keys window where there is a keyboard). It goes around
+the local player, an ellipse as tight as its buttons allow, and opens on tapping the local player, or from the thumb button when there
 is nothing else to do, which then shows "Me" with the local player's face, drawn from its sprites, hair included.
 _Avoid_: self menu, character menu, profile, avatar menu
 
@@ -1055,7 +1067,8 @@ _Avoid_: chip, widget, HUD frame (a frame is a sprite's)
 **Minimap**:
 The small map of the HUD: the ground around the local player and a dot per being in sight, each kind in its
 own color (the local player, NPCs, monsters, other players, party members), and the portal signs and landmark
-signs around. Touched, it opens the enlarged minimap.
+signs around. It sits in the top right corner, as far from the screen's edge and from its top as the player card in
+the left one. Touched, it opens the enlarged minimap.
 _Avoid_: radar, map (that is what is played on), world map, overview
 
 **Enlarged minimap**:
@@ -1150,9 +1163,10 @@ at once still scrolls; a phone has none: taps do all of it.
 _Avoid_: drag and drop, DnD, moving
 
 **Hold**:
-A finger kept still on an item of the bag or an equipment box for a moment (a third of a second) before it
-moves: on a screen with room for dragging, that lifts the item to be dragged. Without the hold, the finger
-scrolls or taps as always.
+A finger kept still for a moment before it moves or lifts. On an item of the bag or an equipment box (a third of a
+second), on a screen with room for dragging, it lifts the item to be dragged. On a being or floor item of the map
+(half a second) it opens its action ring, and the finger lifted then does nothing more; on the ground the finger
+held guides the character. Without the hold, the finger scrolls or taps as always.
 _Avoid_: long press (that is the browser's own menu), press and hold, touch and drag
 
 **Outfit**:
