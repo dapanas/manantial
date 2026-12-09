@@ -26,8 +26,8 @@ const MAX_PATH_LEG = 40;       // the server accepts paths of up to 48 steps (MA
 const LEG_ANSWER_MS = 800;
 const GIVEN_UP_KEPT_MS = 15000; // an answer this late to a leg given up still brings the walk on
 const PING_SAMPLE_MOST = 5000;  // ms: a round trip counted as no more than this (a stall, not the link)
-const PINGS_KEPT = 8;           // pings waiting for their answer, at most
 const PING_SPACING_MS = 150;    // the least time between two pings
+const PING_LOST_MS = 15000;     // a ping not answered in this long is taken for lost, and another may go
 // After asking the map server to go back to the character selection (CMSG_PLAYER_REBOOT 1), how long to wait for
 // its yes (SMSG_CHAR_SWITCH_RESPONSE) or no (SMSG_MAP_QUIT_RESPONSE: the player acted a moment ago).
 const SWITCH_WAIT_MS = 5000;
@@ -666,6 +666,7 @@ export class World {
     for (const p of this.connection.queue.splice(0)) this._receive(p);
     if (this.offline) return;          // what was queued already ended the session (SMSG_CONNECTION_PROBLEM)
     this.connection.send('CMSG_MAP_LOADED');
+    this._pingsSent = [];              // those of a connection lost are never answered on this one
     this._ping();                      // a first round trip, for how long a walk's answer may take
     clearInterval(this._heartbeat);
     this._heartbeat = setInterval(() => {
@@ -674,15 +675,20 @@ export class World {
     }, PING_EVERY);
   }
 
-  _ping() {
-    // The server drops a ping that comes within 100 ms of the one before (clif_check_packet_flood's default rate)
-    // and then one answer would be missing: none closer than PING_SPACING_MS.
-    const last = this._pingsSent[this._pingsSent.length - 1];
-    if (last && performance.now() - last.at < PING_SPACING_MS) return;
-    // Answered in order (one TCP stream): each answer is the oldest ping's. One sent while the page was shown and
-    // answered after it was hidden (a phone that put the page away) measures the suspension, not the link.
+  /** force: whether to ping even with one out (taken for lost): asking whether the connection is there. */
+  _ping(force = false) {
+    // One at a time: a ping the server never answers (one within 100 ms of the one before, which its flood rate
+    // drops, clif_check_packet_flood; one sent as the map was still being entered) would leave every later answer
+    // matched to the ping before its own. One out longer than PING_LOST_MS is taken for lost.
+    const now = performance.now();
+    this._pingsSent = force ? [] : this._pingsSent.filter((ping) => now - ping.at < PING_LOST_MS);
+    if (this._pingsSent.length) return;
+    const last = this._lastPingAt || 0;
+    if (now - last < PING_SPACING_MS) return;
+    this._lastPingAt = now;
+    // One sent while the page was shown and answered after it was hidden (a phone that put the page away) measures
+    // the suspension, not the link.
     this._pingsSent.push({ at: performance.now(), shown: this._shownEpoch });
-    if (this._pingsSent.length > PINGS_KEPT) this._pingsSent.shift();
     this.connection.send('CMSG_MAP_PING', { 'client tick': Date.now() >>> 0 });
   }
 
@@ -709,7 +715,7 @@ export class World {
     const asked = performance.now();
     // A ping out for less than PROBE_MS will bring bytes all the same: no second one on its heels.
     const last = this._pingsSent[this._pingsSent.length - 1];
-    if (!last || asked - last.at > PROBE_MS) this._ping();
+    if (!last || asked - last.at > PROBE_MS) this._ping(true);
     this._probe = setTimeout(() => {
       this._probe = null;
       if (!this.offline && this.connection.lastReceived < asked) this._lost();
