@@ -13477,6 +13477,8 @@ NEUTRAL_PROBE = r"""(async () => {
     if (look.texture || look.borderPicture || (!raised && look.borderWidths.some((w) => w > 0))) {
       pictures.push(`${name}: ${JSON.stringify(look)}`);
     }
+    // Its fill goes under its line of --border, as before pictures: a translucent --border shows the fill.
+    if (raised && look.backgroundClip !== 'border-box') pictures.push(`${name}: its fill stops at ${look.backgroundClip}`);
   }
   return { defaults: Object.keys(defaults), changed, sheets, gameColors: [...gameColors], found, contrast, pictures,
     hasTheme: typeof window.webClient.theme === 'function' };
@@ -13490,7 +13492,8 @@ def step_neutral_look(session, args):
     game's theme sheet shows in the main controls of any screen (measured while hidden too), and the text of
     each main control keeps a contrast of at least 4.5:1 with what is behind it (translucent layers over the
     map are measured over the page background), and so does a run of a dialog's line in each of the ten text
-    code colors. No panel nor HUD piece has a texture, a border picture or a border."""
+    code colors. No panel nor HUD piece has a texture, a border picture or a border, and a raised control's fill
+    goes under its border line."""
     url = args.url + ("&" if "?" in args.url else "?") + "theme=none"
     other = Session(args.cdp_port, url)
     try:
