@@ -32,10 +32,16 @@ const PING_LOST_MS = 15000;     // a ping not answered in this long is taken for
 // After asking the map server to go back to the character selection (CMSG_PLAYER_REBOOT 1), how long to wait for
 // its yes (SMSG_CHAR_SWITCH_RESPONSE) or no (SMSG_MAP_QUIT_RESPONSE: the player acted a moment ago).
 const SWITCH_WAIT_MS = 5000;
-// The shopkeeper's answers when it could not be done (tmwa/src/map/npc.cpp, npc_buylist and npc_selllist): the
-// code is part of the text key ('shop.error.1' to '.4' when buying, 'shop.sellError.2' and '.3' when selling).
-const BUY_FAILURES = [1, 2, 3, 4];
-const SELL_FAILURES = [2, 3];
+// Why the shopkeeper refused (the fail of SMSG_NPC_BUY_RESPONSE and SMSG_NPC_SELL_RESPONSE: tmwa/src/map/npc.cpp,
+// npc_buylist and npc_selllist, sent by clif.cpp's clif_parse_NpcBuyListSend and clif_parse_NpcSellListSend).
+// Buying: 1 the coins do not pay it, 2 too heavy (or a stack would pass 30000), 3 no free slot for it, or the
+// shopkeeper is out of reach or does not sell that item, 4 while trading. Selling: 1 the slot or the amount is
+// wrong, or the shopkeeper is out of reach, 2 while trading, 3 an item no shopkeeper takes. Any other: the text
+// of a purchase or a sale refused.
+const BUY_REFUSALS = { 1: 'shop.refused.coins', 2: 'shop.refused.weight', 3: 'shop.refused.room', 4: 'shop.refused.trading' };
+const SELL_REFUSALS = { 1: 'shop.refused.sell', 2: 'shop.refused.trading', 3: 'shop.refused.unsellable' };
+// tmwAthena's inventory: MAX_INVENTORY slots (tmwa/src/mmo/consts.hpp), as the Mana client's InventoryHandler.
+export const INVENTORY_SLOTS = 100;
 // Why the server could not put a floor item in the bag (tmwa/src/mmo/clif.t.hpp, PickupFail; the Mana client's
 // LocalPlayer::pickedUp): 1 the item is gone, 2 too heavy, 3 too far (this server never sends it), 4 the bag is
 // full, 5 the stack would be too big, 6 it is still another player's loot. The code is part of the text key
@@ -1373,7 +1379,7 @@ export class World {
           case SP.COINS: {
             const before = this.status.coins;
             this.status.coins = value;
-            if (value > before && !this.trade.quietCoins) this.events.notice(t('notice.coins', { n: value - before }));
+            if (value > before && !this.trade.quietCoins && !this._shopQuietCoins) this.events.notice(t('notice.coins', { n: value - before }));
             break;
           }
           default: return;
@@ -1532,18 +1538,19 @@ export class World {
         this.shop.prices = new Map(p.records().map((r) => [r.n('ioff2'), r.n('actual price')]));
         this.events.shop();
         break;
-      case 'SMSG_NPC_BUY_RESPONSE': {
-        const mine = this._shopAnswered('buy');
-        if (p.n('fail') !== 0) this.events.notice(t(BUY_FAILURES.includes(p.n('fail')) ? `shop.error.${p.n('fail')}` : 'shop.error.buy'));
-        this.events.shop({ done: mine && p.n('fail') === 0 ? 'buy' : null });
-        break;
-      }
+      case 'SMSG_NPC_BUY_RESPONSE':
       case 'SMSG_NPC_SELL_RESPONSE': {
-        const mine = this._shopAnswered('sell');
-        if (p.n('fail') !== 0) this.events.notice(t(SELL_FAILURES.includes(p.n('fail')) ? `shop.sellError.${p.n('fail')}` : 'shop.error.sell'));
+        // The server sends the coins and the inventory changed before its answer: they are already counted.
+        const mode = p.name === 'SMSG_NPC_SELL_RESPONSE' ? 'sell' : 'buy';
+        const fail = p.n('fail');
+        const asked = this._shopAnswered(mode);
+        const answer = { mode, done: fail === 0, refusal: fail === 0 ? null : this._shopRefusal(mode, fail, asked),
+          item: asked?.item ?? null, amount: asked?.amount ?? 0, total: asked?.total ?? 0 };
+        // A refusal is said by the open shop's button; one of a shop closed meanwhile, by a notice.
+        if (!answer.done && !asked?.mine) this.events.notice(answer.refusal.text);
         // The inventory changed: the shopkeeper is asked for the list again, with what is left to sell.
-        else if (this.shop && this.shop.mode === 'sell') this.shopRequest('sell');
-        this.events.shop({ done: mine && p.n('fail') === 0 ? 'sell' : null });
+        if (answer.done && mode === 'sell' && this.shop && this.shop.mode === 'sell') this.shopRequest('sell');
+        this.events.shop({ answer: asked?.mine ? answer : null });
         break;
       }
       case 'SMSG_PLAYER_WARP':
@@ -2352,22 +2359,52 @@ export class World {
     this.connection.send('CMSG_NPC_BUY_SELL_REQUEST', { 'block id': this.shop.npc, type });
   }
 
-  /** Buys; nothing while a purchase or a sale is pending. Returns whether the request went. */
-  shopBuy(item, amount) {
+  /** Buys; nothing while a purchase or a sale is pending. total: what it costs, as the shop said. Returns whether
+   *  the request went. */
+  shopBuy(item, amount, total = 0) {
     if (!this.shop || amount < 1 || this.shop.pending) return false;
     this.trade.withdrawPending();        // the server refuses to sell to a player with a trade request pending
     this.connection.send('CMSG_NPC_BUY_REQUEST', {}, uint16Pair(amount, item));
-    this._shopAsk('buy');
+    this._shopAsk({ mode: 'buy', item, amount, total });
     return true;
   }
 
-  /** Sells; nothing while a purchase or a sale is pending. Returns whether the request went. */
-  shopSell(slot, amount) {
+  /** Sells; nothing while a purchase or a sale is pending. total: what the shopkeeper pays for it. Returns
+   *  whether the request went. */
+  shopSell(slot, amount, total = 0) {
     if (!this.shop || amount < 1 || this.shop.pending) return false;
     this.trade.withdrawPending();
+    const item = this.inventory.get(slot)?.item ?? null;
     this.connection.send('CMSG_NPC_SELL_REQUEST', {}, uint16Pair(slot, amount));
-    this._shopAsk('sell');
+    this._shopAsk({ mode: 'sell', item, slot, amount, total });
     return true;
+  }
+
+  /** Free slots of the inventory, as the server counts them (pc_inventoryblank): equipped items take theirs. */
+  get freeSlots() { return Math.max(0, INVENTORY_SLOTS - this.inventory.size); }
+
+  /** How many slots buying `amount` of an item takes, as the server counts them (npc_buylist, pc_checkadditem):
+   *  one per unit of equipment (which never stacks; ammunition does), none for an item already carried, else
+   *  one. The kind comes from the client data, the server's own is not told. */
+  slotsFor(item, amount) {
+    const type = this.data.item(item).type || '';
+    if (type.startsWith('equip-') && type !== 'equip-ammo') return amount;
+    return [...this.inventory.values()].some((entry) => entry.item === item) ? 0 : 1;
+  }
+
+  /** The text of a refusal: {key, text}. A purchase the coins do not pay says how many are missing, when it can;
+   *  the code 3 of a purchase is the bag's only when the bag has no room for it. */
+  _shopRefusal(mode, fail, asked) {
+    let key = (mode === 'buy' ? BUY_REFUSALS : SELL_REFUSALS)[fail] || (mode === 'buy' ? 'shop.refused.buy' : 'shop.refused.sell');
+    let values = {};
+    if (mode === 'buy' && fail === 1 && asked && asked.total > this.status.coins) {
+      key = 'shop.short';
+      values = { total: t('coin', { n: asked.total - this.status.coins }) };
+    }
+    if (mode === 'buy' && fail === 3 && asked && asked.item !== null && this.freeSlots >= this.slotsFor(asked.item, asked.amount)) {
+      key = 'shop.refused.unavailable';
+    }
+    return { key, text: t(key, values) };
   }
 
   /** Marks a purchase or a sale as pending for `ms`, and the interface is told when it ends. */
@@ -2384,24 +2421,32 @@ export class World {
     }, ms);
   }
 
-  /** A purchase or a sale went: it is in flight until its answer, and pending until then or SHOP_ANSWER_MS. */
-  _shopAsk(mode) {
-    this._shopAsked.push({ shop: this.shop, mode });
-    this._shopWait(mode, false, SHOP_ANSWER_MS);
+  /** A purchase or a sale went ({mode, item, slot, amount, total}): it is in flight until its answer, and pending
+   *  until then or SHOP_ANSWER_MS. */
+  _shopAsk(request) {
+    this._shopAsked.push({ ...request, shop: this.shop });
+    this._shopWait(request.mode, false, SHOP_ANSWER_MS);
   }
 
   /** The server answered the oldest purchase (or sale) in flight. If that was the last one the open shop asked
    *  for and it still waits, it stays pending a moment more (SHOP_SETTLE_MS); one asked after a request given up
-   *  goes on waiting for its own answer. Returns whether the answer belongs to the open shop. */
+   *  goes on waiting for its own answer. Returns the request answered, with mine: whether it belongs to the open
+   *  shop; or null when none was in flight. */
   _shopAnswered(mode) {
     const index = this._shopAsked.findIndex((asked) => asked.mode === mode);
-    if (index < 0) return false;
+    if (index < 0) return null;
     const [asked] = this._shopAsked.splice(index, 1);
     const shop = this.shop;
-    if (!shop || asked.shop !== shop) return false;
+    asked.mine = !!shop && asked.shop === shop;
+    if (!asked.mine) return asked;
     const more = this._shopAsked.some((other) => other.shop === shop);
     if (!more && shop.pending === mode && !shop.answered) this._shopWait(mode, true, SHOP_SETTLE_MS);
-    return true;
+    return asked;
+  }
+
+  /** A sale of the open shop waits for its answer: the coins it brings are said by the shop, not by a notice. */
+  get _shopQuietCoins() {
+    return !!this.shop && this._shopAsked.some((asked) => asked.shop === this.shop && asked.mode === 'sell');
   }
 
   shopClose() {

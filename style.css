@@ -567,8 +567,10 @@ button.danger:active { background: var(--danger-strong); }
 #hp-fill { position: absolute; inset: 0 auto 0 0; width: 100%; background: var(--hp); transition: width 0.2s; }
 #hp-text { position: absolute; inset: 0; font: 600 11px/16px var(--font-ui); text-align: center; color: var(--text-on-overlay);
   text-shadow: var(--text-shadow); }
-#coins { padding: max(6px, var(--hud-border-width)) max(12px, var(--hud-border-width)); font-weight: 600; font-size: 14px; }
-#coins::before { content: "● "; color: var(--highlight); }
+#coins { display: flex; align-items: center; gap: 4px; padding: max(4px, var(--hud-border-width)) max(12px, var(--hud-border-width)) max(4px, var(--hud-border-width)) max(8px, var(--hud-border-width));
+  font-weight: 600; font-size: 14px; font-variant-numeric: tabular-nums; }
+#coins .hud-icon { width: 18px; height: 18px; color: var(--highlight); flex: 0 0 auto; }
+#coins img.hud-icon { width: 24px; height: 24px; margin: -3px 0; image-rendering: auto; }
 
 /* --- minimap: small, it shows the surroundings; tapped, it grows and shows the whole map --- */
 #minimap {
@@ -1186,9 +1188,9 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 #bag, #shop { user-select: none; -webkit-user-select: none; }
 #bag header, #shop header { display: flex; justify-content: space-between; align-items: center; }
 #close-bag, #close-shop { min-height: 44px; margin: -8px -8px 0 0; padding: 0 14px; background: none; color: var(--text); }
-#bag-empty, #shop-empty { margin: 4px 0 8px; color: var(--text-muted); }
+#bag-empty { margin: 4px 0 8px; color: var(--text-muted); }
 
-#bag-slots, #shop-slots {
+#bag-slots {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
   gap: 6px;
@@ -1237,17 +1239,17 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
   text-transform: uppercase;
 }
 
-#bag-detail, #shop-detail { margin-top: 10px; padding-top: 8px; border-top: 2px solid var(--border); }
-#bag-item-name, #shop-item-name { font-size: 16px; }
-#bag-item-description, #shop-item-description { margin: 2px 0 0; font-size: 14px; color: var(--text-secondary); }
+#bag-detail { margin-top: 10px; padding-top: 8px; border-top: 2px solid var(--border); }
+#bag-item-name { font-size: 16px; }
+#bag-item-description { margin: 2px 0 0; font-size: 14px; color: var(--text-secondary); }
 /* What an item does: small labels under its description, as the changes of a dialog. */
 .item-facts { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; padding: 0; list-style: none; }
 .item-facts:empty { display: none; }
 .item-facts li { padding: 2px 9px; border-radius: 999px; background: var(--surface-tinted); font-size: 13px; font-weight: 600; }
 .item-facts li.minus { background: var(--accent-surface); color: var(--accent-strong); }
 .item-facts li[data-fact="weight"], .item-facts li[data-fact="effect"] { background: none; border: 1px solid var(--border); font-weight: 400; }
-#bag-buttons, #shop-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-#bag-buttons button, #shop-buttons button { flex: 1 1 auto; }
+#bag-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+#bag-buttons button { flex: 1 1 auto; }
 #bag-buttons button.secondary { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 
 /* --- status and quests --- */
@@ -1529,30 +1531,112 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 #trade-buttons button:disabled { opacity: 0.55; }
 #trade-agree:not(:disabled) { background: var(--success); }
 
-/* --- shop --- */
-#shop-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 10px; }
-#shop-modes button { min-height: 44px; padding: 0 16px; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
+/* --- shop: a window of its own on a phone held upright (at the bottom, as the others); on a wider screen at the
+   left, half the screen at most, so that the local player in the middle stays in view. The top: name and ✕, then
+   the tabs with the bag count and the coins; a row per item; the item picked, how many and the button. --- */
+#shop { display: flex; flex-direction: column; max-height: calc(100% - 20px - var(--safe-top) - var(--safe-bottom));
+  overflow: hidden auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+#shop > * { flex: 0 0 auto; }
+#shop header { gap: 6px; }
+/* The ✕ goes into the window's padding, never past it: the shop scrolls up and down, never sideways. */
+#shop #close-shop { margin-right: max(-8px, -1 * var(--panel-padding)); }
+#shop-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-family: var(--font-title); font-weight: var(--font-weight-title); }
+#shop .icon-place { display: inline-grid; place-items: center; flex: 0 0 auto; }
+#shop .icon-place .hud-icon { width: 22px; height: 22px; }
+#shop .icon-place img.hud-icon { width: 24px; height: 24px; image-rendering: auto; }
+#shop-modes { display: flex; gap: 6px; margin: 2px 0 8px; }
+#shop-modes button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px;
+  background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 #shop-modes button[aria-selected="true"] { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
-#shop-coins { margin-left: auto; font-weight: 700; color: var(--accent-strong); white-space: nowrap; }
-#shop-slots { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
-#shop-slots .item-slot { aspect-ratio: auto; padding: 4px 0 18px; }
-.item-slot .price {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 2px;
-  color: var(--accent-strong);
-  font-size: 12px;
-  font-weight: 700;
-  text-align: center;
-}
-.item-slot.unaffordable .price { color: var(--price-unaffordable); }
-#shop-slots .item-slot .amount { top: 1px; bottom: auto; }
-#shop-amount { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-#shop-amount button { min-width: 44px; min-height: 44px; padding: 0 12px; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
-#shop-count { min-width: 2.5em; font-size: 18px; font-weight: 700; text-align: center; }
+#shop-counts { display: flex; flex: 0 0 auto; gap: 4px; margin: -4px 0 2px; }
+#shop-bag, #shop-coins { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px 2px 3px; font-size: 14px;
+  border-radius: var(--radius-small); background: var(--surface-tinted); font-weight: 700; white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
+#shop-coins { color: var(--accent-strong); }
+#shop-empty { margin: 4px 0 8px; color: var(--text-muted); }
+
+/* The rows: the item's icon, its name and how many are carried, its price. */
+#shop-slots { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: 30vh; overflow: auto; padding: 2px; }
+.shop-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  min-height: 56px; padding: 2px 10px 2px 4px; border: 2px solid var(--border); border-radius: var(--radius-small);
+  background: var(--raised-fill); color: var(--text); text-align: left; font-family: var(--font-body);
+  font-weight: var(--font-weight-body); }
+.shop-row:active { background: var(--surface-pressed); }
+.shop-row.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.shop-row canvas { width: 48px; height: 48px; image-rendering: pixelated; }
+.shop-row-text { display: grid; min-width: 0; }
+.shop-row-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: var(--font-weight-label); }
+.shop-row-owned { color: var(--text-secondary); font-size: 13px; }
+.shop-row .money { font-weight: 700; color: var(--accent-strong); }
+/* Dimmed, but its price whole: the unaffordable color keeps its contrast on the raised texture. */
+.shop-row.unaffordable canvas, .shop-row.unaffordable .shop-row-text { opacity: 0.5; }
+.shop-row.unaffordable .money { color: var(--price-unaffordable); }
+
+/* Coins as the HUD writes them: the coin's icon, then the figure. */
+.money { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.money .hud-icon { width: 16px; height: 16px; flex: 0 0 auto; }
+.money img.hud-icon { image-rendering: auto; }
+
+#shop-detail { margin-top: 8px; padding-top: 8px; border-top: 2px solid var(--border); }
+#shop-item-name { font-size: 16px; }
+#shop-item-description { margin: 2px 0 0; font-size: 14px; color: var(--text-secondary); }
+#shop-amount { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+#shop-amount button { min-width: 44px; min-height: 44px; padding: 0 10px; background: var(--raised-fill); color: var(--text);
+  border: 2px solid var(--border); }
+#shop-count { min-width: 2.2em; font-size: 18px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+#shop-max { margin-left: auto; }
+#shop-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin: 8px 0 0; font-size: 14px; color: var(--text-secondary); }
+#shop-sum .money { color: var(--text); font-weight: 700; }
+#shop-weight-line { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+#shop-weight-line .hud-icon { width: 16px; height: 16px; }
+#shop-weight-line[hidden] { display: none; }
+
+/* The button: what it buys or sells and for how much; while pending a coin turns; then the shop answer, done in
+   the success color, refused in the danger color with why, until it goes back by itself. */
+#shop-buttons { display: flex; margin-top: 10px; }
+#shop-buttons button { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 48px; padding: 4px 14px; line-height: 1.2; }
+#shop-buttons button .icon-place .hud-icon { width: 26px; height: 26px; }
+#shop-buttons button .icon-place img.hud-icon { width: 32px; height: 32px; image-rendering: pixelated; }
+#shop-buttons button .money .hud-icon { width: 18px; height: 18px; }
 /* A button off keeps the focus a keyboard or a screen reader gave it: it is marked so, not disabled. */
 #shop-buttons button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+#shop-buttons button.done, #shop-buttons button.done:active { background: var(--success); color: var(--text-on-accent); opacity: 1; }
+#shop-buttons button.refused, #shop-buttons button.refused:active { background: var(--danger); color: var(--text-on-accent); opacity: 1; }
+#shop-buttons button[aria-busy="true"] { opacity: 1; }
+#shop-buttons button[aria-busy="true"] .icon-place { animation: shop-spin 0.7s linear infinite; }
+#shop-buttons button.shaking { animation: shop-shake 0.32s ease-in-out; }
+@keyframes shop-spin { from { transform: rotateY(0deg); } to { transform: rotateY(360deg); } }
+@keyframes shop-shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); }
+  60% { transform: translateX(-4px); } 80% { transform: translateX(2px); } }
+
+/* The flight: a layer over the screen that takes no tap; what flies and floats is placed there by main.js. */
+#shop-effects { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.shop-flying { position: fixed; left: 0; top: 0; width: 32px; height: 32px; image-rendering: pixelated; }
+.shop-flying.hud-icon { color: var(--accent-strong); }
+.shop-float { position: fixed; left: 0; top: 0; font-weight: 800; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap;
+  text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface); }
+.shop-float.minus { color: var(--danger); }
+.shop-float.plus { color: var(--success); }
+.shop-spark { position: fixed; left: 0; top: 0; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--highlight); }
+@media (prefers-reduced-motion: reduce) {
+  #shop-buttons button[aria-busy="true"] .icon-place, #shop-buttons button.shaking { animation: none; }
+}
+@media (min-width: 700px) {
+  #shop { right: auto; left: max(8px, var(--safe-left)); width: min(440px, calc(50% - 40px - max(8px, var(--safe-left)))); margin: 0; }
+}
+/* A phone held sideways: the list takes what height is left. */
+@media (max-height: 500px) and (min-width: 700px) {
+  #shop { padding-top: max(4px, 8px - var(--panel-border-width)); }
+  #shop-modes { margin-bottom: 4px; }
+  #shop-modes button { min-height: 44px; }
+  #shop-slots { max-height: none; min-height: 60px; flex: 1 1 auto; }
+  #shop-detail { margin-top: 4px; padding-top: 4px; }
+  #shop-item-description, #shop-item-facts { display: none; }
+  #shop-amount, #shop-sum { margin-top: 4px; }
+  #shop-buttons { margin-top: 6px; }
+}
 #dialog-text { font-size: 17px; line-height: 1.45; max-height: 40vh; overflow: auto; }
 #dialog-text p { margin: 0 0 8px; }
 #dialog-text hr, .quest hr { width: 100%; margin: 0 0 8px; border: 0; border-top: 1px solid var(--border); }

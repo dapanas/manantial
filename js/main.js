@@ -11,7 +11,7 @@ import { Reconnection } from './reconnection.js';
 import { Resources } from './resources.js';
 import { GameData, NEUTRAL } from './data.js';
 import { GameMap, TILE } from './map.js';
-import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS, TYPED_KINDS, whisperTab, CHAT_MAX_LINE } from './world.js';
+import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS, TYPED_KINDS, whisperTab, CHAT_MAX_LINE, INVENTORY_SLOTS } from './world.js';
 import { parseTextCodes, chatRuns } from './text-codes.js';
 import { linkItemNames } from './item-links.js';
 import { KeptWhispers } from './whispers.js';
@@ -4906,7 +4906,7 @@ function drawHud() {
   hudBar('mp', s.maxMp === null ? 0 : s.maxMp > 0 ? (100 * s.mp) / s.maxMp : 100, `${s.mp} / ${s.maxMp ?? 0}`);
   hudBar('experience', s.nextExperience === null ? 0 : s.nextExperience > 0 ? (100 * s.experience) / s.nextExperience : 100,
     s.nextExperience ? `${s.experience} / ${s.nextExperience}` : String(s.experience));
-  $('coins').textContent = s.coins.toLocaleString(currentLanguage());
+  drawHudCoins(s.coins);
   $('stat-points-badge').hidden = !canRaiseAny();
   $('stat-points-badge').textContent = '+';
   $('action-sit').textContent = t(world.localPlayer.sitting ? 'hud.stand' : 'hud.sit');
@@ -4923,6 +4923,19 @@ function drawHud() {
 }
 
 // --- bag -------------------------------------------------------------------------------------------------
+
+/** The HUD's coins, written as the shop writes them: the coins' icon (the game's, or the client's), the figure. */
+function drawHudCoins(n) {
+  const box = $('coins');
+  const icon = hudIcons.coins || 'client';
+  if (box.dataset.icon !== icon || !box.querySelector('.money-figure')) {
+    const figure = document.createElement('span');
+    figure.className = 'money-figure';
+    box.replaceChildren(hudIcon('coins'), figure);
+    box.dataset.icon = icon;
+  }
+  box.querySelector('.money-figure').textContent = money(n);
+}
 
 function createButton(text, action, className = '') {
   const b = document.createElement('button');
@@ -6495,27 +6508,98 @@ function testEquipmentGlows(being) {
 }
 
 // --- shop ------------------------------------------------------------------------------------------------
-// A window with two tabs: what the shopkeeper sells and what it buys from the bag. One thing is picked, then
-// how many, and a button says how much it costs (or how much it pays) before accepting.
+// A window with two tabs: what the shopkeeper sells and what it buys from the bag, a row per item with its icon,
+// name, price and how many are carried. One is picked, then how many (the amount buttons), and the button says
+// what it costs (or pays) before accepting. Its top shows the bag count and the coins, which the shop answer
+// moves: the button turns green or red and says what happened, and a purchase that went through flies the item's
+// icon to the bag count, the coins counting down (a sale, a coin to the coins); all of it under a second, none
+// where the device asks for reduced motion, and none of it takes a tap.
 
-const shopSelection = { key: null, amount: 1 };   // key: item (when buying) or bag slot (when selling)
-const MAX_BUY = 99;
+// key: item (when buying) or bag slot (when selling); last: the offer last selected, with its tab's mode
+const shopSelection = { key: null, amount: 1, last: null };
+const MAX_BUY = 99;              // the most offered at once, whatever the coins (the Mana client has no limit)
+const MAX_STACK = 30000;         // tmwa/src/mmo/consts.hpp MAX_AMOUNT: a stack never passes it (npc_buylist)
+const SHOP_DONE_MS = 1100;       // how long the button shows a shop answer that went through
+const SHOP_REFUSED_MS = 2600;    // and one refused: long enough to read why
+const FLIGHT_MS = 520;
+const BUMP_MS = 240;
+const COUNT_MS = 600;
+const FLOAT_MS = 800;
+const SPARKS_MS = 450;
+const SHAKE_MS = 320;
+const SHOP_EFFECTS_KEPT = 40;    // the last parts of flights, for the test API
+const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+// The shop answer the button shows ({kind: 'done' | 'refused', text, until}), or null.
+let shopAnswer = null;
+let shopAnswerTimer = 0;
+let shopRows = { signature: null, rows: new Map() };   // the rows drawn: their list, and each one's element by key
+const shopShown = { coins: null, taken: null };          // the figures the bag count and the coins show now
+let shopEffects = [];            // the parts of flights shown, for the test API: {n, kind, to, text, duration, at, blocks}
+let shopEffectCount = 0;
 
 function coins(n) { return t('coin', { n }); }
+
+/** How the client writes an amount of coins, in the shop and on the HUD alike: the figure in the language's way. */
+function money(n) { return Number(n).toLocaleString(currentLanguage()); }
+
+/** An amount of coins as an element: the coin's icon (the game's, or the client's), then the figure. */
+function moneyElement(n, className = 'money') {
+  const span = document.createElement('span');
+  span.className = className;
+  const figure = document.createElement('span');
+  figure.className = 'money-figure';
+  figure.textContent = money(n);
+  span.append(hudIcon('coin'), figure);
+  return span;
+}
+
+/** Puts the icon each placeholder names (data-icon) inside it, the game's or the client's. */
+function placeIcons(root) {
+  for (const place of root.querySelectorAll('.icon-place[data-icon]')) place.replaceChildren(hudIcon(place.dataset.icon));
+}
+
+/** How many of an item the inventory holds, in every slot. */
+function carriedOf(item) {
+  let n = 0;
+  for (const entry of world.inventory.values()) if (entry.item === item) n += entry.amount;
+  return n;
+}
 
 /** What the shopkeeper buys from the inventory: [slot, price per unit] pairs; what is equipped is left out. */
 function sellable(shop) {
   return [...shop.prices].filter(([index]) => world.inventory.has(index) && !world.inventory.get(index).equipped);
 }
 
-/** Draws the shop. answer, when the server has just answered a purchase or a sale: {done: 'buy' | 'sell' | null},
- *  done when it went through, and the amount goes back to 1 (as the Mana client's BuyDialog and SellDialog). */
-function drawShop(answer = null) {
+/** The most of an item that can be bought now, and what holds it there: {most, by: 'coins' | 'weight' | 'room' |
+ *  null}. What the coins pay, what the weight left allows (as the Mana client's BuyDialog, by the client data's
+ *  weight), what the free slots hold and what a stack takes (as the server's npc_buylist checks), never more
+ *  than MAX_BUY. */
+function mostToBuy(item, price) {
+  const s = world.status;
+  let most = MAX_BUY;
+  let by = null;
+  const hold = (n, why) => { if (n < most) { most = Math.max(0, n); by = why; } };
+  if (price > 0) hold(Math.floor(s.coins / price), 'coins');
+  const weight = data.item(item).weight;
+  if (weight > 0 && s.maxWeight > 0) hold(Math.floor((s.maxWeight - s.weight) / weight), 'weight');
+  if (world.slotsFor(item, 2) === 2) hold(world.freeSlots, 'room');            // equipment: a slot each
+  else if (world.slotsFor(item, 1) === 1 && world.freeSlots < 1) hold(0, 'room');  // a new stack: one slot
+  hold(MAX_STACK - carriedOf(item), 'room');
+  return { most, by };
+}
+
+/** Draws the shop. change: what the world says changed; with an answer of the open shop
+ *  ({mode, done, refusal, item, amount, total}), the shop answer is shown, and after one that went through the
+ *  amount goes back to 1 (as the Mana client's BuyDialog and SellDialog). */
+function drawShop(change = null) {
   const shop = world.shop;
-  if (answer?.done) shopSelection.amount = 1;
   const box = $('shop');
   if (!shop) {
     if (!box.hidden) { box.hidden = true; updateButtons(); }
+    endShopAnswer();
+    shopRows = { signature: null, rows: new Map() };
+    $('shop-effects').replaceChildren();
     return;
   }
   if (box.hidden) {
@@ -6523,45 +6607,54 @@ function drawShop(answer = null) {
     $('bag').hidden = true;
     $('minimap-window').hidden = true;      // the enlarged minimap would cover it
     shopSelection.key = null;
+    shopSelection.amount = 1;
+    shopSelection.last = null;
+    endShopAnswer();
+    placeIcons(box);
+    shopShown.coins = shopShown.taken = null;
     updateButtons();
     world.shopRequest('buy');               // it opens showing what there is to buy
   }
+  const answer = change?.answer || null;
+  const before = { coins: shopShown.coins, taken: shopShown.taken };
+  if (answer) showShopAnswer(answer);
+
   const shopkeeper = world.beings.get(shop.npc);
   const name = shopkeeper && shopkeeper.name ? shopkeeper.name : t('shop.title');   // an NPC's, cut at its #
   $('shop-title').textContent = name;
+  $('shop-title').title = name;
   const owned = world.status.coins;
-  $('shop-coins').textContent = coins(owned);
+  // While a purchase or a sale waits for its answer the figures stay: the server sends the coins and the
+  // inventory changed just before its answer, which then moves them.
+  const waiting = shop.pending && !shop.answered;
+  if (!waiting || shopShown.coins === null) drawShopCounts(answer);
   const selling = shop.mode === 'sell';
   $('shop-buy').setAttribute('aria-selected', String(shop.mode === 'buy'));
   $('shop-sell').setAttribute('aria-selected', String(selling));
 
-  // What is offered in this tab: {key, item, price, limit (how many at most), owned}.
+  // What is offered in this tab: {key, item, price, limit (how many at most), by (what holds the limit), owned}.
   let offers = [];
   if (selling) {
     offers = sellable(shop).map(([index, price]) => {
       const entry = world.inventory.get(index);
-      return { key: index, item: entry.item, price, limit: entry.amount, owned: entry.amount };
+      return { key: index, item: entry.item, price, limit: entry.amount, by: null, owned: entry.amount };
     });
   } else if (shop.mode === 'buy') {
-    offers = shop.offer.map(({ item, price }) => (
-      { key: item, item, price, limit: Math.min(MAX_BUY, price > 0 ? Math.floor(owned / price) : MAX_BUY), owned: 0 }));
+    offers = shop.offer.map(({ item, price }) => {
+      const { most, by } = mostToBuy(item, price);
+      return { key: item, item, price, limit: most, by, owned: carriedOf(item) };
+    });
   }
   const empty = $('shop-empty');
   empty.hidden = offers.length > 0 || shop.mode === 'choose';
   empty.textContent = t(selling ? 'shop.nothingToSell' : 'shop.nothingForSale');
 
-  const chosen = offers.find((o) => o.key === shopSelection.key) || null;
-  if (!chosen) shopSelection.key = null;
-  $('shop-slots').replaceChildren(...offers.map((o) => {
-    const b = createSlot(o.item, o.owned, () => { shopSelection.key = o.key; shopSelection.amount = 1; drawShop(); },
-      `${o.key === shopSelection.key ? ' selected' : ''}${!selling && o.limit < 1 ? ' unaffordable' : ''}`);
-    const price = document.createElement('span');
-    price.className = 'price';
-    price.textContent = o.price;
-    b.append(price);
-    b.setAttribute('aria-label', t('shop.price', { name: data.item(o.item).name, total: coins(o.price) }));
-    return b;
-  }));
+  let chosen = offers.find((o) => o.key === shopSelection.key) || null;
+  if (chosen) shopSelection.last = { ...chosen, mode: shop.mode };
+  else shopSelection.key = null;
+  // A sale of all a slot held takes its row away: the detail stays while the button says the shop answer.
+  if (!chosen && shopAnswer && shopSelection.last?.mode === shop.mode) chosen = { ...shopSelection.last, limit: 0, gone: true };
+  drawShopRows(offers, selling, owned);
 
   $('shop-detail').hidden = !chosen;
   if (!chosen) return;
@@ -6569,42 +6662,286 @@ function drawShop(answer = null) {
   shopSelection.amount = Math.max(1, Math.min(shopSelection.amount, Math.max(1, chosen.limit)));
   const amount = shopSelection.amount;
   const total = amount * chosen.price;
-  $('shop-item-name').textContent = `${item.name} · ${coins(chosen.price)}`;
+  $('shop-item-name').textContent = item.name;
   $('shop-item-description').textContent = item.description;
   drawFacts($('shop-item-facts'), chosen.item);
   $('shop-count').textContent = amount;
-  $('shop-less').disabled = amount <= 1;
-  $('shop-more').disabled = amount >= chosen.limit;
-  $('shop-max').disabled = amount >= chosen.limit;
-  $('shop-less').onclick = () => { shopSelection.amount = amount - 1; drawShop(); };
-  $('shop-more').onclick = () => { shopSelection.amount = amount + 1; drawShop(); };
-  $('shop-max').onclick = () => { shopSelection.amount = chosen.limit; drawShop(); };
-  // While a purchase or a sale is pending the button takes no tap, and until the server answers it says so. The
-  // same button is kept from one drawing to the next, and marked off rather than disabled, so the focus a
-  // keyboard or a screen reader gave it stays on it.
+  const set = (n) => { shopSelection.amount = Math.max(1, Math.min(n, Math.max(1, chosen.limit))); endShopAnswer(); drawShop(); };
+  const amounts = { 'shop-less': amount - 1, 'shop-more': amount + 1, 'shop-five': 5, 'shop-ten': 10, 'shop-max': chosen.limit };
+  for (const [id, n] of Object.entries(amounts)) {
+    $(id).disabled = n < 1 || n > Math.max(1, chosen.limit) || n === amount;
+    $(id).onclick = () => set(n);
+  }
+  $('shop-total').replaceChildren(...moneyElement(total).childNodes);
+  $('shop-left-label').textContent = t(selling ? 'shop.after' : 'shop.left');
+  $('shop-left').replaceChildren(...moneyElement(selling ? owned + total : owned - total).childNodes);
+  const s = world.status;
+  const weighs = !selling && item.weight > 0 && s.maxWeight > 0;
+  $('shop-weight-line').hidden = !weighs;
+  if (weighs) {
+    const after = s.weight + amount * item.weight;
+    $('shop-weight').textContent = `${money(after)}/${money(s.maxWeight)}`;
+    $('shop-weight-line').setAttribute('aria-label', t('shop.weightAfter', { n: after, max: s.maxWeight }));
+  }
+  drawShopButton(shop, chosen, selling, amount, total, owned);
+  if (answer?.done) shopFlight(answer, before);
+}
+
+/** The bag count and the coins of the shop's top: counted to their new figures after an answer that went
+ *  through (the bag's once the flying icon lands on it, buying; the coins' once the coin does, selling), else
+ *  written at once. */
+function drawShopCounts(answer) {
+  const taken = world.inventory.size;
+  const owned = world.status.coins;
+  const bag = (n) => `${n}/${INVENTORY_SLOTS}`;
+  $('shop-bag').setAttribute('aria-label', t('shop.bagCount', { n: taken, total: INVENTORY_SLOTS }));
+  $('shop-coins').setAttribute('aria-label', `${t('hud.coins')}: ${coins(owned)}`);
+  const counted = answer?.done && shopShown.coins !== null;
+  const buying = answer?.mode !== 'sell';
+  rollFigure($('shop-bag-count'), counted ? shopShown.taken : null, taken, bag, 'bag', buying ? FLIGHT_MS : 0);
+  rollFigure($('shop-coins-count'), counted ? shopShown.coins : null, owned, money, 'coins', buying ? 0 : FLIGHT_MS);
+  shopShown.taken = taken;
+  shopShown.coins = owned;
+}
+
+/** Writes a figure, counting from `from` to `to` in COUNT_MS after `delay` ms when `from` is given (what: the
+ *  bag count or the coins, for the test API). A count under way to the same figure is left to end. */
+function rollFigure(element, from, to, write, what, delay = 0) {
+  const now = performance.now();
+  if (from === null && element._rollTo === to && now < (element._rollUntil || 0)) return;
+  cancelAnimationFrame(element._roll || 0);
+  clearTimeout(element._rollDelay);
+  element._rollTo = to;
+  element._rollUntil = 0;
+  if (from === null || from === to || REDUCED_MOTION.matches) {
+    element.textContent = write(to);
+    return;
+  }
+  element.textContent = write(from);
+  element._rollUntil = now + delay + COUNT_MS;
+  shopEffect('count', what, '', COUNT_MS);
+  element._rollDelay = setTimeout(() => {
+    const began = performance.now();
+    const step = (time) => {
+      const k = Math.min(1, (time - began) / COUNT_MS);
+      element.textContent = write(Math.round(from + (to - from) * (1 - (1 - k) ** 3)));
+      element._roll = k < 1 ? requestAnimationFrame(step) : 0;
+    };
+    element._roll = requestAnimationFrame(step);
+  }, delay);
+}
+
+/** The rows of the list, kept from one drawing to the next while the list is the same (their icons are not
+ *  drawn again, and the focus stays). */
+function drawShopRows(offers, selling, owned) {
+  const signature = `${selling ? 'sell' : 'buy'}:${offers.map((o) => `${o.key}/${o.item}`).join(',')}`;
+  if (signature !== shopRows.signature) {
+    shopRows = { signature, rows: new Map() };
+    $('shop-slots').replaceChildren(...offers.map((o) => {
+      const row = createButton('', null, 'shop-row');
+      const text = document.createElement('span');
+      text.className = 'shop-row-text';
+      const name = document.createElement('span');
+      name.className = 'shop-row-name';
+      name.textContent = data.item(o.item).name;
+      const carried = document.createElement('span');
+      carried.className = 'shop-row-owned';
+      text.append(name, carried);
+      row.append(createIcon(o.item), text, moneyElement(o.price));
+      row.dataset.key = o.key;
+      shopRows.rows.set(o.key, row);
+      return row;
+    }));
+  }
+  for (const o of offers) {
+    const row = shopRows.rows.get(o.key);
+    const affordable = selling || o.price <= owned;
+    row.classList.toggle('selected', o.key === shopSelection.key);
+    row.classList.toggle('unaffordable', !affordable);
+    row.querySelector('.money-figure').textContent = money(o.price);
+    const carried = row.querySelector('.shop-row-owned');
+    carried.textContent = o.owned > 0 ? t('shop.owned', { n: o.owned }) : '';
+    carried.hidden = o.owned < 1;
+    row.dataset.owned = o.owned;
+    row.setAttribute('aria-label', t('shop.price', { name: data.item(o.item).name, total: coins(o.price) })
+      + (o.owned > 0 ? `, ${t('shop.owned', { n: o.owned })}` : ''));
+    row.onclick = () => {
+      if (shopSelection.key !== o.key) { shopSelection.key = o.key; shopSelection.amount = 1; endShopAnswer(); }
+      drawShop();
+    };
+  }
+}
+
+/** The button that buys or sells: what and for how much; while pending, a turning coin and "Buying…"; the shop
+ *  answer once it came; or why it cannot (coins short, too heavy, no room). The same button is kept from one
+ *  drawing to the next, and marked off rather than disabled, so the focus a keyboard or a screen reader gave it
+ *  stays on it. */
+function drawShopButton(shop, chosen, selling, amount, total, owned) {
   const waiting = shop.pending && !shop.answered;
-  const off = (!selling && chosen.limit < 1) || Boolean(shop.pending);
+  const blocked = !selling && chosen.limit < 1;
+  const off = blocked || Boolean(shop.pending) || Boolean(chosen.gone);
   let button = $('shop-buttons').querySelector('button');
   if (!button) {
     button = createButton('', null);
     $('shop-buttons').replaceChildren(button);
   }
-  button.textContent = waiting ? t(shop.pending === 'sell' ? 'shop.selling' : 'shop.buying')
-    : selling ? t('shop.sellCount', { n: amount, total: coins(total) })
-      : chosen.limit < 1 ? t('shop.short', { total: coins(chosen.price - owned) })
-        : t('shop.buyCount', { n: amount, total: coins(total) });
+  const icon = document.createElement('span');
+  icon.className = 'icon-place';
+  const label = document.createElement('span');
+  label.className = 'label';
+  const parts = [icon, label];
+  let aria;
+  let state = '';
+  if (waiting) {
+    icon.append(hudIcon('coin'));
+    label.textContent = aria = t(shop.pending === 'sell' ? 'shop.selling' : 'shop.buying');
+  } else if (shopAnswer) {
+    state = shopAnswer.kind;
+    icon.append(hudIcon(shopAnswer.kind === 'done' ? 'success' : 'failure'));
+    label.textContent = aria = shopAnswer.text;
+  } else if (blocked) {
+    parts.shift();
+    label.textContent = aria = chosen.by === 'weight' ? t('shop.refused.weight')
+      : chosen.by === 'room' ? t('shop.refused.room') : t('shop.short', { total: coins(chosen.price - owned) });
+  } else {
+    icon.append(hudIcon(selling ? 'sell' : 'buy'));
+    label.textContent = t(selling ? 'shop.sellAmount' : 'shop.buyAmount', { n: amount });
+    parts.push(moneyElement(total));
+    aria = t(selling ? 'shop.sellCount' : 'shop.buyCount', { n: amount, total: coins(total) });
+  }
+  const look = `${state}|${waiting}|${aria}`;
+  if (button.dataset.look !== look) {
+    button.replaceChildren(...parts);
+    button.dataset.look = look;
+  }
+  button.classList.toggle('done', state === 'done');
+  button.classList.toggle('refused', state === 'refused');
+  button.setAttribute('aria-label', aria);
   button.setAttribute('aria-disabled', String(off));
   if (waiting) button.setAttribute('aria-busy', 'true');
   else button.removeAttribute('aria-busy');
   button.onclick = () => {
-    if (off || !(selling ? world.shopSell(chosen.key, amount) : world.shopBuy(chosen.key, amount))) return;
+    if (off) return;
+    if (!(selling ? world.shopSell(chosen.key, amount, total) : world.shopBuy(chosen.key, amount, total))) return;
+    endShopAnswer();
     drawShop();
   };
 }
 
+/** Shows a shop answer on the button, with its tone, until it goes back by itself. */
+function showShopAnswer(answer) {
+  clearTimeout(shopAnswerTimer);
+  if (answer.done) {
+    shopSelection.amount = 1;
+    shopAnswer = { kind: 'done', text: t(answer.mode === 'sell' ? 'shop.sold' : 'shop.bought', { n: answer.amount }) };
+    sound.tone(answer.mode === 'sell' ? 'sell' : 'buy');
+  } else {
+    shopAnswer = { kind: 'refused', text: answer.refusal.text };
+    sound.tone('refused');
+    // Shaken once drawn, so the button already says why.
+    requestAnimationFrame(() => {
+      const button = $('shop-buttons').querySelector('button');
+      if (!button || REDUCED_MOTION.matches) return;
+      button.classList.remove('shaking');
+      void button.offsetWidth;          // the animation starts again
+      button.classList.add('shaking');
+      shopEffect('shake', 'button', '', SHAKE_MS);
+      setTimeout(() => button.classList.remove('shaking'), SHAKE_MS);
+    });
+  }
+  shopAnswerTimer = setTimeout(() => { shopAnswer = null; if (world?.shop) drawShop(); },
+    answer.done ? SHOP_DONE_MS : SHOP_REFUSED_MS);
+}
+
+function endShopAnswer() {
+  clearTimeout(shopAnswerTimer);
+  shopAnswer = null;
+}
+
+/** Records a part of a flight for the test API. */
+function shopEffect(kind, to, text, duration) {
+  const layer = $('shop-effects');
+  shopEffects.push({ n: ++shopEffectCount, kind, to, text, duration, at: Math.round(performance.now()),
+    blocks: getComputedStyle(layer).pointerEvents !== 'none' });
+  if (shopEffects.length > SHOP_EFFECTS_KEPT) shopEffects.shift();
+}
+
+/** The flight of an answer that went through: from the button, the item's icon to the bag count (buying) or a coin
+ *  to the coins (selling); there the target bumps and throws sparks, and beside the coins floats what they
+ *  changed by. Nothing with reduced motion (the figures change at once). */
+function shopFlight(answer, before) {
+  if (REDUCED_MOTION.matches) return;
+  const button = $('shop-buttons').querySelector('button');
+  const buying = answer.mode !== 'sell';
+  const target = $(buying ? 'shop-bag' : 'shop-coins');
+  const layer = $('shop-effects');
+  if (!button || !target) return;
+  const from = centreOf(button);
+  const to = centreOf(target);
+  const flying = buying && answer.item !== null ? createIcon(answer.item) : hudIcon('coin');
+  flying.classList.add('shop-flying');
+  layer.append(flying);
+  shopEffect('flight', buying ? 'bag' : 'coins', '', FLIGHT_MS);
+  const place = (p, scale) => `translate(${p.x - 16}px, ${p.y - 16}px) scale(${scale})`;
+  const flight = flying.animate([
+    { transform: place(from, 1), opacity: 1 },
+    { transform: place({ x: (from.x + to.x) / 2, y: Math.min(from.y, to.y) - 40 }, 1.15), opacity: 1, offset: 0.45 },
+    { transform: place(to, 0.6), opacity: 0.9 },
+  ], { duration: FLIGHT_MS, easing: 'cubic-bezier(.4,0,.6,1)' });
+  flight.onfinish = () => {
+    flying.remove();
+    target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }],
+      { duration: BUMP_MS, easing: 'ease-out' });
+    shopEffect('bump', buying ? 'bag' : 'coins', '', BUMP_MS);
+    shopSparks(layer, centreOf(target), buying ? 'bag' : 'coins');
+  };
+  // What the coins changed by floats up beside them: at once when buying, as the coin lands when selling.
+  const changed = Math.abs(world.status.coins - (before.coins ?? world.status.coins)) || answer.total;
+  const floatIt = () => shopFloat(layer, centreOf($('shop-coins')), `${buying ? '−' : '+'}${money(changed)}`, buying);
+  if (buying) floatIt();
+  else setTimeout(floatIt, FLIGHT_MS);
+}
+
+function centreOf(element) {
+  const r = element.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+
+function shopFloat(layer, at, text, minus) {
+  const float = document.createElement('span');
+  float.className = `shop-float ${minus ? 'minus' : 'plus'}`;
+  float.textContent = text;
+  layer.append(float);
+  const x = at.x - float.offsetWidth / 2;
+  const y = at.y + 10;
+  float.animate([
+    { transform: `translate(${x}px, ${y}px)`, opacity: 0 },
+    { transform: `translate(${x}px, ${y - 8}px)`, opacity: 1, offset: 0.2 },
+    { transform: `translate(${x}px, ${y - 30}px)`, opacity: 0 },
+  ], { duration: FLOAT_MS, easing: 'ease-out' }).onfinish = () => float.remove();
+  shopEffect('float', 'coins', text, FLOAT_MS);
+}
+
+function shopSparks(layer, at, to) {
+  const count = 6;
+  for (let i = 0; i < count; i++) {
+    const spark = document.createElement('span');
+    spark.className = 'shop-spark';
+    layer.append(spark);
+    const angle = (i / count) * Math.PI * 2 + Math.PI / count;
+    const distance = 22 + (i % 2) * 8;
+    spark.animate([
+      { transform: `translate(${at.x}px, ${at.y}px) scale(1)`, opacity: 1 },
+      { transform: `translate(${at.x + Math.cos(angle) * distance}px, ${at.y + Math.sin(angle) * distance}px) scale(0.3)`, opacity: 0 },
+    ], { duration: SPARKS_MS, easing: 'ease-out' }).onfinish = () => spark.remove();
+  }
+  shopEffect('sparks', to, '', SPARKS_MS);
+}
+
 function setUpShop() {
-  $('shop-buy').addEventListener('click', () => { shopSelection.key = null; world.shopRequest('buy'); });
-  $('shop-sell').addEventListener('click', () => { shopSelection.key = null; world.shopRequest('sell'); });
+  const tab = (mode) => { shopSelection.key = null; endShopAnswer(); world.shopRequest(mode); };
+  $('shop-buy').addEventListener('click', () => tab('buy'));
+  $('shop-sell').addEventListener('click', () => tab('sell'));
   $('close-shop').addEventListener('click', () => world.shopClose());
 }
 
@@ -8560,7 +8897,8 @@ const TEST_CONTROLS = {
   quests: 'open-quests', closeQuests: 'close-quests', chat: 'open-chat', sit: 'action-sit',
   minimap: 'minimap', minimapWindow: 'minimap-window', minimapMap: 'minimap-map',
   closeMinimap: 'close-minimap', minimapZoomIn: 'minimap-zoom-in', minimapZoomOut: 'minimap-zoom-out',
-  minimapCentre: 'minimap-centre', minimapInfo: 'minimap-info', closeShop: 'close-shop',
+  minimapCentre: 'minimap-centre', minimapInfo: 'minimap-info', closeShop: 'close-shop', shopTitle: 'shop-title',
+  shopFive: 'shop-five', shopTen: 'shop-ten', shopMax: 'shop-max', shopBag: 'shop-bag', shopCoins: 'shop-coins',
   shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', shopLess: 'shop-less', overlayButton: 'overlay-button',
   settings: 'open-settings', closeSettings: 'close-settings', settingSound: 'setting-sound',
   settingMusic: 'setting-music-input', settingEffects: 'setting-effects-input', settingNames: 'setting-names',
@@ -9058,29 +9396,83 @@ window.webClient = {
   /** Types into the dialog's input field (number or text prompts). */
   setDialogInput: (value) => { if ($('dialog-input')) $('dialog-input').value = String(value); },
   /** The open shop. items are what the current tab lists, in the order of shopItem:N: the offer, or when
-   *  selling, what the shopkeeper buys from the inventory. amount: how many the detail says (null with nothing
-   *  selected); confirm: the button that buys or sells, its text, whether it is disabled (or marked so) and busy
-   *  (a purchase or a sale pending), whether it has the focus and whether its text fits it. */
+   *  selling, what the shopkeeper buys from the inventory, each with how its row shows: priceText, owned (the
+   *  figure it says, 0 when it says none), whether it is dimmed and its price in the unaffordable color, whether
+   *  its icon shows and how large (iconSize) and whether its price has the coin's icon. amount: how many the
+   *  detail says (null with nothing selected); most: what Max gives; total and left: the figures under the
+   *  amount buttons; bag and coins: the figures of the window's top; icons: by name, the address of the game's
+   *  picture each shown icon is, or 'client'; confirm: the button that buys or sells, its text (the words it
+   *  shows), its label (what a screen reader is told), whether it is disabled (or marked so) and busy (a
+   *  purchase or a sale pending), whether it has the focus and whether its text fits it; answer: the shop answer
+   *  it shows ({kind: 'done' or 'refused', text, successColor, dangerColor}), or {}. */
   shop: () => {
     if (!world.shop) return null;
     const list = world.shop.mode === 'sell'
       ? sellable(world.shop).map(([index, price]) => ({ item: world.inventory.get(index).item, price }))
       : world.shop.offer;
-    const selected = [...document.querySelectorAll(TEST_LISTS.shopItem)].findIndex((b) => b.classList.contains('selected'));
+    const rows = [...document.querySelectorAll(TEST_LISTS.shopItem)];
+    const selected = rows.findIndex((b) => b.classList.contains('selected'));
     const chosen = selected < 0 ? null : list[selected];
     const facts = chosen && testVisible($('shop-item-facts')) ? itemFacts(chosen.item) : [];
     const shown = [...$('shop-item-facts').children].map((li) => li.textContent);
     const confirm = $('shop-buttons').querySelector('button');
+    const color = (element) => (element ? getComputedStyle(element).color : null);
+    const themeColor = (name) => {       // a theme variable's color as the page computes it
+      const probe = document.createElement('span');
+      probe.style.color = `var(${name})`;
+      $('shop').append(probe);
+      const value = getComputedStyle(probe).color;
+      probe.remove();
+      return value;
+    };
+    const source = (icon) => (icon.tagName === 'IMG' ? icon.src : 'client');
+    const icons = {};
+    for (const place of $('shop').querySelectorAll('.icon-place[data-icon]')) {
+      const icon = place.querySelector('.hud-icon');
+      if (icon) icons[place.dataset.icon] = source(icon);
+    }
+    const coin = document.querySelector('#shop-slots .money .hud-icon');
+    if (coin) icons.coin = source(coin);
+    // A shop answer's icons show only for a moment: the ones the button would show.
+    for (const name of ['success', 'failure']) icons[name] = hudIcons[name] || 'client';
+    const confirmLook = confirm ? getComputedStyle(confirm).backgroundColor : null;
     return { mode: world.shop.mode, selected: selected < 0 ? null : selected,
       amount: chosen ? Number($('shop-count').textContent) : null,
-      confirm: confirm ? { text: confirm.textContent,
+      most: !chosen ? null : world.shop.mode === 'sell' ? world.inventory.get(sellable(world.shop)[selected][0]).amount
+        : mostToBuy(chosen.item, chosen.price).most,
+      total: chosen ? $('shop-total').textContent : null,
+      left: chosen ? $('shop-left').textContent : null,
+      bag: $('shop-bag-count').textContent, coins: $('shop-coins-count').textContent,
+      icons,
+      confirm: confirm ? { text: confirm.querySelector('.label')?.textContent ?? confirm.textContent,
+        label: confirm.getAttribute('aria-label'),
         disabled: confirm.disabled || confirm.getAttribute('aria-disabled') === 'true',
         busy: confirm.getAttribute('aria-busy') === 'true', focused: document.activeElement === confirm,
         fits: confirm.scrollWidth <= confirm.clientWidth + 1 && confirm.scrollHeight <= confirm.clientHeight + 1 } : null,
+      answer: shopAnswer && confirm ? { kind: shopAnswer.kind, text: shopAnswer.text,
+        successColor: confirmLook === themeColor('--success'), dangerColor: confirmLook === themeColor('--danger') } : {},
       facts: facts.filter((f, i) => shown[i] === f.text),
-      items: list.map((o) => ({ item: o.item, name: data.item(o.item).name, price: o.price,
-        usable: data.item(o.item).type === 'usable' })) };
+      items: list.map((o, i) => {
+        const row = rows[i];
+        const icon = row?.querySelector('canvas');
+        const price = row?.querySelector('.money');
+        const carried = row?.querySelector('.shop-row-owned');
+        return { item: o.item, name: data.item(o.item).name, price: o.price,
+          usable: data.item(o.item).type === 'usable',
+          priceText: price?.querySelector('.money-figure')?.textContent ?? null,
+          owned: carried && !carried.hidden ? Number(row.dataset.owned) : 0,
+          dimmed: !!icon && Number(getComputedStyle(icon).opacity) < 1,
+          priceColor: color(price), priceUnaffordable: !!price && color(price) === themeColor('--price-unaffordable'),
+          iconShown: !!icon && testVisible(icon), iconSize: icon ? icon.getBoundingClientRect().width : null,
+          coinIcon: !!price?.querySelector('.hud-icon') };
+      }) };
   },
+  /** How the client writes an amount of coins (the shop, the HUD): the figure, without the icon. */
+  money: (n) => money(n),
+  /** The parts of the shop's flights shown lately, oldest first: {n (counted from the page's start), kind
+   *  ('flight', 'bump', 'count', 'float', 'sparks', 'shake'), to ('bag', 'coins', 'button'), text (what floated),
+   *  duration (ms), at (performance.now()), blocks (whether the layer they show in takes taps)}. */
+  shopEffects: () => shopEffects.map((e) => ({ ...e })),
   /** The chat: whether its window is open, who the next line goes to (null: everyone nearby; toParty: the party),
    *  the history of every tab (oldest first) and, while the window lists who is online, that list (in the order
    *  of onlinePlayer:N). kind: local, player, npc, whisper, whisperSent, party, announcement, messageOfTheDay,

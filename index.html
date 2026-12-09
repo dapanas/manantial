@@ -449,12 +449,15 @@
   <section id="shop" hidden data-t-aria="shop.title">
     <header>
       <h2 id="shop-title" data-t="shop.title">Shop</h2>
+      <div id="shop-counts">
+        <span id="shop-bag" role="img"><span class="icon-place" data-icon="bag"></span><span id="shop-bag-count"></span></span>
+        <span id="shop-coins" role="img"><span class="icon-place" data-icon="coins"></span><span id="shop-coins-count"></span></span>
+      </div>
       <button id="close-shop" type="button" data-t-aria="shop.close">✕</button>
     </header>
     <div id="shop-modes" role="tablist">
-      <button id="shop-buy" type="button" role="tab" data-t="shop.buy">Buy</button>
-      <button id="shop-sell" type="button" role="tab" data-t="shop.sell">Sell</button>
-      <span id="shop-coins"></span>
+      <button id="shop-buy" type="button" role="tab"><span class="icon-place" data-icon="buy"></span><span data-t="shop.buy">Buy</span></button>
+      <button id="shop-sell" type="button" role="tab"><span class="icon-place" data-icon="sell"></span><span data-t="shop.sell">Sell</span></button>
     </div>
     <p id="shop-empty" hidden></p>
     <div id="shop-slots"></div>
@@ -466,10 +469,18 @@
         <button id="shop-less" type="button" data-t-aria="shop.less">−</button>
         <output id="shop-count" aria-live="polite">1</output>
         <button id="shop-more" type="button" data-t-aria="shop.more">+</button>
+        <button id="shop-five" type="button" data-t-aria="shop.five">×5</button>
+        <button id="shop-ten" type="button" data-t-aria="shop.ten">×10</button>
         <button id="shop-max" type="button" data-t="shop.max">Max</button>
       </div>
+      <p id="shop-sum">
+        <span id="shop-total-line"><span data-t="shop.total">Total</span> <span id="shop-total" class="money"></span></span>
+        <span id="shop-left-line"><span id="shop-left-label"></span> <span id="shop-left" class="money"></span></span>
+        <span id="shop-weight-line" role="img"><span class="icon-place" data-icon="weight"></span><span id="shop-weight"></span></span>
+      </p>
       <div id="shop-buttons"></div>
     </div>
+    <div id="shop-effects" aria-hidden="true"></div>
   </section>
 
   <section id="trade" hidden data-t-aria="trade.window">

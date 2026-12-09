@@ -32,6 +32,14 @@ const UNDECODED_TO_SWITCH = 2;   // different Ogg files that must fail to decode
 
 export const DEFAULT_VOLUMES = { music: 50, effects: 80, on: true };
 
+// The client's tones (tone()): [frequency in Hz, seconds] per note, each well under a second in all.
+const TONES = {
+  buy: [[880, 0.06], [1320, 0.09]],                 // up a fifth: something came into the bag
+  sell: [[1320, 0.05], [1760, 0.05], [2093, 0.08]],  // a coin's ring, higher: coins came in
+  refused: [[247, 0.08], [185, 0.14]],               // down: it did not go
+};
+const TONE_LEVEL = 0.25;
+
 export class Sound {
   /**
    * dataUrl: where the data folders are served ("data/"); fallback: an extension to ask for instead of .ogg
@@ -261,6 +269,33 @@ export class Sound {
       this.played.push({ file, volume: Math.round(volume * 1000) / 1000, at: Math.round(performance.now()) });
       if (this.played.length > PLAYED_KEPT) this.played.shift();
     });
+  }
+
+  /**
+   * Plays one of the client's own tones: a few short square notes made here, not a file of the client data, at
+   * the volume of the sound effects (none with the sound off). Recorded in state().played as `tone:<name>`.
+   */
+  tone(name) {
+    const notes = TONES[name];
+    if (!notes || !this.context || this.hidden || !this.volumes.on || !this.volumes.effects) return;
+    let at = this.context.currentTime + 0.01;
+    for (const [frequency, seconds] of notes) {
+      const oscillator = this.context.createOscillator();
+      oscillator.type = 'square';
+      oscillator.frequency.value = frequency;
+      const gain = this.context.createGain();
+      // A square wave is loud: a quarter of the effects' level, and a short fall so the note does not click.
+      gain.gain.setValueAtTime(TONE_LEVEL, at);
+      gain.gain.setTargetAtTime(0, at + seconds * 0.6, seconds * 0.25);
+      oscillator.connect(gain);
+      gain.connect(this.effectsGain);
+      oscillator.start(at);
+      oscillator.stop(at + seconds);
+      oscillator.onended = () => gain.disconnect();
+      at += seconds;
+    }
+    this.played.push({ file: `tone:${name}`, volume: TONE_LEVEL, at: Math.round(performance.now()) });
+    if (this.played.length > PLAYED_KEPT) this.played.shift();
   }
 
   /** For the test API. */

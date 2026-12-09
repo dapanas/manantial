@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright © 2026 Daniel Pérez and contributors
-// The client's own HUD icons: plain line drawings, one for each thing a ring button or the thumb button does,
-// drawn in the color of the text around them. A game gives its own pictures in its game file (hud.icons), which
-// take their place; these stay for whatever it leaves out.
+// The client's own HUD icons: plain line drawings, one for each thing a ring button or the thumb button does, and
+// for the coins, the shop's tabs, the weight and a shop answer, drawn in the color of the text around them. A game
+// gives its own pictures in its game file (hud.icons), which take their place; these stay for whatever it leaves
+// out.
 
 /** Each icon's drawing: the inside of an SVG of 24 x 24, strokes only (the element sets the stroke). */
 const DRAWINGS = {
@@ -27,6 +28,15 @@ const DRAWINGS = {
   keys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   send: '<path d="M3 11 21 3l-8 18-2.5-7.5z"/><path d="M10.5 13.5 21 3"/>',
   party: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M2 20c0-3 3-5 6-5s6 2 6 5M12 15.5c1-.3 2.5-.5 4-.5 3 0 6 2 6 5"/>',
+  // The coins and the shop: one coin (a price, a coin that flies), a pile of them (the coins), the tabs, the
+  // weight, and a shop answer done or refused.
+  coin: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/>',
+  coins: '<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v4c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 10v4c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-4M5 14v4c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-4"/>',
+  buy: '<path d="M3 5h3l2 10h10l2-7H7"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
+  sell: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
+  weight: '<path d="M12 4v15M7 19h10M5 7h14"/><path d="M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z"/>',
+  success: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+  failure: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 
 /** The names of the client's icons: what a game may give a picture for. */
