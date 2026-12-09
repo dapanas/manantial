@@ -556,33 +556,43 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   `shownLook` in `js/world.js`). Not applied: a replacement of the body (`race`), of amulets and rings (they have
   no layer) and those that face a diagonal (beings here face four ways). The replacements reach the client in
   the item index (`"r"`).
-- Walking by tapping the ground, or by holding the finger (or the mouse button) down: the character goes toward
-  where the finger is and follows it.
-- The action ring, on a touch screen (a finger or a pen): a first tap on a being or a floor item makes it the
-  target (marked on the map; a monster is not attacked, an NPC not talked to, nothing is sent) and a second tap on
-  it opens its action ring around it: a monster's "Attack" and "Look" (its monster card), an NPC's "Talk", another
+- Walking by tapping the ground, or by holding the finger (or the mouse button) down on it: the character goes
+  toward where the finger is and follows it.
+- Tap actions, on a touch screen (a finger or a pen), as the Mana client's click: one tap on a monster attacks it
+  (it becomes the target; a monster not yet the target is attacked too, as in the Mana client), on an NPC talks to
+  it, on a floor item picks it up, and on the local player (its tile or the one above; anyone else under the finger
+  wins) opens the me ring. Another player has no tap action: a first tap makes it the target (marked on the map,
+  nothing sent) and a second opens its action ring.
+- The action ring, on a touch screen: a hold (the finger kept still half a second, 14 px of slack) on a monster, a
+  floor item or another player makes it the target and opens its action ring around it, sends nothing and walks
+  nowhere; the finger lifted then does nothing more. On an NPC, whose only ring button would be "Talk", a hold talks
+  to it, as a tap does. A finger that moves before the half second guides the character, as on the ground. The
+  ring offers a monster's "Attack" and "Look" (its monster card), an NPC's "Talk", another
   player's "Whisper", "Trade" (where the server lets players trade), "Invite" (unless in the party already),
   "Attack" (only where PvP allows it), "Ignore" (or "Unignore") and "Look" (its player menu), a floor item's
-  "Pick up" and "Look" (its item card), as the Mana client's menu of a being offers (`gui/popupmenu.cpp`). Two
-  taps on the local player (on its tile or the one above; anyone else under the finger wins) open the me ring:
-  "Sit" (or "Stand"), "Emotes" (the chat's emote picker), "Bag", "Equipment", "Skills" (when the client data
+  "Pick up" and "Look" (its item card), as the Mana client's menu of a being offers (`gui/popupmenu.cpp`). The
+  me ring offers "Sit" (or "Stand"), "Emotes" (the chat's emote picker), "Bag", "Equipment", "Skills" (when the client data
   describes skills), "Status", "Quests", "Party" (the party window) and "Settings". Each ring button is a HUD icon over a short label (two lines at most), 80 x 84
-  CSS px; the ring goes around the middle of its target's drawing, as wide as its buttons need not to meet one another nor to cover the target however large the zoom draws it, and leaves its target clear in the middle
-  (so the other half of a double tap presses nothing). Near an edge of the screen the buttons go on an arc on the
+  CSS px (72 px wide on a screen 480 px wide or less, a phone held upright); the ring goes around the middle of its
+  target's drawing, on the tightest ellipse that holds its buttons spaced evenly along it without one meeting another
+  nor covering the target however large the zoom draws it (on a phone held upright the me ring's nine buttons lie
+  about 150 px from the local player, where a circle widened only as far as the screen allowed put them 202 px
+  away), and leaves its target clear in the middle (so the other half of a double tap presses nothing). Near an edge of the screen the buttons go on an arc on the
   far side of the target (half a turn, or more where they need it), and only where no arc fits does the whole ring
   slide inside the screen; a button that comes under the finger then takes no tap for 400 ms. A ring button counts
   only after a press of its own (or from the keyboard): the click a browser makes of the tap that opened the ring
   presses nothing, wherever it lands. It follows a target that walks, and may open over a window (another window coming
   afterwards closes it). A tap anywhere on the map while it shows only closes it (a tap on its target in the first
   400 ms leaves it), and so do Escape, a window opening, a touch on any other control (which then does its own thing), a dialog or a death, and its target
-  leaving the sight. It opens with a short
-  animation (each button grows where it stands), taking taps from its first frame, and without it where the
-  device asks for reduced motion. As a setting ("Actions on a target": "Around it" or "By the thumb"; the game
+  leaving the sight. Each button shows where it stands from its first frame, its icon drawn (the game's HUD icons are
+  read and decoded when the game file is), fading in and growing from 85% in 0.12 s; none moves, and it takes taps
+  from its first frame; without the animation where the device asks for reduced motion. As a setting ("Actions on a target": "Around it" or "By the thumb"; the game
   file gives the default), the ring buttons go in an arc beside the thumb button instead, above the bottom row of
-  buttons: the action fan. What a real device must show and a headless browser cannot: a double tap on a phone neither zooms the page nor presses a ring button, and the animation is smooth there. A mouse acts at once, as the Mana client's click: on an NPC it talks, on a monster it
+  buttons: the action fan. What a real device must show and a headless browser cannot: a double tap on a phone neither zooms the page nor presses a ring button, a hold shows no menu or magnifier of the system, and the animation is smooth there. A mouse acts at once, as the Mana client's click: on an NPC it talks, on a monster it
   attacks, on a player it opens the player menu, on a floor item it picks it up (its own ring is for later).
-- The HUD, clean: the player card at the top left with the coins under it, the minimap in the very top right corner
-  of the screen (and, under it on a phone, the announcements, beside the party list while it shows), the party
+- The HUD, clean: the player card at the top left with the coins under it, the minimap in the top right corner as
+  far from the screen's edge as the player card from the left one and level with it (8 px, or the safe area where
+  a notch takes more) (and, under it on a phone, the announcements, beside the party list while it shows), the party
   list under the coins while in a party, all clear of a notch on either side,
   the shortcut bar, the chat button and the thumb button. What the me ring offers (sit, bag, equipment, quests,
   settings, skills, the party window) is not a button of the HUD, on a touch screen and on a computer alike: the
