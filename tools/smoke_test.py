@@ -14144,6 +14144,38 @@ def step_fonts(session, args):
         if session.read("windows()")["settings"]:
             session.tap_control("closeSettings")
     result.append("the settings window in Spanish fits a phone, sideways and a computer")
+
+    # A narrow phone (320 px) and content that will not break where a window has no room: a word of 120 letters
+    # in the settings window, and the keys window's rows. They wrap inside it, never past its edge.
+    narrow = dict(PHONE, width=320, height=640)
+    session.cdp.call("Emulation.setDeviceMetricsOverride", **narrow)
+    try:
+        session.until("the narrow screen", lambda: session.js("innerWidth") == 320, 3)
+        session.tap_control("settings")
+        session.until("the settings window", lambda: session.read("windows()")["settings"], 3)
+        session.js("(() => { const p = document.createElement('p'); p.id = 'smoke-wide'; p.textContent = 'W'.repeat(120); "
+                   "document.getElementById('settings').append(p); })()")
+        session.frames(2)
+        out = session.js("(() => { const w = document.getElementById('settings').getBoundingClientRect(); "
+                         "const p = document.getElementById('smoke-wide').getBoundingClientRect(); return p.right - w.right; })()")
+        if out > 0.5:
+            raise Failure("a word of 120 letters in the settings window on a phone 320 px wide goes %.0f px past its edge" % out)
+        session.js("document.getElementById('smoke-wide').remove()")
+        session.tap_control("closeSettings")
+        press(session, "F1")
+        session.until("the keys window", lambda: session.read("windows()").get("keys"), 3)
+        past = json.loads(session.js(
+            "JSON.stringify((() => { const w = document.getElementById('keys').getBoundingClientRect(); "
+            "return [...document.querySelectorAll('#keys *')].filter((e) => e.offsetParent && e.getBoundingClientRect().right > w.right + 0.5)"
+            ".map((e) => e.tagName + ' ' + e.textContent.trim().slice(0, 30)); })())"))
+        press(session, "Escape")
+        if past:
+            raise Failure("on a phone 320 px wide the keys window lets out %r" % past[:5])
+    finally:
+        session.js("document.getElementById('smoke-wide')?.remove()")
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.until("the phone again", lambda: session.js("innerWidth") == PHONE["width"], 3)
+    result.append("on a phone 320 px wide a word of 120 letters and the keys window's rows wrap inside their windows")
     return "; ".join(result)
 
 

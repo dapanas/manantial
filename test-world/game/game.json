@@ -95,6 +95,11 @@
       "weight": "200 1000"
     },
     {
+      "family": "Prueba Ñandú",
+      "file": "fonts/PixelifySans.ttf",
+      "weight": "400 700"
+    },
+    {
       "family": "Missing Font",
       "file": "fonts/missing.woff2"
     },
