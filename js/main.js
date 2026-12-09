@@ -2055,6 +2055,8 @@ const PREFETCH_NEAR = 6;         // tiles from a portal at which its map is read
 const PREFETCH_FAR = 12;         // tiles from it at which what was read ahead goes
 const PREFETCH_EVERY_MS = 500;
 const PREFETCH_MAX_FILES = 40;   // files and pictures read ahead at most (one map: a town has about 50)
+const PREFETCH_PICTURES_NEAR = 3; // on a connection paid by the byte, tiles from the portal at which its pictures are
+let meteredSet = null;           // the test API's answer to metered(), or null
 let prefetch = null;             // {map, portal: {x, y}, on: the map it is on, status: reading | ready | failed, files}
 let prefetchNext = 0;
 let readAheadOn = true;           // the test API turns it off, to see a map change load as without it
@@ -2077,6 +2079,26 @@ function forgetRead(p) {
   for (const path of p.files) if (!held.has(path)) p.resources.forget(path);
 }
 
+/** Whether the connection may be paid by the byte: mobile data, a slow one, or one the browser does not tell of
+ *  on a touch screen (an iPhone's Safari has no navigator.connection): its pictures are read ahead only close to
+ *  the portal, where the player is likely to walk in. */
+function metered() {
+  if (meteredSet != null) return meteredSet;
+  const c = navigator.connection;
+  return c ? c.type === 'cellular' || /(^|-)[23]g$/.test(c.effectiveType || '') : matchMedia('(pointer: coarse)').matches;
+}
+
+/** Reads ahead the pictures of what was read ahead. */
+function readPicturesAhead(p) {
+  p.status = 'pictures';
+  Promise.all(p.pictures.map((path) => p.resources.image(path))).then(() => {
+    p.files.push(...p.pictures);
+    p.picturesRead = p.pictures.length;
+    p.status = 'ready';
+    if (prefetch !== p) forgetRead(p);   // let go meanwhile: what arrived goes too
+  }, () => { p.status = 'failed'; });
+}
+
 /** Called every frame: reads ahead the map of the portal near the local player, or lets it go. */
 function followPortals(now) {
   if (!world || now < prefetchNext) return;
@@ -2085,6 +2107,8 @@ function followPortals(now) {
   const away = (x, y) => Math.max(Math.abs(x - me.x), Math.abs(y - me.y));
   if (prefetch && (prefetch.on !== map || prefetch.resources !== resources
     || away(prefetch.portal.x, prefetch.portal.y) > PREFETCH_FAR)) forgetPrefetch();
+  if (prefetch && prefetch.status === 'files' && (!metered() || away(prefetch.portal.x, prefetch.portal.y)
+    <= PREFETCH_PICTURES_NEAR)) readPicturesAhead(prefetch);
   // Not where the browser asks to save data.
   if (prefetch || world.viewing || world.offline || !readAheadOn || navigator.connection?.saveData) return;
   let near = null;
@@ -2094,12 +2118,14 @@ function followPortals(now) {
     if (away(x, y) <= PREFETCH_NEAR && (!near || away(x, y) < away(near.x, near.y))) near = { x, y, dest: e.dest };
   }
   if (!near) return;
-  const p = { map: near.dest, portal: { x: near.x, y: near.y }, on: map, resources, status: 'reading', files: [] };
+  const p = { map: near.dest, portal: { x: near.x, y: near.y }, on: map, resources, status: 'reading', files: [],
+    pictures: [], picturesRead: 0 };
   prefetch = p;
-  GameMap.readAhead(resources, near.dest, PREFETCH_MAX_FILES).then((files) => {
+  GameMap.readAhead(resources, near.dest, PREFETCH_MAX_FILES).then(({ files, pictures }) => {
     p.files = files;
-    p.status = 'ready';
-    if (prefetch !== p) forgetRead(p);   // let go meanwhile: what arrived goes too
+    p.pictures = pictures;
+    p.status = 'files';            // the pictures follow at once, or, paid by the byte, close to the portal
+    if (prefetch !== p) forgetRead(p);
   }, () => { p.status = 'failed'; });
 }
 
@@ -9456,10 +9482,13 @@ window.webClient = {
    *  stop's tile asked for then (`stop`, null when nothing was asked: the walk ends on `before`), the server's lead
    *  in tiles it went by (`lead`) and how many tiles ahead the arrows asked (`ahead`); null before any. */
   keysRelease: () => keysReleased && JSON.parse(JSON.stringify(keysReleased)),
-  /** Turns reading ahead near portals on or off (off: a map change loads as it would without it). */
-  setReadAhead: (on) => { readAheadOn = !!on; if (!on) forgetPrefetch(); return readAheadOn; },
-  /** The map read ahead near a portal: [{map, status: reading | ready | failed, files: how many}] (none: []). */
-  prefetched: () => (prefetch ? [{ map: prefetch.map, status: prefetch.status, files: prefetch.files.length }] : []),
+  /** Turns reading ahead near portals on or off (off: a map change loads as it would without it); `metered`: the
+   *  connection taken as paid by the byte (true) or not (false), or as the browser tells (null, left out). */
+  setReadAhead: (on, metered = null) => { readAheadOn = !!on; meteredSet = metered; if (!on) forgetPrefetch(); return readAheadOn; },
+  /** The map read ahead near a portal: [{map, status: reading | files (its pictures not yet) | pictures (being read)
+   *  | ready | failed, files: how many read, pictures among them}] (none: []). */
+  prefetched: () => (prefetch ? [{ map: prefetch.map, status: prefetch.status, files: prefetch.files.length,
+    pictures: prefetch.picturesRead }] : []),
   /** The large map kept decoded while a much smaller one is played: {name, bytes} (its layers, collision and minimap
    *  image), or null. */
   keptMap: () => (keptMap ? { name: keptMap.name, ...keptMap.keptBytes(world.map), minimap: keptMap.holdsMinimap(),

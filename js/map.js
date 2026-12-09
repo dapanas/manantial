@@ -104,9 +104,10 @@ async function readLayer(node, total, met = null) {
 
 export class GameMap {
   /**
-   * Reads a map's files ahead into `resources` (its file, its tilesets' files and their pictures), without
-   * decoding its layers: a load of it then asks for nothing. At most maxFiles files and pictures in all. Resolves
-   * to the paths read; rejects as a load would.
+   * Reads a map's files ahead into `resources` (its file and its tilesets' files), without decoding its layers,
+   * and tells its tilesets' pictures, to read ahead (resources.image) now or later: a load of it then asks for
+   * nothing. At most maxFiles files and pictures in all. Resolves to {files: the paths read, pictures: the
+   * pictures' paths}; rejects as a load would.
    */
   static async readAhead(resources, name, maxFiles = Infinity) {
     const path = `maps/${name}.tmx`;
@@ -121,11 +122,10 @@ export class GameMap {
       return { def: await resources.xml(tsxPath), base: dirOf(tsxPath) };
     }));
     // Past maxFiles, the pictures are not read ahead (the files are small, the pictures are not).
-    const images = defs.map(({ def }) => def.querySelector('image')?.getAttribute('source'))
+    const pictures = defs.map(({ def }) => def.querySelector('image')?.getAttribute('source'))
       .map((source, i) => (source ? joinPath(defs[i].base, source) : null)).filter(Boolean)
       .slice(0, Math.max(0, maxFiles - paths.length));
-    await Promise.all(images.map((image) => resources.image(image)));
-    return [...paths, ...images];
+    return { files: paths, pictures };
   }
 
   static async load(resources, name) {
