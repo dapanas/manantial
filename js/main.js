@@ -3996,11 +3996,14 @@ function minimapKeys(e) {
 
 // --- touches ---------------------------------------------------------------------------------------------
 
-// A short tap picks: someone, a floor item or a point to walk to. With the finger (or the button) held, the
-// character walks towards where the finger is and follows it if it moves, until it is released.
+// A short tap acts on what it lands on, or walks there. With the finger (or the button) held on the ground, the
+// character walks towards where the finger is and follows it if it moves, until it is released. A finger held still
+// on a being or a floor item (a hold) opens its action ring instead.
 const HOLD_MS = 250;             // from here on a tap is no longer short and starts guiding the character
 const HOLD_STEP_MS = 150;        // how often to look again at where the finger is going
-let finger = null;               // {id, x0, y0, x, y, t0, guiding, next, last}
+const HOLD_ON_MAP_MS = 500;      // a finger kept still this long on a being or floor item opens its action ring
+const HOLD_SLOP_MAP_PX = 14;     // farther than this the finger moved: it guides, or taps where it lifts
+let finger = null;               // {id, x0, y0, x, y, t0, guiding, next, last, thing, held}
 
 function setUpTouches() {
   // Every finger on the map is followed: two pinch (the zoom), and none of a pinch taps or guides until all are
@@ -4013,8 +4016,11 @@ function setUpTouches() {
       if (pinchLeftover) return;
     }
     if (finger || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    // What a finger (not a mouse) went down on, for a hold: the being or floor item under it, unless a ring shows.
+    const under = e.pointerType !== 'mouse' && world && !ringShown()
+      ? thingAt(e.clientX, e.clientY, (MIN_TOUCH_SIZE * (window.devicePixelRatio || 1)) / zoom, true) : null;
     finger = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
-      t0: performance.now(), guiding: false, next: 0, last: null };
+      t0: performance.now(), guiding: false, next: 0, last: null, thing: under ? targetOfThing(under) : null, held: false };
     try { canvas.setPointerCapture(e.pointerId); } catch { /* no capture: it is followed while over the map */ }
   });
   canvas.addEventListener('pointermove', (e) => {
@@ -4031,7 +4037,7 @@ function setUpTouches() {
   canvas.addEventListener('pointerup', (e) => {
     liftTouch(e.pointerId);
     if (!finger || finger.id !== e.pointerId) return;
-    const wasGuiding = finger.guiding;
+    const wasGuiding = finger.guiding || finger.held;
     finger = null;
     if (!wasGuiding) onTap(e.clientX, e.clientY, e.pointerType);
   });
@@ -4060,9 +4066,16 @@ function toMap(clientX, clientY) {
 
 /** Called every frame: while the finger stays down, leads the character towards it. */
 function followFinger(now) {
-  if (!finger) return;
+  if (!finger || finger.held) return;
   if (!finger.guiding) {
-    const far = Math.hypot(finger.x - finger.x0, finger.y - finger.y0) > 14;
+    const far = Math.hypot(finger.x - finger.x0, finger.y - finger.y0) > HOLD_SLOP_MAP_PX;
+    // Kept still on a being or a floor item: a hold, which opens its action ring when it is long enough.
+    if (!far && finger.thing) {
+      if (now - finger.t0 < HOLD_ON_MAP_MS) return;
+      finger.held = true;
+      holdOn(finger.thing, { x: finger.x0, y: finger.y0 });
+      return;
+    }
     if (!far && now - finger.t0 < HOLD_MS) return;
     finger.guiding = true;
   }
@@ -4112,10 +4125,10 @@ function thingAt(clientX, clientY, minimum, self = false) {
 }
 
 /**
- * A tap on the map. A finger (or a pen): a first tap on a being or a floor item makes it the target and does nothing
- * else; a second tap on the target opens its action ring; on the local player, the me ring; elsewhere, a walk there.
- * While a ring shows, a tap anywhere on the map only closes it (a tap on its target right after it opened, the other
- * half of a double tap, leaves it). A mouse acts at once, as the Mana client's click.
+ * A tap on the map. A finger (or a pen): the tap action of what it lands on (pickByTouch), a first tap on another
+ * player makes it the target and a second opens its action ring; elsewhere, a walk there. While a ring shows, a tap
+ * anywhere on the map only closes it (a tap on its target right after it opened, the other half of a double tap,
+ * leaves it). A mouse acts at once, as the Mana client's click.
  */
 function onTap(clientX, clientY, pointerType = 'touch') {
   if (ringShown()) {
@@ -4145,9 +4158,9 @@ function onTap(clientX, clientY, pointerType = 'touch') {
 }
 
 // --- action ring and thumb button ------------------------------------------------------------------------
-// On a touch screen a first tap makes a being or a floor item the target, a second opens its action ring: the ring
-// buttons of what can be done with it (hud-actions.js chooses them), around it or, as the action fan, beside the
-// thumb button (the setting actionPlacement). The thumb button, in a bottom corner, does the most likely thing.
+// On a touch screen a tap does the tap action of what it lands on; a hold on a being or a floor item, or a second
+// tap on another player, opens its action ring: the ring buttons of what can be done with it (hud-actions.js
+// chooses them), around it or, as the action fan, beside the thumb button (the setting actionPlacement). The thumb button, in a bottom corner, does the most likely thing.
 // Nothing lies under the finger that opened a ring: its target stays clear in the middle, so the other half of a
 // double tap presses nothing, and the ring takes taps from its first frame.
 
@@ -4162,6 +4175,7 @@ const FACE_SIZE = 32;            // map pixels of the local player's drawing the
 let touchItem = null;            // the floor item that is the target (its id), or null: the server knows nothing of it
 let touchMe = false;             // the local player was tapped once: a second tap opens the me ring
 let hudIcons = {};               // the game's HUD icons: {name: address}
+let hudPictures = {};            // the game's HUD icons read ahead and decoded: {name: img}, so a ring shows them drawn
 let hudDefaults = {};            // what the game file said of the HUD's settings (and took)
 const actionRing = { open: false, target: null, mode: 'ring', openedAt: 0, centre: null, buttons: [], anchor: null, tapPoint: null };
 let thumbNextTime = 0;
@@ -4180,12 +4194,24 @@ function readHud(hud) {
       console.warn(`game.json: hud.icons.${name} must be a picture inside the game's folder`);
     } else hudIcons[name] = new URL(`game/${path}`, document.baseURI).href;
   }
+  // Read and decoded now, not when a ring opens: its buttons show their pictures from their first frame.
+  hudPictures = {};
+  for (const [name, address] of Object.entries(hudIcons)) {
+    const img = new Image();
+    img.className = 'hud-icon';
+    img.alt = '';
+    img.src = address;
+    img.decode().catch(() => {});
+    hudPictures[name] = img;
+  }
 }
 
 /** The picture of a HUD icon: the game's, else the client's. */
 function hudIcon(name) {
   const address = hudIcons[name] || (name === 'unignore' ? hudIcons.ignore : null);
   if (!address) return plainIcon(name === 'unignore' ? 'ignore' : name);
+  const ready = hudPictures[name] || (name === 'unignore' ? hudPictures.ignore : null);
+  if (ready && ready.complete && ready.naturalWidth) return ready.cloneNode();
   const img = document.createElement('img');
   img.className = 'hud-icon';
   img.alt = '';
@@ -4229,7 +4255,8 @@ function markedTarget() {
   return target.being;
 }
 
-/** A finger's tap on the map, with no ring showing: picks, opens a ring, or walks. */
+/** A finger's tap on the map, with no ring showing: the tap action of what it landed on (another player: a first
+ *  tap makes it the target, a second opens its ring), or a walk there. */
 function pickByTouch(clientX, clientY) {
   const dpr = window.devicePixelRatio || 1;
   const thing = thingAt(clientX, clientY, (MIN_TOUCH_SIZE * dpr) / zoom, true);
@@ -4241,8 +4268,35 @@ function pickByTouch(clientX, clientY) {
     return;
   }
   const target = targetOfThing(thing);
-  if (sameTarget(target, touchTarget())) { openRing(target, null, { x: clientX, y: clientY }); return; }
-  pickTouchTarget(target);
+  const at = { x: clientX, y: clientY };
+  if (target.kind === 'player') {
+    if (sameTarget(target, touchTarget())) openRing(target, null, at);
+    else pickTouchTarget(target);
+    return;
+  }
+  tapAction(target, at);
+}
+
+/** What one tap does to something of the map, as the Mana client's click: a monster is attacked (and becomes the
+ *  target), an NPC talked to, a floor item picked up; the local player opens the me ring. */
+function tapAction(target, at) {
+  touchMe = false;
+  if (target.kind === 'me') { openRing(target, null, at); return; }
+  if (target.kind === 'floorItem') { touchItem = null; world.tapFloorItem(target.id); return; }
+  if (target.kind === 'monster') world.selectTarget(target.being);
+  world.tapBeing(target.being);
+}
+
+/** A hold on a being or a floor item: its action ring, the target now; what has a single thing to do (an NPC) does
+ *  it, as a tap would. */
+function holdOn(target, at) {
+  if (!world || ringShown()) return;
+  if (deadRefusal() || !world.canAct()) return;
+  if (target.kind === 'floorItem' ? !world.floorItems.has(target.id)
+    : target.kind !== 'me' && (world.beings.get(target.id) !== target.being || target.being.dead)) return;
+  if (target.kind === 'npc') { tapAction(target, at); return; }
+  if (target.kind !== 'me') pickTouchTarget(target);
+  openRing(target, null, at);
 }
 
 /** Makes something the target, as a first tap does. */
@@ -4297,26 +4351,83 @@ function boxesMeet(a, b) {
   return a.x < b.x + b.width + RING_GAP && b.x < a.x + a.width + RING_GAP && a.y < b.y + b.height + RING_GAP && b.y < a.y + a.height + RING_GAP;
 }
 
-/** Where the ring buttons go around a point: on a circle wide enough that none meets another nor covers the
- *  point, the first at the top, going clockwise. Boxes relative to the point. */
-function ringLayout(n, size, angles = n === 1 ? [-90] : n === 2 ? [-150, -30]
-  : Array.from({ length: n }, (_, i) => -90 + (360 * i) / n), least = 0) {
+/** Where the ring buttons go around a point, the first at the top, going clockwise; none meets another nor covers
+ *  the point, nor the target drawn around it (least). A whole ring (no angles given) of three buttons or more is
+ *  the tightest ellipse that holds them, spaced evenly along it; given angles (an arc), a circle wide enough that
+ *  grows into an ellipse where the screen is too narrow or too low. Boxes relative to the point. */
+function ringLayout(n, size, angles = null, least = 0) {
   // The buttons' middles far enough that none covers the point, nor the target drawn around it (least).
   const centreClear = Math.max(Math.hypot(size.width / 2, size.height / 2) + 6, least + Math.min(size.width, size.height) / 2);
-  // As wide and as tall as the screen allows: past that the ring grows the other way, an ellipse (many buttons on
-  // a narrow phone, a phone held sideways).
+  // As wide and as tall as the screen allows.
   const widest = Math.max(centreClear, (innerWidth - 2 * RING_MARGIN - size.width) / 2);
   const tallest = Math.max(centreClear, (innerHeight - 2 * RING_MARGIN - size.height) / 2);
+  if (!angles && n >= 3) {
+    const tight = tightRing(n, size, centreClear, widest, tallest);
+    if (tight) return tight;
+  }
+  angles = angles || (n === 1 ? [-90] : n === 2 ? [-150, -30] : Array.from({ length: n }, (_, i) => -90 + (360 * i) / n));
   for (let radius = Math.max(56, centreClear); ; radius += 4) {
     const rx = Math.min(radius, widest), ry = Math.min(radius, tallest);
     const boxes = angles.map((a) => {
       const r = (a * Math.PI) / 180;
       return { x: Math.cos(r) * rx - size.width / 2, y: Math.sin(r) * ry - size.height / 2, width: size.width, height: size.height };
     });
-    const clear = boxes.every((b, i) => !(b.x < 0 && b.x + b.width > 0 && b.y < 0 && b.y + b.height > 0)
-      && boxes.every((other, j) => j <= i || !boxesMeet(b, other)));
-    if (clear || radius > 400) return boxes;
+    if (ringClear(boxes) || radius > 400) return boxes;
   }
+}
+
+/** Whether no box covers the ring's middle and none meets another. */
+function ringClear(boxes) {
+  return boxes.every((b, i) => !(b.x < 0 && b.x + b.width > 0 && b.y < 0 && b.y + b.height > 0)
+    && boxes.every((other, j) => j <= i || !boxesMeet(b, other)));
+}
+
+const tightRings = new Map();    // the tightest ellipses worked out, by what they were worked out for
+
+/** The tightest ellipse that holds n buttons spaced evenly along it, inside widest x tallest: the one whose farthest
+ *  button is nearest its middle, and of those the smallest. Boxes relative to its middle, or null. Worked out once
+ *  for each count, size and screen (a ring that follows a walking target asks every frame). */
+function tightRing(n, size, least, widest, tallest) {
+  const key = [n, size.width, size.height, least, widest, tallest].join('|');
+  if (tightRings.has(key)) return tightRings.get(key);
+  let found = null;
+  for (let r = Math.max(56, least); r <= 400 && !found; r += 4) {
+    // Every ellipse whose larger radius is r, the rounder ones last.
+    const pairs = [];
+    for (let other = least; other <= r; other += 4) pairs.push([r, other], [other, r]);
+    for (const [rx, ry] of pairs) {
+      if (rx > widest + 0.01 || ry > tallest + 0.01) continue;
+      for (const shift of [0, 0.5]) {
+        const boxes = alongEllipse(n, rx, ry, shift).map(([x, y]) => ({ x: x - size.width / 2, y: y - size.height / 2,
+          width: size.width, height: size.height }));
+        if (ringClear(boxes)) { found = boxes; break; }
+      }
+      if (found) break;
+    }
+  }
+  if (tightRings.size > 40) tightRings.clear();
+  tightRings.set(key, found);
+  return found;
+}
+
+/** n points spaced evenly along an ellipse, from its top (or half a space past it: shift), clockwise. */
+function alongEllipse(n, rx, ry, shift = 0) {
+  const STEPS = 360;
+  const points = [], lengths = [0];
+  for (let i = 0; i <= STEPS; i++) {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / STEPS;
+    points.push([Math.cos(a) * rx, Math.sin(a) * ry]);
+    if (i) lengths.push(lengths[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+  }
+  const total = lengths[STEPS];
+  const out = [];
+  let j = 0;
+  for (let k = 0; k < n; k++) {
+    const want = (total * (k + shift)) / n;
+    while (j < STEPS - 1 && lengths[j + 1] < want) j++;
+    out.push(points[j]);
+  }
+  return out;
 }
 
 /** Whether boxes around a point lie inside the screen. */
@@ -4410,7 +4521,8 @@ function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false) 
   });
   ring.replaceChildren(...buttons);
   Object.assign(actionRing, { open: true, target, mode, openedAt: performance.now(), centre: null, buttons, anchor: centreAt,
-    tapPoint, windows: shownWindows() });
+    tapPoint, windows: shownWindows(), placedAt: null,
+    readyAtOpen: buttons.every((b) => [...b.querySelectorAll('img')].every((img) => img.complete && img.naturalWidth > 0)) });
   ring.hidden = false;
   placeRing(true);
   touchMe = false;
@@ -4451,6 +4563,7 @@ function placeRing(fresh = false) {
     actionRing.centre = { x: at.x, y: at.y };
     ({ boxes, centre } = ringAround(at, actionRing.buttons.length, size, targetReach(target)));
   }
+  actionRing.placedAt = centre;
   actionRing.buttons.forEach((button, i) => {
     const box = boxes[i];
     button.hidden = !box;
@@ -4499,6 +4612,24 @@ function pressRing(what) {
   else if (what === 'trade') world.trade.request(being);
   else if (what === 'partyInvite') world.party.invite(being);
   else if (what === 'ignore' || what === 'unignore') { if (ignored) setIgnored(being.name, what === 'ignore'); }
+}
+
+/** How a ring button opens, from the style sheet: {duration (ms), from: {opacity, transform}} of its animation, or
+ *  null without one. */
+function testOpening(button) {
+  const style = getComputedStyle(button);
+  if (style.animationName === 'none') return null;
+  for (const sheet of document.styleSheets) {
+    let rules;
+    try { rules = sheet.cssRules; } catch { continue; }
+    for (const rule of rules) {
+      if (rule.type !== CSSRule.KEYFRAMES_RULE || rule.name !== style.animationName) continue;
+      const from = [...rule.cssRules].find((frame) => frame.keyText === '0%' || frame.keyText === 'from');
+      return { duration: parseFloat(style.animationDuration) * (style.animationDuration.endsWith('ms') ? 1 : 1000),
+        from: from ? { opacity: from.style.opacity, transform: from.style.transform } : null };
+    }
+  }
+  return null;
 }
 
 /** What a button of the me ring does: the local player's own things. */
@@ -9873,7 +10004,10 @@ window.webClient = {
       target: actionRing.open ? { kind: actionRing.target.kind, id: actionRing.target.id ?? null } : null,
       buttons: buttons.map((b) => ({ does: b.dataset.does, label: b.querySelector('.ring-label').textContent,
         icon: b.querySelector('img')?.src ?? null })),
-      animated: !!first && getComputedStyle(first).animationName !== 'none' };
+      animated: !!first && getComputedStyle(first).animationName !== 'none',
+      centre: actionRing.open ? actionRing.placedAt : null,
+      targetPoint: actionRing.open ? actionRing.anchor || ringCentre(actionRing.target) : null,
+      readyAtOpen: actionRing.open ? actionRing.readyAtOpen : null, opening: first ? testOpening(first) : null };
   },
   /** Closes the action ring, as Escape would. */
   closeRing: () => closeRing(),

@@ -510,7 +510,8 @@ button.danger:active { background: var(--danger-strong); }
 
 #game-screen { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 
-/* The player card, and the coins under it, at the top left; the minimap has the top right corner. */
+/* The player card, and the coins under it, at the top left; the minimap in the top right corner, as far from the
+   edges as the player card. */
 #hud {
   position: absolute;
   top: calc(8px + var(--safe-top));
@@ -572,13 +573,13 @@ button.danger:active { background: var(--danger-strong); }
 /* --- minimap: small, it shows the surroundings; tapped, it grows and shows the whole map --- */
 #minimap {
   position: absolute;
-  top: var(--safe-top);            /* the very top right corner of the screen */
-  right: var(--safe-right);
+  top: calc(8px + var(--safe-top));    /* level with the player card */
+  right: max(8px, var(--safe-right)); /* as far from the edge as the player card, clear of a notch on the right */
   width: 112px;
   height: 112px;
   min-height: 0;
   padding: max(3px, var(--hud-border-width));            /* the map inside a border picture drawn over the edge */
-  border-radius: 0 0 0 var(--radius);
+  border-radius: var(--radius);
   background: var(--overlay-hud);
   overflow: hidden;
 }
@@ -709,7 +710,7 @@ button.danger:active { background: var(--danger-strong); }
    wide screen, at the top between the player card and the minimap. --- */
 #announcements {
   position: absolute;
-  top: calc(120px + var(--safe-top));       /* under the minimap */
+  top: calc(128px + var(--safe-top));       /* under the minimap */
   left: 8px;
   right: 8px;
   display: grid;
@@ -963,7 +964,7 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
   position: absolute; display: flex; flex-direction: column; align-items: center; gap: 2px;
   width: var(--ring-button-width); min-height: var(--ring-button-height); padding: 0;
   background: none; color: var(--text-on-overlay); font-weight: 700; pointer-events: auto;
-  animation: ring-open 0.14s ease-out;
+  animation: ring-open 0.12s ease-out;
 }
 .ring-button:active { background: none; }
 .ring-disc {
@@ -976,9 +977,10 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 .ring-label { max-width: 100%; font-size: 12px; line-height: 1.15; text-align: center; overflow-wrap: break-word; hyphens: auto;
   text-shadow: 0 0 2px var(--outline), 0 0 2px var(--outline), 0 1px 2px var(--outline);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-/* Each grows where it stands, never passing over the ring's middle, where the finger that opened it is. */
+/* Each shows where it stands from its first frame, fading in and growing a little: none moves, nor passes over the
+   ring's middle, where the finger that opened it is. */
 @keyframes ring-open {
-  from { opacity: 0.3; transform: scale(0.75); }
+  from { opacity: 0; transform: scale(0.85); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ring-button { animation: none; }
@@ -1964,6 +1966,12 @@ button.link:active { background: var(--surface-pressed); }
 .equipment-box .amount { position: absolute; right: 2px; bottom: 0; color: var(--text); font-size: 11px; font-weight: 700;
   text-shadow: 0 0 2px var(--surface-raised), 0 0 2px var(--surface-raised); pointer-events: none; }
 /* The narrowest phones (320 px): a smaller figure and boxes still a finger wide. */
+/* A phone held upright: ring buttons a little narrower, so the me ring's tight ellipse stays close to the local
+   player (main.js reads the size). */
+@media (max-width: 480px) {
+  :root { --ring-button-width: 72px; }
+}
+
 @media (max-width: 359px) {
   #equipment-boxes { grid-template-columns: 72px repeat(4, 44px); grid-template-rows: repeat(3, 44px); gap: 5px; }
   #equipment-boxes .equipment-box { width: 44px; height: 44px; }
