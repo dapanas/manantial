@@ -1899,7 +1899,7 @@ def keys_walk(session, keys, held_s, what, late_tiles=1, then=None):
             worst = max(((track[i][axis] - track[i + 1][axis]) * sign for i in range(len(track) - 1)), default=0)
             if worst > 0.05:
                 raise Failure("%s: the player was drawn going back %.2f tiles along %s; drawn %s" % (
-                    what, worst, "x" if axis == 0 else "y", [(round(a, 2), round(b, 2)) for a, b in track[::6]]))
+                    what, worst, "x" if axis == 0 else "y", [(round(t[0], 2), round(t[1], 2)) for t in track[::6]]))
     for axis in (0, 1):
         if way[axis]:
             past = (end[axis] - released[axis]) * way[axis]
