@@ -14145,6 +14145,22 @@ def quiet(session):
                                                    "CMSG_ITEM_PICKUP")}
 
 
+def into_the_open(session):
+    """Walks the local player back to the middle of the screen when the map's edge holds it near a side, where the
+    beings put beside it would lie under the HUD: to a free tile near the middle of the map."""
+    me = session.read("player()")
+    point = session.read("beingPoint(%d)" % me["id"])
+    width, height = session.js("innerWidth"), session.js("innerHeight")
+    if abs(point["x"] - width / 2) < width / 5 and abs(point["y"] - height / 2) < height / 5:
+        return
+    size = session.read("camera()")
+    middle = (int(size["mapWidth"] / 64), int(size["mapHeight"] / 64))     # tiles of 32 px: the map's middle
+    goal = free_ground_near(session, {"x": middle[0], "y": middle[1]}, (0, 1, 2, 3, 4)) or middle
+    session.read("goTo(%d, %d)" % goal)
+    session.until("the player in the open", lambda: (lambda p: not p["moving"] and max(abs(p["x"] - goal[0]), abs(p["y"] - goal[1])) <= 1)(
+        session.read("player()")), 20)
+
+
 def step_action_ring(session, args):
     """The action ring, by finger. A first tap on a monster, a floor item, another player or the local player makes
     it the target and does nothing else (nothing sent); a second opens its action ring, which offers what can be
@@ -14162,6 +14178,7 @@ def step_action_ring(session, args):
         session.until("the player to stand", lambda: not session.read("player()")["sitting"], 4)
     if session.js("typeof window.webClient.ring !== 'function'"):
         raise Failure("the test API has no action ring (ring(), touchTarget(), closeRing())")
+    into_the_open(session)
     me = session.read("player()")
     spots = [free_ground_near(session, me, (d,)) for d in (2, 3)]
     if not all(spots):
@@ -14353,6 +14370,7 @@ def step_thumb_button(session, args):
     if game is not None and (defaults.get("actionPlacement") != game.get("actionPlacement", "ring")
                              or defaults.get("thumbSide") != game.get("thumbSide", "right")):
         raise Failure("the game file's hud says %r, the client took %r" % (game, defaults))
+    into_the_open(session)
     spot = quiet_spot(session)
     if not spot:
         raise Skip("no quiet ground near the player")
@@ -14466,6 +14484,7 @@ def step_action_fan(session, args):
     clear_windows(session)
     close_chat(session)
     close_ring(session)
+    into_the_open(session)
     me = session.read("player()")
     spot = free_ground_near(session, me, (2, 3))
     if not spot:
