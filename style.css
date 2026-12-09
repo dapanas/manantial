@@ -1464,9 +1464,12 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 :is(#death-card, #trade-request, #party-invitation, #new-version) #party-decline-ignore { flex: 1 1 100%; }
 :is(#death-card, #trade-request, #party-invitation, #new-version) button { flex: 1 1 0; min-height: 44px; }
 :is(#death-card, #trade-request, #party-invitation, #new-version) button.secondary { background: transparent; color: var(--text-on-overlay); border: 2px solid color-mix(in srgb, var(--text-on-overlay) 60%, transparent); }
-/* The death card's buttons, one per row, and its text always two lines tall: when it asks, "Wait" comes exactly
-   where "Respawn" was, under the finger that tapped it, and the "Respawn" that answers goes below. */
-#death-card p { display: grid; place-items: center; min-height: 2.8em; }
+/* The death card's buttons, one per row, and its text as tall as the taller of its two texts (both laid in the
+   same place, the one not said hidden): when it asks, "Wait" comes exactly where "Respawn" was, under the finger
+   that tapped it, and the "Respawn" that answers goes below. */
+#death-card p { display: grid; place-items: center; }
+#death-text > span { grid-area: 1 / 1; }
+#death-unsaid { visibility: hidden; }
 #death-card button { flex: 1 1 100%; }
 
 #trade {

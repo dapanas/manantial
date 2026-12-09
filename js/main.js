@@ -6759,7 +6759,10 @@ function drawDeathCard() {
     if (world) drawHud();
   }
   if (!dead) return;
-  $('death-text').textContent = t(deathCard.asking ? 'game.respawnAsk' : 'game.dead');
+  // Both texts are laid in the same place and the card keeps the taller one's height either way, whatever the
+  // font, its size or the language: the buttons stay put when it asks.
+  $('death-said').textContent = t(deathCard.asking ? 'game.respawnAsk' : 'game.dead');
+  $('death-unsaid').textContent = t(deathCard.asking ? 'game.dead' : 'game.respawnAsk');
   $('death-respawn').hidden = deathCard.asking;
   $('death-respawn').disabled = waiting;
   $('death-confirm').hidden = !deathCard.asking;
@@ -9108,7 +9111,7 @@ window.webClient = {
   /** The death card: whether it shows, its text, whether it asks before respawning (in a party), and whether
    *  the respawn was asked of the server and its answer is awaited. Its controls: deathCard, deathRespawn,
    *  deathConfirm and deathCancel. */
-  death: () => ({ shown: !$('death-card').hidden, text: $('death-card').hidden ? '' : $('death-text').textContent,
+  death: () => ({ shown: !$('death-card').hidden, text: $('death-card').hidden ? '' : $('death-said').textContent,
     asking: deathCard.asking, waiting: !$('death-card').hidden && $('death-respawn').disabled }),
   /** The license notice: whether it is filled (`ready`), all its text, the copyright, the address of the full
    *  license, those of the other licenses' texts (`otherLicenses`), the source address it links to, the
