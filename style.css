@@ -1967,9 +1967,9 @@ button.link:active { background: var(--surface-pressed); }
   text-shadow: 0 0 2px var(--surface-raised), 0 0 2px var(--surface-raised); pointer-events: none; }
 /* The narrowest phones (320 px): a smaller figure and boxes still a finger wide. */
 /* A phone held upright: ring buttons a little narrower, so the me ring's tight ellipse stays close to the local
-   player (main.js reads the size). */
+   player (main.js, ringButtonSize, takes the same). */
 @media (max-width: 480px) {
-  :root { --ring-button-width: 72px; }
+  .ring-button { width: min(var(--ring-button-width), 72px); }
 }
 
 @media (max-width: 359px) {

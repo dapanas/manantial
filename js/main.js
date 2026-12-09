@@ -4340,10 +4340,14 @@ function targetReach(target) {
   return (Math.hypot(box.width, box.height) / 2) * scale * 0.8;
 }
 
-/** The ring buttons' size, from the style sheet's layout variables. */
+// A phone held upright, where ring buttons are at most 72 px wide: the same as style.css's rule.
+const NARROW_RING = matchMedia('(max-width: 480px)');
+
+/** The ring buttons' size, from the style sheet's layout variables (narrower on a phone held upright). */
 function ringButtonSize() {
   const style = getComputedStyle(document.documentElement);
-  return { width: parseFloat(style.getPropertyValue('--ring-button-width')) || 64,
+  const width = parseFloat(style.getPropertyValue('--ring-button-width')) || 64;
+  return { width: NARROW_RING.matches ? Math.min(width, 72) : width,
     height: parseFloat(style.getPropertyValue('--ring-button-height')) || 84 };
 }
 
