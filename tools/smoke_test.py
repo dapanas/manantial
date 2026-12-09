@@ -3068,6 +3068,14 @@ def step_map_loading(session, args):
                                "nothing to keep; it starts where --portal is" % (played, other))
                 if not kept or kept["name"] != played:
                     raise Failure("in %s the map %s left is not kept to come back to: %r" % (other, played, kept))
+                # What it holds, counted whole: its tilesets' pictures the map played does not use too (decoded, four
+                # bytes a pixel), not its minimap image, freed while it is kept (built again on the way back).
+                if kept.get("minimap") is not False or not kept.get("allImages") \
+                        or not 0 <= kept.get("images", -1) <= kept["allImages"] or kept["bytes"] < kept["images"]:
+                    raise Failure("the map kept counts %r: wanted its minimap image freed and the pictures only it "
+                                  "uses counted (of all its pictures)" % kept)
+                if kept["bytes"] > kept["budget"]:
+                    raise Failure("the map kept holds %d bytes, over the budget of %d" % (kept["bytes"], kept["budget"]))
                 since = session.js("performance.now()")
                 session.js("window.smokeLoading = []")
                 back = go_through_portal(session, tile_option(args.portal_back), "the way back over a slow link")
@@ -3082,11 +3090,27 @@ def step_map_loading(session, args):
                     raise Failure("back on %s, kept, the map loading notice showed" % played)
                 if session.read("keptMap()"):
                     raise Failure("back on %s the map kept is still %r" % (played, session.read("keptMap()")))
+                session.until("the minimap of %s built again" % played,
+                              lambda: session.read("mapDrawing()")["minimap"]["ready"], 5)
+                if session.read("minimapMismatch()"):
+                    raise Failure("the minimap of %s built again differs from its tiles in %d pixels" % (
+                        played, session.read("minimapMismatch()")))
             finally:
                 reduced_motion(session, False)
+        # A budget below what the map holds: it is not kept.
+        try:
+            session.js("window.webClient.setKeptMapBudget(%d)" % (kept["bytes"] - 1))
+            go_through_portal(session, tile_option(args.portal), "the map change with a budget too small")
+            if session.read("keptMap()"):
+                raise Failure("a map of %d bytes was kept within a budget of %d" % (kept["bytes"], kept["bytes"] - 1))
+            go_through_portal(session, tile_option(args.portal_back), "the way back")
+        finally:
+            session.js("window.webClient.setKeptMapBudget(null)")
         result.append("a map change over a %d ms link showed %r over the old map, moving (still with reduced motion), "
-                      "gone with the new one; %s kept (%d KiB) while in %s, and back at once, nothing asked for again" % (
-                          MAP_LOADING_LATENCY_MS, shown[0]["text"], played, kept["bytes"] // 1024, other))
+                      "gone with the new one; %s kept (%d KiB, %d KiB of pictures only it uses, minimap freed; budget %d MiB) "
+                      "while in %s, and back at once, nothing asked for again; not kept over a smaller budget" % (
+                          MAP_LOADING_LATENCY_MS, shown[0]["text"], played, kept["bytes"] // 1024, kept["images"] // 1024,
+                          kept["budget"] >> 20, other))
     finally:
         session.js("window.webClient.setReadAhead(true)")
         session.cdp.call("Network.setCacheDisabled", cacheDisabled=False)
