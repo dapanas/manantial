@@ -60,6 +60,13 @@ async function decompress(bytes, format) {
 /** The gids of a layer. `met` ({flags: a byte per gid, grown as needed up to limit; past: a set of the gids from
  *  limit on}), if given, gets each gid the layer has: the tilesets a map uses are found from it without another
  *  pass over every tile. */
+/** A layer's gids in two bytes each where every one fits (a town of 875 x 806 tiles: 1.4 MB a layer, not 2.8). */
+function narrowed(gids) {
+  let most = 0;
+  for (let i = 0; i < gids.length; i++) if (gids[i] > most) most = gids[i];
+  return most < 0x10000 ? Uint16Array.from(gids) : gids;
+}
+
 async function readLayer(node, total, met = null) {
   const data = node.querySelector('data');
   const encoding = data.getAttribute('encoding');
@@ -174,7 +181,7 @@ export class GameMap {
     const met = { flags: new Uint8Array(Math.min(1024, m.gidLimit)), limit: m.gidLimit, past: new Set() };   // the gids of the layers drawn (readLayer)
     for (const node of root.querySelectorAll(':scope > layer')) {
       const layerName = (node.getAttribute('name') || '').toLowerCase();
-      const gids = await readLayer(node, m.width * m.height, layerName === 'collision' ? null : met);
+      const gids = narrowed(await readLayer(node, m.width * m.height, layerName === 'collision' ? null : met));
       const mask = node.querySelector(':scope > properties > property[name="Mask"]')?.getAttribute('value');
       if (layerName !== 'collision') {
         m.layerInfo.set(gids, { name: node.getAttribute('name') || '', mask: mask == null ? 1 : parseInt(mask, 10) || 0 });
@@ -928,6 +935,20 @@ export class GameMap {
    * images of the map, its tilesets and its ambient layers that `next` does not use (those it uses are not read
    * again). The map is not drawn after this.
    */
+  /** Bytes the map keeps decoded: its layers, its collision and its minimap image (not its chunks nor its
+   *  tilesets' pictures). */
+  keptBytes() {
+    const layers = [...this.lowerLayers, ...this.upperLayers, ...(this.fringeLayer ? [this.fringeLayer] : [])];
+    return layers.reduce((sum, l) => sum + l.byteLength, 0) + this.blocked.byteLength + this.width * this.height * 4;
+  }
+
+  /** Left for a smaller map and kept to come back to: its chunks freed (they are painted again), all else kept,
+   *  its files too. */
+  park() {
+    for (const key of [...this.chunks.keys()]) this._freeChunk(key);
+    this.lastView = null;
+  }
+
   release(next) {
     for (const key of [...this.chunks.keys()]) this._freeChunk(key);
     if (this._minimap) { this._minimap.canvas.width = 0; this._minimap.canvas.height = 0; }

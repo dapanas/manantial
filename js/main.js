@@ -1533,7 +1533,7 @@ async function comeBack(onProgress) {
     if (stale()) throw new Error('the session ended while coming back');
     const name = result.mapName.replace(/\.gat$/, '');
     const current = playedMap();
-    const map = name === current.name ? current : await GameMap.load(resources, name);
+    const map = name === current.name ? current : takeKeptMap(name) || await GameMap.load(resources, name);
     if (stale()) throw new Error('the session ended while coming back');
     releaseMaps(map);
     viewedMap = null;             // a map the test API was drawing is forgotten: the game goes on where the server says
@@ -1996,11 +1996,41 @@ function updateEffects(ms) {
 /** The map played: the world's, or the one kept while the test API's viewMap draws another. */
 function playedMap() { return viewedMap ? viewedMap.map : world.map; }
 
+// A large map left for a much smaller one (a town for a house) is kept decoded, its chunks freed, to come back to
+// at once: going back out of a house reloaded and decoded the whole town (seconds over a slow link). One map at
+// most, and only within KEPT_MAP_BYTES.
+const KEPT_MAP_RATIO = 4;        // kept when it has this many times the tiles of the map entered, or more
+const KEPT_MAP_BYTES = 48 * 1024 * 1024;
+let keptMap = null;              // the large map kept while in a small one, or null
+
+/** A map to go to: the one kept, if it is that one (made ready again), else null. */
+function takeKeptMap(name) {
+  if (!keptMap || keptMap.name !== name) return null;
+  const map = keptMap;
+  keptMap = null;
+  map.setMask(1);                // a map entered starts at mask 1; the server says another one if it has one
+  return map;
+}
+
 /** Gives back what the maps of the world (the one played, and one viewed) held, but `next`, the map that stays
- *  (null: none), and what it uses. */
+ *  (null: none), and what it uses; a large map left for a much smaller one is kept instead (keptMap). */
 function releaseMaps(next) {
   if (!world) return;
-  for (const map of new Set([world.map, playedMap()])) if (map !== next) map.release(next);
+  const keep = (map) => next && map === world.map && !viewedMap
+    && map.width * map.height >= KEPT_MAP_RATIO * next.width * next.height && map.keptBytes() <= KEPT_MAP_BYTES;
+  for (const map of new Set([world.map, playedMap()])) {
+    if (map === next) continue;
+    if (keep(map)) {
+      if (keptMap && keptMap !== map) keptMap.release(next);
+      keptMap = map;
+      map.park();
+    } else if (map !== keptMap) map.release(next);
+  }
+  // Another map of its size or more, or none (leaving the game): the one kept goes.
+  if (keptMap && keptMap !== next && (!next || next.width * next.height * KEPT_MAP_RATIO > keptMap.width * keptMap.height)) {
+    keptMap.release(next);
+    keptMap = null;
+  }
 }
 
 const MAP_LOADING_AFTER_MS = 300;    // a map change that loads longer than this shows the map loading notice
@@ -2014,10 +2044,10 @@ async function onMapChange(name, x, y) {
   const notice = setTimeout(() => { if (!gone()) $('map-loading').hidden = false; }, MAP_LOADING_AFTER_MS);
   try {
     const current = playedMap();
-    const map = name === current.name ? current : await GameMap.load(resources, name).finally(() => {
-      clearTimeout(notice);
+    const map = name === current.name ? current : takeKeptMap(name) || await GameMap.load(resources, name).finally(() => {
       $('map-loading').hidden = true;
     });
+    clearTimeout(notice);
     if (gone()) return;
     releaseMaps(map);
     viewedMap = null;             // a map the test API was drawing is forgotten: viewMap(null) changes nothing now
@@ -2027,6 +2057,7 @@ async function onMapChange(name, x, y) {
     clearOldMapParticles();
     sound.playMusic(map.music);
   } catch (error) {
+    clearTimeout(notice);
     if (gone()) return;
     showOverlay(t('error.map', { map: name, detail: error.message }), t('game.reconnect'), () => location.reload());
   }
@@ -9321,6 +9352,9 @@ window.webClient = {
    *  stop's tile asked for then (`stop`, null when nothing was asked: the walk ends on `before`), the server's lead
    *  in tiles it went by (`lead`) and how many tiles ahead the arrows asked (`ahead`); null before any. */
   keysRelease: () => keysReleased && JSON.parse(JSON.stringify(keysReleased)),
+  /** The large map kept decoded while a much smaller one is played: {name, bytes} (its layers, collision and minimap
+   *  image), or null. */
+  keptMap: () => (keptMap ? { name: keptMap.name, bytes: keptMap.keptBytes() } : null),
   /** The map loading notice: whether it shows, its text, and whether its sign moves (not with reduced motion). */
   mapLoading: () => ({ shown: !$('map-loading').hidden, text: $('map-loading').textContent,
     moving: getComputedStyle($('map-loading-sign')).animationName !== 'none' }),
