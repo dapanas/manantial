@@ -3090,6 +3090,46 @@ def step_map_loading(session, args):
     return "; ".join(result)
 
 
+def step_portal_prefetch(session, args):
+    """Near a portal the map it leads to is read ahead, in the background: within a few tiles of it, its file,
+    its tilesets and their pictures are asked for and kept, so walking through it reads nothing more; walked
+    away from, what was read ahead is let go. Needs --portal (on the map played, a portal whose object names its
+    destination: dest_map)."""
+    if not args.portal:
+        raise Skip("no --portal given")
+    portal = tile_option(args.portal)
+    clear_windows(session)
+    close_chat(session)
+    played = session.read("state()")["map"]
+    # Away from it first: nothing read ahead.
+    here = position(session)
+    if max(abs(here[0] - portal[0]), abs(here[1] - portal[1])) < 14:
+        walk_next_to(session, {"x": min(portal[0] + 16, 58), "y": portal[1]}, reach=2)
+    session.until("nothing read ahead far from the portal", lambda: not session.read("prefetched()"), 6)
+    walk_next_to(session, {"x": portal[0], "y": portal[1]}, reach=3)
+    ahead = session.until("the portal's map read ahead", lambda: (lambda p: p if p and p[0]["status"] == "ready" else None)(
+        session.read("prefetched()")), 10)
+    target = ahead[0]["map"]
+    files = ahead[0]["files"]
+    if files < 3:
+        raise Failure("reading %s ahead took %d files, not its map, tilesets and pictures" % (target, files))
+    since = session.js("performance.now()")
+    other = go_through_portal(session, portal, "the map change through a portal read ahead")
+    if other != target:
+        raise Failure("the portal led to %s, not %s that was read ahead" % (other, target))
+    asked = json.loads(session.js(
+        "JSON.stringify(performance.getEntriesByType('resource').filter((e) => e.startTime >= %f "
+        "&& /\\\\.(tmx|tsx|png)(\\\\?|$)/.test(e.name) && /\\\\/(maps|tilesets)\\\\//.test(e.name)).map((e) => e.name.split('/').pop()))" % since))
+    if asked:
+        raise Failure("walking into %s, read ahead, asked for %r again" % (target, asked))
+    back = go_through_portal(session, tile_option(args.portal_back), "the way back") if args.portal_back else None
+    # Walked away from the portal: what was read ahead goes.
+    walk_next_to(session, {"x": min(portal[0] + 16, 58), "y": portal[1]}, reach=2)
+    session.until("what was read ahead let go far from the portal", lambda: not session.read("prefetched()"), 6)
+    return "near the portal of %s, %s read ahead (%d files); walking in asked for nothing; back on %s and away, let go" % (
+        played, target, files, back)
+
+
 def step_smooth_camera(session, args):
     """The smooth camera. While the player walks the camera trails it, never ahead of it, and after the player
     stops it ends centred on it within about a second; with the switch of the settings window off it is on the player
@@ -19239,6 +19279,7 @@ STEPS = [
     Step("fighting between players", step_player_fight, "attacking"),
     Step("map change", step_map_change, "map", wants=("portal", "portal_back")),
     Step("map loading", step_map_loading, "map"),
+    Step("portal prefetch", step_portal_prefetch, "map", wants=("portal",)),
     Step("catalog includes", step_catalog_includes, "beings map"),
     Step("administrator name", step_administrator_name, "beings"),
     Step("name overlap", step_name_overlap, "beings"),
