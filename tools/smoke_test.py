@@ -598,7 +598,7 @@ def open_window_by_thumb(session, does, window):
     close_ring(session)
     press(session, "h")
     session.read("pickTouchTarget(null)")
-    session.read("forgetAttacker()")
+    to_quiet_spot(session)
     session.until("the thumb button's action to be the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
     session.tap_control("thumb")
     opened = session.until("the me ring from the thumb button", lambda: (lambda r: r["open"] and r)(ring(session)), 3)
@@ -608,6 +608,21 @@ def open_window_by_thumb(session, does, window):
         raise Failure("the me ring offers %r, without %s" % (offered, does))
     session.tap_control("ringButton:%d" % offered.index(does))
     session.until("the %s window from the me ring" % window, lambda: window_open(session, window), 4)
+
+
+def to_quiet_spot(session):
+    """Where the thumb button has something else to do (an NPC or a floor item near, as at the login's place when
+    a step runs alone), walks to a quiet spot near; forgets any attacker."""
+    session.read("forgetAttacker()")
+    session.wait(0.3)       # the button is looked at a few times a second
+    if session.read("thumb()")["does"] == "me":
+        return
+    spot = quiet_spot(session)
+    if spot:
+        session.read("goTo(%d, %d)" % spot)
+        session.until("the player at a quiet spot", lambda: (lambda p: (p["x"], p["y"]) == spot and not p["moving"])(
+            session.read("player()")), 15)
+    session.read("forgetAttacker()")
 
 
 # The taps on beings that needed more than one try in the step under way: the runner prints a WARN line under the
@@ -15057,12 +15072,7 @@ def step_clean_hud(session, args):
         result.append("on a phone, sideways and a computer only the card, the coins under it, the minimap in the "
                       "corner, chat and thumb; the me ring offers %s" % ", ".join(offered))
         # The thumb button again closes the me ring it opened, where it has nothing else to do.
-        spot = quiet_spot(session)
-        if spot:
-            session.read("goTo(%d, %d)" % spot)
-            session.until("the player at a quiet spot", lambda: (lambda p: (p["x"], p["y"]) == spot and not p["moving"])(
-                session.read("player()")), 15)
-        session.read("forgetAttacker()")
+        to_quiet_spot(session)
         session.until("the thumb button to open the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
         session.tap_control("thumb")
         session.until("the me ring", lambda: ring(session)["open"], 2)
