@@ -533,7 +533,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   player's "Whisper", "Trade" (where the server lets players trade), "Invite" (unless in the party already),
   "Attack" (only where PvP allows it), "Ignore" (or "Unignore") and "Look" (its player menu), a floor item's
   "Pick up" and "Look" (its item card), as the Mana client's menu of a being offers (`gui/popupmenu.cpp`). Two
-  taps on the local player open the me ring:
+  taps on the local player (on its tile or the one above; anyone else under the finger wins) open the me ring:
   "Sit" (or "Stand"), "Emotes" (the chat's emote picker), "Bag", "Equipment", "Skills" (when the client data
   describes skills), "Status", "Quests" and "Settings". Each ring button is a HUD icon over a short label (two lines at most), 80 x 84
   CSS px; the ring goes around the middle of its target's drawing, as wide as its buttons need not to meet one another nor to cover the target however large the zoom draws it, and leaves its target clear in the middle
