@@ -3121,8 +3121,9 @@ def step_map_loading(session, args):
 def step_portal_prefetch(session, args):
     """Near a portal the map it leads to is read ahead, in the background: within a few tiles of it, its file,
     its tilesets and their pictures are asked for and kept, so walking through it reads nothing more; walked
-    away from, what was read ahead is let go. Needs --portal (on the map played, a portal whose object names its
-    destination: dest_map)."""
+    away from, what was read ahead is let go. On a connection that may be paid by the byte (mobile data, or one
+    that does not tell, as on an iPhone), the pictures wait until the player is within a few tiles of the portal.
+    Needs --portal (on the map played, a portal whose object names its destination: dest_map)."""
     if not args.portal:
         raise Skip("no --portal given")
     portal = tile_option(args.portal)
@@ -3134,6 +3135,28 @@ def step_portal_prefetch(session, args):
     if max(abs(here[0] - portal[0]), abs(here[1] - portal[1])) < 14:
         walk_next_to(session, {"x": min(portal[0] + 16, 58), "y": portal[1]}, reach=2)
     session.until("nothing read ahead far from the portal", lambda: not session.read("prefetched()"), 6)
+    result = []
+    # Paid by the byte: the files at 6 tiles, the pictures only within 3.
+    session.js("window.webClient.setReadAhead(true, true)")
+    try:
+        walk_next_to(session, {"x": portal[0], "y": portal[1]}, reach=6)
+        session.wait(1.2)
+        here = position(session)
+        distance = max(abs(here[0] - portal[0]), abs(here[1] - portal[1]))
+        ahead = session.read("prefetched()")
+        if distance > 3:
+            if not ahead or ahead[0]["status"] != "files" or ahead[0]["pictures"]:
+                raise Failure("paid by the byte, %d tiles from the portal, what was read ahead is %r: wanted its "
+                              "files and no picture" % (distance, ahead))
+            result.append("paid by the byte, %d tiles away its %d files and no picture" % (distance, ahead[0]["files"]))
+        walk_next_to(session, {"x": portal[0], "y": portal[1]}, reach=2)
+        ahead = session.until("the pictures read ahead within 3 tiles", lambda: (lambda p: p if p and p[0]["status"] == "ready"
+                              and p[0]["pictures"] else None)(session.read("prefetched()")), 10)
+        result.append("within 3 its %d pictures" % ahead[0]["pictures"])
+        walk_next_to(session, {"x": min(portal[0] + 16, 58), "y": portal[1]}, reach=2)
+        session.until("what was read ahead let go far from the portal", lambda: not session.read("prefetched()"), 6)
+    finally:
+        session.js("window.webClient.setReadAhead(true, null)")
     walk_next_to(session, {"x": portal[0], "y": portal[1]}, reach=3)
     ahead = session.until("the portal's map read ahead", lambda: (lambda p: p if p and p[0]["status"] == "ready" else None)(
         session.read("prefetched()")), 10)
@@ -3154,8 +3177,8 @@ def step_portal_prefetch(session, args):
     # Walked away from the portal: what was read ahead goes.
     walk_next_to(session, {"x": min(portal[0] + 16, 58), "y": portal[1]}, reach=2)
     session.until("what was read ahead let go far from the portal", lambda: not session.read("prefetched()"), 6)
-    return "near the portal of %s, %s read ahead (%d files); walking in asked for nothing; back on %s and away, let go" % (
-        played, target, files, back)
+    return "near the portal of %s, %s read ahead (%d files); walking in asked for nothing; back on %s and away, let go; %s" % (
+        played, target, files, back, ", ".join(result))
 
 
 def step_smooth_camera(session, args):
@@ -18427,6 +18450,32 @@ def reloads(tab, what):
 args_for_page = [None]
 
 
+def step_data_version(session, args):
+    """The data's version in the version check: a page whose data is of another version than the file server's
+    (the data changed while it was open: its files kept for good would mix with new ones) is told as of a new
+    version, the new version card in the game, gone once the versions match again."""
+    if not session.read("version()").get("own"):
+        raise Skip("the page has no client version (not served by serve.py): no version check")
+    served = json.loads(fetch(session.url, "config.json")).get("dataVersion")
+    if not served:
+        raise Skip("/config.json gives no dataVersion")
+    clear_windows(session)
+    try:
+        session.js("window.webClient.setVersionCheckEvery(200)")
+        session.until("the data's version known", lambda: (session.read("version()").get("data") or {}).get("served") == served, 3)
+        if session.read("windows()").get("newVersion"):
+            raise Failure("the new version card shows with the data's version the page's own")
+        session.js("window.webClient.setOwnDataVersion('0000stale')")
+        session.until("the new version card for the data's new version", lambda: session.read("windows()").get("newVersion"), 3)
+        session.js("window.webClient.setOwnDataVersion(null)")
+        session.until("the new version card gone with the data's version the page's own again",
+                      lambda: not session.read("windows()").get("newVersion"), 3)
+    finally:
+        session.js("window.webClient.setOwnDataVersion(null)")
+        session.js("window.webClient.setVersionCheckEvery(%d)" % (5 * 60 * 1000))
+    return "data of version %s: a page of other data shown the new version card, gone once it matched again" % served
+
+
 def step_new_version(session, args):
     """The client version. Changes the time of change of js/main.js in the folder served, so it runs only when that
     folder is named (--client-folder; test-world/smoke.sh names the repository's own). The page points at the
@@ -19412,6 +19461,7 @@ STEPS = [
          apart=True),
     Step("game worlds", step_game_worlds, "servers account connection", wants=("second_user",), apart=True),
     Step("password change", step_password_change, "account connection"),
+    Step("data version", step_data_version, "version"),
     Step("new version", step_new_version, "version account", wants=("client_folder", "creation_user")),
     Step("health", step_health, "core"),
 ]
