@@ -3989,6 +3989,9 @@ function pickTouchTarget(target) {
 
 function ringShown() { return actionRing.open; }
 
+/** Which windows show, as one word: a ring closes when another window comes. */
+function shownWindows() { return WINDOWS.filter((id) => !$(id).hidden).join(' '); }
+
 /** The screen point a target's ring goes around: where its being is tapped (its middle), or its floor item's tile. */
 function ringCentre(target) {
   if (target.kind === 'me') return testScreenPoint(world.localPlayer.px, world.localPlayer.py - 14);
@@ -4118,7 +4121,7 @@ function openRing(target, centreAt = null, tapPoint = null) {
   });
   ring.replaceChildren(...buttons);
   Object.assign(actionRing, { open: true, target, mode, openedAt: performance.now(), centre: null, buttons, anchor: centreAt,
-    tapPoint });
+    tapPoint, windows: shownWindows() });
   ring.hidden = false;
   placeRing(true);
   touchMe = false;
@@ -4130,7 +4133,7 @@ function placeRing(fresh = false) {
   if (!actionRing.open) return;
   const target = actionRing.target;
   // What it was about went away, or acting is not possible now (a dialog, a death): the ring closes.
-  if (!world || !world.canAct() || (target.kind === 'floorItem' && !world.floorItems.has(target.id))
+  if (!world || !world.canAct() || shownWindows() !== actionRing.windows || (target.kind === 'floorItem' && !world.floorItems.has(target.id))
     || ((target.kind === 'monster' || target.kind === 'npc' || target.kind === 'player')
       && (!world.beings.has(target.id) || world.beings.get(target.id).dead))) {
     closeRing();
