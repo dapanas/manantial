@@ -1311,6 +1311,23 @@ a panel's surface, the text over the map, an administrator's name), never a mate
 the drawing on the canvas take every color, font, radius and shadow from these.
 _Avoid_: color token, design token, CSS variable (any custom property), palette entry
 
+**Font role**:
+What a font is used for, each a theme variable: the body (`--font-body`: what windows, dialogs and the chat say),
+titles (`--font-title`: a window's title and a section's), buttons (`--font-button`: buttons and the HUD's
+labels) and the first screens' titles (`--font-display`); everything else, the canvas's texts among them, keeps
+`--font-ui`. In the neutral look all are the system's font.
+_Avoid_: typeface slot, font token, font family (that is what a role is given)
+
+**Game font**:
+A font file in the game's folder that the game file names (`fonts`) under a family name, loaded before the first
+screen shows so that no text changes its size once shown; a theme gives the family to a font role.
+_Avoid_: web font, custom font, embedded font
+
+**Section title**:
+The heading of a part of a window (a settings group, the storage's two lists, a trade offer, a quests list), smaller
+than the window's title.
+_Avoid_: subheading, header (that is the window's top), caption
+
 **Panel**:
 A light surface the client lays text and controls on: the forms of the first screens, an NPC's dialog, every
 window but the chat (which is dark, over the map), the enlarged minimap, the license notice, the news and the
