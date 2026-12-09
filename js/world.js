@@ -242,6 +242,7 @@ export class Being {
     this.path = [];
     this.step = null;
     this.idle = Infinity;      // ms since its last step ended (Infinity: put in place, never walked since)
+    this.walksOn = false;      // the local player: a walk that goes on as a step ends shows no stop (follow)
     this.placeAt(x, y);
   }
 
@@ -276,9 +277,14 @@ export class Being {
 
   follow(path) {
     this.path = path;
-    // A walk that goes on right after the last one ended (the next tile asked for while walking, answered as the
-    // step ends): the time since is walked too, and the walk shows no stop.
-    if (!this.step) this._nextStep(this.idle < WALK_ON_MS ? this.idle : 0);
+    if (this.step) return;
+    this._nextStep(0);
+    // The local player's walk that goes on right after the last step ended (the arrows ask for the next tile as
+    // a step begins, answered as it ends): the walk shows no stop, and the time it waited is made up over this
+    // step, shortened by it (to half at most), not in one jump.
+    if (this.walksOn && this.step && this.idle < WALK_ON_MS) {
+      this.step.duration = Math.max(this.step.duration / 2, this.step.duration - this.idle);
+    }
   }
 
   _nextStep(leftover) {
@@ -321,7 +327,7 @@ export class Being {
         && this.sprite.shown !== 'stand' && this.sprite.shown !== 'default';
       if (this.attackAction !== null && !attacking) this.attackAction = null;
       if (this.dead) this.sprite.play('dead', this.dir);
-      else if (this.step || this.idle < WALK_ON_MS) this.sprite.play('walk', this.dir);
+      else if (this.step || (this.walksOn && this.idle < WALK_ON_MS)) this.sprite.play('walk', this.dir);
       else if (this.sitting) this.sprite.play('sit', this.dir);
       else if (!attacking) this.sprite.play('stand', this.dir);
       // An animation does not need to catch up with a stall: it goes on from where it was.
@@ -541,6 +547,7 @@ export class World {
     // itself until arrows are equipped (arrow message 3), the equipment changes or the key is pressed anew.
     this.attackRefused = false;
     this.localPlayer = new Being(session.accountId, 'player', 0, session.x, session.y);
+    this.localPlayer.walksOn = true;
     this.localPlayer.name = session.character.name;
     this.localPlayer.gender = session.character.gender;   // the character's, which the server tells again when it changes
     this.localPlayer.hairStyle = session.character.hairStyle;
@@ -554,6 +561,7 @@ export class World {
     this.finalDestination = null;  // tile to reach when the path goes in legs
     this._leg = null;              // the leg asked for last: {destination, range, retried, goal}
     this._givenUp = null;          // the last leg given up unanswered: {leg, finalDestination, at}
+    this._stopTarget = null;       // the tile the arrows let go asked to stop on, until its answer: {x, y}
     this.roundTrip = 0;            // ms: the round trip of the pings, smoothed (0: none measured yet)
     this._pingsSent = [];          // the pings not answered yet, oldest first: {at, shown}
     this._samples = [];            // the last few round trips measured, for typicalRoundTrip()
@@ -902,12 +910,15 @@ export class World {
       : this.map.serverPath(here, start) ?? this.map.findPath(here, start);
     if (ahead === null || toStart === null) { being.placeAt(x1, y1); return; }
     const path = [...toStart, ...ahead];
-    // A path that comes back through the tile the being is on is walked from there: the server's way out and back
-    // (a walk stopped once the server had stepped past where the being is drawn) would show as a step ahead and
-    // a step back, and the being ends where the server does all the same.
+    // A path that comes back through the tile the being is on is walked from there, and one that passes its end on
+    // the way out stops there: the server's way out and back (a walk stopped once the server had stepped past
+    // where the being is drawn) would show as a step ahead and a step back, and the being ends where the server
+    // does all the same.
     for (let i = path.length - 1; i >= 0; i--) {
       if (path[i].x === here.x && path[i].y === here.y) { path.splice(0, i + 1); break; }
     }
+    const end = path.findIndex((c) => c.x === x1 && c.y === y1);
+    if (end >= 0) path.length = end + 1;
     if (being.step) being.path = path; else being.follow(path);
   }
 
@@ -1012,7 +1023,13 @@ export class World {
       }
       case 'SMSG_WALK_RESPONSE': {
         const r = p.pos2('pos2');
-        this._move(this.localPlayer, r.x0, r.y0, r.x1, r.y1);
+        // An answer to a walk asked before the arrows were let go is not followed: the answer to the stop comes
+        // after it (the server answers in order) and says where the walk ends.
+        const stale = this._stopTarget && (r.x1 !== this._stopTarget.x || r.y1 !== this._stopTarget.y);
+        if (!stale) {
+          this._stopTarget = null;
+          this._move(this.localPlayer, r.x0, r.y0, r.x1, r.y1);
+        }
         // An answer to a leg given up as unanswered (a slow connection): the walk goes on, a long one to its end.
         const given = this._givenUp;
         if (!this.awaitingArrival && given && this.clock - given.at < GIVEN_UP_KEPT_MS
@@ -1719,6 +1736,7 @@ export class World {
     this._waited = 0;
     this._leg = { destination, range, retried, goal };
     this._givenUp = null;
+    this._stopTarget = null;
     return true;
   }
 
@@ -1835,6 +1853,30 @@ export class World {
     this._leg = null;            // a stop is not asked for again
     this._givenUp = null;
     this.connection.send('CMSG_PLAYER_CHANGE_DEST', { pos: new Uint8Array(buildPos1(c.x, c.y)) });
+  }
+
+  /** The arrows let go: the walk ends on `target` (the tile being entered and the server's lead), which the server
+   *  is asked for unless it is already where the walk goes. Nothing pending stays. */
+  stopAt(target) {
+    if (this.viewing || this.offline || this.localPlayer.dead) return;
+    this.finalDestination = null;
+    this.pendingAction = null;
+    this._leg = null;
+    this._givenUp = null;
+    this.connection.send('CMSG_PLAYER_CHANGE_DEST', { pos: new Uint8Array(buildPos1(target.x, target.y)) });
+    // It ends there already, not on the way the server's answers so far draw: until the answer to this one comes,
+    // what an earlier answer adds stops there too.
+    this._stopTarget = { x: target.x, y: target.y };
+    this._cutAtStop();
+  }
+
+  /** The local player's path ends on the tile it was asked to stop on, where that is on it. */
+  _cutAtStop() {
+    const me = this.localPlayer, t = this._stopTarget;
+    if (!t) return;
+    if (me.step && me.step.to.x === t.x && me.step.to.y === t.y) { me.path = []; return; }
+    const i = me.path.findIndex((c) => c.x === t.x && c.y === t.y);
+    if (i >= 0) me.path.length = i + 1;
   }
 
   tapBeing(being) {

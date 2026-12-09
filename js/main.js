@@ -2856,6 +2856,7 @@ function keysAhead() {
 const ATTACK_HELD_MS = 400;      // how often Left Ctrl held asks to attack again when no attack is under way
 const pressedKeys = new Set();   // arrows held down
 let keysRequested = null;        // last tile requested with the keyboard, "x,y"
+let keysWalk = null;             // the arrows' walk: {goal: the tile last asked for, dx, dy: the way}
 let keysNextTime = 0;
 let attackHeld = false;          // Left Ctrl is held down
 let rightCtrlHeld = false;       // Right Ctrl is held down: the keys of OUTFIT_KEYS put outfits on
@@ -3214,8 +3215,7 @@ function onKeyDown(e) {
 
 function setUpKeyboard() {
   window.addEventListener('keydown', onKeyDown);
-  // Let go, the arrows ask for nothing more: the walk ends on the tile they last asked for, ahead.
-  const release = () => { keysRequested = null; };
+  const release = () => { releaseKeys(); };
   window.addEventListener('keyup', (e) => {
     if (e.code === 'ControlLeft') attackHeld = false;
     if (e.code === 'ControlRight') rightCtrlHeld = false;
@@ -3261,7 +3261,29 @@ function followKeys(now) {
   const request = `${goal.x},${goal.y}`;
   if (request === keysRequested || (goal.x === from.x && goal.y === from.y)) return;
   keysRequested = request;
+  keysWalk = { goal, dx: Math.sign(goal.x - from.x), dy: Math.sign(goal.y - from.y) };
   world.goTo(goal.x, goal.y);
+}
+
+/** The arrows let go. On a quick link the walk ends on the tile they last asked for, one after the tile being
+ *  entered, and nothing is asked. Over a slow one, where they asked further ahead, the walk is asked to end on the
+ *  tile being entered and the server's lead (a one-way trip at walking speed: how far it is ahead of what is drawn),
+ *  never past the tile last asked for nor behind the one being entered. */
+function releaseKeys() {
+  const walk = keysWalk;
+  keysRequested = null;
+  keysWalk = null;
+  if (!walk || !world || !world.canAct()) return;
+  const from = world.localPlayer.tile();
+  const lead = Math.max(1, Math.ceil(world.typicalRoundTrip() / 2 / (world.localPlayer.speed || 150)));
+  let x = from.x, y = from.y;
+  for (let i = 0; i < lead && (x !== walk.goal.x || y !== walk.goal.y) && world.map.walkable(x + walk.dx, y + walk.dy); i++) {
+    x += walk.dx;
+    y += walk.dy;
+  }
+  if (x === walk.goal.x && y === walk.goal.y) return;          // where the walk goes already
+  const onTheWay = (walk.goal.x - x) * walk.dx >= 0 && (walk.goal.y - y) * walk.dy >= 0;
+  if (onTheWay) world.stopAt({ x, y });
 }
 
 // --- minimap ---------------------------------------------------------------------------------------------
@@ -3537,9 +3559,9 @@ function toggleMinimap(open = !minimapOpen()) {
     return;
   }
   if (!$('chat').hidden) closeChat();
-  if (pressedKeys.size) {          // as if let go: the walk ends on the tile last asked for
+  if (pressedKeys.size) {          // as if let go
     pressedKeys.clear();
-    keysRequested = null;
+    releaseKeys();
   }
   minimapOpener = document.activeElement;
   openWindow('minimap-window', () => {});
