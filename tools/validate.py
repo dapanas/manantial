@@ -318,7 +318,67 @@ GOOD_THEMES = [
     ' --text: oklch(30% 0.05 60); --surface-texture-size: 128px 64px; --damage-critical: rainbow; }',
     ':root { --surface: #ffffff; --surface-texture: url("wood.png"); --panel-border-picture: url(art/frame.png); }',
     ':root { --hud-texture: none; --hud-border-picture: url( "art/hud frame.png" ); }',
+    ':root { --font-title: "Pixel Sans", var(--font-ui); --font-body: "Round Body", sans-serif; --font-size-body: 16px;'
+    ' --font-weight-body: 600; --line-height-body: 1.6; --font-weight-label: 800; --font-size-help: 14px; }',
 ]
+
+
+FONT_FAMILY = re.compile(r"[\w -]{1,64}")
+FONT_FILE = re.compile(r"[\w./-]+\.(woff2|woff|ttf|otf)")
+FONT_WEIGHT = re.compile(r"([1-9]\d{0,2}|1000)( ([1-9]\d{0,2}|1000))?")
+# The test world's game file names two fonts that are not there on purpose (the fonts step's missing file and
+# path out of the folder): these, and no other, are its problems.
+TEST_WORLD_FONT_PROBLEMS = ["Missing Font: fonts/missing.woff2 is not in the game's folder",
+                            "Outside: the file ../outside.ttf is not a font file inside the game's folder"]
+
+
+def game_fonts_problems(game_file):
+    """What is wrong with the fonts a game file names (as js/main.js, loadGameFonts, takes them): each a family of up
+    to 64 letters, digits, spaces, hyphens and underscores, a .woff2, .woff, .ttf or .otf file inside the game's
+    folder that is there, a weight ("400" or "200 1000") and a style (normal, italic, oblique) if any."""
+    try:
+        game = json.loads(Path(game_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return ["%s: %s" % (game_file, error)]
+    fonts = game.get("fonts")
+    if fonts is None:
+        return []
+    if not isinstance(fonts, list):
+        return ["fonts is not a list"]
+    folder = Path(game_file).resolve().parent
+    problems = []
+    for entry in fonts:
+        if not isinstance(entry, dict):
+            problems.append("%r is not {family, file}" % (entry,))
+            continue
+        family, file = entry.get("family"), entry.get("file")
+        name = family if isinstance(family, str) else repr(family)
+        if not isinstance(family, str) or not FONT_FAMILY.fullmatch(family.strip()):
+            problems.append("%s: the family is not up to 64 letters, digits, spaces, hyphens and underscores" % name)
+        if not isinstance(file, str) or not FONT_FILE.fullmatch(file) or ".." in file:
+            problems.append("%s: the file %s is not a font file inside the game's folder" % (name, file))
+        elif not (folder / file).is_file():
+            problems.append("%s: %s is not in the game's folder" % (name, file))
+        if "weight" in entry and not FONT_WEIGHT.fullmatch(str(entry["weight"])):
+            problems.append("%s: the weight %r is not one or two weights from 1 to 1000" % (name, entry["weight"]))
+        if "style" in entry and entry["style"] not in ("normal", "italic", "oblique"):
+            problems.append("%s: the style %r is not normal, italic or oblique" % (name, entry["style"]))
+    return problems
+
+
+def validate_game_fonts(game_files):
+    """The fonts of the game files given (--game FILE), and the test world's, which has its two on purpose."""
+    failures = 0
+    for game_file in game_files:
+        for problem in game_fonts_problems(game_file):
+            failures += 1
+            print("FAIL: %s: fonts: %s" % (game_file, problem))
+    test_world = CLIENT / "test-world" / "game" / "game.json"
+    found = game_fonts_problems(test_world)
+    if found != TEST_WORLD_FONT_PROBLEMS:
+        failures += 1
+        print("FAIL: test-world/game/game.json: its fonts' problems are %r, not only its two on purpose" % found)
+    return failures
 
 
 def validate_theme_checker(variables):
@@ -1148,6 +1208,7 @@ def main():
     failures += validate_no_game()
     failures += validate_headers()
     failures += validate_theme([sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--theme"])
+    failures += validate_game_fonts([sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--game"])
     failures += validate_file_server()
     failures += validate_data_caching()
     failures += validate_versions()

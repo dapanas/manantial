@@ -126,6 +126,10 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("audio/ogg", ".ogg")
 mimetypes.add_type("audio/mp4", ".m4a")
 mimetypes.add_type("audio/mpeg", ".mp3")
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("font/woff", ".woff")
+mimetypes.add_type("font/ttf", ".ttf")
+mimetypes.add_type("font/otf", ".otf")
 
 
 # What the page uses at run time, by folder of the client ("" is the folder itself): the extensions of its

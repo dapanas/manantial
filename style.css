@@ -164,6 +164,22 @@
   /* type, shapes and shadows */
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-display: var(--font-ui);
+  /* font roles: what windows, dialogs and the chat say; a window's and a section's title; buttons and the HUD's
+     labels. A game's fonts (game.json, "fonts") are given to them by family name. */
+  --font-body: var(--font-ui);
+  --font-title: var(--font-ui);
+  --font-button: var(--font-ui);
+  --font-size-body: 16px;
+  --font-weight-body: 400;
+  --line-height-body: 1.4;
+  --font-size-title: 15px;
+  --font-weight-title: 700;
+  --font-size-section: 14px;
+  --font-weight-section: 700;
+  --font-weight-label: 600;
+  --font-weight-button: 600;
+  --font-weight-strong: 700;   /* bold in a text (a text code's, a speaker's name): heavier than the body */
+  --font-size-help: 13px;
   --radius-small: 8px;
   --radius: 10px;
   --radius-large: 14px;
@@ -191,7 +207,7 @@
   /* a window's padding at its sides and foot: a border picture takes its place (as much of it as it is wide, down
      to 6 px left between it and what the window holds), so that what the window holds keeps its room */
   --panel-padding: max(6px, 16px - var(--panel-border-width));
-  font: 16px/1.4 var(--font-ui);
+  font: var(--font-weight-body) var(--font-size-body)/var(--line-height-body) var(--font-body);
   color: var(--text);
 }
 
@@ -207,6 +223,15 @@ html, body {
 
 [hidden] { display: none !important; }
 
+/* Titles in their role's font: a window's (h2) and a section's (h3); each rule below gives its size. */
+h2 { font-family: var(--font-title); font-weight: var(--font-weight-title); line-height: 1.2; }
+h3 { font-family: var(--font-title); font-weight: var(--font-weight-section); line-height: 1.25; }
+/* The names of the settings' rows and choices, as labels. */
+:is(#settings, #party-sharing) label > span:first-child, .setting-choice > span:first-child, #setting-zoom-label {
+  font-weight: var(--font-weight-label);
+}
+#settings h3 { margin: 14px 0 2px; font-size: var(--font-size-section); color: var(--accent-strong); }
+
 .screen { position: fixed; inset: 0; }
 /* Until the game file is read (its language, its name), the login form is not shown: see init() in main.js. */
 body.loading #login-form { visibility: hidden; }
@@ -220,7 +245,8 @@ button {
   border-radius: var(--radius);
   background: var(--accent);
   color: var(--text-on-accent);
-  font-weight: 600;
+  font-family: var(--font-button);
+  font-weight: var(--font-weight-button);
   touch-action: manipulation;
   cursor: pointer;
 }
@@ -251,7 +277,7 @@ button:disabled { opacity: 0.6; }
 
 #login-form h1 { margin: 0; font-size: 28px; text-align: center; font-family: var(--font-display); }
 .tagline { margin: 0 0 8px; text-align: center; color: var(--text-muted); font-size: 14px; }
-#login-form label { font-size: 14px; font-weight: 600; margin-top: 4px; }
+#login-form label { font-size: 14px; font-weight: var(--font-weight-label); margin-top: 4px; }
 
 #login-form input[type="text"], #login-form input[type="password"] {
   width: 100%;
@@ -369,7 +395,7 @@ button:disabled { opacity: 0.6; }
 }
 
 #creation-form h1 { margin: 0; font-size: 22px; text-align: center; font-family: var(--font-display); }
-#creation-form label, .creation-label { font-size: 14px; font-weight: 600; margin-top: 4px; }
+#creation-form label, .creation-label { font-size: 14px; font-weight: var(--font-weight-label); margin-top: 4px; }
 
 /* The preview is drawn at the sprite's own size and enlarged by whole pixels. */
 #creation-preview {
@@ -462,7 +488,7 @@ button.danger:active { background: var(--danger-strong); }
   width: 100%; min-height: 48px; padding: 0 12px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input);
 }
 #selection-password-box { display: grid; gap: 6px; padding: 10px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--raised-fill); }
-#selection-password-box label { font-size: 14px; font-weight: 600; }
+#selection-password-box label { font-size: 14px; font-weight: var(--font-weight-label); }
 #selection-password-box input {
   width: 100%; min-height: 48px; padding: 0 12px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input);
 }
@@ -584,7 +610,7 @@ button.danger:active { background: var(--danger-strong); }
 #minimap-window:focus { outline: none; }
 #minimap-window:focus-visible { outline: 3px solid var(--focus-ring); }
 #minimap-window header { display: flex; justify-content: space-between; align-items: center; }
-#minimap-window h2 { margin: 0; font-size: 15px; color: var(--accent-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#minimap-window h2 { margin: 0; font-size: var(--font-size-title); color: var(--accent-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #minimap-window .close { min-width: 44px; min-height: 44px; margin: -6px -6px -6px 0; padding: 0 14px; background: none; color: var(--text); }
 #minimap-map { flex: 1 1 auto; min-height: 0; width: 100%; border-radius: 9px; touch-action: none; cursor: grab; image-rendering: pixelated; }
 #minimap-info { margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--surface-tinted); font-size: 14px; font-weight: 600; }
@@ -1150,7 +1176,8 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
   -webkit-user-select: text;
 }
 
-#dialog-speaker, #bag h2, #shop h2, .window h2 { margin: 0 0 6px; font-size: 15px; color: var(--accent-strong); }
+#dialog-speaker { font-family: var(--font-title); font-weight: var(--font-weight-title); }
+#dialog-speaker, #bag h2, #shop h2, .window h2 { margin: 0 0 6px; font-size: var(--font-size-title); color: var(--accent-strong); }
 
 /* --- bag --- */
 #bag, #shop { user-select: none; -webkit-user-select: none; }
@@ -1221,7 +1248,7 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 #bag-buttons button.secondary { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 
 /* --- status and quests --- */
-.window { user-select: none; -webkit-user-select: none; max-height: 78vh; overflow: auto; }
+.window { user-select: none; -webkit-user-select: none; max-height: 78vh; overflow: hidden auto; }   /* never sideways: a close button's margin past a scrollbar */
 .window header { display: flex; justify-content: space-between; align-items: center; }
 .window .close { min-height: 44px; margin: -8px -8px 0 0; padding: 0 14px; background: none; color: var(--text); }
 #status-bars, #status-derived { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 4px 0 10px; }
@@ -1298,7 +1325,7 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 #skills > #spells { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
 #spells > * { flex: none; }
 #spells > #spell-shortcuts { flex: 0 1 auto; min-height: 96px; overflow: auto; }
-#spells h3 { margin: 0; font-size: 14px; color: var(--text-secondary); }
+#spells h3 { margin: 0; font-size: var(--font-size-section); color: var(--text-secondary); }
 #spell-shortcuts { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
 #spell-shortcuts li { display: flex; align-items: center; gap: 8px; min-width: 0; }
 #spell-shortcuts code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
@@ -1344,7 +1371,7 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 .setting-choice button { min-height: 44px; padding: 0 12px; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 .setting-choice button[aria-pressed="true"] { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
 #settings-sound-note { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--accent-surface); color: var(--accent-strong); font-size: 14px; }
-.settings-help { margin: 8px 0 0; color: var(--text-muted); font-size: 13px; }
+.settings-help { margin: 8px 0 0; color: var(--text-muted); font-size: var(--font-size-help); }
 #settings-session { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 2px solid var(--border); }
 #settings-session button { flex: 1 1 auto; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 /* --- party window: the members, the kick asked first, the sharing, leaving --- */
@@ -1448,9 +1475,9 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 }
 
 #trade header { display: flex; justify-content: space-between; align-items: center; }
-#trade h2 { margin: 0; font-size: 15px; color: var(--accent-strong); }
+#trade h2 { margin: 0; font-size: var(--font-size-title); color: var(--accent-strong); }
 #close-trade { min-height: 44px; margin: -8px -8px 0 0; padding: 0 14px; background: none; color: var(--text); }
-#trade h3 { margin: 0 0 4px; font-size: 14px; }
+#trade h3 { margin: 0 0 4px; font-size: var(--font-size-section); }
 #trade h3 small { display: block; font-weight: 400; color: var(--text-muted); }
 #trade-offers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
 .trade-offer { padding: 8px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--raised-fill); }
@@ -1482,7 +1509,7 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 }
 #trade-add { flex: 1 1 auto; min-height: 44px; }
 #trade-count { min-width: 2em; font-size: 18px; font-weight: 700; text-align: center; }
-#trade-coins-form label { font-size: 14px; font-weight: 600; }
+#trade-coins-form label { font-size: 14px; font-weight: var(--font-weight-label); }
 #trade-coins-input { flex: 1 1 6em; min-width: 0; min-height: 44px; padding: 0 10px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input); font-size: 16px; }
 #trade-buttons { position: sticky; bottom: calc(-1 * var(--panel-padding)); display: flex; gap: 8px;
   margin: 10px calc(-1 * var(--panel-padding)) calc(-1 * var(--panel-padding));
@@ -1577,7 +1604,7 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 .text-code-7 { color: var(--text-code-7); }
 .text-code-8 { color: var(--text-code-8); }
 .text-code-9 { color: var(--text-code-9); }
-.text-bold { font-weight: 700; }
+.text-bold { font-weight: var(--font-weight-strong); }
 #dialog-changes { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
 #dialog-changes:empty { display: none; }
 
@@ -1660,12 +1687,12 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 }
 #storage[hidden] { display: none; }
 #storage header { display: flex; align-items: center; gap: 8px; }
-#storage h2 { flex: none; margin: 0; font-size: 15px; color: var(--accent-strong); }
+#storage h2 { flex: none; margin: 0; font-size: var(--font-size-title); color: var(--accent-strong); }
 #storage-search { flex: 1 1 4em; min-width: 0; min-height: 40px; padding: 0 10px; border: 2px solid var(--border); border-radius: var(--radius-small); background: var(--surface-input); font-size: 16px; }
 #close-storage { flex: none; min-height: 44px; margin: -8px -8px -4px 0; padding: 0 14px; background: none; color: var(--text); }
 #storage-lists { display: grid; gap: 4px; min-height: 0; }
 .storage-list { min-width: 0; }
-#storage h3 { margin: 6px 0 4px; font-size: 14px; }
+#storage h3 { margin: 6px 0 4px; font-size: var(--font-size-section); }
 #storage h3 small { font-weight: 400; color: var(--text-muted); }
 .storage-empty { margin: 0 0 6px; color: var(--text-muted); font-size: 14px; }
 .storage-slots {
@@ -1717,7 +1744,7 @@ button.link:active { background: var(--surface-pressed); }
   background: var(--panel-fill);
   color: var(--text);
   box-shadow: var(--shadow);
-  font-family: var(--font-ui);
+  font-family: var(--font-body);
 }
 #license[open] { display: flex; flex-direction: column; }
 #license::backdrop { background: var(--overlay-cover); }
@@ -1773,7 +1800,7 @@ button.link:active { background: var(--surface-pressed); }
   background: var(--panel-fill);
   color: var(--text);
   box-shadow: var(--shadow);
-  font-family: var(--font-ui);
+  font-family: var(--font-body);
   overflow: hidden;
 }
 #install-steps[open] { display: flex; flex-direction: column; }

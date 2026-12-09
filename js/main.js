@@ -278,6 +278,51 @@ function setUpServerChoice() {
 }
 
 const LANDMARK_ICON = /^[\w./-]+\.(png|webp|gif|svg)$/;
+// A game's fonts (game.json, "fonts"): files of the game's folder, loaded before the first screen shows (at most
+// FONTS_WAIT_MS: a font slower than that is used once it arrives), each under a family name a theme gives to a
+// font role (--font-body, --font-title, --font-button, --font-display).
+const FONT_FILE = /^[\w./-]+\.(woff2|woff|ttf|otf)$/;
+const FONT_WEIGHT = /^([1-9]\d{0,2}|1000)( ([1-9]\d{0,2}|1000))?$/;
+const FONTS_WAIT_MS = 3000;
+let gameFonts = [];              // what the game file names: {family, file, status: loading | loaded | error | refused}
+
+/**
+ * Loads the game's fonts: [{"family": "Pixel Sans", "file": "fonts/PixelSans.ttf", "weight": "400 700",
+ * "style": "normal"}], weight and style optional (a variable font: its range of weights). A family is a name of
+ * up to 64 letters, digits, spaces, hyphens and underscores; a file a path inside the game's folder. An entry
+ * that is not is left out, with a warning; a file that does not load only leaves its family's texts in the next
+ * font of their role's list. Resolves once all are in, or after FONTS_WAIT_MS.
+ */
+async function loadGameFonts(value) {
+  gameFonts = [];
+  if (value === undefined) return;
+  if (!Array.isArray(value) || typeof FontFace !== 'function') {
+    if (!Array.isArray(value)) console.warn('game.json: fonts must be a list of {"family", "file", "weight", "style"}');
+    return;
+  }
+  const loads = [];
+  for (const entry of value) {
+    const family = entry && typeof entry.family === 'string' ? entry.family.trim() : '';
+    const file = entry && typeof entry.file === 'string' ? entry.file : '';
+    const weight = entry && entry.weight !== undefined ? String(entry.weight) : '400';
+    const style = entry && entry.style !== undefined ? String(entry.style) : 'normal';
+    const font = { family, file, status: 'refused' };
+    gameFonts.push(font);
+    if (!/^[\w -]{1,64}$/.test(family) || !FONT_FILE.test(file) || file.includes('..') || !FONT_WEIGHT.test(weight)
+      || !['normal', 'italic', 'oblique'].includes(style)) {
+      console.warn(`game.json: a font needs a family (letters, digits, spaces), a file of the game's folder (.woff2, .woff, .ttf, .otf), and a weight and style if any: ${JSON.stringify(entry)}`);
+      continue;
+    }
+    font.status = 'loading';
+    const face = new FontFace(family, `url("game/${file}")`, { weight, style, display: 'swap' });
+    document.fonts.add(face);
+    loads.push(face.load().then(() => { font.status = 'loaded'; }, () => {
+      font.status = 'error';
+      console.warn(`game.json: the font ${family} (${file}) did not load`);
+    }));
+  }
+  await Promise.race([Promise.allSettled(loads), new Promise((done) => setTimeout(done, FONTS_WAIT_MS))]);
+}
 
 /**
  * The game file's landmarks: {"map name": [{"x": 12, "y": 30, "name": "Fountain", "icon": "icons/fountain.png"}]},
@@ -353,6 +398,7 @@ async function loadGame() {
   $('settings-sound-note').hidden = sound.supported;
   gameLicense = readGameLicense(game);
   gameLandmarks = readLandmarks(game.landmarks);
+  await loadGameFonts(game.fonts);
   readHud(game.hud);
   news.gameFile = gameNewsFile(game.news);
   news.fromUpdateHost = game.updateHostNews !== false;
@@ -8407,7 +8453,8 @@ function testRuns(holder) {
     const code = /(?:^| )text-code-(\d)(?: |$)/.exec(node.nodeType === Node.ELEMENT_NODE ? node.className : '');
     const style = getComputedStyle(element);
     runs.push({ text: node.textContent, code: code ? Number(code[1]) : null, color: style.color,
-      bold: Number(style.fontWeight) >= 600, link: link || null });
+      // Bold: heavier than the body's own weight (a theme may set the body at 600).
+      bold: Number(style.fontWeight) > Number(getComputedStyle(document.body).fontWeight), link: link || null });
   };
   for (const node of holder.childNodes) read(node, holder, null);
   return runs;
@@ -9498,6 +9545,27 @@ window.webClient = {
   /** The map loading notice: whether it shows, its text, and whether its sign moves (not with reduced motion). */
   mapLoading: () => ({ shown: !$('map-loading').hidden, text: $('map-loading').textContent,
     moving: getComputedStyle($('map-loading-sign')).animationName !== 'none' }),
+  /** The game's fonts as the game file names them: {family, file, status}: loading, loaded, error (the file did not
+   *  load) or refused (an entry the client does not take: no such file is asked for). */
+  fonts: () => gameFonts.map((f) => ({ ...f })),
+  /** A theme variable's value as the page has it now (the theme's, or style.css's default), or null. */
+  themeValue: (name) => getComputedStyle(document.documentElement).getPropertyValue(String(name)).trim() || null,
+  /** The text of each font role as drawn: {display, title, section, body, label, help, button}, each {family (the
+   *  computed list), size, weight, lineHeight, width (the button's, in CSS pixels)}, read from a text of the
+   *  page that has that role (the body: the page's own, which windows and dialogs take). */
+  typography: () => {
+    const look = (selector) => {
+      const all = [...document.querySelectorAll(selector)];
+      const e = all.find((x) => x.offsetParent) || all[0];
+      if (!e) return null;
+      const c = getComputedStyle(e);
+      return { family: c.fontFamily, size: c.fontSize, weight: c.fontWeight, lineHeight: c.lineHeight,
+        width: e.getBoundingClientRect().width };
+    };
+    return { display: look('#login-form h1'), title: look('#settings h2'), section: look('#settings h3'),
+      body: look('body'), label: look('#setting-sound > span'), help: look('.settings-help'),
+      button: look('button:not(.close):not(.link)') };
+  },
   /** The last lines of the diagnostics log (at most 100), sent to the file server or not. */
   diagnostics: () => recentLines(),
   /** Walks to a tile as a tap there would, however far (a long walk goes in legs). */

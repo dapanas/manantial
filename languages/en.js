@@ -324,6 +324,10 @@ export default {
   'stat.luck.help': 'More critical hits.',
 
   'settings.title': 'Settings',
+  'settings.sectionSound': 'Sound and music',
+  'settings.sectionMap': 'On the map',
+  'settings.sectionControls': 'Controls',
+  'settings.sectionDevice': 'This device',
   'settings.close': 'Close the settings',
   'settings.sound': 'Sound',
   'settings.music': 'Music',
