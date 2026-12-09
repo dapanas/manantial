@@ -9623,6 +9623,7 @@ def step_shop_rows(session, args):
     items = shop_open(session, keeper)
     shop = lambda: session.read("shop()") or {}
     said = []
+    renamed = []
     try:
         if session.js("typeof window.webClient.money !== 'function'"):
             raise Failure("the test API has no money(n): how the client writes an amount of coins")
@@ -9717,8 +9718,10 @@ def step_shop_rows(session, args):
         said.append("icons: %s" % ", ".join("%s %s" % (n, "game" if icons[n] != "client" else "client") for n in SHOP_ICONS))
 
         # The window on the three screens, with a long shopkeeper's name.
-        long_name = "Shopkeeper of the far side of the long road by the old well"
+        long_name = "Wandering Merchant Wwwwww"[:23]          # a name takes 24 bytes at most, its end included
         feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": keeper["id"], "char name": long_name})
+        renamed.append(keeper)
+        session.tap_control("shopItem:0")            # the shop drawn again, with the name
         session.until("the long name in the shop's title", lambda: session.read("controlText('shopTitle')") == long_name, 3)
 
         def fits(what):
@@ -9748,6 +9751,8 @@ def step_shop_rows(session, args):
         three_screens(session, args, fits, "shop-rows")
         said.append("the window fits a phone with a long name, and leaves the local player in view sideways and on a computer")
     finally:
+        if renamed:
+            feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": keeper["id"], "char name": keeper["name"]})
         shop_close(session)
     return "; ".join(said)
 
