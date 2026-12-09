@@ -13316,13 +13316,21 @@ def free_tiles(session, me, count, apart=2):
     raise Skip("no %d walkable tiles near the player for the fake beings" % count)
 
 
+def pick_up_by_touch(session, block_id, tile):
+    """Picks up a floor item as a finger does: a tap makes it the target, a second opens its action ring, whose
+    "Pick up" is tapped."""
+    open_ring_on(session, "floorItem", block_id, lambda: session.read("tilePoint(%d, %d)" % tile))
+    session.tap_control("ringButton:%d" % ring_button(session, "pickUp"))
+
+
 def ask_for_floor_item(session, block_id, item, tile):
-    """Puts a fake floor item on a tile beside the player and taps it, until the client asks the server for it."""
+    """Puts a fake floor item on a tile beside the player and picks it up by finger, until the client asks the
+    server for it."""
     feed(session, "SMSG_ITEM_VISIBLE", {"block id": block_id, "name id": item, "x": tile[0], "y": tile[1], "amount": 1})
     before = session.read("packetsSent()").get("CMSG_ITEM_PICKUP", 0)
     session.wait(0.3)
-    session.tap(session.read("tilePoint(%d, %d)" % tile))
-    session.until("the tap on the floor item to ask for it",
+    pick_up_by_touch(session, block_id, tile)
+    session.until("the floor item picked up by finger to be asked for",
                   lambda: session.read("packetsSent()").get("CMSG_ITEM_PICKUP", 0) > before, 3)
 
 
@@ -13502,8 +13510,8 @@ def step_hover_card(session, args):
         try:
             before = session.read("packetsSent()").get("CMSG_ITEM_PICKUP", 0)
             session.wait(0.3)
-            session.tap(session.read("tilePoint(%d, %d)" % near))
-            session.until("the tap on the floor item to ask for it",
+            pick_up_by_touch(session, FAKE_ITEM, near)
+            session.until("the floor item picked up by finger to be asked for",
                           lambda: session.read("packetsSent()").get("CMSG_ITEM_PICKUP", 0) > before, 3)
             told = feed_for_notice(session, "the refusal of the pick-up", "SMSG_PLAYER_INVENTORY_ADD", {"pickup fail": 2})
             if entry["n"] not in told:
@@ -18371,6 +18379,7 @@ def step_news(session, args):
                 other.until("the settings button", lambda: other.read("controlPoint('settings')"), 5)
                 other.tap_control("settings")
                 other.until("the settings window", lambda: other.read("windows()")["settings"], 3)
+            other.read("scrollToControl('settingsNews')")      # at the foot of a long settings window
             if not other.read("controlPoint('settingsNews')"):
                 raise Failure("%s: the settings show no \"News\" link" % what)
             other.tap_control("settingsNews")
@@ -18381,6 +18390,7 @@ def step_news(session, args):
 
         def close_settings():
             if other.read("windows()")["settings"]:
+                other.read("scrollToControl('closeSettings')")     # back up from the news link at its foot
                 other.tap_control("closeSettings")
                 other.until("the settings window to close", lambda: not other.read("windows()")["settings"], 3)
 
