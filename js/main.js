@@ -859,6 +859,8 @@ let versionLater = null;                     // the version whose card "Later" p
 let newVersionShownAt = -Infinity;
 let overlayShiftedAt = -Infinity;           // when the new version card last went into the overlay or out of it
 let reloadRetry = null;
+let dataServed = null;                       // the data's version the last version check found served
+let dataVersionSet = null;                   // the test API's own data version, or null
 let loggingIn = false;                       // a login sent from the login screen that has not ended
 let loginFilled = null;                      // the login form's fields as the page filled them
 
@@ -894,6 +896,32 @@ function onVersionAnswer(version) {
   if (reloaded === version) return;
   log(`reloading by itself for client version ${version}`);
   location.reload();
+}
+
+/**
+ * The client version answered, joined with the data's when the file server serves the page's data under another
+ * version than the one it was read with (the data changed while the page was open: the files it kept for good
+ * would mix with new ones), so that it is told as another version: a reload on the login screen, the new version
+ * card in the game. The data's version is read from /config.json, the entry of the server played (its data folder).
+ */
+async function withDataVersion(version) {
+  const own = ownDataVersion();
+  if (!own) return version;
+  try {
+    const r = await fetch('config.json', { cache: 'no-store' });
+    const c = r.ok ? await r.json() : null;
+    const entries = c && Array.isArray(c.servers) ? c.servers : [c];
+    const entry = entries.find((e) => e && typeof e === 'object' && (e.data || 'data/') === config.data);
+    const served = entry && typeof entry.dataVersion === 'string' ? entry.dataVersion : null;
+    if (served) dataServed = served;
+    if (served && served !== own) return `${version}+${served}`;
+  } catch { /* offline, or the server restarting: the next check asks again */ }
+  return version;
+}
+
+/** The data's version the page reads its data with (the test API may say another), or null. */
+function ownDataVersion() {
+  return dataVersionSet ?? (resources ? resources.version : null);
 }
 
 /** Whether the login screen holds something a reload would lose: a login under way, a field that is not as the
@@ -947,7 +975,7 @@ function setUpVersion() {
   });
   // The overlay shows and goes from many places: the card follows it.
   new MutationObserver(placeNewVersion).observe($('overlay'), { attributes: true, attributeFilter: ['hidden'] });
-  versionCheck = new VersionCheck(ownVersion, { onAnswer: onVersionAnswer });
+  versionCheck = new VersionCheck(ownVersion, { onAnswer: (version) => withDataVersion(version).then(onVersionAnswer) });
   versionCheck.start();
 }
 
@@ -8877,7 +8905,10 @@ window.webClient = {
     outfits: !$('outfits').hidden, newVersion: !$('new-version').hidden, installSteps: $('install-steps').open }),
   /** The client version: the page's own (null when it was served without one), the one the last version check
    *  was answered with, and how many answers came. */
+  /** Says the page's data is of another version (null: its own again), as if the data changed while it was open. */
+  setOwnDataVersion: (version) => { dataVersionSet = version == null ? null : String(version); },
   version: () => ({ own: ownVersion, served: versionCheck ? versionCheck.served : null,
+    data: { own: ownDataVersion(), served: dataServed },
     checks: versionCheck ? versionCheck.checks : 0, deaf: !$('new-version').hidden && newVersionDeaf() }),
   /** The time between two version checks, in ms (5 minutes by default); the next check comes after it. */
   setVersionCheckEvery: (ms) => { if (versionCheck) versionCheck.setEvery(Math.max(100, Number(ms) || 0)); },
