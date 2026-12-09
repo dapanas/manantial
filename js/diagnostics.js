@@ -18,8 +18,16 @@ function send(line) {
   } catch { /* diagnostics must never break the game */ }
 }
 
+const RECENT_KEPT = 100;
+const recent = [];               // the last lines, for the test API
+
+/** The last lines logged (at most RECENT_KEPT), whether or not they are sent. */
+export function recentLines() { return [...recent]; }
+
 export function log(text) {
   const line = `${sessionTag} ${Math.round(performance.now())}ms ${String(text).slice(0, 600)}`;
+  recent.push(line);
+  if (recent.length > RECENT_KEPT) recent.shift();
   if (target === undefined) { if (pending.length < 50) pending.push(line); } else if (target) send(line);
 }
 

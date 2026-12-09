@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright © 2026 Daniel Pérez and contributors
 // Entry point: the login and character creation screens, the drawing loop, touches and the interface over the map.
-import { log, enable } from './diagnostics.js';
+import { log, enable, recentLines } from './diagnostics.js';
 import { t, applyTexts, configureTexts, currentLanguage, useLanguage } from './texts.js';
 import {
   login, backToCharacters, startingStats, isRefusal, isCancelled, isNewPassword, MAX_CHARACTERS, NEW_PASSWORD_MIN,
@@ -2856,7 +2856,8 @@ function keysAhead() {
 const ATTACK_HELD_MS = 400;      // how often Left Ctrl held asks to attack again when no attack is under way
 const pressedKeys = new Set();   // arrows held down
 let keysRequested = null;        // last tile requested with the keyboard, "x,y"
-let keysWalk = null;             // the arrows' walk: {goal: the tile last asked for, dx, dy: the way}
+let keysWalk = null;             // the arrows' walk: {goal: the tile last asked for, ahead: how far, dx, dy: the way}
+let keysReleased = null;         // the arrows' last letting go, for the test API: {from, before, stop, lead, ahead}
 let keysNextTime = 0;
 let attackHeld = false;          // Left Ctrl is held down
 let rightCtrlHeld = false;       // Right Ctrl is held down: the keys of OUTFIT_KEYS put outfits on
@@ -3261,7 +3262,8 @@ function followKeys(now) {
   const request = `${goal.x},${goal.y}`;
   if (request === keysRequested || (goal.x === from.x && goal.y === from.y)) return;
   keysRequested = request;
-  keysWalk = { goal, dx: Math.sign(goal.x - from.x), dy: Math.sign(goal.y - from.y) };
+  if (!keysWalk) keysReleased = null;       // a new walk of the arrows: the last letting go is past
+  keysWalk = { goal, ahead, dx: Math.sign(goal.x - from.x), dy: Math.sign(goal.y - from.y) };
   world.goTo(goal.x, goal.y);
 }
 
@@ -3276,6 +3278,7 @@ function releaseKeys() {
   if (!walk || !world || !world.canAct()) return;
   const from = world.localPlayer.tile();
   const lead = Math.max(1, Math.ceil(world.typicalRoundTrip() / 2 / (world.localPlayer.speed || 150)));
+  keysReleased = { from: { ...from }, before: { ...walk.goal }, stop: null, lead, ahead: walk.ahead };
   let x = from.x, y = from.y;
   for (let i = 0; i < lead && (x !== walk.goal.x || y !== walk.goal.y) && world.map.walkable(x + walk.dx, y + walk.dy); i++) {
     x += walk.dx;
@@ -3283,7 +3286,10 @@ function releaseKeys() {
   }
   if (x === walk.goal.x && y === walk.goal.y) return;          // where the walk goes already
   const onTheWay = (walk.goal.x - x) * walk.dx >= 0 && (walk.goal.y - y) * walk.dy >= 0;
-  if (onTheWay) world.stopAt({ x, y }, walk.goal);
+  if (onTheWay) {
+    keysReleased.stop = { x, y };
+    world.stopAt({ x, y }, walk.goal);
+  }
 }
 
 // --- minimap ---------------------------------------------------------------------------------------------
@@ -8782,6 +8788,12 @@ window.webClient = {
   /** Holds the map server's packets of those names back for `ms` before the client reads them (a slow link for
    *  them alone); `delayMapPackets([], 0)` ends it. */
   delayMapPackets: (names = [], ms = 0) => { world.connection.delayed = { names, ms }; return true; },
+  /** The arrows' last letting go: the tile being entered (`from`), the tile they last asked for (`before`), the
+   *  stop's tile asked for then (`stop`, null when nothing was asked: the walk ends on `before`), the server's lead
+   *  in tiles it went by (`lead`) and how many tiles ahead the arrows asked (`ahead`); null before any. */
+  keysRelease: () => keysReleased && JSON.parse(JSON.stringify(keysReleased)),
+  /** The last lines of the diagnostics log (at most 100), sent to the file server or not. */
+  diagnostics: () => recentLines(),
   /** Walks to a tile as a tap there would, however far (a long walk goes in legs). */
   goTo: (x, y) => !!world.goTo(x, y),
   /** The held connections this page opened again, oldest first (at most 20): which one (login, char or map),

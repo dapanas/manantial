@@ -12,6 +12,7 @@ import { Storage } from './storage.js';
 import { Party } from './party.js';
 import { Skills } from './skills.js';
 import { plainText } from './text-codes.js';
+import { log } from './diagnostics.js';
 
 const DEFAULT_WALK_SPEED = 150;  // ms per tile (tmwa/src/mmo/consts.hpp, DEFAULT_WALK_SPEED)
 // A walk asked for again a tile ahead (the arrows) is answered as the step ends: one that comes this soon after
@@ -561,8 +562,10 @@ export class World {
     this.finalDestination = null;  // tile to reach when the path goes in legs
     this._leg = null;              // the leg asked for last: {destination, range, retried, goal}
     this._givenUp = null;          // the last leg given up unanswered: {leg, finalDestination, at}
-    this._stop = null;             // the arrows let go asked to stop, until its answer: see stopAt
-    this._lastAnswer = null;       // the tile the server's last walk answer led to
+    this._stop = null;             // the arrows let go asked to stop, until its answer: {target, skip, at} (stopAt)
+    this._lastAnswer = null;       // the tile the server's last walk answer led to (for the diagnostics)
+    this._unanswered = 0;          // walks asked for and not answered yet (the server answers each once, in order)
+    this._askedAt = 0;
     this.roundTrip = 0;            // ms: the round trip of the pings, smoothed (0: none measured yet)
     this._pingsSent = [];          // the pings not answered yet, oldest first: {at, shown}
     this._samples = [];            // the last few round trips measured, for typicalRoundTrip()
@@ -758,6 +761,9 @@ export class World {
   reattach(session, map) {
     this.connection = session.connection;
     this.offline = false;
+    this._stop = null;             // what the connection lost asked for is never answered on this one
+    this._lastAnswer = null;
+    this._unanswered = 0;
     this.problem = null;
     this.account = session.account;
     const c = session.character;
@@ -1031,10 +1037,19 @@ export class World {
       case 'SMSG_WALK_RESPONSE': {
         const r = p.pos2('pos2');
         this._lastAnswer = { x: r.x1, y: r.y1 };
-        // An answer to a walk asked before the arrows were let go is not followed: the answer to the stop comes
-        // after it (the server answers in order) and says where the walk ends.
-        if (!this._stop || this._isStopAnswer(r)) {
-          this._stop = null;
+        this._unanswered = Math.max(0, this._unanswered - 1);
+        // After the arrows were let go, only answers that lead to the stop's tile are followed (stopAt).
+        const stop = this._stop;
+        if (stop && (r.x1 !== stop.target.x || r.y1 !== stop.target.y)) {
+          log(`stop answer held: ${r.x0},${r.y0} to ${r.x1},${r.y1} (asked ${stop.target.x},${stop.target.y})`);
+        } else if (stop) {
+          // Straight from where it is drawn to the stop's tile: the server's way from where it was (a tile further
+          // the way of before) would draw the player there and back; both end on that tile.
+          log(`stop answer accepted: ${r.x0},${r.y0} to ${r.x1},${r.y1}`);
+          const here = this.localPlayer.tile();
+          if (Math.max(Math.abs(here.x - r.x0), Math.abs(here.y - r.y0)) <= 3) this._move(this.localPlayer, here.x, here.y, r.x1, r.y1);
+          else this._move(this.localPlayer, r.x0, r.y0, r.x1, r.y1);
+        } else {
           this._move(this.localPlayer, r.x0, r.y0, r.x1, r.y1);
         }
         // An answer to a leg given up as unanswered (a slow connection): the walk goes on, a long one to its end.
@@ -1714,6 +1729,8 @@ export class World {
     this.finalDestination = null;
     this.awaitingArrival = false;
     this._stop = null;             // the answers of the map left say nothing of this one
+    this._lastAnswer = null;
+    this._unanswered = 0;          // the server forgets the walk on a map change
     this._leg = null;
     this._givenUp = null;
     this.target = null;
@@ -1740,7 +1757,7 @@ export class World {
     if (!steps) return false;
     this.finalDestination = path.length > steps ? { destination, range } : null;
     const goal = path[steps - 1];
-    this.connection.send('CMSG_PLAYER_CHANGE_DEST', { pos: new Uint8Array(buildPos1(goal.x, goal.y)) });
+    this._askDestination(goal);
     this.awaitingArrival = true;
     this._walking = false;       // becomes true when the server accepts the leg
     this._waited = 0;
@@ -1862,45 +1879,39 @@ export class World {
     this.pendingAction = null;
     this._leg = null;            // a stop is not asked for again
     this._givenUp = null;
-    this.connection.send('CMSG_PLAYER_CHANGE_DEST', { pos: new Uint8Array(buildPos1(c.x, c.y)) });
+    this._askDestination(c);
+  }
+
+  /** Asks the server to walk the local player to a tile. tmwAthena answers in order, but not every walk: one
+   *  that comes while walking waits for the step under way to end (pc_walktoxy sets change_walk_target), and
+   *  another before that end is answered at once in its place (pc_walktoxy_sub clears the flag), so the first
+   *  never is; nor one its search finds no path for. _unanswered is what was asked and not answered, for the
+   *  diagnostics. */
+  _askDestination(tile) {
+    this.connection.send('CMSG_PLAYER_CHANGE_DEST', { pos: new Uint8Array(buildPos1(tile.x, tile.y)) });
+    this._unanswered++;
+    this._askedAt = this.clock;
   }
 
   /** The arrows let go: the walk ends on `target` (the tile being entered and the server's lead), which the server
-   *  is asked for unless it is already where the walk goes. Nothing pending stays. */
+   *  is asked for unless it is already where the walk goes. Nothing pending stays. Which answer is the stop's
+   *  cannot be told (it may name a tile asked for before, and some answers never come: _askDestination), so for a
+   *  leg's wait only answers that lead to its tile are followed: the server answers the stop after all those
+   *  before it and walks there, and the answers before it that lead elsewhere (ahead, or the old way before a turn)
+   *  would draw the player there and back. before: the tile the arrows last asked for (for the diagnostics). */
   stopAt(target, before) {
     if (this.viewing || this.offline || this.localPlayer.dead) return;
     this.finalDestination = null;
     this.pendingAction = null;
     this._leg = null;
     this._givenUp = null;
-    this.connection.send('CMSG_PLAYER_CHANGE_DEST', { pos: new Uint8Array(buildPos1(target.x, target.y)) });
-    // It ends there already, not on the way the server's answers so far draw. The server answers in order, but its
-    // answer to the stop may name a tile it was asked for before (the arrows asked for every tile of the way):
-    // the answers before it go along the way, each no nearer than the last, and its own is the first that comes
-    // back, or the one after the answer to the last tile asked for before (`before`), or, if that one never came
-    // (the server took the two at once), the last one that named the stop's tile once LEG wait is over.
-    const way = { x: Math.sign(before.x - target.x), y: Math.sign(before.y - target.y) };
-    this._stop = { target: { x: target.x, y: target.y }, before: { x: before.x, y: before.y }, way,
-      last: this._lastAnswer ? this._along(this._lastAnswer, way) : -Infinity, sawBefore: false, held: null,
-      at: this.clock };
+    const inFlight = this._unanswered;
+    this._askDestination(target);
+    this._stop = { target: { x: target.x, y: target.y }, at: this.clock };
+    const from = this.localPlayer.tile();
+    log(`stopAt from ${from.x},${from.y} stop ${target.x},${target.y} before ${before.x},${before.y} `
+      + `last answer ${this._lastAnswer ? `${this._lastAnswer.x},${this._lastAnswer.y}` : 'none'} in flight ${inFlight}`);
     this._cutAtStop();
-  }
-
-  /** How far along `way` a tile is (a number that grows going that way). */
-  _along(tile, way) { return tile.x * way.x + tile.y * way.y; }
-
-  /** Whether an answer of the server (pos2) is its answer to the arrows' stop; the ones before it are held back. */
-  _isStopAnswer(r) {
-    const stop = this._stop, at = { x: r.x1, y: r.y1 };
-    const isTarget = at.x === stop.target.x && at.y === stop.target.y;
-    const along = this._along(at, stop.way);
-    const answer = isTarget && (stop.sawBefore || along <= stop.last);
-    if (!answer) {
-      if (at.x === stop.before.x && at.y === stop.before.y) stop.sawBefore = true;
-      stop.last = Math.max(stop.last, along);
-      stop.held = isTarget ? r : null;
-    }
-    return answer;
   }
 
   /** The local player's path ends on the tile it was asked to stop on, where that is on it. */
@@ -1909,7 +1920,9 @@ export class World {
     if (!t) return;
     if (me.step && me.step.to.x === t.x && me.step.to.y === t.y) { me.path = []; return; }
     const i = me.path.findIndex((c) => c.x === t.x && c.y === t.y);
-    if (i >= 0) me.path.length = i + 1;
+    // Off the way it is drawn going (the arrows turned just before they were let go): the step under way ends
+    // the walk, and the stop's answer brings it to the stop's tile, not the way of before and back.
+    me.path.length = i >= 0 ? i + 1 : 0;
   }
 
   tapBeing(being) {
@@ -2575,13 +2588,15 @@ export class World {
       }
     }
 
-    // The stop's answer taken for an earlier one (the server answered the two at once): once a leg's wait is over,
-    // the last answer that named the stop's tile is followed.
+    // A leg's wait after the arrows were let go, every answer is followed again.
     if (this._stop && this.clock - this._stop.at > this.legWaitMs()) {
-      const held = this._stop.held;
+      log(`stop answers over: asked ${this._stop.target.x},${this._stop.target.y}, the player on `
+        + `${this.localPlayer.tile().x},${this.localPlayer.tile().y}`);
       this._stop = null;
-      if (held) this._move(this.localPlayer, held.x0, held.y0, held.x1, held.y1);
     }
+    // Long still, nothing is on its way: an answer that never came (a refused walk) is not counted for ever.
+    if (this._unanswered && !this.awaitingArrival && !this.localPlayer.isMoving()
+      && this.clock - this._askedAt > 2 * this.legWaitMs()) this._unanswered = 0;
 
     // A leg given up for good: what was pending goes on from where the player is.
     if (this._givenUp && !this.awaitingArrival && this.clock - this._givenUp.at > GIVEN_UP_KEPT_MS) {
