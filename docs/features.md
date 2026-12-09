@@ -533,9 +533,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   player's "Whisper", "Trade" (where the server lets players trade), "Invite" (unless in the party already),
   "Attack" (only where PvP allows it), "Ignore" (or "Unignore") and "Look" (its player menu), a floor item's
   "Pick up" and "Look" (its item card), as the Mana client's menu of a being offers (`gui/popupmenu.cpp`). Two
-  taps on the local player open the me ring, with its face drawn from its sprites (hair included) in the middle:
+  taps on the local player open the me ring:
   "Sit" (or "Stand"), "Emotes" (the chat's emote picker), "Bag", "Equipment", "Skills" (when the client data
-  describes skills), "Status", "Quests" and "Settings". Each ring button is a HUD icon over a short label, 64 x 84
+  describes skills), "Status", "Quests" and "Settings". Each ring button is a HUD icon over a short label (two lines at most), 80 x 84
   CSS px; the ring is as wide as its buttons need not to meet one another, leaves its target clear in the middle
   (so the other half of a double tap presses nothing) and slides inside the screen where its target is near an
   edge; it follows a target that walks. A tap anywhere on the map while it shows only closes it (a tap on its
@@ -551,7 +551,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   label: stand up while sitting; else act on the target (attack a monster, talk to an NPC, open a player's action
   ring, pick up a floor item); else pick up the nearest floor item (12 tiles at most); else talk to an NPC next to
   the local player (2 tiles at most); else attack the monster (or the player, where PvP allows it) that hit the
-  local player in the last 10 s; else open the me ring (showing the local player's face). It looks again four
+  local player in the last 10 s; else open the me ring (showing the local player's face, drawn from its sprites with its hair, unless the game
+  gives a picture for "Me"). It looks again four
   times a second. One on a tablet too. Its edge takes `--action` while it attacks and `--action-pick-up` while it
   picks up. On the left, the chat button, the shortcut bar and the chat log move right to make room.
 - A walk of the local player goes in legs of at most 40 steps of its path, each ending on a tile the server's own

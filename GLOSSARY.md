@@ -593,9 +593,9 @@ them under the thumb: a setting (the game file gives its default).
 _Avoid_: radial menu, quick menu, fan menu
 
 **Me ring**:
-The local player's own action ring ("Me", with its face drawn from its sprites, hair included): sit or stand, the
-emote picker, the bag, the equipment, the skills, the status, the quests and the settings. It opens on tapping the
-local player twice, or from the thumb button when there is nothing else to do.
+The local player's own action ring: sit or stand, the emote picker, the bag, the equipment, the skills, the
+status, the quests and the settings. It opens on tapping the local player twice, or from the thumb button when there
+is nothing else to do, which then shows "Me" with the local player's face, drawn from its sprites, hair included.
 _Avoid_: self menu, character menu, profile, avatar menu
 
 **Thumb button**:
