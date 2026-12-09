@@ -4518,6 +4518,7 @@ function updateButtons() {
   const inParty = !!world && !!world.party.current;
   $('open-party').hidden = true;
   $('party-list').hidden = !free || !inParty;
+  $('game-screen').classList.toggle('in-party', !$('party-list').hidden);
   placeCards();
   placeChoiceTakenOver();
   $('game-screen').classList.toggle('choosing-place', !!placeChoice);

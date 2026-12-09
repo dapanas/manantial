@@ -692,8 +692,11 @@ button.danger:active { background: var(--danger-strong); }
 /* While an announcement shows on a phone, a notice with a button goes under it. */
 #announcements:not(:empty) ~ #notices:has(.notice.action) { top: max(calc(250px + var(--safe-top)), var(--cards-top)); }
 
+/* On a phone, beside the party list while it shows (under the minimap, it would cover the list's rows). */
+#game-screen.in-party #announcements { left: calc(max(8px, var(--safe-left)) + 136px); }
+
 @media (min-width: 700px) {
-  #announcements { top: calc(8px + var(--safe-top)); left: 220px; right: 220px; }
+  #announcements, #game-screen.in-party #announcements { top: calc(8px + var(--safe-top)); left: 220px; right: 220px; }
   #announcements:not(:empty) ~ #notices:has(.notice.action) { top: var(--cards-top); }
 }
 
