@@ -14147,7 +14147,7 @@ def step_action_ring(session, args):
     the target right after (a double tap's) presses nothing; a tap on the ground closes the ring and walks nowhere;
     a ring button pressed at once counts. The monster's attack goes for it, its look opens its monster card; the
     floor item's look its item card and its pick up asks for it; the player's look opens the player menu; the me
-    ring's bag opens the bag, its face drawn from the local player's sprites. The opening has a short animation,
+    ring's bag opens the bag. The opening has a short animation,
     none where the device asks for reduced motion. On a phone, sideways and on a computer's touch screen."""
     clear_windows(session)
     close_chat(session)
@@ -14251,8 +14251,6 @@ def step_action_ring(session, args):
         wanted = [d for d in RING_OF["me"] if d != "skills" or session.read("skills()")["described"]]
         if offered != wanted:
             raise Failure("the me ring offers %r, not %r" % (offered, wanted))
-        if not opened.get("face"):
-            raise Failure("the me ring shows no face drawn from the local player's sprites")
         ring_fits(session, opened, me_point(), "the me ring on a phone", PHONE)
         if not opened["animated"]:
             raise Failure("the ring opened without its animation")
@@ -14260,7 +14258,7 @@ def step_action_ring(session, args):
         session.until("the bag from the me ring", lambda: window_open(session, "bag"), 3)
         session.tap_control("closeBag")
         session.until("the bag to close", lambda: not window_open(session, "bag"), 3)
-        result.append("the me ring (%s) with its face" % ", ".join(offered))
+        result.append("the me ring (%s)" % ", ".join(offered))
 
         # Reduced motion: no animation.
         session.cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
@@ -14324,7 +14322,8 @@ def quiet_spot(session, reach=4):
 
 
 def step_thumb_button(session, args):
-    """The thumb button does the most likely thing, and shows it: with nothing around, it opens the me ring; while
+    """The thumb button does the most likely thing, and shows it: with nothing around, it opens the me ring (and
+    shows the local player's face, drawn from its sprites); while
     sitting, it stands; with a monster as the target, it attacks it; with a floor item near, it picks it up; next to
     an NPC, it talks to it; hit by a monster, it answers it. It sits in the bottom right corner, in the left one
     for the left-handed (a setting; the game file's default until chosen), a finger wide and clear of the HUD."""
@@ -14349,6 +14348,7 @@ def step_thumb_button(session, args):
     result = []
     try:
         session.until("the thumb button to open the me ring with nothing around", lambda: does() == "me", 3)
+        session.until("the thumb button to show the local player's face", lambda: session.read("thumb()")["icon"] == "face", 3)
         box = session.read("controlBox('thumb')")
         if box["width"] < 44 or box["height"] < 44 or box["x"] + box["width"] < PHONE["width"] - 24 or box["y"] + box["height"] < PHONE["height"] - 40:
             raise Failure("the thumb button is %r: not a finger wide in the bottom right corner" % box)
@@ -14358,7 +14358,7 @@ def step_thumb_button(session, args):
         if opened["target"]["kind"] != "me":
             raise Failure("the thumb button opened %r" % opened["target"])
         close_ring(session)
-        result.append("nothing around: the me ring")
+        result.append("nothing around: the me ring, the thumb button showing the local player's face")
 
         press(session, "s")
         session.until("the player to sit", lambda: session.read("player()")["sitting"], 4)
