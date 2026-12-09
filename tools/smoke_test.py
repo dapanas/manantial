@@ -9384,7 +9384,7 @@ def step_shop(session, args):
     once = page_text(session, "shop.buyCount", {"n": 1, "total": page_text(session, "coin", {"n": price})})
     try:
         session.until("the amount back to 1 and the button on", lambda: shop().get("amount") == 1
-                      and not confirm().get("disabled") and confirm().get("text") == once, 3)
+                      and not confirm().get("disabled") and confirm().get("label") == once, 3)
     except Failure:
         raise Failure("after the purchase the shop shows the amount %r and the button %r, not 1 and %r" % (
             shop().get("amount"), confirm(), once))
@@ -9571,6 +9571,394 @@ def step_shop(session, args):
     session.tap_control("closeShop")
     session.until("the shop to close", lambda: not session.read("windows()")["shop"], 4)
     return "%s (%d coins each, %d back): %s" % (bought["name"], price, paid, "; ".join(said))
+
+
+SHOP_ICONS = ("coin", "coins", "buy", "sell", "weight", "success", "failure")
+SHOP_MOST = 99                       # the shop never offers more than this at once (MAX_BUY in main.js)
+INVENTORY_SLOTS = 100                # tmwAthena's MAX_INVENTORY
+
+
+def shop_open(session, keeper):
+    tap_being(session, keeper["id"], lambda: session.read("windows()")["shop"], "the shop window")
+    return session.until("the list of things for sale", lambda: (session.read("shop()") or {}).get("items"), 6)
+
+
+def shop_close(session):
+    if session.read("windows()")["shop"]:
+        session.tap_control("closeShop")
+        session.until("the shop to close", lambda: not session.read("windows()")["shop"], 4)
+
+
+def shop_select(session, index, mode="buy"):
+    shop = lambda: session.read("shop()") or {}
+    if shop().get("selected") != index:
+        session.tap_control("shopItem:%d" % index)
+    session.until("the item %d selected to %s, one of it" % (index, mode),
+                  lambda: shop().get("selected") == index and shop().get("amount") == 1, 3)
+    return shop()
+
+
+def most_to_buy(session, price, item_weight, equipment, carried):
+    """The most the shop should offer to buy: what the coins pay, the weight left allows and the free slots hold."""
+    me = session.read("player()")
+    most = min(SHOP_MOST, me["coins"] // price if price > 0 else SHOP_MOST)
+    if item_weight > 0 and me["maxWeight"]:
+        most = min(most, max(0, me["maxWeight"] - me["weight"]) // item_weight)
+    free = INVENTORY_SLOTS - len(session.read("inventory()"))
+    if equipment:
+        most = min(most, free)
+    elif not carried and free < 1:
+        most = 0
+    return most
+
+
+def step_shop_rows(session, args):
+    """The shop's rows and amounts: each row shows the item's icon, name, price (with the coin's icon) and how many
+    the player carries; a row the coins cannot pay is dimmed, its price in the unaffordable color. The window's top
+    shows the shopkeeper's name, the bag count and the coins, written as the HUD writes them. ×5 and ×10 set those
+    amounts, Max the most that the coins, the weight left and the free slots allow; under them the total and the
+    coins left after it. The game's coin picture stands where its game file gives one. The window fits a phone,
+    with a long shopkeeper's name, and on a phone held sideways and a computer leaves the local player in view."""
+    keeper = find_being(session, args.shopkeeper)
+    items = shop_open(session, keeper)
+    shop = lambda: session.read("shop()") or {}
+    said = []
+    try:
+        if session.js("typeof window.webClient.money !== 'function'"):
+            raise Failure("the test API has no money(n): how the client writes an amount of coins")
+        me = session.read("player()")
+        money = lambda n: session.read("money(%d)" % n)
+        index = item_index(session)
+
+        # The rows.
+        for i, row in enumerate(shop()["items"]):
+            if row.get("priceText") != money(row["price"]):
+                raise Failure("the row of %s shows the price %r, not %r" % (row["name"], row.get("priceText"), money(row["price"])))
+            if row.get("owned") != owned(session, row["item"]):
+                raise Failure("the row of %s says the player carries %r, not %d" % (row["name"], row.get("owned"), owned(session, row["item"])))
+            if not row.get("iconShown") or (row.get("iconSize") or 0) < 32:
+                raise Failure("the row of %s shows its icon at %r px: not a large icon" % (row["name"], row.get("iconSize")))
+            if not row.get("coinIcon"):
+                raise Failure("the price of %s has no coin icon" % row["name"])
+            if row.get("dimmed") != (row["price"] > me["coins"]):
+                raise Failure("the row of %s (price %d, %d coins) is %sdimmed" % (row["name"], row["price"], me["coins"],
+                                                                                "" if row.get("dimmed") else "not "))
+        said.append("%d rows with icon, name, price and how many are carried" % len(items))
+
+        # The top: the bag count and the coins, as the HUD writes them.
+        top = shop()
+        if top.get("coins") != session.read("controlText('coins')") or top.get("coins") != money(me["coins"]):
+            raise Failure("the shop writes the coins %r, the HUD %r, money() %r" % (
+                top.get("coins"), session.read("controlText('coins')"), money(me["coins"])))
+        taken = len(session.read("inventory()"))
+        if top.get("bag") != "%d/%d" % (taken, INVENTORY_SLOTS):
+            raise Failure("the shop's bag count says %r, not %d/%d" % (top.get("bag"), taken, INVENTORY_SLOTS))
+        said.append("the bag count %s and the coins %s, as the HUD writes them" % (top["bag"], top["coins"]))
+
+        # A row the coins cannot pay: dimmed, its price in the unaffordable color (the coins told lower for a moment).
+        dearest = max(range(len(items)), key=lambda i: items[i]["price"])
+        feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": items[dearest]["price"] - 1})
+        try:
+            row = session.until("the dearest row dimmed", lambda: (lambda r: r.get("dimmed") and r)(shop()["items"][dearest]), 3)
+            if not row.get("priceUnaffordable"):
+                raise Failure("the dimmed row of %s keeps its price in %r, not the unaffordable color" % (
+                    row["name"], row.get("priceColor")))
+            if not (session.read("controlOpacity('shopItem:%d')" % dearest) or 1) < 1:
+                raise Failure("the row of %s the coins cannot pay is drawn fully opaque" % row["name"])
+        finally:
+            feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": me["coins"]})
+        session.until("the dearest row back", lambda: not shop()["items"][dearest].get("dimmed")
+                      or items[dearest]["price"] > me["coins"], 3)
+        said.append("%s dimmed with its price in the unaffordable color while the coins could not pay it" % items[dearest]["name"])
+
+        # The amount buttons.
+        usable = [i for i in range(len(items)) if items[i]["usable"]] or list(range(len(items)))
+        cheapest = min(usable, key=lambda i: items[i]["price"])
+        offer = items[cheapest]
+        entry = index.get(str(offer["item"]), {})
+        weight = entry.get("w", 0)
+        shop_select(session, cheapest)
+        most = most_to_buy(session, offer["price"], weight, False, owned(session, offer["item"]))
+        if most < 10:
+            raise Skip("the player can buy only %d of %s: too few for ×10" % (most, offer["name"]))
+        for control, amount in (("shopFive", 5), ("shopTen", 10), ("shopMax", most), ("shopLess", most - 1)):
+            session.tap_control(control)
+            session.until("%s to make the amount %d" % (control, amount), lambda: shop().get("amount") == amount, 3)
+            now = shop()
+            if now.get("total") != money(amount * offer["price"]) or now.get("left") != money(me["coins"] - amount * offer["price"]):
+                raise Failure("with %d of %s the shop says the total %r and left %r, not %r and %r" % (
+                    amount, offer["name"], now.get("total"), now.get("left"), money(amount * offer["price"]),
+                    money(me["coins"] - amount * offer["price"])))
+        if shop().get("most") != most:
+            raise Failure("the shop's most is %r, not %d" % (shop().get("most"), most))
+        said.append("×5, ×10, Max (%d) and − with the total and the coins left" % most)
+
+        # Max by the weight left: the weight told as nearly full for a moment.
+        if weight > 0 and me["maxWeight"]:
+            feed_weight(session, SP_WEIGHT, me["maxWeight"] - 3 * weight)
+            try:
+                session.tap_control("shopMax")
+                session.until("Max held to 3 by the weight left", lambda: shop().get("amount") == 3 and shop().get("most") == 3, 3)
+            finally:
+                feed_weight(session, SP_WEIGHT, me["weight"])
+            session.until("the most back after the weight", lambda: shop().get("most") == most, 3)
+            said.append("Max held by the weight left (3 of %s)" % offer["name"])
+        session.tap_control("shopLess")
+
+        # The game's coin picture where its game file gives one; the client's own drawings for the others.
+        game = json.loads((Path(args.client_folder) / "test-world" / "game" / "game.json").read_text()).get("hud", {}).get("icons", {}) \
+            if args.client_folder else {}
+        icons = shop().get("icons") or {}
+        for name in SHOP_ICONS:
+            if name not in icons:
+                raise Failure("the shop shows no %s icon: %r" % (name, icons))
+            if name in game and not (icons[name] or "").endswith("/game/" + game[name]):
+                raise Failure("the shop's %s icon is %r, not the game's %s" % (name, icons[name], game[name]))
+            if name not in game and icons[name] != "client":
+                raise Failure("the shop's %s icon is %r, not the client's" % (name, icons[name]))
+        said.append("icons: %s" % ", ".join("%s %s" % (n, "game" if icons[n] != "client" else "client") for n in SHOP_ICONS))
+
+        # The window on the three screens, with a long shopkeeper's name.
+        long_name = "Shopkeeper of the far side of the long road by the old well"
+        feed(session, "SMSG_BEING_NAME_RESPONSE", {"block id": keeper["id"], "char name": long_name})
+        session.until("the long name in the shop's title", lambda: session.read("controlText('shopTitle')") == long_name, 3)
+
+        def fits(what):
+            window = session.read("controlBox('shopWindow')")
+            screen = {"width": session.js("innerWidth"), "height": session.js("innerHeight")}
+            if (window["x"] < -0.5 or window["y"] < -0.5 or window["x"] + window["width"] > screen["width"] + 0.5
+                    or window["y"] + window["height"] > screen["height"] + 0.5):
+                raise Failure("on %s the shop %r does not fit the screen %r" % (what, window, screen))
+            if session.js("(() => { const s = document.getElementById('shop'); return s.scrollWidth > s.clientWidth + 1; })()"):
+                raise Failure("on %s the shop scrolls sideways" % what)
+            for control in ("closeShop", "shopBuyTab", "shopSellTab", "shopLess", "shopMore", "shopFive", "shopTen",
+                            "shopMax", "shopConfirm:0", "shopItem:0", "shopBag", "shopCoins"):
+                box = session.read("controlBox(%s)" % json.dumps(control))
+                if not box:
+                    raise Failure("on %s the shop's %s does not show" % (what, control))
+                if (box["x"] < window["x"] - 0.5 or box["x"] + box["width"] > window["x"] + window["width"] + 0.5):
+                    raise Failure("on %s the shop's %s sticks out of it: %r in %r" % (what, control, box, window))
+                if control not in ("shopBag", "shopCoins") and box["height"] < 44 - 0.5:
+                    raise Failure("on %s the shop's %s is %.0f px high: not a finger" % (what, control, box["height"]))
+            if what != "a phone":
+                me_id = session.read("player()")["id"]
+                point = session.read("beingPoint(%d)" % me_id)
+                body = {"x": point["x"] - 16, "y": point["y"] - 32, "width": 32, "height": 56}
+                if boxes_overlap(window, body):
+                    raise Failure("on %s the shop %r covers the local player at %r" % (what, window, point))
+
+        three_screens(session, args, fits, "shop-rows")
+        said.append("the window fits a phone with a long name, and leaves the local player in view sideways and on a computer")
+    finally:
+        shop_close(session)
+    return "; ".join(said)
+
+
+def step_shop_answer(session, args):
+    """The shop answer, where the player looks: a purchase that went through turns the button green with what was
+    bought, flies the item's icon to the bag count, which bumps and counts, floats the coins paid beside the
+    coins, throws a few sparks and plays a tone; the amount goes back to 1 and the button to plain by itself. A
+    sale flies a coin to the coins and floats what was paid. A refusal turns it red, shakes it and says why, for
+    every reason the server gives (simulated: the server's answer held back and another given in its place). Each
+    flight lasts under a second and takes no tap away; with reduced motion there is none, but the answer shows.
+    The bag ends as it began."""
+    keeper = find_being(session, args.shopkeeper)
+    items = shop_open(session, keeper)
+    shop = lambda: session.read("shop()") or {}
+    confirm = lambda: shop().get("confirm") or {}
+    answer = lambda: shop().get("answer") or {}
+    usable = [i for i in range(len(items)) if items[i]["usable"]] or list(range(len(items)))
+    cheapest = min(usable, key=lambda i: items[i]["price"])
+    offer, item = items[cheapest], items[cheapest]["item"]
+    start = owned(session, item)
+    said = []
+    if session.js("typeof window.webClient.shopEffects !== 'function'"):
+        raise Failure("the test API has no shopEffects(): what the shop showed of its answers")
+
+    def effects_since(n):
+        return [e for e in session.read("shopEffects()") if e["n"] > n]
+
+    def last_effect():
+        effects = session.read("shopEffects()")
+        return effects[-1]["n"] if effects else 0
+
+    def tones_since(at):
+        return [p["file"] for p in session.read("sound()")["played"] if p["at"] > at and p["file"].startswith("tone:")]
+
+    def now_ms():
+        return session.js("Math.round(performance.now())")
+
+    try:
+        # A purchase of 3 that goes through.
+        shop_select(session, cheapest)
+        for n in (2, 3):
+            session.tap_control("shopMore")
+            session.until("an amount of %d" % n, lambda: shop().get("amount") == n, 3)
+        mark, at = last_effect(), now_ms()
+        coins = session.read("player()")["coins"]
+        session.tap_control("shopConfirm:0")
+        bought = page_text(session, "shop.bought", {"n": 3})
+        done = session.until("the shop answer that 3 were bought", lambda: (lambda a: a.get("kind") == "done" and a)(answer()), 6, step=0.03)
+        if done.get("text") != bought:
+            raise Failure("the shop answer says %r, not %r" % (done.get("text"), bought))
+        if not done.get("successColor"):
+            raise Failure("the shop answer of a purchase is not in the success color: %r" % done)
+        if shop().get("amount") != 1:
+            raise Failure("after the purchase the amount is %r, not 1" % shop().get("amount"))
+        session.wait(1.1)
+        effects = effects_since(mark)
+        kinds = {(e["kind"], e.get("to")) for e in effects}
+        for wanted in (("flight", "bag"), ("bump", "bag"), ("count", "bag"), ("count", "coins"), ("float", "coins"), ("sparks", "bag")):
+            if wanted not in kinds:
+                raise Failure("a purchase showed %r, without the %s to the %s" % (sorted(kinds), wanted[0], wanted[1]))
+        floated = next(e for e in effects if e["kind"] == "float")
+        paid = session.read("money(%d)" % (3 * offer["price"]))
+        if floated.get("text") != "−" + paid:
+            raise Failure("the coins paid floated as %r, not %r" % (floated.get("text"), "−" + paid))
+        slow = [e for e in effects if e["duration"] >= 1000]
+        if slow:
+            raise Failure("parts of the purchase's flight last a second or more: %r" % slow)
+        if any(e.get("blocks") for e in effects):
+            raise Failure("parts of the purchase's flight take taps: %r" % [e for e in effects if e.get("blocks")])
+        tones = tones_since(at)
+        if "tone:buy" not in tones:
+            raise Failure("the purchase played no tone: %r" % tones)
+        session.until("the button plain again by itself", lambda: not answer().get("kind"), 3)
+        if session.read("player()")["coins"] != coins - 3 * offer["price"] or owned(session, item) != start + 3:
+            raise Failure("the purchase of 3 left %d coins and %d of the item" % (session.read("player()")["coins"], owned(session, item)))
+        said.append("bought 3: %r in the success color, the icon flew to the bag count, %s floated, sparks and "
+                    "a tone, the amount back to 1 and the button plain by itself" % (bought, floated["text"]))
+
+        # Refusals of a purchase, each with its reason (the server's own answer held back, another given).
+        def refused_purchase(code, reason_key, values=None, prepare=None, restore=None):
+            mark = last_effect()
+            at = now_ms()
+            session.js("window.webClient.loseMapPackets([], ['SMSG_NPC_BUY_RESPONSE'])")
+            try:
+                session.tap_control("shopConfirm:0")
+                session.until("the purchase pending", lambda: confirm().get("busy"), 2, step=0.03)
+                session.wait(0.4)
+                session.js("window.webClient.loseMapPackets()")
+                if prepare:
+                    prepare()
+                feed(session, "SMSG_NPC_BUY_RESPONSE", {"fail": code})
+                got = session.until("the purchase refused (%d)" % code, lambda: (lambda a: a.get("kind") == "refused" and a)(answer()), 3, step=0.03)
+            finally:
+                session.js("window.webClient.loseMapPackets()")
+                if restore:
+                    restore()
+            wanted = page_text(session, reason_key, values or {})
+            if got.get("text") != wanted:
+                raise Failure("a purchase refused with %d says %r, not %r" % (code, got.get("text"), wanted))
+            if not got.get("dangerColor"):
+                raise Failure("the refusal %d is not in the danger color: %r" % (code, got))
+            session.wait(0.5)
+            if ("shake", "button") not in {(e["kind"], e.get("to")) for e in effects_since(mark)}:
+                raise Failure("the refusal %d did not shake the button" % code)
+            if "tone:refused" not in tones_since(at):
+                raise Failure("the refusal %d played no tone" % code)
+            session.until("the button plain after the refusal %d" % code, lambda: not answer().get("kind"), 5)
+            return got["text"]
+
+        reasons = []
+        real = lambda: session.read("player()")["coins"]
+        coins_then = {}
+
+        def no_coins():
+            coins_then["value"] = real()
+            feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": 0})
+
+        def coins_back():
+            if "value" in coins_then:
+                feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": coins_then.pop("value")})
+
+        reasons.append(refused_purchase(1, "shop.short", {"total": page_text(session, "coin", {"n": offer["price"]})},
+                                        no_coins, coins_back))
+        reasons.append(refused_purchase(2, "shop.refused.weight"))
+        reasons.append(refused_purchase(3, "shop.refused.unavailable"))     # the bag has room: not the bag's fault
+        reasons.append(refused_purchase(4, "shop.refused.trading"))
+        reasons.append(refused_purchase(9, "shop.refused.buy"))
+        said.append("refusals said in place, red, shaking, with a tone: %s" % "; ".join(reasons))
+
+        # With reduced motion: the answer, no flight.
+        reduced_motion(session, True)
+        try:
+            mark = last_effect()
+            session.tap_control("shopConfirm:0")
+            session.until("the shop answer with reduced motion", lambda: answer().get("kind") == "done", 6, step=0.03)
+            session.wait(0.8)
+            moving = [e for e in effects_since(mark) if e["kind"] in ("flight", "bump", "float", "sparks", "shake", "spin")]
+            if moving:
+                raise Failure("with reduced motion the purchase still moved: %r" % moving)
+        finally:
+            reduced_motion(session, False)
+        said.append("with reduced motion the answer showed and nothing flew")
+
+        # A sale: a coin flies to the coins, which count up, and what was paid floats.
+        session.tap_control("shopSellTab")
+        offers = session.until("the sell list", lambda: shop().get("mode") == "sell" and shop().get("items"), 6)
+        mine = next((i for i, o in enumerate(offers) if o["item"] == item), None)
+        if mine is None:
+            raise Failure("the sell list does not offer to buy back %s" % offer["name"])
+        shop_select(session, mine, "sell")
+        paid = offers[mine]["price"]
+        mark, at = last_effect(), now_ms()
+        session.tap_control("shopConfirm:0")
+        sold = session.until("the shop answer of the sale", lambda: (lambda a: a.get("kind") == "done" and a)(answer()), 6, step=0.03)
+        if sold.get("text") != page_text(session, "shop.sold", {"n": 1}):
+            raise Failure("the sale's answer says %r" % sold.get("text"))
+        session.wait(1.1)
+        kinds = {(e["kind"], e.get("to")) for e in effects_since(mark)}
+        if ("flight", "coins") not in kinds or ("float", "coins") not in kinds or ("count", "coins") not in kinds:
+            raise Failure("a sale showed %r, without a coin flying to the coins, counting and floating" % sorted(kinds))
+        floated = next(e for e in effects_since(mark) if e["kind"] == "float")
+        if floated.get("text") != "+" + session.read("money(%d)" % paid):
+            raise Failure("the coins paid for the sale floated as %r" % floated.get("text"))
+        if "tone:sell" not in tones_since(at):
+            raise Failure("the sale played no tone")
+        said.append("sold 1: %r, a coin flew to the coins, %s floated, a tone" % (sold["text"], floated["text"]))
+
+        # Refusals of a sale.
+        def refused_sale(code, reason_key):
+            session.until("the button plain", lambda: not answer().get("kind") and not confirm().get("disabled"), 4)
+            offers = session.until("the sell list", lambda: shop().get("items"), 6)
+            mine = next(i for i, o in enumerate(offers) if o["item"] == item)
+            shop_select(session, mine, "sell")
+            session.js("window.webClient.loseMapPackets([], ['SMSG_NPC_SELL_RESPONSE'])")
+            try:
+                session.tap_control("shopConfirm:0")
+                session.until("the sale pending", lambda: confirm().get("busy"), 2, step=0.03)
+                session.wait(0.4)
+                session.js("window.webClient.loseMapPackets()")
+                feed(session, "SMSG_NPC_SELL_RESPONSE", {"fail": code})
+                got = session.until("the sale refused (%d)" % code, lambda: (lambda a: a.get("kind") == "refused" and a)(answer()), 3, step=0.03)
+            finally:
+                session.js("window.webClient.loseMapPackets()")
+            if got.get("text") != page_text(session, reason_key):
+                raise Failure("a sale refused with %d says %r, not %r" % (code, got.get("text"), page_text(session, reason_key)))
+            session.until("the button plain after the sale's refusal %d" % code, lambda: not answer().get("kind"), 5)
+            return got["text"]
+
+        said.append("sales refused: %s" % "; ".join(refused_sale(code, key) for code, key in
+                                                     ((1, "shop.refused.sell"), (2, "shop.refused.trading"), (3, "shop.refused.unsellable"))))
+
+        # What the step bought goes back.
+        rest = owned(session, item) - start
+        if rest > 0:
+            offers = session.until("the sell list", lambda: shop().get("items"), 6)
+            mine = next(i for i, o in enumerate(offers) if o["item"] == item)
+            shop_select(session, mine, "sell")
+            for n in range(2, rest + 1):
+                session.tap_control("shopMore")
+                session.until("an amount of %d to sell" % n, lambda: shop().get("amount") == n, 3)
+            session.until("the button on", lambda: not confirm().get("disabled"), 4)
+            session.tap_control("shopConfirm:0")
+            session.until("the rest sold", lambda: owned(session, item) == start, 6)
+    finally:
+        session.js("window.webClient.loseMapPackets()")
+        reduced_motion(session, False)
+        shop_close(session)
+    return "%s: %s" % (offer["name"], "; ".join(said))
 
 
 def item_index(session):
@@ -20086,6 +20474,8 @@ STEPS = [
     Step("prompts and dialog shop", step_prompt, "dialog items", option="prompt_npc"),
     Step("dialog keys", step_dialog_keys, "dialog keys", option="prompt_npc"),
     Step("shop", step_shop, "items", option="shopkeeper"),
+    Step("shop rows", step_shop_rows, "items", option="shopkeeper"),
+    Step("shop answer", step_shop_answer, "items sound", option="shopkeeper"),
     Step("item facts", step_item_facts, "items", option="shopkeeper"),
     Step("shortcut bar", step_shortcuts, "items keys", wants=("shopkeeper",)),
     Step("twelve shortcuts", step_twelve_shortcuts, "items keys skills"),
