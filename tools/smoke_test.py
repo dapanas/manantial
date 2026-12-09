@@ -3052,6 +3052,7 @@ def step_map_loading(session, args):
         # The map change's map is not read ahead near the portal here (the portal prefetch step does that): it
         # loads as it would without.
         session.js("window.webClient.setReadAhead(false)")
+        start_by_portal(session, args)
         for motion in (True, False):
             reduced_motion(session, not motion)
             try:
@@ -3114,15 +3115,21 @@ def step_map_loading(session, args):
                         played, session.read("minimapMismatch()")))
             finally:
                 reduced_motion(session, False)
-        # A budget below what the map holds: it is not kept.
+        # A budget below what the map holds whole: kept with its layers only, where it has pictures of its own to
+        # let go (the kept layers step tests that mode); below its layers and collision too, not kept at all.
+        layers = kept["bytes"] - kept["images"]
         try:
-            session.js("window.webClient.setKeptMapBudget(%d)" % (kept["bytes"] - 1))
+            session.js("window.webClient.setKeptMapBudget(%d)" % (layers - 1))
             go_through_portal(session, tile_option(args.portal), "the map change with a budget too small")
             if session.read("keptMap()"):
-                raise Failure("a map of %d bytes was kept within a budget of %d" % (kept["bytes"], kept["bytes"] - 1))
+                raise Failure("a map of %d bytes, %d of them layers and collision, was kept within a budget of %d: %r" % (
+                    kept["bytes"], layers, layers - 1, session.read("keptMap()")))
             go_through_portal(session, tile_option(args.portal_back), "the way back")
         finally:
             session.js("window.webClient.setKeptMapBudget(null)")
+            # Failed past the portal: back where the steps after this one start.
+            if session.read("state()")["map"] != played:
+                go_through_portal(session, tile_option(args.portal_back), "the way back after a failure")
         result.append("a map change over a %d ms link showed %r over the old map, moving (still with reduced motion), "
                       "gone with the new one; %s kept (%d KiB, %d KiB of pictures only it uses, minimap freed; budget %d MiB) "
                       "while in %s, and back at once, nothing asked for again; not kept over a smaller budget" % (
@@ -11768,6 +11775,16 @@ def tile_option(text):
     return int(x), int(y)
 
 
+def start_by_portal(session, args):
+    """The steps through --portal start on its map. A run that stopped on the other side (a step failed past the
+    portal, or the character was left there) goes back through --portal-back first, when that map has a portal
+    there and none at --portal."""
+    on = lambda tile: any(p["x0"] <= tile[0] <= p["x1"] and p["y0"] <= tile[1] <= p["y1"]
+                          for p in session.read("portals()"))
+    if args.portal and args.portal_back and not on(tile_option(args.portal)) and on(tile_option(args.portal_back)):
+        go_through_portal(session, tile_option(args.portal_back), "the way back to where --portal is")
+
+
 def go_through_portal(session, tile, what):
     """Walks onto a portal's tile and waits for the map change; returns the name of the map it led to."""
     start = session.read("state()")["map"]
@@ -11805,6 +11822,7 @@ def step_map_change(session, args):
         raise Skip("no --portal and --portal-back given")
     clear_windows(session)
     close_chat(session)
+    start_by_portal(session, args)
     played = session.read("state()")["map"]
     me = session.read("player()")
     result = []
