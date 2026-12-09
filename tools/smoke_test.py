@@ -4379,13 +4379,15 @@ def step_death(session, args):
             raise Failure("no walkable tile near (%d, %d) to tap" % (me["x"], me["y"]))
         session.tap(session.read("tilePoint(%d, %d)" % goal))
         noticed(session, text("game.deadCannot"), "a tap on the map while dead")
+        # Dead, the thumb button still opens the me ring (the bag, the settings… stay reachable); its sit is refused.
         session.tap_control("thumb")
-        session.wait(0.6)
-        if ring(session)["open"]:
-            raise Failure("dead, the thumb button opened a ring")
-        dim = [session.read("controlOpacity(%s)" % json.dumps(name)) for name in ("thumb", "shortcut:%d" % place)]
+        opened = session.until("the me ring while dead", lambda: (lambda r: r["open"] and r)(ring(session)), 3)
+        if opened["target"]["kind"] != "me":
+            raise Failure("dead, the thumb button opened %r" % opened["target"])
+        close_ring(session)
+        dim = [session.read("controlOpacity(%s)" % json.dumps(name)) for name in ("shortcut:%d" % place,)]
         if any(value is None or value > 0.6 for value in dim) or session.read("controlOpacity('chat')") != 1:
-            raise Failure("dead, the thumb button and the shortcut are drawn at opacity %r, the chat button at %r" % (
+            raise Failure("dead, the shortcut is drawn at opacity %r, the chat button at %r" % (
                 dim, session.read("controlOpacity('chat')")))
         if spell_place is not None and session.read("controlOpacity('shortcut:%d')" % spell_place) != 1:
             raise Failure("dead, the spell shortcut is drawn at opacity %r, as if it could not be cast"
