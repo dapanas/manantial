@@ -9711,6 +9711,11 @@ window.webClient = {
   /** The effects of the map shown (its effect objects, and the portal marker of each portal): the `file`, whether
    *  it is a `portal`, its place and size in pixels (`x`, `y`, `width`, `height`), whether its emitters spawn now
    *  (`running`: not when far off screen) and how many `particles` it spawned are alive. */
+  /** The portals of the map shown, all of them: the tiles their objects cover (x0..x1, y0..y1) and where they
+   *  lead (dest), null where the object does not say. */
+  portals: () => world.map.effects.filter((e) => e.portal).map((e) => ({ x0: Math.floor(e.x / TILE),
+    y0: Math.floor(e.y / TILE), x1: Math.floor((e.x + Math.max(1, e.width) - 1) / TILE),
+    y1: Math.floor((e.y + Math.max(1, e.height) - 1) / TILE), dest: e.dest })),
   mapEffects: () => mapEffects.list.map(({ effect, file, roots }) => ({ file, portal: effect.portal, x: effect.x,
     y: effect.y, width: effect.width, height: effect.height, running: roots.length > 0 && !roots[0].paused,
     particles: roots.reduce((sum, root) => sum + root.liveCount() - (root.isAlive() ? 1 : 0), 0) })),
