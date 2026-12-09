@@ -243,10 +243,12 @@ A being that players attack.
 _Avoid_: mob, enemy, creature
 
 **Target**:
-The being the local player has picked to act on: the monster it attacks, the monster, NPC or player picked
-with a key, or the player whose player menu was opened while not attacking. There is one at a time, marked on the
-map; stopping an attack drops it. A spell shortcut names it. A player picked by opening its player menu is a
-target for spells only: the attack keys go for a player only when it was picked with a key.
+The being or floor item the local player has picked to act on: the monster it attacks, the monster, NPC or player
+picked with a key, the one a finger tapped once, or the player whose player menu was opened while not attacking.
+There is one at a time, marked on the map; stopping an attack drops it. A spell shortcut names it (a being). A
+player picked by opening its player menu or by a tap is a target for spells only: the attack keys go for a player
+only when it was picked with a key. A floor item is a target for the touch screen only (its action ring, the thumb
+button): the server knows nothing of it.
 _Avoid_: prey, victim, enemy, selection, focus
 
 **Attacking**:
@@ -568,10 +570,50 @@ of an item with an amount above one, how many is chosen first.
 _Avoid_: storage dialog, bank window, second bag
 
 **Player menu**:
-The small window that opens on tapping (or clicking) another player on the map: its name, its level, party and
-PvP channel when the server tells them, and what can be done with it: trade, invite to the party, whisper,
-ignore, and attack where PvP allows.
+The small window about another player: its name, its level, party and PvP channel when the server tells them, and
+what can be done with it: trade, invite to the party, whisper, ignore, and attack where PvP allows. It opens from
+that player's action ring ("Look") and, on a computer, on clicking the player.
 _Avoid_: popup menu, context menu, being menu
+
+**Action ring**:
+On a touch screen, the round of ring buttons that opens around the target when it is tapped a second time: what can
+be done with it, each a HUD icon with a short label. A monster's: attack and look (its monster card); an NPC's:
+talk; another player's: whisper, trade, invite to the party, attack where PvP allows, ignore and look (its player
+menu); a floor item's: pick up and look (its item card); the local player's is the me ring. Nothing is under the
+finger that opened it: the target stays clear in its middle. A tap outside it closes it and does nothing else.
+_Avoid_: radial menu, pie menu, context menu, wheel, popup
+
+**Ring button**:
+One button of an action ring or of the action fan: a HUD icon over its label, a finger wide at least.
+_Avoid_: action (that is a sprite's), option (that is a dialog's), slice, item (that is the bag's)
+
+**Action fan**:
+The same ring buttons laid out in an arc beside the thumb button instead of around the target, for whoever prefers
+them under the thumb: a setting (the game file gives its default).
+_Avoid_: radial menu, quick menu, fan menu
+
+**Me ring**:
+The local player's own action ring ("Me", with its face drawn from its sprites, hair included): sit or stand, the
+emote picker, the bag, the equipment, the skills, the status, the quests and the settings. It opens on tapping the
+local player twice, or from the thumb button when there is nothing else to do.
+_Avoid_: self menu, character menu, profile, avatar menu
+
+**Thumb button**:
+The round button in a bottom corner of a touch screen (the right one, or the left for the left-handed: a setting
+the game file gives a default for) that does the most likely thing now, and shows its HUD icon: stand up while
+sitting, else act on the target (attack a monster, talk to an NPC, pick up a floor item, open a player's action
+ring), else pick up what lies near, else talk to the NPC near, else answer the monster that hits the local player,
+else open the me ring.
+_Avoid_: action button, main button, smart button, FAB
+
+**Thumb side**:
+The bottom corner of the thumb button, right or left: a setting, the game file's default until the player chooses.
+_Avoid_: handedness, dominant hand, layout
+
+**HUD icon**:
+The picture of a ring button or of the thumb button for one thing it does (attack, talk, pick up…). The client has
+plain ones of its own; a game gives its own pictures in its game file.
+_Avoid_: glyph, emoji, symbol, sprite (that is a being's)
 
 **Hover card**:
 The small card that shows, on a computer, what lies under the resting pointer: a being's name, and a player's
