@@ -379,11 +379,17 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   its chunks and its minimap image are freed, its layers, collision, tileset pictures and files stay, and going
   back to it shows it at once, nothing read nor decoded again (a town of 875 x 806 tiles took 3 s on a Raspberry
   Pi and 11 s over a slow link; kept, half a second). What it holds is counted whole: its layers and collision
-  and, decoded at four bytes a pixel, its tileset and ambient pictures the map entered does not use (that town:
-  about 50 MB, most of it pictures). It is kept only within 128 MiB, or 24 MiB on a phone or a device of little
-  memory (`navigator.deviceMemory` of 4 GB or less; without it, as on iOS, a touch screen counts as a phone),
-  where a browser closes a tab that holds much: an iPhone's at about 80 to 100 MB. Another large map, or leaving
-  the game, lets it go. A layer's tiles are kept in two bytes each where they fit (1.4 MB a layer of that town,
+  and, decoded at four bytes a pixel, its tileset and ambient pictures the map entered does not use (that town,
+  left for a café: 18.9 MB, of which 12 MB layers and collision and 6.9 MB pictures). It is kept whole within
+  128 MiB, or 24 MiB on a phone or a device of little memory (`navigator.deviceMemory` of 4 GB or less; without
+  it, as on iOS, a touch screen counts as a phone), where a browser closes a tab that holds much: an iPhone's at
+  about 80 to 100 MB. Where its pictures do not fit but its layers and collision do, it is kept with those only:
+  its pictures the map entered does not use are let go (forgotten, so the browser may free them) and read again
+  on the way back, before it is drawn, from the browser (the data is kept for good: nothing goes over the link);
+  near a portal to it they are read ahead as any map's. Measured on that town from the café, a phone-sized page,
+  from the tap on the door to the town on screen: on the local network kept whole 0.37 s, layers only 0.38 to
+  0.41 s, not kept 1.5 s; over a link of 300 ms and 2 MB/s, 0.56 to 0.68 s, 0.57 to 0.79 s and 1.8 s (the files
+  in the browser's cache in all three). Another large map, or leaving the game, lets it go. A layer's tiles are kept in two bytes each where they fit (1.4 MB a layer of that town,
   not 2.8).
 - Every data file is asked for with the data's version (`/config.json`'s `dataVersion`), so the browser keeps it
   for good and asks nothing more for it until the data changes (see [Deploying](deploying.md)). The version check
