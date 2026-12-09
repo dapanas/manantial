@@ -559,6 +559,8 @@ def open_me_ring(session):
     """Opens the me ring as a finger does: the thumb button when it offers it, else two taps on the local player.
     Returns the ring."""
     close_ring(session)
+    if not session.read("controlPoint('thumb')"):
+        hud_free(session)       # a window left open (a failed step's) covers the thumb button on a phone
     session.until("the thumb button", lambda: session.read("controlPoint('thumb')"), 5)
     if session.read("thumb()")["does"] == "me":
         session.tap_control("thumb")
@@ -4884,7 +4886,9 @@ def step_death(session, args):
         session.wait(0.3)
         if sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"] != reboots or not death_of(session)["asking"]:
             raise Failure("the question's \"Respawn\" took a tap right after it showed")
-        card_clear(session, "the death card asking")
+        # Its question takes two lines, as tall as the game's theme makes them (1.6 in the test world's): a little
+        # more of the screen than the card that only says so.
+        card_clear(session, "the death card asking", limit=0.22)
         if args.screenshots:
             session.screenshot(args.screenshots / "phone-death-card-asking.png")
         session.tap_control("deathCancel")
@@ -10140,6 +10144,7 @@ def step_equipment_window(session, args):
     for entry in session.read("inventory()"):
         if entry["equipped"] and entry["item"] != SHIRT:
             wear(session, entry["item"], False)
+    wear(session, SHIRT, True)      # a step run alone finds the shirt as the character was left
     results = []
     open_equipment(session)
     shown = equipment_of(session)
@@ -13713,7 +13718,10 @@ def step_hover_card(session, args):
         feed(session, "SMSG_ITEM_VISIBLE", {"block id": FAKE_ITEM, "name id": item, "x": ix, "y": iy, "amount": 3})
         session.until("the fake beings to be in view", lambda: {FAKE_MONSTER, FAKE_PLAYER} <= {
             b["id"] for b in session.read("beings()")}, 3)
-        monster = next(b for b in session.read("beings()") if b["id"] == FAKE_MONSTER)
+        # The monster's name comes with its class, which may still be loading when it is the first one seen.
+        monster = session.until("the fake monster's name", lambda: next(
+            b for b in session.read("beings()") if b["id"] == FAKE_MONSTER)["name"] and next(
+            b for b in session.read("beings()") if b["id"] == FAKE_MONSTER), 5)
         card = lambda: session.read("hoverCard()")
         session.desktop(True)
         try:
@@ -15048,7 +15056,13 @@ def step_clean_hud(session, args):
         press(session, "h")
         result.append("on a phone, sideways and a computer only the card, the coins under it, the minimap in the "
                       "corner, chat and thumb; the me ring offers %s" % ", ".join(offered))
-        # The thumb button again closes the me ring it opened.
+        # The thumb button again closes the me ring it opened, where it has nothing else to do.
+        spot = quiet_spot(session)
+        if spot:
+            session.read("goTo(%d, %d)" % spot)
+            session.until("the player at a quiet spot", lambda: (lambda p: (p["x"], p["y"]) == spot and not p["moving"])(
+                session.read("player()")), 15)
+        session.read("forgetAttacker()")
         session.until("the thumb button to open the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
         session.tap_control("thumb")
         session.until("the me ring", lambda: ring(session)["open"], 2)
@@ -15097,8 +15111,15 @@ def step_clean_hud(session, args):
         session.desktop(True)
         try:
             session.until("the thumb button's action to be the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
-            title = session.read("controlAttribute('thumb', 'title')") or ""
-            if "?" not in title or "F1" not in title:
+            # The button is looked at a few times a second: its title follows the mouse at its next look.
+            has_keys = lambda t: "?" in t and "F1" in t
+            title = ""
+            try:
+                title = session.until("the thumb button's title", lambda: (lambda t: has_keys(t) and t)(
+                    session.read("controlAttribute('thumb', 'title')") or ""), 2)
+            except Failure:
+                title = session.read("controlAttribute('thumb', 'title')") or ""
+            if not has_keys(title):
                 raise Failure("with a mouse the thumb button's title %r says nothing of the keys (? or F1)" % title)
             session.click(session.read("controlPoint('thumb')"))
             opened = session.until("the me ring by a click", lambda: (lambda r: r["open"] and r)(ring(session)), 3)
