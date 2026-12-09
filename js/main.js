@@ -4159,7 +4159,9 @@ function placeRing(fresh = false) {
   if (!actionRing.open) return;
   const target = actionRing.target;
   // What it was about went away, or acting is not possible now (a dialog, a death): the ring closes.
-  if (!world || !world.canAct() || shownWindows() !== actionRing.windows || (target.kind === 'floorItem' && !world.floorItems.has(target.id))
+  // The me ring stays for a dead player (its windows are within reach); every other ring needs a player who can act.
+  const meWhileDead = target.kind === 'me' && world && world.localPlayer.dead && !world.offline && !world.viewing;
+  if (!world || (!world.canAct() && !meWhileDead) || shownWindows() !== actionRing.windows || (target.kind === 'floorItem' && !world.floorItems.has(target.id))
     || ((target.kind === 'monster' || target.kind === 'npc' || target.kind === 'player')
       && (world.beings.get(target.id) !== target.being || target.being.dead))) {
     closeRing();
@@ -4311,7 +4313,10 @@ function pressThumb(e) {
   const byKeyboard = !!e && e.detail === 0;
   // Pressed again while the me ring it opened shows: it closes it.
   if (actionRing.open && actionRing.target.kind === 'me') { closeRing(); return; }
-  if (!world || deadRefusal() || !world.canAct()) return;
+  if (!world) return;
+  // Dead, it opens the me ring still: the bag, the settings and the rest stay within reach (its sit is refused).
+  if (world.localPlayer.dead && !world.offline) { openRing({ kind: 'me' }, null, null, byKeyboard); return; }
+  if (!world.canAct()) return;
   const { does, target } = thumbChoice(world, touchTarget());
   closeRing();
   if (does === 'stand') { world.toggleSit(); return; }
