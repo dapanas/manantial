@@ -267,8 +267,8 @@ A game may bring its own fonts: files of its folder that its game file names und
 
 - **Always a list ending in `var(--font-ui)`:** a font that does not load (a file missing, a slow network past 3
   s) leaves its texts in the next one, never in a browser's default serif.
-- **Loaded before the first screen:** the client waits for the game's fonts (3 s at most) before the login form
-  shows, so no text changes its size once on screen; one that comes later is used as it arrives.
+- **Loaded before the first screen:** the client loads the game's fonts while its theme's sheet loads and waits
+  for both (the fonts 3 s at most) before the login form shows, so no text changes its size once on screen; one that comes later is used as it arrives.
 - **What stays in `--font-ui`:** the texts drawn on the canvas (the beings' names, speech bubbles, the numbers of
   blows, the minimap's names), which are drawn at sizes a pixel font is not made for, and the HUD's small figures
   and badges (11 to 13 px). A game that wants its pixel font there too sets `--font-ui` to it.

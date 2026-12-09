@@ -1238,6 +1238,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   round trips: about 7 s over a tunnel of 300 ms, 1.5 s on a busy Raspberry Pi), taken in the map's order. A map
   change that takes more than 300 ms shows the map loading notice ("Loading the map…") over the old map, where the
   notices go, with a dot that breathes (still where the device asks for reduced motion), until the new map shows.
+- A window never scrolls sideways: what is wider than it wraps, anywhere if it must (a long name, a word of a
+  game's text); the keys window keeps the keys to half a row, their caps wrapping between them.
 - Minimap: at the top right it shows the surroundings, with one dot per being (the local player in white, NPCs in
   yellow, monsters in red, other players in blue), a portal sign on every portal (a diamond, `--minimap-portal`:
   the map's objects of type `WARP`) and a landmark sign on every landmark the game file names for the map (its
