@@ -551,10 +551,13 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   buttons: the action fan. What a real device must show and a headless browser cannot: a double tap on a phone neither zooms the page nor presses a ring button, and the animation is smooth there. A mouse acts at once, as the Mana client's click: on an NPC it talks, on a monster it
   attacks, on a player it opens the player menu, on a floor item it picks it up (its own ring is for later).
 - The HUD, clean: the player card at the top left with the coins under it, the minimap in the very top right corner
-  of the screen (and, under it on a phone, the announcements), the party list under the coins while in a party,
+  of the screen (and, under it on a phone, the announcements, beside the party list while it shows), the party
+  list under the coins while in a party, all clear of a notch on either side,
   the shortcut bar, the chat button and the thumb button. What the me ring offers (sit, bag, equipment, quests,
   settings, skills, the party window) is not a button of the HUD, on a touch screen and on a computer alike: the
-  thumb button and its me ring reach it by finger or click, and the keys open each window. The face on the thumb
+  thumb button and its me ring reach it by finger or click, and the keys open each window. With a mouse the
+  thumb button's title says what it opens and that `?` or `F1` list the keys, and the me ring also offers the keys
+  window. The face on the thumb
   button is drawn from a copy of the local player's look standing and facing the camera, whichever way it faces.
 - The thumb button, in a bottom corner of the screen (the right one; the left one with the setting "Thumb button",
   whose default the game file gives), 64 px round, does the most likely thing now and shows its HUD icon and
