@@ -309,6 +309,10 @@ class Session:
         moment), unless settled is False."""
         if settled and name.startswith("dialogButton"):
             self.until("the dialog to take taps", lambda: not self.read("dialog()").get("deaf"), 2, step=0.03)
+        # What the HUD no longer shows is reached through the me ring, as a finger would.
+        if name in ME_RING_CONTROLS and not self.read("controlPoint(%s)" % json.dumps(name)):
+            tap_in_me_ring(self, name)
+            return
         # A control scrolled out of a long window is scrolled into view first, as a finger would.
         self.read("scrollToControl(%s)" % json.dumps(name))
         point = self.read("controlPoint(%s)" % json.dumps(name))
@@ -543,6 +547,42 @@ PLAYER_MENU_DEAF_S = 0.6           # a little more than the moment the player me
 # The server takes one click on an NPC every 500 ms from a player and drops the rest without a word
 # (clif_check_packet_flood, rate 500 of 0x0090): the test leaves that much between two taps on a being.
 BEING_TAP_EVERY = 0.6
+
+
+# The HUD's buttons that left it for the me ring, by control name: what the me ring's button for each does (the
+# sit button's is sit or stand).
+ME_RING_CONTROLS = {"bag": ("bag",), "sit": ("sit", "stand"), "quests": ("quests",), "settings": ("settings",),
+                    "equipment": ("equipment",), "skills": ("skills",), "party": ("party",)}
+
+
+def open_me_ring(session):
+    """Opens the me ring as a finger does: the thumb button when it offers it, else two taps on the local player.
+    Returns the ring."""
+    close_ring(session)
+    session.until("the thumb button", lambda: session.read("controlPoint('thumb')"), 5)
+    if session.read("thumb()")["does"] == "me":
+        session.tap_control("thumb")
+        return session.until("the me ring from the thumb button", lambda: (lambda r: r["open"] and r)(ring(session)), 3)
+    return open_ring_on(session, "me", None, lambda: session.read("beingPoint(%d)" % session.read("player()")["id"]))
+
+
+def me_ring_offers(session):
+    """What the me ring offers now (it is opened and closed again)."""
+    offered = [b["does"] for b in open_me_ring(session)["buttons"]]
+    close_ring(session)
+    return offered
+
+
+def tap_in_me_ring(session, name):
+    """Taps the me ring's button for a control the HUD no longer shows."""
+    open_me_ring(session)
+    session.wait(RING_DEAF_S)
+    offered = [b["does"] for b in ring(session)["buttons"]]
+    does = next((d for d in ME_RING_CONTROLS[name] if d in offered), None)
+    if does is None:
+        close_ring(session)
+        raise Failure("the me ring offers %r, nothing for %s" % (offered, name))
+    session.tap_control("ringButton:%d" % offered.index(does))
 
 
 # The taps on beings that needed more than one try in the step under way: the runner prints a WARN line under the
@@ -1039,8 +1079,8 @@ def step_skills_window(session, args):
     status window; every skill taken away, and the rows gone from the window open. On a phone, sideways and on a
     computer, also made tall and with long texts."""
     said = []
-    if not session.read("controlPoint('skills')"):
-        raise Failure("the client data describes skills and the HUD shows no skills button")
+    if not session.read("skills()")["described"] or "skills" not in me_ring_offers(session):
+        raise Failure("the client data describes skills and the me ring offers no skills")
     teacher(session, args, FORGET, lambda: not (TAUGHT & set(known_skills(session))), "the skills taken away")
     teacher(session, args, TEACH, lambda: TAUGHT <= set(known_skills(session)) and skills_of(session)["points"] == 5,
             "the teacher's skills and 5 skill points")
@@ -1263,7 +1303,7 @@ def step_skills_window(session, args):
         said.append("no test data without skills.xml here (the test world's catalogs-plain): that case not tried")
     else:
         try:
-            session.until("no skills button without skills.xml", lambda: not session.read("controlPoint('skills')"), 3)
+            session.until("no skills in the me ring without skills.xml", lambda: "skills" not in me_ring_offers(session), 6)
             press(session, "F5")
             session.until("F5 to open the skills window", lambda: skills_of(session)["open"], 3)
             window = skills_of(session)
@@ -1273,7 +1313,7 @@ def step_skills_window(session, args):
             close_skills(session)
         finally:
             session.js("window.webClient.skillsDataFrom(null)")
-        session.until("the skills button back with skills.xml", lambda: session.read("controlPoint('skills')"), 3)
+        session.until("the skills back in the me ring with skills.xml", lambda: "skills" in me_ring_offers(session), 6)
         said.append("without skills.xml: no skills button, and F5 shows %r in the tab %r" % ("basic", window["tabs"][0]))
     if session.read("errors()"):
         raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
@@ -4303,7 +4343,7 @@ def step_death(session, args):
     place = next(i for i, shortcut in enumerate(session.read("shortcuts()")) if shortcut and not shortcut.get("spell"))
     # And a spell shortcut, where the client data describes skills: a dead player may still cast (a chat line).
     spell = None
-    if session.read("controlPoint('skills')"):
+    if session.read("skills()")["described"]:
         spell = "#%s" % token()
         add_written_spell(session, spell)
         close_skills(session)
@@ -4339,11 +4379,13 @@ def step_death(session, args):
             raise Failure("no walkable tile near (%d, %d) to tap" % (me["x"], me["y"]))
         session.tap(session.read("tilePoint(%d, %d)" % goal))
         noticed(session, text("game.deadCannot"), "a tap on the map while dead")
-        session.tap_control("sit")
+        session.tap_control("thumb")
         session.wait(0.6)
-        dim = [session.read("controlOpacity(%s)" % json.dumps(name)) for name in ("sit", "shortcut:%d" % place)]
+        if ring(session)["open"]:
+            raise Failure("dead, the thumb button opened a ring")
+        dim = [session.read("controlOpacity(%s)" % json.dumps(name)) for name in ("thumb", "shortcut:%d" % place)]
         if any(value is None or value > 0.6 for value in dim) or session.read("controlOpacity('chat')") != 1:
-            raise Failure("dead, the sit button and the shortcut are drawn at opacity %r, the chat button at %r" % (
+            raise Failure("dead, the thumb button and the shortcut are drawn at opacity %r, the chat button at %r" % (
                 dim, session.read("controlOpacity('chat')")))
         if spell_place is not None and session.read("controlOpacity('shortcut:%d')" % spell_place) != 1:
             raise Failure("dead, the spell shortcut is drawn at opacity %r, as if it could not be cast"
@@ -5900,7 +5942,7 @@ def step_item_links(session, args):
 
 INVITE_EVERY = 2.3
 PARTY_ROWS = 4                     # the party list's row cap (js/main.js)
-HUD_CONTROLS = ("status", "quests", "settings", "minimap", "chat", "bag", "sit", "party", "partyList", "thumb")
+HUD_CONTROLS = ("status", "coins", "minimap", "chat", "partyList", "thumb")
 
 
 def party_of(session):
@@ -5984,7 +6026,8 @@ def member_names(session):
 
 
 def open_party_window(session, control):
-    session.until("the control %s" % control, lambda: session.read("controlPoint(%s)" % json.dumps(control)), 4)
+    if control not in ME_RING_CONTROLS:
+        session.until("the control %s" % control, lambda: session.read("controlPoint(%s)" % json.dumps(control)), 4)
     session.tap_control(control)
     session.until("the party window", lambda: session.read("windows()")["party"]
                   and party_of(session)["window"]["open"], 4)
@@ -7252,7 +7295,8 @@ def step_windows_over_cards(session, args):
         session.js("window.webClient.stretchWindows(Math.round(innerHeight * 0.78))")
         try:
             for control, name, close in windows:
-                session.until("the control %s (%s)" % (control, what), lambda: session.read("controlPoint(%s)" % json.dumps(control)), 4)
+                if control not in ME_RING_CONTROLS:
+                    session.until("the control %s (%s)" % (control, what), lambda: session.read("controlPoint(%s)" % json.dumps(control)), 4)
                 session.tap_control(control)
                 session.until("the %s window (%s)" % (name, what), lambda: window_open(session, name), 4)
                 session.frames(2)
@@ -8223,7 +8267,7 @@ def create_here(session, name):
 
 def change_character(session):
     """From the game, through the settings window, to the character selection."""
-    session.until("the settings button", lambda: session.read("controlPoint('settings')"), 5)
+    session.until("the HUD", lambda: session.read("controlPoint('thumb')"), 5)
     session.tap_control("settings")
     session.until("the settings window", lambda: session.read("windows()")["settings"], 3)
     session.tap_control("changeCharacter")
@@ -13820,8 +13864,7 @@ PICTURED_CONTROLS = (
     ("settingsWindow", "--surface-texture", "--panel-border-picture"), ("bagItem:0", "--surface-raised-texture", None),
     ("settingZoomOut", "--surface-raised-texture", None), ("status", "--hud-texture", "--hud-border-picture"),
     ("minimap", "--hud-texture", "--hud-border-picture"), ("chat", "--hud-texture", "--hud-border-picture"),
-    ("bag", "--hud-texture", "--hud-border-picture"), ("quests", "--hud-texture", "--hud-border-picture"),
-    ("settings", "--hud-texture", "--hud-border-picture"))
+    ("coins", "--hud-texture", "--hud-border-picture"))
 # What is written on each texture, in which theme variable. Each must keep 4.5:1 with the texture's average color
 # and 3:1 (what large text needs) with every single pixel of it, its grain and seams too; the focus ring, a line,
 # 3:1 with every pixel.
@@ -14552,6 +14595,83 @@ def step_thumb_button(session, args):
     finally:
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
     return "; ".join(result) + "; one on a tablet"
+
+
+# The HUD on a screen of each kind: what it shows and where (the HUD's places, the controls named).
+CLEAN_HUD_SHOWS = ("status", "coins", "minimap", "chat", "thumb")
+CLEAN_HUD_GONE = tuple(ME_RING_CONTROLS)
+
+
+def step_clean_hud(session, args):
+    """The HUD keeps only what is looked at, the chat and the thumb button: the player card, the coins, the minimap,
+    the chat button, the thumb button (and the shortcut bar and the party list when there is something for them).
+    What the me ring offers (sit, bag, equipment, quests, settings, skills, the party window) is no longer a button
+    of the HUD, on a phone, sideways and on a computer; the me ring offers the party window. The minimap sits in the
+    very top right corner of the screen, the coins under the player card, nothing covering anything. The thumb
+    button pressed again closes the me ring it opened. Its face looks at the camera whichever way the local player
+    faces."""
+    hud_free(session)
+    into_the_open(session)
+    session.read("forgetAttacker()")
+    result = []
+    try:
+        for name, metrics in (("phone", PHONE), ("sideways", SIDEWAYS), ("computer", TOUCH_COMPUTER)):
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
+            session.wait(0.8)
+            gone = [c for c in CLEAN_HUD_GONE if session.read("controlPoint(%s)" % json.dumps(c))]
+            if gone:
+                raise Failure("%s: the HUD still shows %s, which the me ring offers" % (name, ", ".join(gone)))
+            boxes = {c: session.read("controlBox(%s)" % json.dumps(c)) for c in CLEAN_HUD_SHOWS}
+            missing = [c for c, b in boxes.items() if not b]
+            if missing:
+                raise Failure("%s: the HUD does not show %s" % (name, ", ".join(missing)))
+            for a, b in itertools.combinations(CLEAN_HUD_SHOWS, 2):
+                if boxes_touch(boxes[a], boxes[b]):
+                    raise Failure("%s: %s and %s cover each other: %r, %r" % (name, a, b, boxes[a], boxes[b]))
+            mini = boxes["minimap"]
+            if abs(mini["x"] + mini["width"] - metrics["width"]) > 0.5 or mini["y"] > 0.5:
+                raise Failure("%s: the minimap is not in the top right corner: %r" % (name, mini))
+            card, coins = boxes["status"], boxes["coins"]
+            if coins["y"] < card["y"] + card["height"] - 0.5 or coins["x"] > card["x"] + card["width"]:
+                raise Failure("%s: the coins are not under the player card: %r, %r" % (name, coins, card))
+            if args.screenshots:
+                args.screenshots.mkdir(parents=True, exist_ok=True)
+                session.screenshot(args.screenshots / ("clean-hud-%s.png" % name))
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.wait(0.8)
+        offered = me_ring_offers(session)
+        if "party" not in offered:
+            raise Failure("the me ring offers %r, without the party window" % offered)
+        tap_in_me_ring(session, "party")
+        session.until("the party window from the me ring", lambda: window_open(session, "party"), 3)
+        press(session, "h")
+        result.append("on a phone, sideways and a computer only the card, the coins under it, the minimap in the "
+                      "corner, chat and thumb; the me ring offers %s" % ", ".join(offered))
+        # The thumb button again closes the me ring it opened.
+        session.until("the thumb button to open the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
+        session.tap_control("thumb")
+        session.until("the me ring", lambda: ring(session)["open"], 2)
+        session.wait(RING_DEAF_S)
+        session.tap_control("thumb")
+        session.until("the thumb button again to close the me ring", lambda: not ring(session)["open"], 2)
+        session.wait(0.5)
+        if ring(session)["open"]:
+            raise Failure("the thumb button pressed again opened the me ring anew")
+        result.append("the thumb button again closed the me ring")
+        # The face, whichever way the local player faces.
+        for key in ("ArrowLeft", "ArrowUp", "ArrowRight"):
+            session.key(key, True, MODIFIERS["Alt"])
+            session.key(key, False, MODIFIERS["Alt"])
+            session.wait(0.6)
+            thumb = session.read("thumb()")
+            if thumb["icon"] != "face" or thumb.get("faceFacing") != "down":
+                raise Failure("facing %s, the thumb button shows %r facing %r" % (key[5:].lower(), thumb["icon"], thumb.get("faceFacing")))
+        result.append("the face looking at the camera whichever way the player faced")
+    finally:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        close_ring(session)
+        press(session, "h")
+    return "; ".join(result)
 
 
 def step_action_fan(session, args):
@@ -17178,8 +17298,8 @@ def step_storage(session, args):
     if sent(session, "CMSG_CLOSE_STORAGE") != closes + 1 or not session.read("state()")["canAct"]:
         raise Failure("closing the storage sent %d closes and left canAct %r" % (
             sent(session, "CMSG_CLOSE_STORAGE") - closes, session.read("state()")["canAct"]))
-    if not session.read("controlPoint('bag')"):
-        raise Failure("the HUD's buttons did not come back when the storage closed")
+    if not session.read("controlPoint('thumb')"):
+        raise Failure("the HUD's thumb button did not come back when the storage closed")
     plays_again(session, "after closing the storage")
     open_storage(session, args.storage_chest)
     again = storage_of(session)
@@ -17950,7 +18070,7 @@ def answer(url, path):
 
 CLIENT_VERSION_META = re.compile(r'<meta name="client-version" content="([0-9a-f]{6,40})">')
 # The HUD's controls, which the new version card must leave free.
-HUD_CONTROLS = ("status", "minimap", "chat", "bag", "sit", "quests", "equipment", "settings", "party", "thumb")
+HUD_CONTROLS = ("status", "coins", "minimap", "chat", "partyList", "thumb")
 
 
 def served_version(url):
@@ -18490,7 +18610,7 @@ def step_news(session, args):
             """Opens the news notice from the settings; returns once the file asked for then has answered."""
             reads = news_of(other)["reads"]
             if not other.read("windows()")["settings"]:
-                other.until("the settings button", lambda: other.read("controlPoint('settings')"), 5)
+                other.until("the HUD", lambda: other.read("controlPoint('thumb')"), 5)
                 other.tap_control("settings")
                 other.until("the settings window", lambda: other.read("windows()")["settings"], 3)
             other.read("scrollToControl('settingsNews')")      # at the foot of a long settings window
@@ -18940,6 +19060,7 @@ STEPS = [
     Step("action ring", step_action_ring, "hud beings items windows"),
     Step("thumb button", step_thumb_button, "hud beings items"),
     Step("action fan", step_action_fan, "hud beings"),
+    Step("clean HUD", step_clean_hud, "hud windows"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
