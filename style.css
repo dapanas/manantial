@@ -176,9 +176,12 @@
   /* where the trade request and the party invitation go: under the party's place of the HUD. The code sets it
      as that place moves (main.js, placeCards): part of the layout, not of a theme */
   --cards-top: calc(212px + var(--safe-top));
-  /* each role's color with its texture over it, as one background (not part of a theme: made of its variables) */
+  /* each role's color with its texture over it, as one background (not part of a theme: made of its variables).
+     A panel's stops inside its border, where a border picture goes (a panel has no border line of its own);
+     what is raised has a border line and no border picture, and its fill goes under that line, as before
+     pictures (a translucent --border shows the fill, not the panel) */
   --panel-fill: var(--surface-texture) 0 0 / var(--surface-texture-size) padding-box var(--surface);
-  --raised-fill: var(--surface-raised-texture) 0 0 / var(--surface-raised-texture-size) padding-box var(--surface-raised);
+  --raised-fill: var(--surface-raised-texture) 0 0 / var(--surface-raised-texture-size) border-box var(--surface-raised);
   --hud-fill: var(--hud-texture) 0 0 / var(--hud-texture-size) padding-box var(--hud-surface);
   /* a window's padding at its sides and foot: a border picture takes its place (as much of it as it is wide, down
      to 6 px left between it and what the window holds), so that what the window holds keeps its room */
@@ -495,7 +498,7 @@ button.danger:active { background: var(--danger-strong); }
   text-shadow: var(--text-shadow);
 }
 
-#player-card { position: relative; display: block; padding: 6px 10px 8px; min-width: 150px; min-height: 0; text-align: left; font-weight: 400; pointer-events: auto; }
+#player-card { position: relative; display: block; padding: max(6px, var(--hud-border-width)) max(10px, var(--hud-border-width)) max(8px, var(--hud-border-width)); min-width: 150px; min-height: 0; text-align: left; font-weight: 400; pointer-events: auto; }
 #hp-bar, #mp-bar, #experience-bar { display: block; }
 /* MP and experience: two thin bars under the HP bar, without numbers (those are the status window's). */
 #mp-bar, #experience-bar { height: 4px; margin-top: 3px; border-radius: 2px; background: var(--hud-bar-track); overflow: hidden; }
@@ -532,7 +535,7 @@ button.danger:active { background: var(--danger-strong); }
 #hp-fill { position: absolute; inset: 0 auto 0 0; width: 100%; background: var(--hp); transition: width 0.2s; }
 #hp-text { position: absolute; inset: 0; font: 600 11px/16px var(--font-ui); text-align: center; color: var(--text-on-overlay);
   text-shadow: var(--text-shadow); }
-#coins { padding: 6px 12px; font-weight: 600; font-size: 14px; }
+#coins { padding: max(6px, var(--hud-border-width)) max(12px, var(--hud-border-width)); font-weight: 600; font-size: 14px; }
 #coins::before { content: "● "; color: var(--highlight); }
 
 /* --- minimap: small, it shows the surroundings; tapped, it grows and shows the whole map --- */
@@ -543,7 +546,7 @@ button.danger:active { background: var(--danger-strong); }
   width: 112px;
   height: 112px;
   min-height: 0;
-  padding: 3px;
+  padding: max(3px, var(--hud-border-width));            /* the map inside a border picture drawn over the edge */
   border-radius: var(--radius);
   background: var(--overlay-hud);
   overflow: hidden;
@@ -755,7 +758,7 @@ button.danger:active { background: var(--danger-strong); }
   width: 46px;                   /* five of them end 10 px short of the widest action button on a 390 px phone */
   height: 46px;
   min-height: 0;
-  padding: 0;
+  padding: var(--hud-border-width);                  /* clear of a border picture drawn over the edge */
   border-radius: var(--radius-small);
   background: var(--overlay-hud);
 }
@@ -845,7 +848,7 @@ button.danger:active { background: var(--danger-strong); }
 }
 #party-list {
   position: absolute; top: calc(168px + var(--safe-top)); left: 8px; display: grid; gap: 5px; width: 128px; min-height: 0;
-  padding: 6px 8px 7px; border-radius: var(--radius-small); background: var(--overlay-hud); text-align: left;
+  padding: max(6px, var(--hud-border-width)) max(8px, var(--hud-border-width)) max(7px, var(--hud-border-width)); border-radius: var(--radius-small); background: var(--overlay-hud); text-align: left;
   font-weight: 400; text-shadow: var(--text-shadow);
 }
 #party-rows { display: grid; gap: 5px; }

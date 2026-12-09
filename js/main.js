@@ -8933,7 +8933,7 @@ window.webClient = {
       borderPicture: address(style.borderImageSource),
       borderWidths: ['Top', 'Right', 'Bottom', 'Left'].map((side) => parseFloat(style[`border${side}Width`]) || 0),
       borderPictureWidth: style.borderImageWidth,
-      backgroundColor: style.backgroundColor, color: style.color,
+      backgroundColor: style.backgroundColor, backgroundClip: style.backgroundClip, color: style.color,
       outline: { style: style.outlineStyle, width: parseFloat(style.outlineWidth) || 0, color: style.outlineColor },
       focusVisible: element === document.activeElement && element.matches(':focus-visible'),
     };
