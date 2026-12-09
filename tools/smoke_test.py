@@ -589,6 +589,25 @@ def tap_in_me_ring(session, name):
     session.tap_control("ringButton:%d" % offered.index(does))
 
 
+def open_window_by_thumb(session, does, window):
+    """Opens a window the way a player does with nothing else to do: the thumb button, whose action is then
+    "me", opens the me ring, and its button `does` opens the window. Fails if the thumb button offers anything
+    else once the target is dropped and no attacker is remembered."""
+    close_ring(session)
+    press(session, "h")
+    session.read("pickTouchTarget(null)")
+    session.read("forgetAttacker()")
+    session.until("the thumb button's action to be the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
+    session.tap_control("thumb")
+    opened = session.until("the me ring from the thumb button", lambda: (lambda r: r["open"] and r)(ring(session)), 3)
+    session.wait(RING_DEAF_S)
+    offered = [b["does"] for b in opened["buttons"]]
+    if does not in offered:
+        raise Failure("the me ring offers %r, without %s" % (offered, does))
+    session.tap_control("ringButton:%d" % offered.index(does))
+    session.until("the %s window from the me ring" % window, lambda: window_open(session, window), 4)
+
+
 # The taps on beings that needed more than one try in the step under way: the runner prints a WARN line under the
 # step for each, and counts them in the result, so a ring that opens only now and then cannot hide.
 RETRIED_TAPS = []
@@ -2324,20 +2343,33 @@ def step_keys_fight(session, args):
             "(monster %d), Left Shift stopped it" % (target["id"], moved[0], moved[1], moved[2], attacked["id"]))
 
 
+# Each window the me ring opens: what its button does, the window, the control that closes it.
+ME_RING_WINDOWS = (("bag", "bag", "closeBag"), ("equipment", "equipment", "closeEquipment"),
+                   ("status", "status", "closeStatus"), ("quests", "quests", "closeQuests"),
+                   ("party", "party", "closeParty"), ("settings", "settings", "closeSettings"),
+                   ("skills", "skills", "closeSkills"))
+
+
 def step_windows(session, args):
+    """Every window the me ring offers opens from it, reached by the thumb button with nothing else to do, and
+    closes by its own button; the status window also from the player card."""
     opened = []
-    for name, opener, closer in (("bag", "bag", "closeBag"), ("status", "status", "closeStatus"),
-                                 ("quests", "quests", "closeQuests")):
-        session.tap_control(opener)
-        session.until("the %s window" % name, lambda n=name: session.read("windows()")[n], 4)
+    for does, name, closer in ME_RING_WINDOWS:
+        if does == "skills" and not session.read("skills()")["described"]:
+            continue
+        open_window_by_thumb(session, does, name)
         session.wait(0.3)
         session.tap_control(closer)
-        session.until("the %s window to close" % name, lambda n=name: not session.read("windows()")[n], 4)
+        session.until("the %s window to close" % name, lambda n=name: not window_open(session, n), 4)
         opened.append(name)
+    session.tap_control("status")
+    session.until("the status window from the player card", lambda: window_open(session, "status"), 4)
+    session.tap_control("closeStatus")
+    session.until("the status window to close", lambda: not window_open(session, "status"), 4)
     leftover = session.read("untranslated()")
     if leftover:
         raise Failure("untranslated text in the game: %s" % ", ".join(leftover[:5]))
-    return "opened and closed: %s" % ", ".join(opened)
+    return "opened from the me ring by the thumb button and closed: %s; the status from the player card too" % ", ".join(opened)
 
 
 def step_sit(session, args):
