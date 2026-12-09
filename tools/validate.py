@@ -13,7 +13,9 @@
   5. the theme (docs/theme.md): style.css writes colors only in its variables block (the :root rule at its
      top), the JavaScript writes none outside js/theme.js, every var(--...) of style.css and every variable
      js/theme.js reads is declared in that block, and with --theme FILE a game's theme sheet only redefines
-     variables of that block. Allowed anywhere: transparent, currentColor, inherit and the other CSS-wide
+     variables of that block, in one :root rule and nothing else (no at-rule), with url() only in the picture
+     variables, each to a path inside the game's folder (no scheme, no leading /, no ..); a table of bad sheets
+     (BAD_THEMES) checks that check itself. Allowed anywhere: transparent, currentColor, inherit and the other CSS-wide
      keywords, and color-mix() whose colors are variables or transparent;
   6. every code file of the client (js/, languages/, tools/*.py, the pages, style.css and the test world's
      scripts and theme) says its license in
@@ -178,12 +180,119 @@ def css_rules(text):
     return rules
 
 
+def theme_pictures():
+    """The picture variables, as js/theme.js lists them (PICTURES)."""
+    text = (CLIENT / "js" / "theme.js").read_text(encoding="utf-8")
+    block = re.search(r"PICTURES\s*=\s*\[([^\]]*)\]", text)
+    return set(re.findall(r"'(--[\w-]+)'", block.group(1))) if block else set()
+
+
+URL = re.compile(r"""url\(\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|([^)"'\s]*))\s*\)""", re.I)
+
+
+def picture_address_problem(address):
+    """Why the address of a theme's picture is refused, or None: only a path inside the game's folder, relative to
+    the sheet (docs/theme.md): no scheme (https:, data:), no other host (//), not from the site's root (/), never
+    up a folder (..), no escapes."""
+    if not address:
+        return "no address"
+    if "\\" in address:
+        return "an escape in %r" % address
+    if re.match(r"[a-zA-Z][\w+.-]*:", address):
+        return "a scheme in %r (only a path inside the game's folder)" % address
+    if address.startswith("/"):
+        return "%r starts at the site's root (only a path relative to the sheet)" % address
+    if ".." in re.split(r"[/?#]", address):
+        return "%r goes up a folder (only a path inside the game's folder)" % address
+    return None
+
+
+def theme_sheet_problems(text, variables, pictures):
+    """What is wrong with a game's theme sheet (its text): a list of (line, message). One :root rule that gives
+    values to the client's theme variables, and nothing else: no at-rule, no other rule, no text outside it; a
+    url() only in a picture variable, to a path inside the game's folder."""
+    problems = []
+    clean = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    # Strings blanked (keeping their lines), so that an @ or a brace inside one is not read as CSS.
+    bare = re.sub(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'', lambda m: '""', clean)
+    for m in re.finditer(r"@[\w-]+", bare):
+        problems.append((bare.count("\n", 0, m.start()) + 1, "a theme holds no at-rule (%s)" % m.group(0)))
+    outside = re.sub(r"[^{}]*\{[^{}]*\}", "", bare).strip()
+    if outside:
+        problems.append((0, "text outside the :root rule: %r" % outside[:40]))
+    for selector, declarations in css_rules(text):
+        if selector != ":root":
+            problems.append((0, "a theme only redefines theme variables in :root; it does not style %r" % selector))
+        for prop, value, line in declarations:
+            if prop not in variables:
+                problems.append((line, "%s is not a theme variable of the client (style.css)" % prop))
+            for name in re.findall(r"var\(\s*(--[\w-]+)", value):
+                if name not in variables:
+                    problems.append((line, "var(%s) is not a theme variable of the client" % name))
+            if prop not in pictures:
+                if re.search(r"url\(", value, re.I):
+                    problems.append((line, "%s holds a url(): only the picture variables do (%s)"
+                                     % (prop, ", ".join(sorted(pictures)))))
+                continue
+            rest = URL.sub("", value).replace(",", " ").strip()
+            if rest not in ("", "none"):
+                problems.append((line, "%s is none or url(\"PATH\"), not %r" % (prop, value)))
+            for m in URL.finditer(value):
+                why = picture_address_problem(next(g for g in m.groups() if g is not None))
+                if why:
+                    problems.append((line, "%s: %s" % (prop, why)))
+            if re.search(r"url\(", value, re.I) and not URL.search(value):
+                problems.append((line, "%s: a url() that is not read whole: %r" % (prop, value)))
+    return problems
+
+
 def theme_variables():
     """The variables block of style.css: its first rule, :root, as {name: (value, line)}."""
     rules = css_rules((CLIENT / "style.css").read_text(encoding="utf-8"))
     if not rules or rules[0][0] != ":root":
         return None
     return {p: (v, n) for p, v, n in rules[0][1] if p.startswith("--")}
+
+
+# Theme sheets the check of a game's theme must refuse (each with why), and ones it must take: run on every
+# validation, so that the check itself is tested.
+BAD_THEMES = [
+    ('@import url("other.css");\n:root { --surface: #ffffff; }', "an @import before the rule"),
+    (':root { --surface: #ffffff; }\n@import "other.css";', "an @import after the rule, without braces"),
+    ('@font-face { font-family: x; src: url(x.woff); }\n:root { --surface: #ffffff; }', "an @font-face"),
+    ('@media (min-width: 1px) { :root { --surface: #ffffff; } }', "an @media"),
+    ('body { color: #ff0000; }', "a rule that styles an element"),
+    (':root { --not-a-variable: 1; }', "a variable the client does not have"),
+    (':root { --surface: url("wood.png"); }', "url() in a variable that is no picture"),
+    (':root { --surface-texture: url("https://example.org/wood.png"); }', "a picture with a scheme"),
+    (':root { --surface-texture: url(data:image/png;base64,AAAA); }', "a picture written as data:"),
+    (':root { --surface-texture: url(//example.org/wood.png); }', "a picture on another host"),
+    (':root { --surface-texture: url("/wood.png"); }', "a picture from the root of the site"),
+    (':root { --surface-texture: url("../wood.png"); }', "a picture outside the game's folder"),
+    (':root { --hud-texture: url("art/../../wood.png"); }', "a picture that climbs out through a folder"),
+    (':root { --panel-border-picture: url("a\\2e\\2e/wood.png"); }', "a picture with escapes"),
+    (':root { --surface-texture: url(""); }', "a picture without an address"),
+    (':root { --surface: #ffffff; } garbage', "text outside any rule"),
+]
+GOOD_THEMES = [
+    ':root { --surface: #ffffff; --surface-texture: url("wood.png"); --panel-border-picture: url(art/frame.png); }',
+    ':root { --hud-texture: none; --hud-border-picture: url( "art/hud frame.png" ); }',
+]
+
+
+def validate_theme_checker(variables):
+    """The check of a game's theme refuses every sheet of BAD_THEMES and takes every one of GOOD_THEMES."""
+    failures = 0
+    pictures = theme_pictures()
+    for text, why in BAD_THEMES:
+        if not theme_sheet_problems(text, variables, pictures):
+            failures += 1
+            print("FAIL: tools/validate.py: the check of a game's theme takes %s: %r" % (why, text))
+    for text in GOOD_THEMES:
+        for problem in theme_sheet_problems(text, variables, pictures):
+            failures += 1
+            print("FAIL: tools/validate.py: the check of a game's theme refuses a good sheet (%s): %r" % (problem, text))
+    return failures
 
 
 def validate_theme(themes):
@@ -232,19 +341,12 @@ def validate_theme(themes):
             if name not in variables:
                 failures += 1
                 print("FAIL: js/theme.js: reads %s, which style.css does not declare" % name)
+    failures += validate_theme_checker(variables)
+    pictures = theme_pictures()
     for theme in themes:
-        for selector, declarations in css_rules(Path(theme).read_text(encoding="utf-8")):
-            if selector != ":root":
-                failures += 1
-                print("FAIL: %s: a theme only redefines theme variables in :root; it does not style %r" % (theme, selector))
-            for prop, value, line in declarations:
-                if prop not in variables:
-                    failures += 1
-                    print("FAIL: %s:%d: %s is not a theme variable of the client (style.css)" % (theme, line, prop))
-                for name in re.findall(r"var\(\s*(--[\w-]+)", value):
-                    if name not in variables:
-                        failures += 1
-                        print("FAIL: %s:%d: var(%s) is not a theme variable of the client" % (theme, line, name))
+        for line, problem in theme_sheet_problems(Path(theme).read_text(encoding="utf-8"), variables, pictures):
+            failures += 1
+            print("FAIL: %s%s: %s" % (theme, ":%d" % line if line else "", problem))
     return failures
 
 
