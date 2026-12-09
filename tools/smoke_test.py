@@ -3142,8 +3142,8 @@ def step_kept_layers(session, args):
     """The large map kept with its layers only. A map fed (LARGE_MAP, with tilesets of its own) left for the one
     played, many times smaller, is kept whole within the budget; with a budget its layers and collision fit but not
     its pictures too, it is kept with its layers only, its pictures let go; going back to it over a 400 ms link asks
-    for none of its files and only those pictures, which the browser kept (none goes over the link), and its chunks
-    and minimap are drawn again right. The way back is timed for the three: kept whole, layers only, not kept."""
+    for none of its files, and its pictures come from the browser (its cache or its memory: none over the link),
+    and its chunks and minimap are drawn again right. The way back is timed for the three: kept whole, layers only, not kept."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
@@ -3202,11 +3202,13 @@ def step_kept_layers(session, args):
             if mode == "whole" and asked:
                 raise Failure("going back to %s, kept whole, asked for %r" % (LARGE_MAP, asked))
             if mode == "layers":
+                # Asked for again: from the browser's cache (none over the link), or its memory, which lists none.
                 pictures = [a for a in asked if a["name"].endswith(".png")]
-                if not pictures or any(a["bytes"] for a in pictures):
-                    raise Failure("going back to %s, kept with its layers only, its pictures came as %r: wanted "
-                                  "them asked for again and from the browser's cache" % (LARGE_MAP, pictures))
-                result.append("%d pictures asked for again from the browser's cache" % len(pictures))
+                if any(a["bytes"] for a in pictures):
+                    raise Failure("going back to %s, kept with its layers only, its pictures came over the link: %r"
+                                  % (LARGE_MAP, pictures))
+                result.append("kept with its layers only %d KiB of %d, its pictures asked for again from the browser "
+                              "(%d listed, none over the link)" % (kept["held"] >> 10, kept["bytes"] >> 10, len(pictures)))
             session.until("%s drawn" % LARGE_MAP, lambda: session.read("mapDrawing()")["chunks"] > 0, 10)
             here = session.read("player()")
             wrong = session.read("chunkMismatch(%d, %d, %d, %d)" % (here["x"] - 4, here["y"] - 4, here["x"] + 4, here["y"] + 4))
