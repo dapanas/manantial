@@ -100,7 +100,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--overlay-hud` | The HUD's chips and buttons, the party list, the chat lines over the map | `color-mix(in srgb, var(--overlay) 72%, transparent)` |
 | `--overlay-panel` | The open chat, the emote picker | `color-mix(in srgb, var(--overlay) 86%, transparent)` |
 | `--overlay-cover` | The overlay that covers the whole screen (a lost connection) | `rgb(10 12 16 / 78%)` |
-| `--hud-surface` | The HUD pieces: the player card, the coins, the minimap, the HUD's buttons (quests, equipment, settings, skills, party, chat, bag, sit), the shortcuts and the party list; and the discs of the thumb button and of the ring buttons (with its texture, round, no border picture) | `var(--overlay-hud)` |
+| `--hud-surface` | The HUD pieces: the player card, the coins, the minimap, the chat button, the shortcuts and the party list; and the discs of the thumb button and of the ring buttons (with its texture, round, no border picture) | `var(--overlay-hud)` |
 | `--hud-surface-pressed` | A HUD piece while pressed (the player card, the party list, a shortcut) | `color-mix(in srgb, var(--overlay) 85%, transparent)` |
 | `--hud-texture` | The texture of the HUD pieces, over `--hud-surface` | `none` |
 | `--hud-texture-size` | Its size | `auto` |

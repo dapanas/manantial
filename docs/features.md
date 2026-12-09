@@ -535,7 +535,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   "Pick up" and "Look" (its item card), as the Mana client's menu of a being offers (`gui/popupmenu.cpp`). Two
   taps on the local player (on its tile or the one above; anyone else under the finger wins) open the me ring:
   "Sit" (or "Stand"), "Emotes" (the chat's emote picker), "Bag", "Equipment", "Skills" (when the client data
-  describes skills), "Status", "Quests" and "Settings". Each ring button is a HUD icon over a short label (two lines at most), 80 x 84
+  describes skills), "Status", "Quests", "Party" (the party window) and "Settings". Each ring button is a HUD icon over a short label (two lines at most), 80 x 84
   CSS px; the ring goes around the middle of its target's drawing, as wide as its buttons need not to meet one another nor to cover the target however large the zoom draws it, and leaves its target clear in the middle
   (so the other half of a double tap presses nothing). Near an edge of the screen the buttons go on an arc on the
   far side of the target (half a turn, or more where they need it), and only where no arc fits does the whole ring
@@ -550,6 +550,12 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   file gives the default), the ring buttons go in an arc beside the thumb button instead, above the bottom row of
   buttons: the action fan. What a real device must show and a headless browser cannot: a double tap on a phone neither zooms the page nor presses a ring button, and the animation is smooth there. A mouse acts at once, as the Mana client's click: on an NPC it talks, on a monster it
   attacks, on a player it opens the player menu, on a floor item it picks it up (its own ring is for later).
+- The HUD, clean: the player card at the top left with the coins under it, the minimap in the very top right corner
+  of the screen (and, under it on a phone, the announcements), the party list under the coins while in a party,
+  the shortcut bar, the chat button and the thumb button. What the me ring offers (sit, bag, equipment, quests,
+  settings, skills, the party window) is not a button of the HUD, on a touch screen and on a computer alike: the
+  thumb button and its me ring reach it by finger or click, and the keys open each window. The face on the thumb
+  button is drawn from a copy of the local player's look standing and facing the camera, whichever way it faces.
 - The thumb button, in a bottom corner of the screen (the right one; the left one with the setting "Thumb button",
   whose default the game file gives), 64 px round, does the most likely thing now and shows its HUD icon and
   label: stand up while sitting; else act on the target (attack a monster, talk to an NPC, open a player's action
@@ -557,7 +563,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   in the last 8 s, before anything lying at its feet; else pick up the nearest floor item (4 tiles at most); else
   talk to an NPC next to the local player (2 tiles at most); else open the me ring (showing the local player's face, drawn from its sprites with its hair, unless the game
   gives a picture for "Me"). It looks again four
-  times a second. A being that leaves the sight, or another one the server tells of under its id, is no longer
+  times a second; pressed again while its me ring shows, it closes it. A being that leaves the sight, or another one the server tells of under its id, is no longer
   the target nor the one answered, and its ring closes. Pressed from the keyboard (Tab, then Enter or Space), the
   ring it opens takes the focus on its first button (the ring is a menu to a screen reader) and gives it back to
   the thumb button when it closes. One on a tablet too. Its edge takes `--action` while it attacks and `--action-pick-up` while it
@@ -1295,8 +1301,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   in blue, a hit on a player in red, the local player's miss in aqua and anyone else's in yellow, a critical
   cycling through the hues, and a dodge (`SMSG_BEING_ACTION` type 11, the struck player's lucky dodge) with its
   own word, drawn like a critical as there. Mana's text bounces and lasts about 2 s; here it keeps rising straight.
-- "Sit"/"Stand" (while sitting, HP recovers twice as fast; walking or taking a hit makes the character stand
-  up), also in the me ring and the thumb button. Other players are seen sitting.
+- Sitting and standing (while sitting, HP recovers twice as fast; walking or taking a hit makes the character
+  stand up), from the me ring, the thumb button (standing up) and the key S. Other players are seen sitting.
 - Particles (`js/particles.js`): an engine that reads the same effect files as the Mana client
   (`graphics/particles/*.xml`, 225 in the base) and moves them with their rules. Today it is used on level up, on
   every hit and critical hit (the hit effect the attacker's weapon or the monster's attack names, `hit-effect-id`
