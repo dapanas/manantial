@@ -3283,7 +3283,7 @@ function releaseKeys() {
   }
   if (x === walk.goal.x && y === walk.goal.y) return;          // where the walk goes already
   const onTheWay = (walk.goal.x - x) * walk.dx >= 0 && (walk.goal.y - y) * walk.dy >= 0;
-  if (onTheWay) world.stopAt({ x, y });
+  if (onTheWay) world.stopAt({ x, y }, walk.goal);
 }
 
 // --- minimap ---------------------------------------------------------------------------------------------
