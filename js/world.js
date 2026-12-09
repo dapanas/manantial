@@ -574,6 +574,7 @@ export class World {
     // The target is a player picked by opening its player menu: a target for spells only, which the attack keys
     // leave alone (they go for a player only when it was picked with a key, Q).
     this.targetForSpells = false;
+    this.lastAttacker = null;      // {id, at}: who last hit the local player, and when (performance.now())
     this.attacking = false;        // the local player is attacking its target
     this.activeNpc = null;         // id of the NPC whose dialog is open
     // Open shop: {npc, mode: 'choose' | 'buy' | 'sell', offer: [{item, price}],
@@ -1977,6 +1978,22 @@ export class World {
     return being;
   }
 
+  /** A being tapped once on a touch screen becomes the target, without acting on it: an attack under way on
+   *  another stops. A player is a target for spells only, as one picked by its player menu. */
+  selectTarget(being) {
+    if (!being || being === this.localPlayer || being.dead) return;
+    if (being.id !== this.target) this._stopAttack();
+    if (this.pendingAction && this.pendingAction.id !== being.id) this.pendingAction = null;
+    this.target = being.id;
+    this.targetForSpells = being.type === 'player';
+  }
+
+  /** A target dropped without stopping anything else: a floor item became the target instead. */
+  dropTarget() {
+    this._stopAttack();
+    this.target = null;
+  }
+
   /** A player picked by opening its player menu becomes the target, unless an attack is under way: a target for
    *  spells only (a spell shortcut names it), marked as any other, which the attack keys leave alone. */
   pickTarget(being) {
@@ -2066,6 +2083,8 @@ export class World {
     if (struck) {
       const toMe = struck === this.localPlayer;
       if (toMe && attacker && attacker.type === 'player' && attacker !== this.localPlayer) this._toldAttack(attacker);
+      // Who hit the local player last: the thumb button answers it for a while.
+      if (toMe && attacker && attacker !== this.localPlayer) this.lastAttacker = { id: attacker.id, at: performance.now() };
       if (struck.sitting) {                                 // a hit gets whoever was sitting back up
         struck.sitting = false;
         if (toMe) this.events.change();

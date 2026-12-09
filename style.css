@@ -79,6 +79,7 @@
   --text-shadow: 0 1px 1px color-mix(in srgb, var(--outline) 60%, transparent);
   --action: var(--accent);
   --action-pick-up: var(--success);
+  --hud-disc-border: color-mix(in srgb, var(--text-on-overlay) 45%, transparent);
   --hp: #c93c3c;
   --mp: #5b9bf5;
   --experience: var(--highlight);
@@ -176,6 +177,10 @@
   /* where the trade request and the party invitation go: under the party's place of the HUD. The code sets it
      as that place moves (main.js, placeCards): part of the layout, not of a theme */
   --cards-top: calc(212px + var(--safe-top));
+  /* the thumb button and the ring buttons (main.js reads the ring buttons' size to place them) */
+  --thumb-size: 64px;
+  --ring-button-width: 64px;
+  --ring-button-height: 84px;
   /* each role's color with its texture over it, as one background (not part of a theme: made of its variables).
      A panel's stops inside its border, where a border picture goes (a panel has no border line of its own);
      what is raised has a border line and no border picture, and its fill goes under that line, as before
@@ -825,7 +830,7 @@ button.danger:active { background: var(--danger-strong); }
 }
 
 #open-chat, #open-bag, #action-sit { background: var(--overlay-hud); }
-#bottom-right { right: 8px; display: flex; gap: 8px; }
+#bottom-right { right: calc(16px + var(--thumb-size)); display: flex; gap: 8px; }
 
 /* Action buttons: provisional until the interface design is chosen. */
 #action-sit { padding: 0 14px; }
@@ -868,11 +873,64 @@ button.danger:active { background: var(--danger-strong); }
 .party-row .dead-mark { flex: none; font: 600 11px/1.2 var(--font-ui); }
 #party-more { font-size: 12px; opacity: 0.8; }
 
-#actions {
-  position: absolute; right: 8px; bottom: calc(66px + var(--safe-bottom)); display: grid; gap: 8px; justify-items: end;
+/* --- thumb button: in a bottom corner, the most likely thing to do now (main.js, drawThumb); the right corner, or
+   the left for the left-handed (the setting thumbSide), where the chat button, the shortcut bar and the chat log
+   make room for it --- */
+#thumb-button {
+  position: absolute; right: 8px; bottom: calc(10px + var(--safe-bottom)); z-index: 2;
+  display: grid; place-items: center; align-content: center; gap: 1px;
+  width: var(--thumb-size); height: var(--thumb-size); min-height: 0; padding: 0;
+  border: 3px solid var(--hud-disc-border); border-radius: 50%;
+  background: var(--hud-fill); color: var(--text-on-hud); text-shadow: var(--hud-text-shadow);
+  image-rendering: var(--texture-rendering);
 }
-#actions button { min-width: 92px; background: color-mix(in srgb, var(--action) 88%, transparent); }
-#action-pick-up { background: color-mix(in srgb, var(--action-pick-up) 88%, transparent) !important; }
+#thumb-button[data-does="attack"] { border-color: var(--action); }
+#thumb-button[data-does="pickUp"] { border-color: var(--action-pick-up); }
+#thumb-button:active { background: var(--hud-surface-pressed); }
+#thumb-label { max-width: calc(var(--thumb-size) - 10px); overflow: hidden; font-size: 10px; font-weight: 700; line-height: 1.1;
+  text-overflow: ellipsis; white-space: nowrap; }
+#game-screen.thumb-left #thumb-button { right: auto; left: 8px; }
+#game-screen.thumb-left #open-chat { left: calc(16px + var(--thumb-size)); }
+#game-screen.thumb-left #bottom-right { right: 8px; }
+#game-screen.thumb-left #shortcut-bar { left: calc(16px + var(--thumb-size)); max-width: calc(100% - 24px - var(--thumb-size)); }
+#game-screen.thumb-left #chat-log { left: calc(16px + var(--thumb-size)); right: 8px; }
+.hud-icon-place { display: grid; place-items: center; width: 32px; height: 32px; }
+.hud-icon { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
+  stroke-linejoin: round; }
+img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixelated; }
+
+/* --- action ring: the ring buttons of a target, around it (or, as the action fan, beside the thumb button); main.js
+   places each (openRing). Each opens in a short animation where it stands, a tap counting from its first frame;
+   none where the device asks for reduced motion. --- */
+#action-ring { position: absolute; inset: 0; z-index: 7; pointer-events: none; }
+.ring-button {
+  position: absolute; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  width: var(--ring-button-width); min-height: var(--ring-button-height); padding: 0;
+  background: none; color: var(--text-on-overlay); font-weight: 700; pointer-events: auto;
+  animation: ring-open 0.14s ease-out;
+}
+.ring-button:active { background: none; }
+.ring-disc {
+  display: grid; place-items: center; width: 52px; height: 52px; border: 3px solid var(--hud-disc-border);
+  border-radius: 50%; background: var(--hud-fill); color: var(--text-on-hud); image-rendering: var(--texture-rendering);
+}
+.ring-button[data-does="attack"] .ring-disc { border-color: var(--action); }
+.ring-button[data-does="pickUp"] .ring-disc { border-color: var(--action-pick-up); }
+.ring-button:active .ring-disc { background: var(--hud-surface-pressed); }
+.ring-label { max-width: 100%; font-size: 12px; line-height: 1.15; text-align: center; overflow-wrap: anywhere;
+  text-shadow: 0 0 2px var(--outline), 0 0 2px var(--outline), 0 1px 2px var(--outline);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* The me ring's face, in its middle, over the local player: no button (a tap there goes to the map). */
+.ring-face { position: absolute; width: 40px; height: 40px; margin: -20px 0 0 -20px; border: 3px solid var(--hud-disc-border);
+  border-radius: 50%; background: var(--hud-fill); image-rendering: pixelated; pointer-events: none;
+  animation: ring-open 0.14s ease-out; }
+/* Each grows where it stands, never passing over the ring's middle, where the finger that opened it is. */
+@keyframes ring-open {
+  from { opacity: 0.3; transform: scale(0.75); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ring-button, .ring-face { animation: none; }
+}
 
 #open-chat { left: 8px; }
 
@@ -1252,6 +1310,13 @@ button.danger:active { background: var(--danger-strong); }
 #setting-zoom-reset { padding: 0 14px; }
 #setting-zoom button:disabled { opacity: 0.4; }
 #settings #setting-zoom-value { min-width: 5.5em; text-align: center; color: var(--text); font-weight: 600; }
+/* A setting of a few words: one button each, the chosen one pressed. */
+.setting-choice { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 10px; min-height: 48px;
+  padding: 2px 0; border-top: 1px solid var(--border); }
+.setting-choice > span:first-child { flex: 1 1 auto; }
+.setting-choices { display: flex; gap: 4px; }
+.setting-choice button { min-height: 44px; padding: 0 12px; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
+.setting-choice button[aria-pressed="true"] { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
 #settings-sound-note { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--accent-surface); color: var(--accent-strong); font-size: 14px; }
 .settings-help { margin: 8px 0 0; color: var(--text-muted); font-size: 13px; }
 #settings-session { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 2px solid var(--border); }

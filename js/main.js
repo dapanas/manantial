@@ -26,6 +26,8 @@ import { IgnoreList } from './ignored.js';
 import { Sound } from './audio.js';
 import { Settings, ZOOM_STEPS_IN } from './settings.js';
 import { theme, readTheme, rainbow, PICTURES, pictureAddress, placePictures } from './theme.js';
+import { ringButtons, thumbChoice } from './hud-actions.js';
+import { plainIcon, HUD_ICON_NAMES } from './hud-icons.js';
 import { MinimapView, layOutNames } from './minimap-view.js';
 import { VersionCheck, pageVersion } from './version.js';
 import { installSteps, isInstalledApp, installedModeQueries, InstallNotNow, installPrompt } from './install.js';
@@ -347,6 +349,7 @@ async function loadGame() {
   $('settings-sound-note').hidden = sound.supported;
   gameLicense = readGameLicense(game);
   gameLandmarks = readLandmarks(game.landmarks);
+  readHud(game.hud);
   news.gameFile = gameNewsFile(game.news);
   news.fromUpdateHost = game.updateHostNews !== false;
   if (game.news !== undefined && !news.gameFile) console.warn('game.json: news must be a path inside the game\'s folder');
@@ -2287,7 +2290,8 @@ function frame(now) {
     if (!$('equipment').hidden) drawEquipmentPreview();
     world.map.buildMinimap(MINIMAP_SLICE_MS);
     drawMinimap(now);
-    drawActions(now);
+    drawThumb(now);
+    placeRing();
     drawDeathCard();
     drawPartyList(now);
     updateHoverCard(now);
@@ -2447,8 +2451,8 @@ function draw(ms) {
   for (const being of world.beings.values()) toRow(Math.floor((being.py - 1) / TILE), { being, order: being.py });
 
   let markerDrawn = false;
-  const target = world.beings.get(world.target);
-  let targetDrawn = !target || target.dead || target === world.localPlayer;
+  const target = markedTarget();
+  let targetDrawn = !target;
   map.draw(ctx, view, (row) => {
     if (walkMarker && !markerDrawn && row >= walkMarker.y) { drawWalkMarker(ms); markerDrawn = true; }
     if (!targetDrawn && row >= Math.floor((target.py - 1) / TILE)) { drawTargetMarker(target); targetDrawn = true; }
@@ -2991,6 +2995,7 @@ function hideWindows() {
 
 /** Escape: closes the item card, the window on top, the chat, the shop or the enlarged minimap, in that order. */
 function closeTopWindow() {
+  if (actionRing.open) { closeRing(); return true; }
   if (closeLinkCard()) return true;        // the item card, over everything
   if (!$('trade').hidden) return false;    // the trade window's own keys (tradeKeys) handle it
   if (!$('storage').hidden) return false;  // and the storage window's (storageKeys)
@@ -3758,7 +3763,7 @@ function setUpTouches() {
     if (!finger || finger.id !== e.pointerId) return;
     const wasGuiding = finger.guiding;
     finger = null;
-    if (!wasGuiding) onTap(e.clientX, e.clientY);
+    if (!wasGuiding) onTap(e.clientX, e.clientY, e.pointerType);
   });
   canvas.addEventListener('pointercancel', (e) => {
     liftTouch(e.pointerId);
@@ -3814,7 +3819,9 @@ function thingAt(clientX, clientY, minimum, self = false) {
   for (const being of world.beings.values()) {
     if ((being === world.localPlayer && !self) || being.dead) continue;
     const c = being.sprite ? being.boundsInto({}) : { x: -16, y: -32, width: 32, height: 32 };
-    const width = Math.max(c.width, minimum), height = Math.max(c.height, minimum);
+    // The local player counts only where it is drawn: a tap beside it, on the next tile, walks there.
+    const least = being === world.localPlayer ? 0 : minimum;
+    const width = Math.max(c.width, least), height = Math.max(c.height, least);
     const cx = being.px + c.x + c.width / 2, cy = being.py + c.y + c.height / 2;
     if (Math.abs(x - cx) <= width / 2 && Math.abs(y - cy) <= height / 2) {
       const d = Math.hypot(x - cx, y - cy);
@@ -3831,14 +3838,28 @@ function thingAt(clientX, clientY, minimum, self = false) {
   return null;
 }
 
-function onTap(clientX, clientY) {
+/**
+ * A tap on the map. A finger (or a pen): a first tap on a being or a floor item makes it the target and does nothing
+ * else; a second tap on the target opens its action ring; on the local player, the me ring; elsewhere, a walk there.
+ * While a ring shows, a tap anywhere on the map only closes it (a tap on its target right after it opened, the other
+ * half of a double tap, leaves it). A mouse acts at once, as the Mana client's click.
+ */
+function onTap(clientX, clientY, pointerType = 'touch') {
+  if (ringShown()) {
+    const thing = world ? thingAt(clientX, clientY, (MIN_TOUCH_SIZE * (window.devicePixelRatio || 1)) / zoom, true) : null;
+    if (!(performance.now() - actionRing.openedAt < RING_DEAF_MS && thing && sameTarget(targetOfThing(thing), actionRing.target))) {
+      closeRing();
+    }
+    return;
+  }
   if (world && deadRefusal()) return;
   if (!world || !world.canAct()) return;
+  if (pointerType !== 'mouse') { pickByTouch(clientX, clientY); return; }
   const dpr = window.devicePixelRatio || 1;
   const minimum = (MIN_TOUCH_SIZE * dpr) / zoom;  // minimum side of anything tappable, in map pixels
   const thing = thingAt(clientX, clientY, minimum);
-  // Someone: another player opens the player menu (what can be done with it); an NPC talks, a monster is
-  // attacked. A floor item is picked up. Otherwise, walk there.
+  // A click on someone: another player opens the player menu (what can be done with it); an NPC talks, a monster
+  // is attacked. A floor item is picked up. Otherwise, walk there.
   if (thing && thing.being) {
     if (thing.being.type === 'player') openPlayerMenu(thing.being);
     else world.tapBeing(thing.being);
@@ -3848,6 +3869,397 @@ function onTap(clientX, clientY) {
   const { x, y } = toMap(clientX, clientY);
   const destination = world.goTo(Math.floor(x / TILE), Math.floor(y / TILE));
   if (destination) walkMarker = { x: destination.x, y: destination.y, age: 0 };
+}
+
+// --- action ring and thumb button ------------------------------------------------------------------------
+// On a touch screen a first tap makes a being or a floor item the target, a second opens its action ring: the ring
+// buttons of what can be done with it (hud-actions.js chooses them), around it or, as the action fan, beside the
+// thumb button (the setting actionPlacement). The thumb button, in a bottom corner, does the most likely thing.
+// Nothing lies under the finger that opened a ring: its target stays clear in the middle, so the other half of a
+// double tap presses nothing, and the ring takes taps from its first frame.
+
+const RING_DEAF_MS = 400;        // a tap on the target this soon after its ring opened leaves the ring alone
+const RING_MARGIN = 4;           // CSS px a ring keeps from the screen's edges
+const RING_GAP = 4;              // CSS px between two ring buttons
+const FAN_RADII = [104, 184, 264, 344, 424, 504];   // the arcs the action fan fills, from the thumb button's middle out
+const FAN_FROM = 33;             // degrees above the horizontal the action fan starts, clear of the bottom row
+const THUMB_EVERY_MS = 250;      // how often the thumb button looks again at what it would do
+const FACE_SIZE = 32;            // map pixels of the local player's drawing the face shows, square
+
+let touchItem = null;            // the floor item that is the target (its id), or null: the server knows nothing of it
+let touchMe = false;             // the local player was tapped once: a second tap opens the me ring
+let hudIcons = {};               // the game's HUD icons: {name: address}
+let hudDefaults = {};            // what the game file said of the HUD's settings (and took)
+const actionRing = { open: false, target: null, mode: 'ring', openedAt: 0, centre: null, buttons: [], anchor: null };
+let thumbNextTime = 0;
+let thumbShown = '';             // what the thumb button shows: does, and the icon's name
+let thumbChoiceNow = { does: 'me', target: { kind: 'me' } };
+
+/** The game file's "hud": the defaults of the HUD's settings and the game's HUD icons, inside its folder. */
+function readHud(hud) {
+  hudIcons = {};
+  hudDefaults = settings.setGameDefaults(hud && typeof hud === 'object' ? hud : {});
+  const icons = hud && typeof hud.icons === 'object' && hud.icons ? hud.icons : {};
+  for (const [name, path] of Object.entries(icons)) {
+    if (!HUD_ICON_NAMES.includes(name) && name !== 'unignore') {
+      console.warn(`game.json: hud.icons names ${name}, which is no HUD icon of the client`);
+    } else if (typeof path !== 'string' || !/^[\w./-]+\.(png|webp|gif|svg)$/i.test(path) || path.includes('..') || path.startsWith('/')) {
+      console.warn(`game.json: hud.icons.${name} must be a picture inside the game's folder`);
+    } else hudIcons[name] = new URL(`game/${path}`, document.baseURI).href;
+  }
+}
+
+/** The picture of a HUD icon: the game's, else the client's. */
+function hudIcon(name) {
+  const address = hudIcons[name] || (name === 'unignore' ? hudIcons.ignore : null);
+  if (!address) return plainIcon(name === 'unignore' ? 'ignore' : name);
+  const img = document.createElement('img');
+  img.className = 'hud-icon';
+  img.alt = '';
+  img.src = address;
+  return img;
+}
+
+/** The target as the touch screen sees it: {kind, id, being}, or null. */
+function touchTarget() {
+  if (!world) return null;
+  if (touchMe) return { kind: 'me' };
+  if (touchItem !== null) {
+    if (world.floorItems.has(touchItem)) return { kind: 'floorItem', id: touchItem };
+    touchItem = null;
+  }
+  const being = world.beings.get(world.target);
+  if (!being || being.dead || being === world.localPlayer) return null;
+  return { kind: being.type, id: being.id, being };
+}
+
+function sameTarget(a, b) {
+  return !!a && !!b && a.kind === b.kind && (a.kind === 'me' || a.id === b.id);
+}
+
+/** What thingAt found, as a touch target. */
+function targetOfThing(thing) {
+  if (thing.floorItem !== undefined) return { kind: 'floorItem', id: thing.floorItem };
+  if (thing.being === world.localPlayer) return { kind: 'me' };
+  return { kind: thing.being.type, id: thing.being.id, being: thing.being };
+}
+
+/** What the target marker is drawn under: a being, the local player picked once, or a floor item's tile. */
+function markedTarget() {
+  const target = touchTarget();
+  if (!target) return null;
+  if (target.kind === 'me') return world.localPlayer;
+  if (target.kind === 'floorItem') {
+    const item = world.floorItems.get(target.id);
+    return { px: item.x * TILE + TILE / 2, py: (item.y + 1) * TILE };
+  }
+  return target.being;
+}
+
+/** A finger's tap on the map, with no ring showing: picks, opens a ring, or walks. */
+function pickByTouch(clientX, clientY) {
+  const dpr = window.devicePixelRatio || 1;
+  const thing = thingAt(clientX, clientY, (MIN_TOUCH_SIZE * dpr) / zoom, true);
+  if (!thing) {
+    touchMe = false;
+    const { x, y } = toMap(clientX, clientY);
+    const destination = world.goTo(Math.floor(x / TILE), Math.floor(y / TILE));
+    if (destination) walkMarker = { x: destination.x, y: destination.y, age: 0 };
+    return;
+  }
+  const target = targetOfThing(thing);
+  if (sameTarget(target, touchTarget())) { openRing(target); return; }
+  pickTouchTarget(target);
+}
+
+/** Makes something the target, as a first tap does. */
+function pickTouchTarget(target) {
+  touchMe = target.kind === 'me';
+  if (target.kind === 'me') return;
+  if (target.kind === 'floorItem') {
+    world.dropTarget();
+    touchItem = target.id;
+    return;
+  }
+  touchItem = null;
+  world.selectTarget(target.being);
+}
+
+function ringShown() { return actionRing.open; }
+
+/** The screen point a target's ring goes around: where its being is tapped (its middle), or its floor item's tile. */
+function ringCentre(target) {
+  if (target.kind === 'me') return testScreenPoint(world.localPlayer.px, world.localPlayer.py - 14);
+  if (target.kind === 'floorItem') {
+    const item = world.floorItems.get(target.id);
+    return item ? testScreenPoint(item.x * TILE + TILE / 2, item.y * TILE + TILE / 2) : null;
+  }
+  const being = world.beings.get(target.id);
+  return being ? testScreenPoint(being.px, being.py - 14) : null;
+}
+
+/** The ring buttons' size, from the style sheet's layout variables. */
+function ringButtonSize() {
+  const style = getComputedStyle(document.documentElement);
+  return { width: parseFloat(style.getPropertyValue('--ring-button-width')) || 64,
+    height: parseFloat(style.getPropertyValue('--ring-button-height')) || 84 };
+}
+
+function boxesMeet(a, b) {
+  return a.x < b.x + b.width + RING_GAP && b.x < a.x + a.width + RING_GAP && a.y < b.y + b.height + RING_GAP && b.y < a.y + a.height + RING_GAP;
+}
+
+/** Where the ring buttons go around a point: on a circle wide enough that none meets another nor covers the
+ *  point, the first at the top, going clockwise. Boxes relative to the point. */
+function ringLayout(n, size) {
+  const angles = n === 1 ? [-90] : n === 2 ? [-150, -30] : Array.from({ length: n }, (_, i) => -90 + (360 * i) / n);
+  const centreClear = Math.hypot(size.width / 2, size.height / 2) + 6;
+  for (let radius = Math.max(56, centreClear); ; radius += 4) {
+    const boxes = angles.map((a) => {
+      const r = (a * Math.PI) / 180;
+      return { x: Math.cos(r) * radius - size.width / 2, y: Math.sin(r) * radius - size.height / 2, width: size.width, height: size.height };
+    });
+    const clear = boxes.every((b, i) => !(b.x < 0 && b.x + b.width > 0 && b.y < 0 && b.y + b.height > 0)
+      && boxes.every((other, j) => j <= i || !boxesMeet(b, other)));
+    if (clear || radius > 400) return boxes;
+  }
+}
+
+/** Where the action fan's buttons go: along arcs around the thumb button's middle, from the side away from the
+ *  screen's edge up, each clear of the others, of the thumb button and of the screen's edges. Boxes in screen px. */
+function fanLayout(n, size, thumb, left) {
+  const middle = { x: thumb.left + thumb.width / 2, y: thumb.top + thumb.height / 2 };
+  const thumbBox = { x: thumb.left, y: thumb.top, width: thumb.width, height: thumb.height };
+  const placed = [];
+  for (const radius of FAN_RADII) {
+    // From above the bottom row of buttons (the thumb button's own row is the HUD's) up to straight above it.
+    for (let step = FAN_FROM; step <= 90 && placed.length < n; step += 3) {
+      const angle = ((left ? 360 - step : 180 + step) * Math.PI) / 180;
+      const box = { x: middle.x + Math.cos(angle) * radius - size.width / 2, y: middle.y + Math.sin(angle) * radius - size.height / 2,
+        width: size.width, height: size.height };
+      if (box.x < RING_MARGIN || box.y < RING_MARGIN || box.x + box.width > innerWidth - RING_MARGIN
+        || box.y + box.height > innerHeight - RING_MARGIN) continue;
+      if (boxesMeet(box, thumbBox) || placed.some((other) => boxesMeet(box, other))) continue;
+      placed.push(box);
+    }
+  }
+  return placed;
+}
+
+/** Opens a target's action ring (or fan). centreAt: a screen point to open it at instead of its target's. */
+function openRing(target, centreAt = null) {
+  if (!world) return;
+  const does = ringButtons(target, world, { skills: skillsDescribed(),
+    ignored: target.kind === 'player' && !!ignored && ignored.has(target.being.name) });
+  if (!does.length) return;
+  closeLinkCard();
+  const mode = settings.get('actionPlacement');
+  const ring = $('action-ring');
+  const name = target.kind === 'me' ? '' : target.kind === 'floorItem'
+    ? data.item(world.floorItems.get(target.id).item).name : target.being.name || '';
+  ring.setAttribute('aria-label', target.kind === 'me' ? t('ring.titleMe') : t('ring.title', { name }));
+  const buttons = does.map((what) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ring-button';
+    button.dataset.does = what;
+    button.setAttribute('role', 'menuitem');
+    const disc = document.createElement('span');
+    disc.className = 'ring-disc';
+    disc.append(hudIcon(what));
+    const label = document.createElement('span');
+    label.className = 'ring-label';
+    label.textContent = t(`ring.${what}`);
+    button.append(disc, label);
+    button.addEventListener('click', () => pressRing(what));
+    return button;
+  });
+  const parts = [...buttons];
+  if (target.kind === 'me') {
+    const face = document.createElement('canvas');
+    face.className = 'ring-face';
+    drawFace(face);
+    parts.push(face);
+  }
+  ring.replaceChildren(...parts);
+  Object.assign(actionRing, { open: true, target, mode, openedAt: performance.now(), centre: null, buttons, anchor: centreAt });
+  ring.hidden = false;
+  placeRing(true);
+  touchMe = false;
+}
+
+/** Puts the ring's buttons where they go now: around its target, which may walk (or around its fixed point), kept
+ *  inside the screen; the fan beside the thumb button. Every frame; it moves only what changed. */
+function placeRing(fresh = false) {
+  if (!actionRing.open) return;
+  const target = actionRing.target;
+  // What it was about went away, or acting is not possible now (a dialog, a death): the ring closes.
+  if (!world || !world.canAct() || (target.kind === 'floorItem' && !world.floorItems.has(target.id))
+    || ((target.kind === 'monster' || target.kind === 'npc' || target.kind === 'player')
+      && (!world.beings.has(target.id) || world.beings.get(target.id).dead))) {
+    closeRing();
+    return;
+  }
+  const size = ringButtonSize();
+  let boxes, centre;
+  if (actionRing.mode === 'fan') {
+    if (!fresh) return;
+    const thumb = $('thumb-button').getBoundingClientRect();
+    boxes = fanLayout(actionRing.buttons.length, size, thumb, settings.get('thumbSide') === 'left');
+    centre = { x: thumb.left + thumb.width / 2, y: thumb.top + thumb.height / 2 };
+  } else {
+    const at = actionRing.anchor || ringCentre(target);
+    if (!at) return;
+    if (!fresh && actionRing.centre && Math.abs(at.x - actionRing.centre.x) < 0.5 && Math.abs(at.y - actionRing.centre.y) < 0.5) return;
+    actionRing.centre = { x: at.x, y: at.y };
+    const around = ringLayout(actionRing.buttons.length, size);
+    // Kept inside the screen: the whole ring slides as little as it must.
+    const left = Math.min(...around.map((b) => b.x)), right = Math.max(...around.map((b) => b.x + b.width));
+    const top = Math.min(...around.map((b) => b.y)), bottom = Math.max(...around.map((b) => b.y + b.height));
+    const x = Math.min(Math.max(at.x, RING_MARGIN - left), innerWidth - RING_MARGIN - right);
+    const y = Math.min(Math.max(at.y, RING_MARGIN - top), innerHeight - RING_MARGIN - bottom);
+    centre = { x, y };
+    boxes = around.map((b) => ({ ...b, x: b.x + x, y: b.y + y }));
+  }
+  actionRing.buttons.forEach((button, i) => {
+    const box = boxes[i];
+    button.hidden = !box;
+    if (!box) return;
+    button.style.left = `${box.x}px`;
+    button.style.top = `${box.y}px`;
+  });
+  const face = $('action-ring').querySelector('.ring-face');
+  if (face) { face.style.left = `${centre.x}px`; face.style.top = `${centre.y}px`; }
+}
+
+function closeRing() {
+  if (!actionRing.open) return;
+  actionRing.open = false;
+  actionRing.buttons = [];
+  $('action-ring').hidden = true;
+  $('action-ring').replaceChildren();
+}
+
+/** A ring button pressed: does what it says to the ring's target, then the ring closes. */
+function pressRing(what) {
+  const target = actionRing.target;
+  closeRing();
+  if (!world || !target) return;
+  if (target.kind === 'me') { doForMe(what); return; }
+  if (target.kind === 'floorItem') {
+    const item = world.floorItems.get(target.id);
+    if (!item) return;
+    if (what === 'pickUp') world.tapFloorItem(target.id);
+    else if (what === 'look') openLinkCard(String(item.item));
+    return;
+  }
+  const being = world.beings.get(target.id);
+  // The id must still be the being the ring was about (an id is reused once its being leaves the sight).
+  if (!being || being.dead || being !== target.being) { showNotice(t('trade.notNear', { name: target.being.name || '' })); return; }
+  if (what === 'attack') {
+    if (being.type === 'player') { if (!world.attackPlayer(being)) showNotice(t('playerMenu.cannotAttack', { name: being.name })); }
+    else world.tapBeing(being);
+  } else if (what === 'talk') world.tapBeing(being);
+  else if (what === 'look') {
+    if (being.type === 'player') openPlayerMenu(being);
+    else openLinkCard(`m${being.species}`);
+  } else if (what === 'whisper') openWhisperTab(being.name);
+  else if (what === 'trade') world.trade.request(being);
+  else if (what === 'partyInvite') world.party.invite(being);
+  else if (what === 'ignore' || what === 'unignore') { if (ignored) setIgnored(being.name, what === 'ignore'); }
+}
+
+/** What a button of the me ring does: the local player's own things. */
+function doForMe(what) {
+  if (what === 'sit' || what === 'stand') { if (!deadRefusal()) world.toggleSit(); return; }
+  if (what === 'emotes') { hideWindows(); openChat(false); showEmotes(true); return; }
+  if (panelInTheWay()) return;
+  const windows = { bag: ['bag', drawBag], equipment: ['equipment', openedEquipment], skills: ['skills', openedSkills],
+    status: ['status', drawStatus], quests: ['quests', drawQuests], settings: ['settings', drawSettings] };
+  if (windows[what]) {
+    if (!$('chat').hidden) closeChat();
+    openWindow(...windows[what]);
+  }
+}
+
+/** Draws the local player's face into a canvas: the top of its drawing, hair included, as it stands now. */
+function drawFace(canvasElement) {
+  const me = world && world.localPlayer;
+  const scale = 2;
+  canvasElement.width = FACE_SIZE * scale;
+  canvasElement.height = FACE_SIZE * scale;
+  const g = canvasElement.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  g.clearRect(0, 0, canvasElement.width, canvasElement.height);
+  if (!me || !me.sprite) return false;
+  const top = me.drawingTop() ?? -48;
+  g.setTransform(scale, 0, 0, scale, scale * (FACE_SIZE / 2 - me.px), scale * (2 - (me.py + top)));
+  me.draw(g);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  return true;
+}
+
+/** Whether a canvas holds any painted pixel. */
+function painted(canvasElement) {
+  if (!canvasElement.width) return false;
+  const pixels = canvasElement.getContext('2d').getImageData(0, 0, canvasElement.width, canvasElement.height).data;
+  for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) return true;
+  return false;
+}
+
+/** The thumb button: what it does now, its icon and its label, looked at a few times a second. */
+function drawThumb(now) {
+  if (now < thumbNextTime) return;
+  thumbNextTime = now + THUMB_EVERY_MS;
+  thumbChoiceNow = thumbChoice(world, touchTarget(), now);
+  const does = thumbChoiceNow.does;
+  const icon = does === 'ring' ? 'look' : does;
+  const button = $('thumb-button');
+  const label = t(does === 'ring' ? 'ring.look' : `ring.${does}`);
+  const shown = `${does}:${icon}:${label}`;
+  if (shown === thumbShown && does !== 'me') return;
+  thumbShown = shown;
+  button.dataset.does = does;
+  button.setAttribute('aria-label', t('thumb.title', { action: label }));
+  $('thumb-label').textContent = label;
+  let picture;
+  if (does === 'me' && !hudIcons.me) {
+    // The local player's own face, drawn from its sprites; the client's icon until they have loaded.
+    const face = $('thumb-icon').querySelector('canvas.hud-icon') || document.createElement('canvas');
+    face.className = 'hud-icon';
+    picture = drawFace(face) ? face : plainIcon('me');
+  } else picture = hudIcon(icon);
+  if ($('thumb-icon').firstChild !== picture) $('thumb-icon').replaceChildren(picture);
+}
+
+/** The thumb button pressed: what it does now. */
+function pressThumb() {
+  if (!world || deadRefusal() || !world.canAct()) return;
+  const { does, target } = thumbChoice(world, touchTarget());
+  closeRing();
+  if (does === 'stand') { world.toggleSit(); return; }
+  if (does === 'me') { openRing({ kind: 'me' }); return; }
+  if (does === 'pickUp') { world.tapFloorItem(target.id); return; }
+  const being = target && target.being;
+  if (!being) return;
+  if (does === 'ring') { openRing(target); return; }
+  if (does === 'talk') { world.tapBeing(being); return; }
+  if (does === 'attack') {
+    world.selectTarget(being);
+    if (being.type === 'player') world.attackPlayer(being);
+    else world.tapBeing(being);
+  }
+}
+
+function setUpThumb() {
+  $('thumb-button').addEventListener('click', pressThumb);
+  // A touch or a click anywhere but the ring (the map closes it in onTap) puts the ring away: what was pressed then
+  // does its own thing.
+  window.addEventListener('pointerdown', (e) => {
+    if (!actionRing.open || !(e.target instanceof Element)) return;
+    if (e.target.closest('#action-ring') || e.target === canvas) return;
+    closeRing();
+  }, { capture: true });
 }
 
 // --- hover card ------------------------------------------------------------------------------------------
@@ -4008,9 +4420,11 @@ function createButton(text, action, className = '') {
 function updateButtons() {
   const free = $('dialog').hidden && $('chat').hidden && $('shop').hidden && $('trade').hidden
     && $('storage').hidden && WINDOWS.every((id) => $(id).hidden);
-  for (const id of ['open-chat', 'bottom-right', 'quests-row', 'open-settings', 'actions', 'minimap']) {
+  for (const id of ['open-chat', 'bottom-right', 'quests-row', 'open-settings', 'thumb-button', 'minimap']) {
     $(id).hidden = !free;
   }
+  if (!free) closeRing();
+  $('game-screen').classList.toggle('thumb-left', settings.get('thumbSide') === 'left');
   $('minimap').setAttribute('aria-expanded', String(minimapOpen()));
   const beside = !$('bag').hidden && BESIDE_BAG.some((id) => !$(id).hidden);
   $('game-screen').classList.toggle('beside-bag', beside);
@@ -4042,24 +4456,9 @@ function updateButtons() {
   $('open-skills').hidden = !free || !skillsDescribed();
 }
 
-// --- one-tap actions -------------------------------------------------------------------------------------
-// "Attack" and "Pick up" appear only when there is someone or something for them: they spare aiming the finger
-// at something small.
-
-let actionsNextTime = 0;
-
-function drawActions(now) {
-  if (now < actionsNextTime) return;
-  actionsNextTime = now + 250;
-  const canAct = world.canAct();
-  $('action-attack').hidden = !canAct || !world.nearestMonster();
-  $('action-pick-up').hidden = !canAct || world.nearestFloorItem() === null;
-}
-
 function setUpActions() {
-  $('action-attack').addEventListener('click', () => world.attackNearest());
-  $('action-pick-up').addEventListener('click', () => world.pickUpNearest());
   $('action-sit').addEventListener('click', () => { if (!deadRefusal()) world.toggleSit(); });
+  setUpThumb();
 }
 
 // --- character status ------------------------------------------------------------------------------------
@@ -4165,7 +4564,15 @@ function drawSettings() {
   }
   $('settings-sound-note').hidden = sound.supported;
   drawZoomSetting();
+  for (const [group, name] of SETTING_CHOICES) {
+    for (const button of $(group).querySelectorAll('button[data-choice]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.choice === settings.get(name)));
+    }
+  }
 }
+
+// The settings of a few words: their group in the settings window, one button per word.
+const SETTING_CHOICES = [['setting-placement', 'actionPlacement'], ['setting-thumb', 'thumbSide']];
 
 /** The zoom row of the settings window: the step shown on this screen ("Automatic" for 0), its buttons off at
  *  the screen's limits and Reset off at 0. */
@@ -4192,6 +4599,7 @@ function changeSetting(name, value) {
   if (name === 'keepWhispers' && keptWhispers) {
     if (settings.get('keepWhispers')) { saveKeptWhispers(); keptWhispers.flush(); } else keptWhispers.forget();
   }
+  if (name === 'thumbSide' || name === 'actionPlacement') { closeRing(); updateButtons(); }
   drawSettings();
 }
 
@@ -4208,6 +4616,11 @@ function setUpSettings() {
   $('setting-zoom-in').addEventListener('click', () => chooseZoom(zoomGoal + 1));
   $('setting-zoom-out').addEventListener('click', () => chooseZoom(zoomGoal - 1));
   $('setting-zoom-reset').addEventListener('click', () => chooseZoom(zoomLimits.automatic));
+  for (const [group, name] of SETTING_CHOICES) {
+    for (const button of $(group).querySelectorAll('button[data-choice]')) {
+      button.addEventListener('click', () => changeSetting(name, button.dataset.choice));
+    }
+  }
   $('change-character').addEventListener('click', changeCharacter);
   $('log-out').addEventListener('click', logOut);
 }
@@ -7620,7 +8033,7 @@ const TEST_TYPES = { player: 'player', npc: 'npc', monster: 'monster' };
 const TEST_CONTROLS = {
   bag: 'open-bag', closeBag: 'close-bag', status: 'player-card', hpBar: 'hp-bar', mpBar: 'mp-bar', experienceBar: 'experience-bar', closeStatus: 'close-status', statusIcons: 'status-icons',
   quests: 'open-quests', closeQuests: 'close-quests', chat: 'open-chat', sit: 'action-sit',
-  attack: 'action-attack', pickUp: 'action-pick-up', minimap: 'minimap', minimapWindow: 'minimap-window', minimapMap: 'minimap-map',
+  minimap: 'minimap', minimapWindow: 'minimap-window', minimapMap: 'minimap-map',
   closeMinimap: 'close-minimap', minimapZoomIn: 'minimap-zoom-in', minimapZoomOut: 'minimap-zoom-out',
   minimapCentre: 'minimap-centre', minimapInfo: 'minimap-info', closeShop: 'close-shop',
   shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', shopLess: 'shop-less', overlayButton: 'overlay-button',
@@ -7658,6 +8071,8 @@ const TEST_CONTROLS = {
   tradeAdd: 'trade-add', tradeCoins: 'trade-coins-input', tradeCoinsSet: 'trade-coins-set', tradeConfirm: 'trade-confirm',
   tradeAgree: 'trade-agree', tradeCancel: 'trade-cancel', closeTrade: 'close-trade', tradeRequestText: 'trade-request-text',
   newVersion: 'new-version', newVersionReload: 'new-version-reload', newVersionLater: 'new-version-later',
+  thumb: 'thumb-button', actionRing: 'action-ring', settingPlacementRing: 'setting-placement-ring',
+  settingPlacementFan: 'setting-placement-fan', settingThumbLeft: 'setting-thumb-left', settingThumbRight: 'setting-thumb-right',
   keysWindow: 'keys', deathCard: 'death-card', deathRespawn: 'death-respawn', deathConfirm: 'death-confirm',
   deathCancel: 'death-cancel', cards: 'cards', dialogWindow: 'dialog', shopWindow: 'shop', tradeWindow: 'trade',
   chatWindow: 'chat', bagWindow: 'bag', statusWindow: 'status', questsWindow: 'quests', settingsWindow: 'settings',
@@ -7676,7 +8091,7 @@ const TEST_CONTROLS = {
 const TEST_LISTS = {
   serverOption: '#server-list .server-option', gameWorld: '#game-world-list button',
   dialogButton: '#dialog-buttons button', newsLink: '#news-body button.news-link', shopItem: '#shop-slots button', shopConfirm: '#shop-buttons button',
-  bagItem: '#bag-slots button', bagButton: '#bag-buttons button', statButton: '.stat button', notice: '#notices .notice',
+  ringButton: '#action-ring .ring-button', bagItem: '#bag-slots button', bagButton: '#bag-buttons button', statButton: '.stat button', notice: '#notices .notice',
   chatLine: '#chat-history li', chatTab: '#chat-tabs .chat-tab-name', chatLink: '#chat-history .text-link',
   dialogLink: '#dialog-text .text-link', questLink: '#quests-list .text-link', emote: '#emote-list button', onlinePlayer: '#chat-online-list button', creationColor: '#creation-colors button',
   characterCard: '#selection-list button', tradeBagItem: '#trade-bag button',
@@ -7888,6 +8303,7 @@ window.webClient = {
       experience: s.experience, statPoints: s.statPoints, sitting: me.sitting, moving: me.isMoving(),
       jobLevel: s.jobLevel, jobExperience: s.jobExperience, nextJobExperience: s.nextJobExperience,
       skillPoints: world.skills.points, attackRange: world.attackRange,
+      pendingAction: world.pendingAction ? world.pendingAction.type : null,
       statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0, equipmentGlows: testEquipmentGlows(me),
       weight: s.weight, maxWeight: s.maxWeight,
       stats: Object.fromEntries(Object.entries(s.stats).map(([name, stat]) => [name, stat.base])) };
@@ -8059,7 +8475,7 @@ window.webClient = {
         active: !!row.querySelector('.skill-active'), selected: row.classList.contains('selected'),
         spell: toggle ? toggle.textContent : null, icon: !!icon && icon.dataset.drawn === '1' };
     });
-    return { open: !$('skills').hidden, tabs: tabs.map((b) => b.textContent),
+    return { open: !$('skills').hidden, described: skillsDescribed(), tabs: tabs.map((b) => b.textContent),
       tab: Math.max(0, tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true')), rows,
       points: world ? world.skills.points : 0, pointsText: $('skills-points').textContent, jobText: $('skills-job').textContent,
       raiseText: $('skills-raise').textContent, canRaise: !$('skills-raise').disabled,
@@ -9004,7 +9420,53 @@ window.webClient = {
   settings: () => settings.all(),
   /** Forgets that a setting which follows the device was chosen (smoothCamera): it is again what the device
    *  asks for, as for a person who never touched its switch. */
-  forgetSetting: (name) => { settings.forget(name); drawSettings(); },
+  forgetSetting: (name) => { settings.forget(name); closeRing(); updateButtons(); drawSettings(); },
+  /** The action ring or fan: whether it is open, as a ring around its target or a fan beside the thumb button
+   *  (mode), its target ({kind, id}), its buttons in the order of ringButton:N ({does, label, icon: the address
+   *  of the game's picture, or null for the client's}), whether they open with their animation (animated), and
+   *  for the me ring whether its face is drawn from the local player's sprites (face). */
+  ring: () => {
+    const buttons = actionRing.open ? actionRing.buttons : [];
+    const first = buttons[0];
+    const face = $('action-ring').querySelector('.ring-face');
+    return { open: actionRing.open, mode: actionRing.mode,
+      target: actionRing.open ? { kind: actionRing.target.kind, id: actionRing.target.id ?? null } : null,
+      buttons: buttons.map((b) => ({ does: b.dataset.does, label: b.querySelector('.ring-label').textContent,
+        icon: b.querySelector('img')?.src ?? null })),
+      animated: !!first && getComputedStyle(first).animationName !== 'none', face: !!face && painted(face) };
+  },
+  /** Closes the action ring, as Escape would. */
+  closeRing: () => closeRing(),
+  /** Opens the action ring of the target at a screen point ({x, y}) instead of around the target, to see it kept
+   *  inside the screen there; the me ring when there is no target. Returns ring(). */
+  openRingAt: (point) => { openRing(touchTarget() || { kind: 'me' }, point); return window.webClient.ring(); },
+  /** The target as the touch screen sees it: {kind: monster | npc | player | floorItem | me, id}, or null. */
+  touchTarget: () => { const target = touchTarget(); return target ? { kind: target.kind, id: target.id ?? null } : null; },
+  /** Makes a being (by id) or a floor item (by block id) the target, as a first tap on it would; null: no target. */
+  pickTouchTarget: (id) => {
+    if (id === null) { world.dropTarget(); touchItem = null; touchMe = false; } else if (world.floorItems.has(id)) pickTouchTarget({ kind: 'floorItem', id });
+    else if (world.beings.has(id)) {
+      const being = world.beings.get(id);
+      pickTouchTarget(being === world.localPlayer ? { kind: 'me' } : { kind: being.type, id, being });
+    }
+    thumbNextTime = 0;
+  },
+  /** The thumb button: what it does now (does: stand, attack, talk, ring, pickUp or me), its label, the address of
+   *  the game's picture it shows (icon: or 'face' for the local player's face, 'client' for the client's own),
+   *  its side and how many there are on the page (count). */
+  thumb: () => {
+    const picture = $('thumb-icon').firstElementChild;
+    return { does: thumbChoiceNow.does, label: $('thumb-label').textContent, side: settings.get('thumbSide'),
+      icon: !picture ? null : picture.tagName === 'IMG' ? picture.src : picture.tagName === 'CANVAS' ? 'face' : 'client',
+      count: document.querySelectorAll('#thumb-button').length };
+  },
+  /** Forgets who last hit the local player, whom the thumb button answers. */
+  forgetAttacker: () => { if (world) world.lastAttacker = null; thumbNextTime = 0; },
+  /** What the game file said of the HUD's settings, as the client took it: {actionPlacement, thumbSide}, each
+   *  only if the game gave it right. */
+  hudDefaults: () => ({ ...hudDefaults }),
+  /** The game's HUD icons as the client takes them: {name: address}. */
+  hudIcons: () => ({ ...hudIcons }),
   /** The camera of the last frame drawn, in map pixels: the map pixel at the top left of the screen (`x`, `y`),
    *  how much of the map the screen shows (`width`, `height`), where the camera is heading (`goal`: where it is
    *  once at rest, the local player in the middle unless the map ends first), whether the camera is `smooth`,
@@ -9030,6 +9492,11 @@ window.webClient = {
       settings.set('zoomStep', value);
       resizeCanvas();
       drawZoomSetting();
+      return;
+    }
+    const choice = SETTING_CHOICES.find(([, setting]) => setting === name);
+    if (choice) {
+      $(choice[0]).querySelector(`button[data-choice="${value}"]`)?.click();
       return;
     }
     const input = $(SETTING_INPUTS[name]);

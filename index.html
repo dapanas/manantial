@@ -191,10 +191,8 @@
   </div>
   <button id="open-party" type="button" data-t="hud.party">Party</button>
   <button id="party-list" type="button" hidden><span id="party-rows"></span><span id="party-more" hidden></span></button>
-  <div id="actions">
-    <button id="action-pick-up" type="button" hidden data-t="hud.pickUp">Pick up</button>
-    <button id="action-attack" type="button" hidden data-t="hud.attack">Attack</button>
-  </div>
+  <button id="thumb-button" type="button"><span id="thumb-icon" class="hud-icon-place"></span><span id="thumb-label"></span></button>
+  <div id="action-ring" role="menu" hidden></div>
   <section id="chat" hidden data-t-aria="hud.chatLog">
     <ol id="chat-history" data-t-aria="chat.history"></ol>
     <div id="chat-online" hidden>
@@ -374,6 +372,20 @@
         <button id="setting-zoom-in" type="button" data-t-aria="settings.zoomIn">+</button>
       </span>
       <button id="setting-zoom-reset" type="button" data-t="settings.zoomReset">Reset</button>
+    </div>
+    <div id="setting-placement" class="setting-choice" role="group" aria-labelledby="setting-placement-label">
+      <span id="setting-placement-label" data-t="settings.actionPlacement">Actions on a target</span>
+      <span class="setting-choices">
+        <button id="setting-placement-ring" type="button" data-choice="ring" data-t="settings.actionRing">Around it</button>
+        <button id="setting-placement-fan" type="button" data-choice="fan" data-t="settings.actionFan">By the thumb</button>
+      </span>
+    </div>
+    <div id="setting-thumb" class="setting-choice" role="group" aria-labelledby="setting-thumb-label">
+      <span id="setting-thumb-label" data-t="settings.thumbSide">Thumb button</span>
+      <span class="setting-choices">
+        <button id="setting-thumb-left" type="button" data-choice="left" data-t="settings.thumbLeft">Left</button>
+        <button id="setting-thumb-right" type="button" data-choice="right" data-t="settings.thumbRight">Right</button>
+      </span>
     </div>
     <label id="setting-keep-whispers" class="setting-switch"><span data-t="settings.keepWhispers">Keep whispers on this device</span><input id="setting-keep-whispers-input" type="checkbox"></label>
     <p class="settings-help" data-t="settings.help">Kept in this browser, for whoever plays on it.</p>
