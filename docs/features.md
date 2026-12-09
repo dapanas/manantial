@@ -541,9 +541,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   far side of the target (half a turn, or more where they need it), and only where no arc fits does the whole ring
   slide inside the screen; a button that comes under the finger then takes no tap for 400 ms. A ring button counts
   only after a press of its own (or from the keyboard): the click a browser makes of the tap that opened the ring
-  presses nothing, wherever it lands. It follows a target that walks, and may open over a window. A tap anywhere on
-  the map while it shows only closes it (a tap on its target in the first 400 ms leaves it), and so do Escape, a
-  window opening, a touch on any other control (which then does its own thing), a dialog or a death, and its target
+  presses nothing, wherever it lands. It follows a target that walks, and may open over a window (another window coming
+  afterwards closes it). A tap anywhere on the map while it shows only closes it (a tap on its target in the first
+  400 ms leaves it), and so do Escape, a window opening, a touch on any other control (which then does its own thing), a dialog or a death, and its target
   leaving the sight. It opens with a short
   animation (each button grows where it stands), taking taps from its first frame, and without it where the
   device asks for reduced motion. As a setting ("Actions on a target": "Around it" or "By the thumb"; the game
@@ -1427,7 +1427,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 
 As in the Mana client, with its factory keys. No key plays while a text field has the focus (there, Escape only
 leaves the chat); the game actions follow what touches allow (none while a dialog or a shop is open, or while
-dead), and the windows open only when no dialog, shop or overlay shows, each one in place of the one open.
+dead), and the windows open only when no dialog, shop or overlay shows, each one in place of the one open, and at its top whatever it was scrolled to before.
 The death card is no overlay: while dead the chat and the windows open as always.
 
 | Key | What it does |
