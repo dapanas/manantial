@@ -286,6 +286,8 @@ export class GameMap {
     await Promise.all([...used].filter(Boolean).map(async (c) => {
       c.image = await resources.image(c.imagePath);
       c.columns = Math.max(1, Math.floor(c.image.naturalWidth / c.width));
+      c.imageWidth = c.image.naturalWidth;      // its size, counted while a park lets the image go
+      c.imageHeight = c.image.naturalHeight;
     }));
     // The largest tile drawn: how far a tile's picture may reach into the tiles beside and above it.
     m.maxTileWidth = Math.max(TILE, ...[...used].filter(Boolean).map((c) => c.width));
@@ -959,29 +961,30 @@ export class GameMap {
     }
   }
 
-  /**
-   * Gives back what only this map held, once it is left for `next` (null: for none): its chunks and minimap at
-   * once, its ambient layers' images, and, from what `resources` keeps for the life of the page, the files and
-   * images of the map, its tilesets and its ambient layers that `next` does not use (those it uses are not read
-   * again). The map is not drawn after this.
-   */
   /** Bytes the map holds once parked, as kept beside `next` (null: alone): its layers, its collision, and its
    *  tileset and ambient pictures that `next` does not use, decoded (four bytes a pixel; on a town some 40 MB);
    *  `images`: those pictures alone, `allImages`: all its pictures, as beside a map that shares none. */
   keptBytes(next = null) {
+    // `held`: what it holds now (once parked with its layers only, its layers and collision and the pictures it
+    // kept).
     const layers = [...this.lowerLayers, ...this.upperLayers, ...(this.fringeLayer ? [this.fringeLayer] : [])];
     const decoded = layers.reduce((sum, l) => sum + l.byteLength, 0) + this.blocked.byteLength;
     const shared = new Set(next ? next.picturePaths() : []);
     const pictures = new Map();
-    for (const t of this.tilesets) if (t.image) pictures.set(t.imagePath, t.image);
+    const dropped = new Set();
+    for (const t of this.tilesets) {
+      if (t.image) pictures.set(t.imagePath, t.image);
+      else if (t.dropped) { pictures.set(t.imagePath, { width: t.imageWidth, height: t.imageHeight }); dropped.add(t.imagePath); }
+    }
     for (const l of this.ambientLayers) if (l.image) pictures.set(l.path, l.image);
-    let images = 0, allImages = 0;
+    let images = 0, allImages = 0, held = decoded;
     for (const [path, image] of pictures) {
       const bytes = (image.naturalWidth || image.width || 0) * (image.naturalHeight || image.height || 0) * 4;
       allImages += bytes;
       if (!shared.has(path)) images += bytes;
+      if (!dropped.has(path)) held += bytes;
     }
-    return { bytes: decoded + images, images, allImages };
+    return { bytes: decoded + images, images, allImages, held };
   }
 
   /** The paths of the pictures the map draws: its tilesets' and its ambient layers'. */
@@ -989,12 +992,48 @@ export class GameMap {
     return [...this.tilesets.map((t) => t.imagePath), ...this.ambientLayers.map((l) => l.path)];
   }
 
-  /** Left for a smaller map and kept to come back to: its chunks and its minimap image freed (they are painted
-   *  and built again), all else kept, its files too. */
-  park() {
+  /**
+   * Left for a smaller map, `next`, and kept to come back to: its chunks and its minimap image freed (they are
+   * painted and built again), all else kept, its files too. With `layersOnly`, its pictures that `next` does not
+   * use are let go as well (its tilesets keep their sizes, not their images; `resources` forgets them, so the
+   * browser can free them): unpark() asks for them again, which the browser's cache answers.
+   */
+  park(next = null, layersOnly = false) {
     for (const key of [...this.chunks.keys()]) this._freeChunk(key);
     this._freeMinimap();
     this.lastView = null;
+    this.parked = layersOnly ? 'layers' : 'whole';
+    if (!layersOnly) return;
+    const shared = new Set(next ? next.picturePaths() : []);
+    for (const t of this.tilesets) {
+      if (!t.image || shared.has(t.imagePath)) continue;
+      t.image = null;
+      t.dropped = true;
+      this.resources.forget(t.imagePath);
+    }
+    for (const l of this.ambientLayers) {
+      if (shared.has(l.path)) continue;
+      l.image = null;
+      l.pattern = null;
+      l.asked = false;              // asked for again once drawn
+      this.resources.forget(l.path);
+    }
+  }
+
+  /** Made ready to be played again: the pictures park() let go read again (resources.image: from the browser's
+   *  cache, where the data is kept for good). Rejects as a load would. */
+  async unpark() {
+    await Promise.all(this.tilesets.filter((t) => t.dropped).map(async (t) => {
+      t.image = await this.resources.image(t.imagePath);
+      t.dropped = false;
+    }));
+    this.parked = null;
+  }
+
+  /** The paths it holds now: its files and the pictures it has (not those a park with its layers only let go). */
+  heldPaths() {
+    return [...this.files, ...this.tilesets.filter((t) => !t.dropped).map((t) => t.imagePath),
+      ...this.ambientLayers.filter((l) => l.image || !this.parked).map((l) => l.path)];
   }
 
   /** Whether the minimap image is held (for the test API: a parked map holds none). */
@@ -1005,6 +1044,12 @@ export class GameMap {
     this._minimap = null;
   }
 
+  /**
+   * Gives back what only this map held, once it is left for `next` (null: for none): its chunks and minimap at
+   * once, its ambient layers' images, and, from what `resources` keeps for the life of the page, the files and
+   * images of the map, its tilesets and its ambient layers that `next` does not use (those it uses are not read
+   * again). The map is not drawn after this.
+   */
   release(next) {
     for (const key of [...this.chunks.keys()]) this._freeChunk(key);
     this._freeMinimap();

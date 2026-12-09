@@ -1612,7 +1612,7 @@ async function comeBack(onProgress) {
     if (stale()) throw new Error('the session ended while coming back');
     const name = result.mapName.replace(/\.gat$/, '');
     const current = playedMap();
-    const map = name === current.name ? current : takeKeptMap(name) || await GameMap.load(resources, name);
+    const map = name === current.name ? current : await enterMap(name);
     if (stale()) throw new Error('the session ended while coming back');
     releaseMaps(map);
     viewedMap = null;             // a map the test API was drawing is forgotten: the game goes on where the server says
@@ -2079,7 +2079,9 @@ function playedMap() { return viewedMap ? viewedMap.map : world.map; }
 // A large map left for a much smaller one (a town for a house) is kept decoded, its chunks freed, to come back to
 // at once: going back out of a house reloaded and decoded the whole town (seconds over a slow link). One map at
 // most, and only within keptMapBudget(): what it holds counted whole (keptBytes: its layers and collision, and
-// its pictures decoded, which the next map does not use; a town of ours held some 50 MB).
+// its pictures decoded, which the next map does not use; a town of ours held some 50 MB), or, where only its layers
+// and collision fit, with those alone (a town's: some 10 MB), its pictures read again from the browser's cache on
+// the way back (the data is kept there for good).
 const KEPT_MAP_RATIO = 4;        // kept when it has this many times the tiles of the map entered, or more
 const KEPT_MAP_BYTES = 128 * 1024 * 1024;
 // A phone, or a device with little memory: a browser there closes a tab that holds much (an iPhone's at about
@@ -2111,7 +2113,7 @@ let readAheadOn = true;           // the test API turns it off, to see a map cha
 
 /** The paths a map shown holds: its files, its tilesets' pictures, its ambient layers'. */
 function heldPaths(map) {
-  return map ? [...map.files, ...map.tilesets.map((t) => t.imagePath), ...map.ambientLayers.map((l) => l.path)] : [];
+  return map ? map.heldPaths() : [];
 }
 
 /** Lets go what was read ahead, but what a map shown or kept holds. */
@@ -2161,7 +2163,8 @@ function followPortals(now) {
   if (prefetch || world.viewing || world.offline || !readAheadOn || navigator.connection?.saveData) return;
   let near = null;
   for (const e of map.effects) {
-    if (!e.portal || !e.dest || e.dest === map.name || (keptMap && keptMap.name === e.dest)) continue;
+    // A map kept whole needs nothing; one kept with its layers only, its pictures (read ahead as any).
+    if (!e.portal || !e.dest || e.dest === map.name || (keptMap && keptMap.name === e.dest && keptMap.parked === 'whole')) continue;
     const x = Math.floor((e.x + e.width / 2) / TILE), y = Math.floor((e.y + e.height / 2) / TILE);
     if (away(x, y) <= PREFETCH_NEAR && (!near || away(x, y) < away(near.x, near.y))) near = { x, y, dest: e.dest };
   }
@@ -2177,27 +2180,45 @@ function followPortals(now) {
   }, () => { p.status = 'failed'; });
 }
 
-/** A map to go to: the one kept, if it is that one (made ready again), else null. */
-function takeKeptMap(name) {
+/** A map to go to: the one kept, if it is that one, made ready again (kept with its layers only: its pictures
+ *  read again, from the browser's cache); else, or if they do not come, null. */
+async function takeKeptMap(name) {
   if (!keptMap || keptMap.name !== name) return null;
   const map = keptMap;
   keptMap = null;
+  try {
+    await map.unpark();
+  } catch {
+    map.release(world ? world.map : null);
+    return null;                 // loaded anew
+  }
   map.setMask(1);                // a map entered starts at mask 1; the server says another one if it has one
   return map;
+}
+
+/** The map `name`: the one kept, or loaded. */
+async function enterMap(name) {
+  return (await takeKeptMap(name)) || GameMap.load(resources, name);
 }
 
 /** Gives back what the maps of the world (the one played, and one viewed) held, but `next`, the map that stays
  *  (null: none), and what it uses; a large map left for a much smaller one is kept instead (keptMap). */
 function releaseMaps(next) {
   if (!world) return;
-  const keep = (map) => next && map === world.map && !viewedMap
-    && map.width * map.height >= KEPT_MAP_RATIO * next.width * next.height && map.keptBytes(next).bytes <= keptMapBudget();
+  // Kept whole within the budget; or, where only its layers and collision fit (a phone's budget and a town's
+  // pictures), with those, its pictures let go and read again from the browser's cache on the way back.
+  const keep = (map) => {
+    if (!next || map !== world.map || viewedMap || map.width * map.height < KEPT_MAP_RATIO * next.width * next.height) return null;
+    const size = map.keptBytes(next), budget = keptMapBudget();
+    return size.bytes <= budget ? 'whole' : size.bytes - size.images <= budget ? 'layers' : null;
+  };
   for (const map of new Set([world.map, playedMap()])) {
     if (map === next) continue;
-    if (keep(map)) {
+    const mode = keep(map);
+    if (mode) {
       if (keptMap && keptMap !== map) keptMap.release(next);
       keptMap = map;
-      map.park();
+      map.park(next, mode === 'layers');
     } else if (map !== keptMap) map.release(next);
   }
   // Another map of its size or more, or none (leaving the game): the one kept goes.
@@ -2218,7 +2239,7 @@ async function onMapChange(name, x, y) {
   const notice = setTimeout(() => { if (!gone()) $('map-loading').hidden = false; }, MAP_LOADING_AFTER_MS);
   try {
     const current = playedMap();
-    const map = name === current.name ? current : takeKeptMap(name) || await GameMap.load(resources, name).finally(() => {
+    const map = name === current.name ? current : await enterMap(name).finally(() => {
       $('map-loading').hidden = true;
     });
     clearTimeout(notice);
@@ -9542,10 +9563,12 @@ window.webClient = {
    *  | ready | failed, files: how many read, pictures among them}] (none: []). */
   prefetched: () => (prefetch ? [{ map: prefetch.map, status: prefetch.status, files: prefetch.files.length,
     pictures: prefetch.picturesRead }] : []),
-  /** The large map kept decoded while a much smaller one is played: {name, bytes} (its layers, collision and minimap
-   *  image), or null. */
-  keptMap: () => (keptMap ? { name: keptMap.name, ...keptMap.keptBytes(world.map), minimap: keptMap.holdsMinimap(),
-    budget: keptMapBudget() } : null),
+  /** The large map kept while a much smaller one is played, or null: {name, mode: whole | layers (its pictures
+   *  let go), bytes: what it holds kept whole (layers, collision and the pictures the map played does not use,
+   *  decoded), images: those pictures, allImages: all its pictures, held: what it holds now, minimap: whether it
+   *  holds its minimap image, budget}. */
+  keptMap: () => (keptMap ? { name: keptMap.name, mode: keptMap.parked, ...keptMap.keptBytes(world.map),
+    minimap: keptMap.holdsMinimap(), budget: keptMapBudget() } : null),
   /** Sets the kept map's budget in bytes (null: the device's own again). */
   setKeptMapBudget: (bytes) => { keptMapBudgetSet = bytes == null ? null : Math.max(0, Number(bytes) || 0); return keptMapBudget(); },
   /** The map loading notice: whether it shows, its text, and whether its sign moves (not with reduced motion). */
