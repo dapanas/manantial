@@ -307,9 +307,16 @@ export class Connection {
 
   _deliver(packet) {
     if (this.lost.received.includes(packet.name)) return;
-    if (this.delayed.names.includes(packet.name) && !packet.delayed) {
+    // Held back for a test, in order: a packet of a name that still has one held waits behind it, also once the
+    // delay is over, as one stream would deliver them.
+    const heldUntil = this._heldUntil || (this._heldUntil = new Map());
+    const now = performance.now();
+    const behind = heldUntil.get(packet.name) || 0;
+    if (!packet.delayed && (this.delayed.names.includes(packet.name) || behind > now)) {
       packet.delayed = true;
-      setTimeout(() => { if (!this.closed) this._deliver(packet); }, this.delayed.ms);
+      const at = Math.max(now + (this.delayed.names.includes(packet.name) ? this.delayed.ms : 0), behind);
+      heldUntil.set(packet.name, at);
+      setTimeout(() => { if (!this.closed) this._deliver(packet); }, at - now);
       return;
     }
     for (let i = 0; i < this.waiters.length; i++) {
