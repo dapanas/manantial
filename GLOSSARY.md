@@ -587,12 +587,12 @@ finger that opened it: the target stays clear in its middle. A tap outside it cl
 What has a single thing to do (an NPC) opens none: a hold does it, as a tap does.
 _Avoid_: radial menu, pie menu, context menu, wheel, popup
 
-**Main action**:
+**Tap action**:
 What a tap on something of the map does at once on a touch screen, as the Mana client's click: a monster is
 attacked (and becomes the target), an NPC talked to, a floor item picked up, and the local player opens the me
 ring. Another player has none: a first tap makes it the target, a second opens its action ring. Anything else
 that can be done with a monster or a floor item (look) is in its action ring, opened by a hold.
-_Avoid_: primary action, default action, quick action, direct action
+_Avoid_: main action (that is the bag's button for an item), primary action, default action, quick action, direct action
 
 **Ring button**:
 One button of an action ring or of the action fan: a HUD icon over its label, a finger wide at least.
