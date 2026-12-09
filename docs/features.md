@@ -1401,7 +1401,7 @@ The death card is no overlay: while dead the chat and the windows open as always
 
 | Key | What it does |
 |---|---|
-| Arrows | Walk while held; two at once, diagonally. The only keys that walk. In a shop, they select another item (Up and Down by rows) and do not walk |
+| Arrows | Walk while held; two at once, diagonally. The only keys that walk. Held, they ask for the tile after the one being entered (a tile more for each whole walk step the middle of the last few round trips of the pings takes, so the walk does not break over a slow link); let go, they ask for nothing more, so the walk ends on that tile and never goes back. In a shop, they select another item (Up and Down by rows) and do not walk |
 | Left Ctrl, `X` | Attack the target if it is a monster, or a player where the server allows fighting between players, or else the nearest monster (12 tiles). Left Ctrl held keeps attacking: when the target dies, or once the arrows walked away, it attacks the nearest monster again |
 | `A`, `N`, `Q` | Make the nearest monster, NPC or player (12 tiles) the target, without attacking: a light ring under it (red while attacking) |
 | `T` | Talk to the NPC that is the target, or else to the nearest NPC |
