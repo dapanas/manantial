@@ -573,6 +573,62 @@ def validate_file_server():
     return failures
 
 
+def validate_data_caching():
+    """tools/serve.py's data version: /config.json says it (dataVersion, also in each entry of a server list), a
+    data file asked for with it (?v=) is kept for good, without it or with another one is asked again each time;
+    a data folder that changes gives another version once serve.py starts again."""
+    failures = 0
+    with tempfile.TemporaryDirectory() as temp:
+        data = Path(temp) / "data"
+        (data / "maps").mkdir(parents=True)
+        (data / "maps" / "a.tmx").write_text("<map/>")
+
+        def started():
+            port = free_port()
+            server = subprocess.Popen([sys.executable, str(CLIENT / "tools" / "serve.py"), "--port", str(port),
+                                       "--data", str(data)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            for _ in range(100):
+                if ask(port, b"HEAD / HTTP/1.0\r\n\r\n") is not None or server.poll() is not None:
+                    break
+                time.sleep(0.1)
+            return server, port
+
+        def get(port, path):
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:%d%s" % (port, path), timeout=10) as reply:
+                    return reply.status, reply.headers, reply.read()
+            except urllib.error.HTTPError as error:
+                return error.code, error.headers, b""
+
+        versions = []
+        for change in (False, True):
+            if change:
+                (data / "maps" / "a.tmx").write_text("<map width='2'/>")
+            server, port = started()
+            try:
+                status, _, body = get(port, "/config.json")
+                version = json.loads(body or b"{}").get("dataVersion") if status == 200 else None
+                if not isinstance(version, str) or not version:
+                    failures += 1
+                    print("FAIL: tools/serve.py: /config.json gives no dataVersion: %r" % body[:200])
+                    continue
+                versions.append(version)
+                for path, wanted in (("/data/maps/a.tmx?v=%s" % version, "public, max-age=31536000, immutable"),
+                                     ("/data/maps/a.tmx", "no-cache"), ("/data/maps/a.tmx?v=other", "no-cache")):
+                    status, headers, _ = get(port, path)
+                    if status != 200 or headers.get("Cache-Control") != wanted:
+                        failures += 1
+                        print("FAIL: tools/serve.py: %s answered %d with Cache-Control %r, not %r" % (
+                            path, status, headers.get("Cache-Control"), wanted))
+            finally:
+                server.terminate()
+                server.communicate(timeout=10)
+        if len(versions) == 2 and versions[0] == versions[1]:
+            failures += 1
+            print("FAIL: tools/serve.py: a data folder that changed kept its dataVersion %r" % versions[0])
+    return failures
+
+
 # A page of a client folder in miniature, for the versioned addresses: an attribute, an inline module's import,
 # references that are not the client's own (an icon, a page, an address elsewhere), which stay as written.
 VERSION_PAGE = """<!doctype html>
@@ -859,7 +915,13 @@ def validate_server_list():
                      "bridge": "wss://bridge.example/", "data": "data/", "trade": True},
                 ]
                 wanted[0]["trade"] = True
-                if config.get("servers") != wanted:
+                # Each entry says its data's version (validate_data_caching checks what it does): here only that it
+                # is there, and that the two servers of the same folder share it.
+                entries = [dict(e) for e in config.get("servers") or []]
+                versions = [e.pop("dataVersion", None) for e in entries]
+                if not all(versions) or versions[0] != versions[2] or versions[0] == versions[1]:
+                    fail("with --servers, the entries' dataVersion are %r: each wanted, the same for the same folder" % versions)
+                if entries != wanted:
                     fail("with --servers, /config.json lists %r, not %r" % (config.get("servers"), wanted))
                 if (config.get("gameHost"), config.get("gamePort"), config.get("bridgeHere")) != ("127.0.0.1", 6901, True):
                     fail("with --servers, /config.json outside the list does not repeat the first server: %r" % config)
@@ -920,7 +982,7 @@ def validate_server_list():
                 with urllib.request.urlopen("http://127.0.0.1:%d/config.json" % port, timeout=10) as answer:
                     config = json.load(answer)
                 wanted = {"gamePort": 6901, "bridgePort": 8092, "data": "data/", "gameHost": "127.0.0.1", "bridgeHere": True}
-                if config != wanted:
+                if not config.pop("dataVersion", None) or config != wanted:
                     fail("with one server, /config.json is %r, not %r as before" % (config, wanted))
                 for path, status in (("/127.0.0.1/6901", 101), ("/bridge/127.0.0.1/5122", 101), ("/bridge/game", 101),
                                      ("/bridge/0/127.0.0.1/6901", 101), ("/127.0.0.2/6901", 403),
@@ -1077,6 +1139,7 @@ def main():
     failures += validate_headers()
     failures += validate_theme([sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--theme"])
     failures += validate_file_server()
+    failures += validate_data_caching()
     failures += validate_versions()
     failures += validate_server_list()
     failures += validate_pass_through_log()

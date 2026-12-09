@@ -143,6 +143,8 @@ async function loadConfig() {
       bridge: e.bridge ? bridgeAddress(e.bridge) : (e.bridgeHere ? `${scheme}://${location.host}/`
         : `${scheme}://${location.hostname}:${e.bridgePort || 8092}/`),
       data: e.data || 'data/',
+      // The data's version (serve.py's), asked for with every data file so the browser keeps them for good.
+      dataVersion: typeof e.dataVersion === 'string' && /^[\w-]{1,64}$/.test(e.dataVersion) ? e.dataVersion : null,
       itemIndex: e.itemIndex || 'index/items.json',
       // Trading between players, on unless the server's configuration turns it off ("trade": false): then the
       // player menu offers no trade and requests are declined.
@@ -180,12 +182,13 @@ let serverChecks = 0;              // server checks sent since the page loaded (
 
 /** Everything from here on belongs to this server: its bridge, its data folder, its trade switch. */
 function useServer(server) {
-  const otherData = !config || config.data !== server.data || config.itemIndex !== server.itemIndex;
+  const otherData = !config || config.data !== server.data || config.itemIndex !== server.itemIndex
+    || config.dataVersion !== server.dataVersion;
   config = server;
   faceBeing = null;               // drawn with another server's data, if it has its own
   if (!otherData) return;
   // Another data folder: nothing read from the previous one is kept.
-  resources = new Resources(server.data);
+  resources = new Resources(server.data, server.dataVersion);
   data = null;
   particles = null;
   emotesDrawn = false;

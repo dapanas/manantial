@@ -167,6 +167,27 @@ def covered(relative, allowed):
                                             name.endswith(kind) and len(name) > len(kind) for kind in kinds)
 
 
+def data_version(folders):
+    """The version of the data folders a server's page reads: a short code of the path, size and time of change of
+    every file in them, worked out when serve.py starts. The page asks for data files with it (?v=), which are then
+    kept for good: data that changes needs serve.py started again (the game's start scripts do), or pages would
+    keep the files of before. Some thousands of files looked at, none read."""
+    digest = hashlib.sha256()
+    for folder in folders:
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for name in sorted(files):
+                if name.startswith("."):
+                    continue
+                try:
+                    stat = os.stat(os.path.join(root, name))
+                except OSError:
+                    continue
+                relative = os.path.relpath(os.path.join(root, name), folder)
+                digest.update(("%s\0%d\0%d\n" % (relative, stat.st_size, stat.st_mtime_ns)).encode())
+    return digest.hexdigest()[:VERSION_LENGTH]
+
+
 def client_version(folder):
     """The client version of a client folder: a short code of the path, size and time of change of every file it
     serves (SERVED_FILES), so that any change to one of them, a new one or one taken away changes it. About forty
@@ -212,6 +233,13 @@ def ascii_number(text):
     if not text or len(text) > MAX_DIGITS or not all("0" <= c <= "9" for c in text):
         return None
     return int(text)
+
+
+def asked_version(target):
+    """The version a request target names (?v=...), or None."""
+    query = urllib.parse.urlsplit(target).query
+    values = urllib.parse.parse_qs(query).get("v")
+    return values[0] if values else None
 
 
 def request_path(target):
@@ -699,11 +727,17 @@ class Handler(BaseHTTPRequestHandler):
                 file = inside(folder, own.group(2))
                 if file:
                     break
+            if file and asked_version(self.path) == own_server.data_version:
+                cache = KEPT_FOR_GOOD
         elif path.startswith("/data/"):
             for folder in self.server.data:
                 file = inside(folder, path[len("/data/"):])
                 if file:
                     break
+            # Asked for with the data's version (the page's Resources): kept for good, the version changes with
+            # the data.
+            if file and asked_version(self.path) == self.server.data_version:
+                cache = KEPT_FOR_GOOD
         elif path in PUBLIC_DOCUMENTS:
             file = inside(self.server.client, path[1:])    # the license and the credits: the notice shows them
         elif covered(path[1:], SERVED_FILES):
@@ -896,10 +930,12 @@ def configure(server, args, data, index):
             "background_color": color, "theme_color": color, "icons": game.get("icons", []),
         }, ensure_ascii=False).encode()
     server.data = [d.resolve() for d in data]
+    server.data_version = data_version(server.data)
     # The bridge is looked for under the same name the page was opened with (local IP, a VPN, a name…),
     # but the target asked of it is always the IP the game server announces: it is the only one the bridge
     # allows. Without --game-host the client uses the page's name, which only works if they match.
-    server.config = {"gamePort": args.game_port, "bridgePort": args.bridge_port, "data": "data/"}
+    server.config = {"gamePort": args.game_port, "bridgePort": args.bridge_port, "data": "data/",
+                     "dataVersion": server.data_version}
     if args.no_trade:
         server.config["trade"] = False
     if args.game_host:
@@ -927,6 +963,8 @@ def configure(server, args, data, index):
             entry = {"name": listed.name, "description": listed.description, "gameHost": listed.game_host,
                      "gamePort": listed.game_port, "bridge": listed.bridge_url or "bridge/%d/" % at,
                      "data": "servers/%d/data/" % at if listed.data else "data/"}
+            listed.data_version = data_version(listed.data) if listed.data else server.data_version
+            entry["dataVersion"] = listed.data_version
             if listed.data:
                 entry["itemIndex"] = "servers/%d/index/items.json" % at
                 listed.index, listed.index_gzip = packed_index(listed.data)
@@ -937,7 +975,8 @@ def configure(server, args, data, index):
                 entry["viewRange"] = listed.view_range
             entries.append(entry)
         first = servers[0]
-        server.config = {"gameHost": first.game_host, "gamePort": first.game_port, "data": "data/", "servers": entries}
+        server.config = {"gameHost": first.game_host, "gamePort": first.game_port, "data": "data/",
+                         "dataVersion": server.data_version, "servers": entries}
         server.config.update({"bridge": first.bridge_url} if first.bridge_url else {"bridgeHere": True})
         if not entries[0]["trade"]:
             server.config["trade"] = False

@@ -85,10 +85,18 @@ function applyDye(image, dye) {
 }
 
 export class Resources {
-  /** base: address of the data folder, ending in "/". */
-  constructor(base) {
+  /** base: address of the data folder, ending in "/". version: the data's version (/config.json's
+   *  dataVersion), asked for with every file (?v=), which the file server then lets the browser keep for good;
+   *  null: none. */
+  constructor(base, version = null) {
     this.base = base;
+    this.version = version;
     this.cache = new Map();
+  }
+
+  /** The address a file of the data is asked for at. */
+  url(path) {
+    return this.version ? `${this.base}${path}?v=${encodeURIComponent(this.version)}` : this.base + path;
   }
 
   _once(key, factory) {
@@ -102,7 +110,7 @@ export class Resources {
 
   text(path) {
     return this._once('t:' + path, async () => {
-      const r = await fetch(this.base + path);
+      const r = await fetch(this.url(path));
       // The status goes with the error: who asked can tell a file the data does not have from one that did not arrive.
       if (!r.ok) throw Object.assign(new Error(`could not download ${path} (${r.status})`), { status: r.status });
       return r.text();
@@ -122,7 +130,7 @@ export class Resources {
       const img = new Image();
       img.onload = () => resolve(img);
       img.onerror = () => reject(new Error(`could not download ${path}`));
-      img.src = this.base + path;
+      img.src = this.url(path);
     }));
   }
 
