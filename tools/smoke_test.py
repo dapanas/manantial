@@ -3040,13 +3040,29 @@ def step_map_loading(session, args):
                     raise Failure("with reduced motion the map loading notice moves")
                 if session.read("mapLoading()")["shown"]:
                     raise Failure("the map loading notice stays on %s" % other)
+                # The map left, many times larger than this one, is kept decoded to come back to.
+                kept = session.read("keptMap()")
+                if not kept or kept["name"] != played:
+                    raise Failure("in %s the map %s left is not kept to come back to: %r" % (other, played, kept))
+                since = session.js("performance.now()")
+                session.js("window.smokeLoading = []")
                 back = go_through_portal(session, tile_option(args.portal_back), "the way back over a slow link")
                 if back != played:
                     raise Failure("the portal back led to %s" % back)
+                asked = json.loads(session.js(
+                    "JSON.stringify(performance.getEntriesByType('resource').filter((e) => e.startTime >= %f "
+                    "&& /\\.(tmx|tsx)$/.test(e.name)).map((e) => e.name.split('/').pop()))" % since))
+                if asked:
+                    raise Failure("back on %s, kept, its files were asked for again: %r" % (played, asked))
+                if any(s["shown"] for s in session.js("window.smokeLoading")):
+                    raise Failure("back on %s, kept, the map loading notice showed" % played)
+                if session.read("keptMap()"):
+                    raise Failure("back on %s the map kept is still %r" % (played, session.read("keptMap()")))
             finally:
                 reduced_motion(session, False)
         result.append("a map change over a %d ms link showed %r over the old map, moving (still with reduced motion), "
-                      "gone with the new one" % (MAP_LOADING_LATENCY_MS, shown[0]["text"]))
+                      "gone with the new one; %s kept (%d KiB) while in %s, and back at once, nothing asked for again" % (
+                          MAP_LOADING_LATENCY_MS, shown[0]["text"], played, kept["bytes"] // 1024, other))
     finally:
         session.cdp.call("Network.emulateNetworkConditions", offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
     return "; ".join(result)
