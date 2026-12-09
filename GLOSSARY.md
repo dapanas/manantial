@@ -594,7 +594,7 @@ _Avoid_: radial menu, quick menu, fan menu
 
 **Me ring**:
 The local player's own action ring: sit or stand, the emote picker, the bag, the equipment, the skills, the
-status, the quests and the settings. It opens on tapping the local player twice, or from the thumb button when there
+status, the quests, the party window and the settings. It opens on tapping the local player twice, or from the thumb button when there
 is nothing else to do, which then shows "Me" with the local player's face, drawn from its sprites, hair included.
 _Avoid_: self menu, character menu, profile, avatar menu
 
@@ -1041,12 +1041,13 @@ _Avoid_: enable, activate, start
 
 **HUD**:
 What stays on screen over the map while playing: the local player's name and bars (HP, MP and experience),
-the coins, the minimap, the party list and the buttons.
+the coins under them, the minimap in the top right corner, the party list, the shortcut bar, the chat button and
+the thumb button. What the me ring offers is not a button of the HUD.
 _Avoid_: toolbar, top bar, dashboard
 
 **HUD piece**:
 Each part of the HUD that stands on a background of its own: the player card, the coins, the minimap, the
-HUD's buttons that open a window or the chat or sit, the shortcuts and the party list. A theme may give them a
+chat button, the shortcuts and the party list. A theme may give them a
 texture and a border picture. The chat lines and the notices over the map are not HUD pieces, nor are the
 action buttons (attack, pick up), which keep their own color.
 _Avoid_: chip, widget, HUD frame (a frame is a sprite's)
