@@ -112,14 +112,18 @@ export class GameMap {
     m.tilesets = [];
     m.animations = new Map();      // gid -> its animation, for the tiles that have one
     m.animationStamp = 0;          // goes up each time an update changes the frame of any animation
-    for (const node of root.querySelectorAll(':scope > tileset')) {
-      let def = node;
+    // The tileset files are asked for all at once: one after another, a town's twenty-odd took as many round
+    // trips of the link (seconds over a tunnel). They are taken in the map's order all the same.
+    const nodes = [...root.querySelectorAll(':scope > tileset')];
+    const sources = nodes.map((node) => node.getAttribute('source'));
+    const defs = await Promise.all(nodes.map((node, i) => (sources[i]
+      ? resources.xml(joinPath(dirOf(path), sources[i])) : node)));
+    for (const [i, node] of nodes.entries()) {
+      const def = defs[i];
       let base = dirOf(path);
-      const source = node.getAttribute('source');
-      if (source) {
-        const tsxPath = joinPath(base, source);
+      if (sources[i]) {
+        const tsxPath = joinPath(base, sources[i]);
         m.files.push(tsxPath);
-        def = await resources.xml(tsxPath);
         base = dirOf(tsxPath);
       }
       const image = def.querySelector('image');
