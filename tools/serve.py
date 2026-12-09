@@ -189,21 +189,34 @@ def data_version(folders):
 
 
 class DataVersion:
-    """The data's version of now, worked out again at most every DATA_VERSION_REUSE seconds (so data changed while
-    serve.py runs gets a new version within seconds), with the time (of the files' clock) the files were looked
-    at: a file changed since then may not be in the version yet, and is not kept for good under it."""
+    """The data's version of now, with the time (of the files' clock) the files were looked at for it: a file
+    changed since then may not be in the version yet, and is not kept for good under it. Worked out once at the
+    start, then again in the background when it is older than DATA_VERSION_REUSE seconds, the version before
+    served meanwhile: no request waits for the walk through the folders (so data changed while serve.py runs gets
+    a new version within seconds)."""
 
     def __init__(self, folders):
         self.folders = folders
         self.lock = threading.Lock()
-        self.at, self.version, self.looked = -DATA_VERSION_REUSE, None, 0
+        self.working = False
+        self.at, self.looked = time.monotonic(), time.time_ns()
+        self.version = data_version(folders)
+
+    def _work_out(self):
+        try:
+            looked = time.time_ns()
+            version = data_version(self.folders)
+            with self.lock:
+                self.version, self.looked, self.at = version, looked, time.monotonic()
+        finally:
+            with self.lock:
+                self.working = False
 
     def now(self):
         with self.lock:
-            if time.monotonic() - self.at >= DATA_VERSION_REUSE:
-                self.looked = time.time_ns()
-                self.version = data_version(self.folders)
-                self.at = time.monotonic()
+            if not self.working and time.monotonic() - self.at >= DATA_VERSION_REUSE:
+                self.working = True
+                threading.Thread(target=self._work_out, daemon=True).start()
             return self.version, self.looked
 
     def keeps(self, target, file):
