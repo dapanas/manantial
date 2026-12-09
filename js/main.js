@@ -4076,14 +4076,7 @@ function openRing(target, centreAt = null) {
     button.addEventListener('click', () => pressRing(what));
     return button;
   });
-  const parts = [...buttons];
-  if (target.kind === 'me') {
-    const face = document.createElement('canvas');
-    face.className = 'ring-face';
-    drawFace(face);
-    parts.push(face);
-  }
-  ring.replaceChildren(...parts);
+  ring.replaceChildren(...buttons);
   Object.assign(actionRing, { open: true, target, mode, openedAt: performance.now(), centre: null, buttons, anchor: centreAt });
   ring.hidden = false;
   placeRing(true);
@@ -4130,8 +4123,6 @@ function placeRing(fresh = false) {
     button.style.left = `${box.x}px`;
     button.style.top = `${box.y}px`;
   });
-  const face = $('action-ring').querySelector('.ring-face');
-  if (face) { face.style.left = `${centre.x}px`; face.style.top = `${centre.y}px`; }
 }
 
 function closeRing() {
@@ -4199,14 +4190,6 @@ function drawFace(canvasElement) {
   me.draw(g);
   g.setTransform(1, 0, 0, 1, 0, 0);
   return true;
-}
-
-/** Whether a canvas holds any painted pixel. */
-function painted(canvasElement) {
-  if (!canvasElement.width) return false;
-  const pixels = canvasElement.getContext('2d').getImageData(0, 0, canvasElement.width, canvasElement.height).data;
-  for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) return true;
-  return false;
 }
 
 /** The thumb button: what it does now, its icon and its label, looked at a few times a second. */
@@ -9428,17 +9411,15 @@ window.webClient = {
   forgetSetting: (name) => { settings.forget(name); closeRing(); updateButtons(); drawSettings(); },
   /** The action ring or fan: whether it is open, as a ring around its target or a fan beside the thumb button
    *  (mode), its target ({kind, id}), its buttons in the order of ringButton:N ({does, label, icon: the address
-   *  of the game's picture, or null for the client's}), whether they open with their animation (animated), and
-   *  for the me ring whether its face is drawn from the local player's sprites (face). */
+   *  of the game's picture, or null for the client's}) and whether they open with their animation (animated). */
   ring: () => {
     const buttons = actionRing.open ? actionRing.buttons : [];
     const first = buttons[0];
-    const face = $('action-ring').querySelector('.ring-face');
     return { open: actionRing.open, mode: actionRing.mode,
       target: actionRing.open ? { kind: actionRing.target.kind, id: actionRing.target.id ?? null } : null,
       buttons: buttons.map((b) => ({ does: b.dataset.does, label: b.querySelector('.ring-label').textContent,
         icon: b.querySelector('img')?.src ?? null })),
-      animated: !!first && getComputedStyle(first).animationName !== 'none', face: !!face && painted(face) };
+      animated: !!first && getComputedStyle(first).animationName !== 'none' };
   },
   /** Closes the action ring, as Escape would. */
   closeRing: () => closeRing(),

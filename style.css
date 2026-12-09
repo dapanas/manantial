@@ -179,7 +179,7 @@
   --cards-top: calc(212px + var(--safe-top));
   /* the thumb button and the ring buttons (main.js reads the ring buttons' size to place them) */
   --thumb-size: 64px;
-  --ring-button-width: 64px;
+  --ring-button-width: 80px;
   --ring-button-height: 84px;
   /* each role's color with its texture over it, as one background (not part of a theme: made of its variables).
      A panel's stops inside its border, where a border picture goes (a panel has no border line of its own);
@@ -917,19 +917,15 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 .ring-button[data-does="attack"] .ring-disc { border-color: var(--action); }
 .ring-button[data-does="pickUp"] .ring-disc { border-color: var(--action-pick-up); }
 .ring-button:active .ring-disc { background: var(--hud-surface-pressed); }
-.ring-label { max-width: 100%; font-size: 12px; line-height: 1.15; text-align: center; overflow-wrap: anywhere;
+.ring-label { max-width: 100%; font-size: 12px; line-height: 1.15; text-align: center; overflow-wrap: break-word; hyphens: auto;
   text-shadow: 0 0 2px var(--outline), 0 0 2px var(--outline), 0 1px 2px var(--outline);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-/* The me ring's face, in its middle, over the local player: no button (a tap there goes to the map). */
-.ring-face { position: absolute; width: 40px; height: 40px; margin: -20px 0 0 -20px; border: 3px solid var(--hud-disc-border);
-  border-radius: 50%; background: var(--hud-fill); image-rendering: pixelated; pointer-events: none;
-  animation: ring-open 0.14s ease-out; }
 /* Each grows where it stands, never passing over the ring's middle, where the finger that opened it is. */
 @keyframes ring-open {
   from { opacity: 0.3; transform: scale(0.75); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ring-button, .ring-face { animation: none; }
+  .ring-button { animation: none; }
 }
 
 #open-chat { left: 8px; }
