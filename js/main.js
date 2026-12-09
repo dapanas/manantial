@@ -3992,15 +3992,27 @@ function ringShown() { return actionRing.open; }
 /** Which windows show, as one word: a ring closes when another window comes. */
 function shownWindows() { return WINDOWS.filter((id) => !$(id).hidden).join(' '); }
 
-/** The screen point a target's ring goes around: where its being is tapped (its middle), or its floor item's tile. */
+/** The screen point a target's ring goes around: the middle of its being's drawing, or its floor item's tile. */
 function ringCentre(target) {
-  if (target.kind === 'me') return testScreenPoint(world.localPlayer.px, world.localPlayer.py - 14);
   if (target.kind === 'floorItem') {
     const item = world.floorItems.get(target.id);
     return item ? testScreenPoint(item.x * TILE + TILE / 2, item.y * TILE + TILE / 2) : null;
   }
-  const being = world.beings.get(target.id);
-  return being ? testScreenPoint(being.px, being.py - 14) : null;
+  const being = target.kind === 'me' ? world.localPlayer : world.beings.get(target.id);
+  if (!being) return null;
+  if (!being.sprite) return testScreenPoint(being.px, being.py - 14);
+  const box = being.boundsInto({});
+  return testScreenPoint(being.px + box.x + box.width / 2, being.py + box.y + box.height / 2);
+}
+
+/** How far from its middle a target is drawn on screen (CSS px): the ring goes around it, not over it. */
+function targetReach(target) {
+  const scale = zoom / (window.devicePixelRatio || 1);
+  if (target.kind === 'floorItem') return (TILE / 2) * scale + RING_GAP;
+  const being = target.kind === 'me' ? world.localPlayer : world.beings.get(target.id);
+  if (!being || !being.sprite) return 0;
+  const box = being.boundsInto({});
+  return (Math.hypot(box.width, box.height) / 2) * scale * 0.8;
 }
 
 /** The ring buttons' size, from the style sheet's layout variables. */
@@ -4017,8 +4029,9 @@ function boxesMeet(a, b) {
 /** Where the ring buttons go around a point: on a circle wide enough that none meets another nor covers the
  *  point, the first at the top, going clockwise. Boxes relative to the point. */
 function ringLayout(n, size, angles = n === 1 ? [-90] : n === 2 ? [-150, -30]
-  : Array.from({ length: n }, (_, i) => -90 + (360 * i) / n)) {
-  const centreClear = Math.hypot(size.width / 2, size.height / 2) + 6;
+  : Array.from({ length: n }, (_, i) => -90 + (360 * i) / n), least = 0) {
+  // The buttons' middles far enough that none covers the point, nor the target drawn around it (least).
+  const centreClear = Math.max(Math.hypot(size.width / 2, size.height / 2) + 6, least + Math.min(size.width, size.height) / 2);
   for (let radius = Math.max(56, centreClear); ; radius += 4) {
     const boxes = angles.map((a) => {
       const r = (a * Math.PI) / 180;
@@ -4040,14 +4053,14 @@ function insideScreen(boxes, at) {
  *  near an edge, an arc on the side away from it (half a turn, then two thirds, then most of one); where none fits,
  *  the whole ring slid inside the screen as little as it must (a button may then lie over the point). Boxes in
  *  screen px, and the middle they go around. */
-function ringAround(at, n, size) {
-  const whole = ringLayout(n, size);
+function ringAround(at, n, size, least = 0) {
+  const whole = ringLayout(n, size, undefined, least);
   if (insideScreen(whole, at)) return { boxes: whole.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at };
   if (n > 1) {
     const away = (Math.atan2(innerHeight / 2 - at.y, innerWidth / 2 - at.x) * 180) / Math.PI;
     for (const span of [180, 240, 300]) {
       const angles = Array.from({ length: n }, (_, i) => away - span / 2 + (span * i) / (n - 1));
-      const arc = ringLayout(n, size, angles);
+      const arc = ringLayout(n, size, angles, least);
       if (insideScreen(arc, at)) return { boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at };
     }
   }
@@ -4151,7 +4164,7 @@ function placeRing(fresh = false) {
     if (!at) return;
     if (!fresh && actionRing.centre && Math.abs(at.x - actionRing.centre.x) < 0.5 && Math.abs(at.y - actionRing.centre.y) < 0.5) return;
     actionRing.centre = { x: at.x, y: at.y };
-    ({ boxes, centre } = ringAround(at, actionRing.buttons.length, size));
+    ({ boxes, centre } = ringAround(at, actionRing.buttons.length, size, targetReach(target)));
   }
   actionRing.buttons.forEach((button, i) => {
     const box = boxes[i];
