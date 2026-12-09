@@ -3227,10 +3227,11 @@ def step_kept_layers(session, args):
 
 
 def step_kept_map_races(session, args):
-    """The large map kept with its layers only, made ready again while other things happen. A picture of it that
-    does not come (a request failed) loads the map anew, drawn right; a newer map change while its pictures are
-    on their way wins, the older one let go; leaving the game meanwhile shows the login screen, nothing of the map
-    change after. Its pictures are held with the DevTools protocol (Fetch), the browser's cache off."""
+    """The large map kept with its layers only, made ready again while other things happen. Its pictures that do
+    not come back load the map anew, drawn right; a newer map change while they are on their way wins, the older
+    one let go; leaving the game meanwhile shows the login screen, nothing of the map change after. (The browser
+    answers a picture it has shown from its memory, whatever the cache or the network say: the test API holds or
+    fails the pictures' coming back, unparkGate().)"""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
@@ -3245,9 +3246,7 @@ def step_kept_map_races(session, args):
         session.until("%s drawn" % name, lambda: session.read("mapDrawing()")["chunks"] > 0, 10)
 
     def kept_with_layers():
-        """Goes to LARGE_MAP and back home so that it is kept with its layers only, its pictures let go; then holds
-        the pictures' requests (Fetch) for what follows."""
-        session.cdp.call("Fetch.disable")
+        """Goes to LARGE_MAP and back home so that it is kept with its layers only, its pictures let go."""
         session.js("window.webClient.setKeptMapBudget(null)")
         arrive(LARGE_MAP, *spot)
         arrive(home, *me)
@@ -3258,75 +3257,42 @@ def step_kept_map_races(session, args):
         kept = session.read("keptMap()")
         if not kept or kept["mode"] != "layers" or not kept["dropped"]:
             raise Failure("%s is not kept with its layers only: %r" % (LARGE_MAP, kept))
-        session.cdp.call("Fetch.enable", patterns=[{"urlPattern": "*.png*", "requestStage": "Request"}])
-        return kept["dropped"]
-
-    def held_pictures(dropped, answer, until, seconds=15):
-        """Answers each request of a picture let go as answer(url) says (fail, go on, or hold: None), the others go
-        on, until until() holds; returns the requests held."""
-        held = []
-        deadline = time.time() + seconds
-        while time.time() < deadline:
-            for event in session.cdp.pump(0.05):
-                if event.get("method") != "Fetch.requestPaused":
-                    continue
-                url, request = event["params"]["request"]["url"].split("?")[0], event["params"]["requestId"]
-                verdict = answer(url) if any(url.endswith("/" + path) for path in dropped) else "continue"
-                if verdict == "fail":
-                    session.cdp.call("Fetch.failRequest", requestId=request, errorReason="Failed")
-                elif verdict == "continue":
-                    session.cdp.call("Fetch.continueRequest", requestId=request)
-                else:
-                    held.append(request)
-            if until(held):
-                return held
-        raise Failure("timed out: %d requests held" % len(held))
 
     result = []
-    session.cdp.call("Network.setCacheDisabled", cacheDisabled=True)
     try:
-        # A picture that does not come: the map loaded anew.
-        dropped = kept_with_layers()
+        # Pictures that do not come back: the map loaded anew.
+        kept_with_layers()
         before = session.read("mapChanges()")
-        failed = set()
-
-        def fail_first(url):
-            if url in failed:
-                return "continue"
-            failed.add(url)
-            return "fail"
+        session.js("window.webClient.unparkGate('fail')")
         since = session.js("performance.now()")
-        feed_change(LARGE_MAP, *spot)
-        held_pictures(dropped, fail_first, lambda held: session.read("state()")["map"] == LARGE_MAP)
+        arrive(LARGE_MAP, *spot)
         after = session.read("mapChanges()")
         if after["unparkFailed"] != before["unparkFailed"] + 1:
-            raise Failure("a picture of %s that did not come: the map changes say %r (before %r)" % (LARGE_MAP, after, before))
+            raise Failure("pictures of %s that did not come back: the map changes say %r (before %r)" % (LARGE_MAP, after, before))
         reloaded = [n for n in json.loads(session.js(
             "JSON.stringify(performance.getEntriesByType('resource').filter((e) => e.startTime >= %f)"
             ".map((e) => e.name.split('?')[0]))" % since)) if n.endswith("/%s.tmx" % LARGE_MAP)]
         if not reloaded or session.read("keptMap()"):
-            raise Failure("a picture of %s that did not come did not load it anew (%r, kept %r)" % (
+            raise Failure("pictures of %s that did not come back did not load it anew (%r, kept %r)" % (
                 LARGE_MAP, reloaded, session.read("keptMap()")))
-        session.until("%s drawn" % LARGE_MAP, lambda: session.read("mapDrawing()")["chunks"] > 0, 10)
         here = session.read("player()")
         wrong = session.read("chunkMismatch(%d, %d, %d, %d)" % (here["x"] - 4, here["y"] - 4, here["x"] + 4, here["y"] + 4))
         if wrong["lower"] or wrong["upper"]:
-            raise Failure("%s loaded anew after a picture failed draws wrong: %r" % (LARGE_MAP, wrong))
-        result.append("a picture that did not come loaded %s anew, drawn right" % LARGE_MAP)
-        session.cdp.call("Fetch.disable")
+            raise Failure("%s loaded anew after its pictures failed draws wrong: %r" % (LARGE_MAP, wrong))
+        result.append("pictures that did not come back loaded %s anew, drawn right" % LARGE_MAP)
         session.js("window.webClient.setKeptMapBudget(null)")
         arrive(home, *me)
 
         # A newer map change while the pictures are on their way: it wins.
-        dropped = kept_with_layers()
+        kept_with_layers()
         before = session.read("mapChanges()")
+        session.js("window.webClient.unparkGate('hold')")
         feed_change(LARGE_MAP, *spot)
-        held = held_pictures(dropped, lambda url: None, lambda held: held)
+        session.until("the pictures held", lambda: session.read("unparkHeld()"), 5)
         feed_change(home, *me)
         session.until("back on %s" % home, lambda: session.read("state()")["map"] == home, 5)
-        for request in held:
-            session.cdp.call("Fetch.continueRequest", requestId=request)
-        held_pictures(dropped, lambda url: "continue", lambda held: session.read("mapChanges()")["discarded"] > before["discarded"], 10)
+        session.js("window.webClient.unparkGate(null)")
+        session.until("the older map change let go", lambda: session.read("mapChanges()")["discarded"] > before["discarded"], 5)
         session.wait(0.5)
         if session.read("state()")["map"] != home or session.read("keptMap()"):
             raise Failure("the older map change to %s came after the newer one: on %s, kept %r" % (
@@ -3334,22 +3300,23 @@ def step_kept_map_races(session, args):
         result.append("a newer map change while the pictures came won, the older one let go")
 
         # Leaving the game while the pictures are on their way.
-        dropped = kept_with_layers()
+        kept_with_layers()
+        before = session.read("mapChanges()")
+        session.js("window.webClient.unparkGate('hold')")
         feed_change(LARGE_MAP, *spot)
-        held = held_pictures(dropped, lambda url: None, lambda held: held)
+        session.until("the pictures held", lambda: session.read("unparkHeld()"), 5)
         session.tap_control("settings")
         session.until("the settings window", lambda: window_open(session, "settings"), 4)
         session.tap_control("logOut")
         session.until("the login screen", lambda: session.read("windows()")["login"], 6)
-        for request in held:
-            session.cdp.call("Fetch.continueRequest", requestId=request)
-        session.cdp.pump(1)
+        session.js("window.webClient.unparkGate(null)")
+        session.until("the map change let go", lambda: session.read("mapChanges()")["discarded"] > before["discarded"], 5)
+        session.wait(0.5)
         if not session.read("windows()")["login"] or session.read("windows()")["overlay"]:
             raise Failure("a map change that ended after leaving the game left %r" % session.read("windows()"))
         result.append("leaving the game while they came left the login screen alone")
     finally:
-        session.cdp.call("Fetch.disable")
-        session.cdp.call("Network.setCacheDisabled", cacheDisabled=False)
+        session.js("window.webClient.unparkGate(null)")
         if session.read("windows()")["login"]:
             login_slot(session)
             log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
@@ -3358,7 +3325,6 @@ def step_kept_map_races(session, args):
             if session.read("state()")["map"] != home:
                 feed_change(home, *me)
     return "; ".join(result)
-
 
 def step_portal_prefetch(session, args):
     """Near a portal the map it leads to is read ahead, in the background: within a few tiles of it, its file,
