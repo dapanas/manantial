@@ -14705,6 +14705,50 @@ def step_clean_hud(session, args):
             if thumb["icon"] != "face" or thumb.get("faceFacing") != "down":
                 raise Failure("facing %s, the thumb button shows %r facing %r" % (key[5:].lower(), thumb["icon"], thumb.get("faceFacing")))
         result.append("the face looking at the camera whichever way the player faced")
+
+        # A party and an announcement at once on a narrow phone: the announcement keeps clear of the party list.
+        me = session.read("player()")
+        here = session.read("state()")["map"]
+        base = 0x7fffff00
+        session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(PARTY_PACKETS))
+        try:
+            fed_party(session, "Fed party", [(me["id"], me["name"], here, 1, 1)]
+                      + [(base + n, "Member test %d" % n, here, 0, 1) for n in range(1, 6)])
+            session.until("the party list", lambda: session.read("controlBox('partyList')"), 3)
+            feed(session, "SMSG_GM_CHAT", {}, "An announcement long enough to take two lines on a narrow phone, at least")
+            announced = session.until("the announcement", lambda: session.read("controlBox('announcement')"), 3)
+            listed = session.read("controlBox('partyList')")
+            if args.screenshots:
+                session.screenshot(args.screenshots / "clean-hud-party-announcement-phone.png")
+            if boxes_touch(announced, listed):
+                raise Failure("on a phone the announcement covers the party list: %r, %r" % (announced, listed))
+            for control in ("status", "coins", "minimap"):
+                if boxes_touch(announced, session.read("controlBox(%s)" % json.dumps(control))):
+                    raise Failure("on a phone the announcement covers the %s" % control)
+            result.append("an announcement clear of the party list on a phone")
+        finally:
+            feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+            session.js("window.webClient.loseMapPackets([], [])")
+
+        # With a mouse: the thumb button says what it opens and where the keys are; the me ring offers the keys window.
+        session.desktop(True)
+        try:
+            session.until("the thumb button's action to be the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
+            title = session.read("controlAttribute('thumb', 'title')") or ""
+            if "?" not in title or "F1" not in title:
+                raise Failure("with a mouse the thumb button's title %r says nothing of the keys (? or F1)" % title)
+            session.click(session.read("controlPoint('thumb')"))
+            opened = session.until("the me ring by a click", lambda: (lambda r: r["open"] and r)(ring(session)), 3)
+            offered = [b["does"] for b in opened["buttons"]]
+            if "keys" not in offered:
+                raise Failure("with a mouse the me ring offers %r, not the keys window" % offered)
+            session.wait(RING_DEAF_S)
+            session.click(session.read("controlPoint('ringButton:%d')" % offered.index("keys")))
+            session.until("the keys window from the me ring", lambda: window_open(session, "keys"), 3)
+            press(session, "Escape")
+            result.append("with a mouse the thumb button's title names the keys and the me ring offers the keys window")
+        finally:
+            session.desktop(False)
     finally:
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         close_ring(session)
