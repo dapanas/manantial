@@ -14,6 +14,9 @@ import { Skills } from './skills.js';
 import { plainText } from './text-codes.js';
 
 const DEFAULT_WALK_SPEED = 150;  // ms per tile (tmwa/src/mmo/consts.hpp, DEFAULT_WALK_SPEED)
+// A walk asked for again a tile ahead (the arrows) is answered as the step ends: one that comes this soon after
+// goes on with no stop shown, its time walked too.
+const WALK_ON_MS = 120;
 const ANIMATION_MAX_MS = 100;    // the most a sprite's animation moves on in one update
 const MAX_PATH_LEG = 40;       // the server accepts paths of up to 48 steps (MAX_WALKPATH)
 // How long a leg waits for the server's answer before it is asked again, and then given up: at least LEG_ANSWER_MS,
@@ -238,6 +241,7 @@ export class Being {
     this.emote = null;         // the emote it shows: {id, since}
     this.path = [];
     this.step = null;
+    this.idle = Infinity;      // ms since its last step ended (Infinity: put in place, never walked since)
     this.placeAt(x, y);
   }
 
@@ -262,6 +266,7 @@ export class Being {
     this.py = (y + 1) * TILE;
     this.path = [];
     this.step = null;
+    this.idle = Infinity;
   }
 
   /** Tile where the being will be when it finishes the step it is taking. */
@@ -271,7 +276,9 @@ export class Being {
 
   follow(path) {
     this.path = path;
-    if (!this.step) this._nextStep(0);
+    // A walk that goes on right after the last one ended (the next tile asked for while walking, answered as the
+    // step ends): the time since is walked too, and the walk shows no stop.
+    if (!this.step) this._nextStep(this.idle < WALK_ON_MS ? this.idle : 0);
   }
 
   _nextStep(leftover) {
@@ -285,6 +292,7 @@ export class Being {
 
   /** ms: the time since the last update, all of it, also after a stall: the walk catches up with it. */
   update(ms) {
+    if (!this.step) this.idle += ms;
     if (this.step) {
       this.step.t += ms;
       while (this.step && this.step.t >= this.step.duration) {
@@ -292,6 +300,7 @@ export class Being {
         this.x = this.step.to.x;
         this.y = this.step.to.y;
         this._nextStep(leftover);
+        if (!this.step) this.idle = leftover;
       }
       if (this.step) {
         const f = this.step.t / this.step.duration;
@@ -312,7 +321,7 @@ export class Being {
         && this.sprite.shown !== 'stand' && this.sprite.shown !== 'default';
       if (this.attackAction !== null && !attacking) this.attackAction = null;
       if (this.dead) this.sprite.play('dead', this.dir);
-      else if (this.step) this.sprite.play('walk', this.dir);
+      else if (this.step || this.idle < WALK_ON_MS) this.sprite.play('walk', this.dir);
       else if (this.sitting) this.sprite.play('sit', this.dir);
       else if (!attacking) this.sprite.play('stand', this.dir);
       // An animation does not need to catch up with a stall: it goes on from where it was.
@@ -547,6 +556,7 @@ export class World {
     this._givenUp = null;          // the last leg given up unanswered: {leg, finalDestination, at}
     this.roundTrip = 0;            // ms: the round trip of the pings, smoothed (0: none measured yet)
     this._pingsSent = [];          // the pings not answered yet, oldest first: {at, shown}
+    this._samples = [];            // the last few round trips measured, for typicalRoundTrip()
     this._shownEpoch = 0;          // counts the page's hiding and showing
     this.target = null;            // id of the target: the monster attacked, or a being picked with a key
     // The target is a player picked by opening its player menu: a target for spells only, which the attack keys
@@ -665,6 +675,14 @@ export class World {
     this._pingsSent.push({ at: performance.now(), shown: this._shownEpoch });
     if (this._pingsSent.length > PINGS_KEPT) this._pingsSent.shift();
     this.connection.send('CMSG_MAP_PING', { 'client tick': Date.now() >>> 0 });
+  }
+
+  /** ms: the middle of the last few round trips: what the link takes as a rule, one slow answer apart (how far
+   *  ahead the arrows ask). 0 before the first. */
+  typicalRoundTrip() {
+    if (!this._samples.length) return 0;
+    const sorted = [...this._samples].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
   }
 
   /** The page was hidden or shown again: a ping out meanwhile measures nothing. */
@@ -1011,6 +1029,8 @@ export class World {
         const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
         if (!ping || ping.shown !== this._shownEpoch || hidden) break;
         const sample = Math.min(PING_SAMPLE_MOST, performance.now() - ping.at);
+        this._samples.push(sample);
+        if (this._samples.length > 5) this._samples.shift();
         // Up at once (a walk must not be given up on a link that just got slow), down slowly.
         this.roundTrip = sample >= this.roundTrip ? sample : this.roundTrip * 0.7 + sample * 0.3;
         break;

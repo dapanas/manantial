@@ -2842,7 +2842,17 @@ function drawWithoutSprite(being) {
 // with Cmd or Alt and, with Ctrl, all but the arrows: Left Ctrl alone attacks, and it walks with the arrows.
 
 const ARROWS = { arrowup: [0, -1], arrowleft: [-1, 0], arrowdown: [0, 1], arrowright: [1, 0] };
-const KEYS_AHEAD = 3;            // tiles requested ahead: the walk does not break between one and the next
+// The arrows ask for the tile after the one being entered, as the Mana client walks a tile at a time (its
+// LocalPlayer::nextTile), and letting them go asks for nothing: the walk ends on that tile, never behind (asking
+// to stop where the player is drawn sent the server, already a step on, back to it, and the player with it).
+// Over a slow link a tile more for each whole walk step a round trip takes (the middle of the last few), so the walk
+// does not break between one request and the next (the server is that much ahead of what is drawn): the walk
+// ends that much further.
+const KEYS_AHEAD_MOST = 4;
+function keysAhead() {
+  const step = world.localPlayer.speed || 150;
+  return Math.min(KEYS_AHEAD_MOST, 1 + Math.floor(world.typicalRoundTrip() / step));
+}
 const ATTACK_HELD_MS = 400;      // how often Left Ctrl held asks to attack again when no attack is under way
 const pressedKeys = new Set();   // arrows held down
 let keysRequested = null;        // last tile requested with the keyboard, "x,y"
@@ -3204,10 +3214,8 @@ function onKeyDown(e) {
 
 function setUpKeyboard() {
   window.addEventListener('keydown', onKeyDown);
-  const release = () => {
-    keysRequested = null;
-    if (world) world.stop();
-  };
+  // Let go, the arrows ask for nothing more: the walk ends on the tile they last asked for, ahead.
+  const release = () => { keysRequested = null; };
   window.addEventListener('keyup', (e) => {
     if (e.code === 'ControlLeft') attackHeld = false;
     if (e.code === 'ControlRight') rightCtrlHeld = false;
@@ -3238,9 +3246,10 @@ function followKeys(now) {
   dy = Math.sign(dy);
   if (!dx && !dy) return;
   const from = world.localPlayer.tile();
+  const ahead = keysAhead();
   const advance = (px, py) => {
     let x = from.x, y = from.y;
-    for (let i = 0; i < KEYS_AHEAD && world.map.walkable(x + px, y + py); i++) { x += px; y += py; }
+    for (let i = 0; i < ahead && world.map.walkable(x + px, y + py); i++) { x += px; y += py; }
     return { x, y };
   };
   let goal = advance(dx, dy);
@@ -3528,10 +3537,9 @@ function toggleMinimap(open = !minimapOpen()) {
     return;
   }
   if (!$('chat').hidden) closeChat();
-  if (pressedKeys.size) {
+  if (pressedKeys.size) {          // as if let go: the walk ends on the tile last asked for
     pressedKeys.clear();
     keysRequested = null;
-    world.stop();
   }
   minimapOpener = document.activeElement;
   openWindow('minimap-window', () => {});
@@ -8746,7 +8754,7 @@ window.webClient = {
     text: $('overlay').hidden ? '' : $('overlay-text').textContent,
     detail: $('overlay').hidden ? '' : $('overlay-detail').textContent,
     error: !$('overlay').hidden && $('overlay-detail').classList.contains('error'), comebacks: reconnection.comebacks,
-    earlierSessions, roundTrip: world.roundTrip, legWaitMs: world.legWaitMs() }),
+    earlierSessions, roundTrip: world.roundTrip, typicalRoundTrip: world.typicalRoundTrip(), legWaitMs: world.legWaitMs() }),
   /** Sends a ping to the map server now (its answer measures the round trip). */
   ping: () => { world._ping(); return true; },
   /** Holds the map server's packets of those names back for `ms` before the client reads them (a slow link for
