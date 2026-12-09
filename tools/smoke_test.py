@@ -3135,6 +3135,95 @@ def step_map_loading(session, args):
     return "; ".join(result)
 
 
+KEPT_LAYERS_LATENCY_MS = 400
+
+
+def step_kept_layers(session, args):
+    """The large map kept with its layers only. A map fed (LARGE_MAP, with tilesets of its own) left for the one
+    played, many times smaller, is kept whole within the budget; with a budget its layers and collision fit but not
+    its pictures too, it is kept with its layers only, its pictures let go; going back to it over a 400 ms link asks
+    for none of its files and only those pictures, which the browser kept (none goes over the link), and its chunks
+    and minimap are drawn again right. The way back is timed for the three: kept whole, layers only, not kept."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+    home = session.read("state()")["map"]
+    me = position(session)
+    spot = (40, 40)
+
+    def go(name, x, y):
+        """Feeds a map change and times it, in ms, until the map is on screen and a frame drew it."""
+        return session.js("""(async () => { const w = window.webClient, t0 = performance.now();
+            w.receivePacket('SMSG_PLAYER_WARP', {'map name': %s, x: %d, y: %d});
+            const frame = () => new Promise((r) => requestAnimationFrame(r));
+            for (let i = 0; i < 2000 && w.state().map !== %s; i++) await frame();
+            await frame(); return performance.now() - t0; })()""" % (json.dumps(name + ".gat"), x, y, json.dumps(name)))
+
+    def asked_since(since):
+        return json.loads(session.js(
+            "JSON.stringify(performance.getEntriesByType('resource').filter((e) => e.startTime >= %f "
+            "&& (e.name.includes('/maps/') || e.name.includes('/tilesets/') || e.name.includes('/graphics/')))"
+            ".map((e) => ({name: e.name.split('?')[0].split('/').pop(), bytes: e.transferSize})))" % since))
+
+    times = {}
+    result = []
+    whole = None
+    try:
+        go(LARGE_MAP, *spot)
+        session.until("%s drawn" % LARGE_MAP, lambda: session.read("mapDrawing()")["chunks"] > 0, 10)
+        session.cdp.call("Network.enable")
+        session.cdp.call("Network.emulateNetworkConditions", offline=False, latency=KEPT_LAYERS_LATENCY_MS,
+                         downloadThroughput=-1, uploadThroughput=-1)
+        for mode, budget in (("whole", None), ("layers", "layers"), ("none", 0)):
+            session.js("window.webClient.setKeptMapBudget(null)")
+            if budget == "layers":
+                session.js("window.webClient.setKeptMapBudget(%d)" % (whole["bytes"] - whole["images"]))
+            elif budget == 0:
+                session.js("window.webClient.setKeptMapBudget(0)")
+            go(home, *me)
+            kept = session.read("keptMap()")
+            if mode == "none":
+                if kept:
+                    raise Failure("with a budget of 0, %s is kept: %r" % (LARGE_MAP, kept))
+            elif not kept or kept["name"] != LARGE_MAP or kept["mode"] != mode:
+                raise Failure("left for %s, %s is kept as %r, not %s" % (home, LARGE_MAP, kept, mode))
+            if mode == "whole":
+                whole = kept
+            if mode == "layers":
+                if not kept["images"] or kept["held"] != kept["bytes"] - kept["images"]:
+                    raise Failure("kept with its layers only, %s still holds %r" % (LARGE_MAP, kept))
+            since = session.js("performance.now()")
+            times[mode] = go(LARGE_MAP, *spot)
+            asked = asked_since(since)
+            if mode != "none":
+                files = [a["name"] for a in asked if a["name"].endswith((".tmx", ".tsx"))]
+                if files:
+                    raise Failure("going back to %s, kept (%s), asked for its files again: %r" % (LARGE_MAP, mode, files))
+            if mode == "whole" and asked:
+                raise Failure("going back to %s, kept whole, asked for %r" % (LARGE_MAP, asked))
+            if mode == "layers":
+                pictures = [a for a in asked if a["name"].endswith(".png")]
+                if not pictures or any(a["bytes"] for a in pictures):
+                    raise Failure("going back to %s, kept with its layers only, its pictures came as %r: wanted "
+                                  "them asked for again and from the browser's cache" % (LARGE_MAP, pictures))
+                result.append("%d pictures asked for again from the browser's cache" % len(pictures))
+            session.until("%s drawn" % LARGE_MAP, lambda: session.read("mapDrawing()")["chunks"] > 0, 10)
+            here = session.read("player()")
+            wrong = session.read("chunkMismatch(%d, %d, %d, %d)" % (here["x"] - 4, here["y"] - 4, here["x"] + 4, here["y"] + 4))
+            if wrong["lower"] or wrong["upper"]:
+                raise Failure("back on %s (%s) the chunks differ from the tiles: %r" % (LARGE_MAP, mode, wrong))
+            session.until("the minimap of %s built" % LARGE_MAP, lambda: session.read("mapDrawing()")["minimap"]["ready"], 15)
+            if session.read("minimapMismatch()"):
+                raise Failure("back on %s (%s) the minimap differs from the tiles" % (LARGE_MAP, mode))
+    finally:
+        session.cdp.call("Network.emulateNetworkConditions", offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
+        session.js("window.webClient.setKeptMapBudget(null)")
+        if session.read("state()")["map"] != home:
+            go(home, *me)
+    return "back on %s over a %d ms link: kept whole %d ms, layers only %d ms, not kept %d ms; %s" % (
+        LARGE_MAP, KEPT_LAYERS_LATENCY_MS, times["whole"], times["layers"], times["none"], "; ".join(result))
+
+
 def step_portal_prefetch(session, args):
     """Near a portal the map it leads to is read ahead, in the background: within a few tiles of it, its file,
     its tilesets and their pictures are asked for and kept, so walking through it reads nothing more; walked
@@ -19556,6 +19645,7 @@ STEPS = [
     Step("map change", step_map_change, "map", wants=("portal", "portal_back")),
     Step("map loading", step_map_loading, "map"),
     Step("portal prefetch", step_portal_prefetch, "map", wants=("portal",)),
+    Step("kept layers", step_kept_layers, "map"),
     Step("catalog includes", step_catalog_includes, "beings map"),
     Step("administrator name", step_administrator_name, "beings"),
     Step("name overlap", step_name_overlap, "beings"),
