@@ -14,7 +14,8 @@
      top), the JavaScript writes none outside js/theme.js, every var(--...) of style.css and every variable
      js/theme.js reads is declared in that block, and with --theme FILE a game's theme sheet only redefines
      variables of that block, in one :root rule and nothing else (no at-rule), with url() only in the picture
-     variables, each to a path inside the game's folder (no scheme, no leading /, no ..); a table of bad sheets
+     variables, each to a path inside the game's folder (no scheme, no leading /, no ..), and in the others only
+     colors, lengths, keywords and the functions of PLAIN_FUNCTIONS, no backslash; a table of bad sheets
      (BAD_THEMES) checks that check itself. Allowed anywhere: transparent, currentColor, inherit and the other CSS-wide
      keywords, and color-mix() whose colors are variables or transparent;
   6. every code file of the client (js/, languages/, tools/*.py, the pages, style.css and the test world's
@@ -207,6 +208,29 @@ def picture_address_problem(address):
     return None
 
 
+# The functions a variable that is no picture may hold: colors, color mixes and gradients, lengths worked out,
+# other variables. Nothing that can name a file or an element (url, image-set, cross-fade, src, element, image…).
+PLAIN_FUNCTIONS = {"var", "color-mix", "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color",
+                   "light-dark", "calc", "min", "max", "clamp", "linear-gradient", "radial-gradient",
+                   "conic-gradient", "repeating-linear-gradient", "repeating-radial-gradient",
+                   "repeating-conic-gradient"}
+
+
+def plain_value_problem(value):
+    """Why a value is refused for a variable that is no picture, or None. It may hold colors, lengths, numbers
+    and percentages, keywords, quoted font names, and the functions of PLAIN_FUNCTIONS (shadows are made of
+    those); no backslash (an escape could write any function) and no other function, whatever its case."""
+    if "\\" in value:
+        return "a backslash"
+    bare = re.sub(r'"[^"\n]*"|\'[^\'\n]*\'', '""', value)
+    for name in re.findall(r"([\w-]+)\s*\(", bare):
+        if name.lower() not in PLAIN_FUNCTIONS:
+            return "the function %s()" % name
+    if re.search(r"(^|[^\w-])\(", bare):
+        return "a parenthesis without a function"
+    return None
+
+
 def theme_sheet_problems(text, variables, pictures):
     """What is wrong with a game's theme sheet (its text): a list of (line, message). One :root rule that gives
     values to the client's theme variables, and nothing else: no at-rule, no other rule, no text outside it; a
@@ -230,9 +254,10 @@ def theme_sheet_problems(text, variables, pictures):
                 if name not in variables:
                     problems.append((line, "var(%s) is not a theme variable of the client" % name))
             if prop not in pictures:
-                if re.search(r"url\(", value, re.I):
-                    problems.append((line, "%s holds a url(): only the picture variables do (%s)"
-                                     % (prop, ", ".join(sorted(pictures)))))
+                why = plain_value_problem(value)
+                if why:
+                    problems.append((line, "%s: %s; only the picture variables (%s) name a file"
+                                     % (prop, why, ", ".join(sorted(pictures)))))
                 continue
             rest = URL.sub("", value).replace(",", " ").strip()
             if rest not in ("", "none"):
@@ -273,8 +298,24 @@ BAD_THEMES = [
     (':root { --panel-border-picture: url("a\\2e\\2e/wood.png"); }', "a picture with escapes"),
     (':root { --surface-texture: url(""); }', "a picture without an address"),
     (':root { --surface: #ffffff; } garbage', "text outside any rule"),
+    (':root { --surface: \\75 rl(wood.png); }', "an escaped url() in a variable that is no picture"),
+    (':root { --surface: image-set("wood.png" 1x); }', "image-set() in a variable that is no picture"),
+    (':root { --surface: -webkit-image-set(url(wood.png) 1x); }', "-webkit-image-set()"),
+    (':root { --surface: cross-fade(url(a.png), url(b.png)); }', "cross-fade()"),
+    (':root { --surface: -webkit-cross-fade(url(a.png), url(b.png), 50%); }', "-webkit-cross-fade()"),
+    (':root { --surface: src("wood.png"); }', "src()"),
+    (':root { --surface: element(#map); }', "element()"),
+    (':root { --surface: -moz-element(#map); }', "-moz-element()"),
+    (':root { --surface: IMAGE-SET("wood.png" 1x); }', "a function written in capitals"),
+    (':root { --surface: image("wood.png"); }', "image()"),
+    (':root { --font-ui: "A\\ B", serif; }', "a backslash in a variable that is no picture"),
+    (':root { --surface-texture-size: attr(data-size); }', "attr()"),
 ]
 GOOD_THEMES = [
+    ':root { --surface: rgb(10 20 30 / 50%); --overlay-hud: color-mix(in srgb, var(--overlay) 72%, transparent);'
+    ' --screen-background: linear-gradient(#2c4250, var(--page-background)); --font-ui: "Pixel Font", system-ui;'
+    ' --shadow: 0 4px 0 rgb(30 18 6 / 45%), inset 0 1px 0 hsl(40 50% 80%); --radius: calc(2px + 1px);'
+    ' --text: oklch(30% 0.05 60); --surface-texture-size: 128px 64px; --damage-critical: rainbow; }',
     ':root { --surface: #ffffff; --surface-texture: url("wood.png"); --panel-border-picture: url(art/frame.png); }',
     ':root { --hud-texture: none; --hud-border-picture: url( "art/hud frame.png" ); }',
 ]
