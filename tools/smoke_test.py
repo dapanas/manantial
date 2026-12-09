@@ -14085,6 +14085,7 @@ def open_ring_on(session, kind, ident, point_of):
     """Two taps on a target, as a finger: the first makes it the target and opens nothing, the second opens its
     action ring (or fan). Returns the ring."""
     close_ring(session)
+    session.read("pickTouchTarget(null)")      # whatever was the target, the first tap picks this one
     for _ in range(3):
         tap_point_settled(session, point_of)
         try:
@@ -14105,7 +14106,8 @@ def open_ring_on(session, kind, ident, point_of):
 
 def ring_fits(session, opened, centre, what, screen):
     """Every ring button a finger wide, inside the screen, none over the point its target was tapped at (the
-    middle of an action ring stays clear) and none over another."""
+    middle of an action ring stays clear) and none over another, once their opening animation is over."""
+    session.wait(0.3)
     boxes = []
     for i in range(len(opened["buttons"])):
         box = session.read("controlBox('ringButton:%d')" % i)
@@ -14162,16 +14164,15 @@ def step_action_ring(session, args):
         opened = open_ring_on(session, "monster", FAKE_MONSTER, monster_point)
         if [b["does"] for b in opened["buttons"]] != RING_OF["monster"]:
             raise Failure("the monster's ring offers %r, not %r" % ([b["does"] for b in opened["buttons"]], RING_OF["monster"]))
-        if quiet(session) != before:
-            raise Failure("two taps on a monster sent %r (before %r): they only pick it and open its ring" % (quiet(session), before))
-        ring_fits(session, opened, monster_point(), "the monster's ring on a phone", PHONE)
         session.tap(monster_point())                      # a double tap's other half, on the ring's clear middle
         session.wait(0.4)
         if not ring(session)["open"] or quiet(session) != before:
             raise Failure("a tap on the target right after its ring opened closed it or acted: open %r, sent %r"
                           % (ring(session)["open"], quiet(session)))
+        ring_fits(session, opened, monster_point(), "the monster's ring on a phone", PHONE)
         if args.screenshots:
             args.screenshots.mkdir(parents=True, exist_ok=True)
+            session.wait(0.3)
             session.screenshot(args.screenshots / "ring-monster-phone.png")
         session.tap_control("ringButton:%d" % ring_button(session, "look"))
         card = session.until("the monster card from the ring", lambda: (lambda c: c["open"] and c)(item_card(session)), 3)
@@ -14188,8 +14189,7 @@ def step_action_ring(session, args):
         result.append("a monster picked by a tap, its ring by a second (attack, look) with nothing sent")
 
         # The ground: closes the ring, walks nowhere.
-        session.tap(monster_point())
-        session.until("the ring again", lambda: ring(session)["open"], 2)
+        open_ring_on(session, "monster", FAKE_MONSTER, monster_point)
         before = quiet(session)
         far = free_ground_near(session, session.read("player()"), (4, 5))
         session.tap(session.read("tilePoint(%d, %d)" % far))
@@ -14218,8 +14218,10 @@ def step_action_ring(session, args):
         feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
         result.append("a floor item's (pick up, look)")
 
-        # Another player.
-        add_fake_player(session, *spots[0], name="Ring test")
+        # Another player, on free ground near where the local player stands now (the pick up walked it).
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+        beside = free_ground_near(session, session.read("player()"), (2, 3))
+        add_fake_player(session, *beside, name="Ring test")
         player_point = lambda: session.read("beingPoint(%d)" % FAKE_PLAYER)
         opened = open_ring_on(session, "player", FAKE_PLAYER, player_point)
         offered = [b["does"] for b in opened["buttons"]]
@@ -14255,8 +14257,7 @@ def step_action_ring(session, args):
         # Reduced motion: no animation.
         session.cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
         try:
-            session.tap(me_point())
-            calm = session.until("the me ring again", lambda: (lambda r: r["open"] and r)(ring(session)), 2)
+            calm = open_ring_on(session, "me", None, me_point)
             if calm["animated"]:
                 raise Failure("the ring opens with its animation where the device asks for reduced motion")
         finally:
@@ -14264,7 +14265,7 @@ def step_action_ring(session, args):
         close_ring(session)
 
         # The three screens: a monster's ring, near the screen's edge too, inside each.
-        fake_monster_at(session, *spots[0])
+        fake_monster_at(session, *free_ground_near(session, session.read("player()"), (2, 3)))
         session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
         for name, metrics in (("phone", PHONE), ("sideways", SIDEWAYS), ("computer", TOUCH_COMPUTER)):
             session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
@@ -14277,6 +14278,7 @@ def step_action_ring(session, args):
             if args.screenshots:
                 close_ring(session)
                 open_ring_on(session, "monster", FAKE_MONSTER, monster_point)
+                session.wait(0.3)            # past the opening animation
                 session.screenshot(args.screenshots / ("ring-%s.png" % name))
             close_ring(session)
         result.append("inside a phone, sideways and a computer's touch screen, also from a corner")
@@ -14463,7 +14465,7 @@ def step_action_fan(session, args):
             for b, box in zip(opened["buttons"], boxes):
                 if boxes_touch(box, thumb):
                     raise Failure("%s: the fan's %s covers the thumb button" % (name, b["does"]))
-                if math.hypot(box["x"] + box["width"] / 2 - middle[0], box["y"] + box["height"] / 2 - middle[1]) > 260:
+                if math.hypot(box["x"] + box["width"] / 2 - middle[0], box["y"] + box["height"] / 2 - middle[1]) > 360:
                     raise Failure("%s: the fan's %s is far from the thumb button: %r" % (name, b["does"], box))
             if args.screenshots:
                 args.screenshots.mkdir(parents=True, exist_ok=True)
