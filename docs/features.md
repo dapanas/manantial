@@ -370,22 +370,33 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   freed chunk again costs what its first paint did, 3 to 6.5 ms. A mask change and the animated tiles work on
   whatever chunks are kept. On leaving a map, its chunks and minimap are freed at once and the files and images
   only it used (its file, its tilesets', its tileset and ambient images) are let go; those the next map uses
-  are not read again. But a large map left for one of a quarter of its tiles or fewer (a town for a house) is
-  kept decoded, its chunks freed: its layers, collision, minimap image and files, up to 48 MiB, one map at most;
-  going back to it shows it at once, nothing read nor decoded again (a town of 875 x 806 tiles took 3 s on a
-  Raspberry Pi and 11 s over a slow link). Another large map, or leaving the game, lets it go. A layer's tiles are
-  kept in two bytes each where they fit (1.4 MB a layer of that town, not 2.8).
-  Every data file is asked for with the data's version (`/config.json`'s `dataVersion`), so the browser keeps it
-  for good and asks nothing more for it until the data changes (see [Deploying](deploying.md)).
-- Near a portal (within 6 tiles) whose object names where it leads (`dest_map`, as The Mana World's maps write),
-  that map is read ahead in the background: its file, its tilesets' files and their pictures, not decoded, one map
-  at a time and at most 40 files, not when the browser asks to save data. Walking through then asks for nothing.
-  Walked 12 tiles away from it, or on another map, what was read ahead is let go (what a map shown or kept uses
-  stays). A portal without `dest_map` reads nothing ahead. Measured in the smoke test's headless Chromium on a Raspberry Pi 5, the view walked
+  are not read again. Measured in the smoke test's headless Chromium on a Raspberry Pi 5, the view walked
   over the whole of a map of 162 x 162 tiles one tile a frame (about nine times a walk's speed, 1141 frames): without the budget
   122 chunks kept, 122 MiB, worst frame 12.8 to 36.4 ms (four runs); with it 32 chunks at most and at the end,
   32 MiB, 141 to 145 painted and 109 to 113 freed, worst frame 20.4 to 44.4 ms (seven runs): the worst frame is that machine's noise
   more than the budget's.
+- A large map left for one of a quarter of its tiles or fewer (a town for a house) is kept, one map at most:
+  its chunks and its minimap image are freed, its layers, collision, tileset pictures and files stay, and going
+  back to it shows it at once, nothing read nor decoded again (a town of 875 x 806 tiles took 3 s on a Raspberry
+  Pi and 11 s over a slow link; kept, half a second). What it holds is counted whole: its layers and collision
+  and, decoded at four bytes a pixel, its tileset and ambient pictures the map entered does not use (that town:
+  about 50 MB, most of it pictures). It is kept only within 128 MiB, or 24 MiB on a phone or a device of little
+  memory (`navigator.deviceMemory` of 4 GB or less; without it, as on iOS, a touch screen counts as a phone),
+  where a browser closes a tab that holds much: an iPhone's at about 80 to 100 MB. Another large map, or leaving
+  the game, lets it go. A layer's tiles are kept in two bytes each where they fit (1.4 MB a layer of that town,
+  not 2.8).
+- Every data file is asked for with the data's version (`/config.json`'s `dataVersion`), so the browser keeps it
+  for good and asks nothing more for it until the data changes (see [Deploying](deploying.md)). The version check
+  that looks for a new client version (see [A new version](#a-new-version)) also reads `/config.json`: data of
+  another version than the page's, changed while it was open, counts as a new version (the page's files kept for
+  good would mix with the new ones: an old map with a new tileset).
+- Near a portal (within 6 tiles) whose object names where it leads (`dest_map`, as The Mana World's maps write),
+  that map is read ahead in the background: its file and its tilesets' files, not decoded, and their pictures,
+  one map at a time and at most 40 files, not when the browser asks to save data. On a connection that may be
+  paid by the byte (mobile data or a slow one, as `navigator.connection` tells; without it, as on iOS, a touch
+  screen counts as such) the pictures, the bulk of it, wait until the player is within 3 tiles of the portal.
+  Walking through then asks for nothing. Walked 12 tiles away from it, or on another map, what was read ahead is
+  let go (what a map shown or kept uses stays). A portal without `dest_map` reads nothing ahead.
 - Animated tiles, as the Mana client (`resources/mapreader.cpp` `readTileAnimation`, `map.cpp` `Map::update`): a
   tile whose tileset gives it an `<animation>` shows the frames it names in turn, each for its duration, every
   animated tile on its own clock from the moment the map loads (a frame of duration 0 holds for good). The map is
