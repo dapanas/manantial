@@ -560,12 +560,6 @@ def open_me_ring(session):
     Returns the ring."""
     close_ring(session)
     session.until("the thumb button", lambda: session.read("controlPoint('thumb')"), 5)
-    # No target: the thumb button then offers the me ring unless something lies near or hit the player.
-    session.read("pickTouchTarget(null)")
-    try:
-        session.until("the thumb button to offer the me ring", lambda: session.read("thumb()")["does"] == "me", 1)
-    except Failure:
-        pass
     if session.read("thumb()")["does"] == "me":
         session.tap_control("thumb")
         return session.until("the me ring from the thumb button", lambda: (lambda r: r["open"] and r)(ring(session)), 3)
@@ -573,8 +567,7 @@ def open_me_ring(session):
     # local player would open it, through the test API (two taps on the local player are the action ring step's,
     # and anyone else under the finger would take them).
     me = session.read("player()")
-    session.read("pickTouchTarget(null)")
-    return session.read("openRingAt(%s)" % json.dumps(session.read("beingPoint(%d)" % me["id"])))
+    return session.read("openRingAt(%s, true)" % json.dumps(session.read("beingPoint(%d)" % me["id"])))
 
 
 def me_ring_offers(session):
