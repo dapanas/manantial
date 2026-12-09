@@ -1208,6 +1208,10 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   answer is typed and Enter sends it; on a touch screen it does not, since the focus would raise the
   on-screen keyboard before the player chose to answer. The loose messages of scripts (`smsg`) appear in the chat. When attacking, the weapon's range is
   respected.
+- Loading a map: its tileset files are asked for all at once (one after another, a town of 23 tilesets took 23
+  round trips: about 7 s over a tunnel of 300 ms, 1.5 s on a busy Raspberry Pi), taken in the map's order. A map
+  change that takes more than 300 ms shows the map loading notice ("Loading the map…") over the old map, where the
+  notices go, with a dot that breathes (still where the device asks for reduced motion), until the new map shows.
 - Minimap: at the top right it shows the surroundings, with one dot per being (the local player in white, NPCs in
   yellow, monsters in red, other players in blue), a portal sign on every portal (a diamond, `--minimap-portal`:
   the map's objects of type `WARP`) and a landmark sign on every landmark the game file names for the map (its
