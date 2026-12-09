@@ -323,7 +323,7 @@ GOOD_THEMES = [
 ]
 
 
-FONT_FAMILY = re.compile(r"[\w -]{1,64}")
+FONT_FAMILY = re.compile(r"[\w -]{1,64}")      # \w: letters of any alphabet, as js/main.js's \p{L}
 FONT_FILE = re.compile(r"[\w./-]+\.(woff2|woff|ttf|otf)")
 FONT_WEIGHT = re.compile(r"([1-9]\d{0,2}|1000)( ([1-9]\d{0,2}|1000))?")
 # The test world's game file names two fonts that are not there on purpose (the fonts step's missing file and
@@ -354,7 +354,7 @@ def game_fonts_problems(game_file):
         family, file = entry.get("family"), entry.get("file")
         name = family if isinstance(family, str) else repr(family)
         if not isinstance(family, str) or not FONT_FAMILY.fullmatch(family.strip()):
-            problems.append("%s: the family is not up to 64 letters, digits, spaces, hyphens and underscores" % name)
+            problems.append("%s: the family is not up to 64 letters (of any alphabet), digits, spaces, hyphens and underscores" % name)
         if not isinstance(file, str) or not FONT_FILE.fullmatch(file) or ".." in file:
             problems.append("%s: the file %s is not a font file inside the game's folder" % (name, file))
         elif not (folder / file).is_file():

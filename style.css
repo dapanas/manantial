@@ -1248,7 +1248,9 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 #bag-buttons button.secondary { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 
 /* --- status and quests --- */
-.window { user-select: none; -webkit-user-select: none; max-height: 78vh; overflow: hidden auto; }   /* never sideways: a close button's margin past a scrollbar */
+/* A window never scrolls sideways (a close button's margin past a scrollbar would): what is wider than it wraps,
+   anywhere if it must (a long name, a word of a game's text). */
+.window { user-select: none; -webkit-user-select: none; max-height: 78vh; overflow: hidden auto; overflow-wrap: anywhere; }
 .window header { display: flex; justify-content: space-between; align-items: center; }
 .window .close { min-height: 44px; margin: -8px -8px 0 0; padding: 0 14px; background: none; color: var(--text); }
 #status-bars, #status-derived { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 4px 0 10px; }
@@ -1404,8 +1406,10 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 #player-menu-facts { margin: -4px 0 12px; color: var(--text-secondary); }
 #player-menu-buttons { display: grid; gap: 8px; }
 #player-menu-buttons button.secondary { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
-#keys-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 4px 0 4px; align-items: baseline; }
-#keys-list dt { white-space: nowrap; }
+/* The keys at most half the row, their caps wrapping between them; the action takes the rest, also on a narrow
+   phone with a game's larger font. */
+#keys-list { display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr); gap: 6px 12px; margin: 4px 0 4px; align-items: baseline; }
+#keys-list dt { min-width: 0; }
 #keys-list dd { margin: 0; }
 #keys-list kbd {
   display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 2px solid var(--border); border-bottom-width: 3px;

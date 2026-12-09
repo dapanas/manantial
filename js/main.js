@@ -289,7 +289,7 @@ let gameFonts = [];              // what the game file names: {family, file, sta
 /**
  * Loads the game's fonts: [{"family": "Pixel Sans", "file": "fonts/PixelSans.ttf", "weight": "400 700",
  * "style": "normal"}], weight and style optional (a variable font: its range of weights). A family is a name of
- * up to 64 letters, digits, spaces, hyphens and underscores; a file a path inside the game's folder. An entry
+ * up to 64 letters (of any alphabet), digits, spaces, hyphens and underscores; a file a path inside the game's folder. An entry
  * that is not is left out, with a warning; a file that does not load only leaves its family's texts in the next
  * font of their role's list. Resolves once all are in, or after FONTS_WAIT_MS.
  */
@@ -308,7 +308,7 @@ async function loadGameFonts(value) {
     const style = entry && entry.style !== undefined ? String(entry.style) : 'normal';
     const font = { family, file, status: 'refused' };
     gameFonts.push(font);
-    if (!/^[\w -]{1,64}$/.test(family) || !FONT_FILE.test(file) || file.includes('..') || !FONT_WEIGHT.test(weight)
+    if (!/^[\p{L}\p{N}_ -]{1,64}$/u.test(family) || !FONT_FILE.test(file) || file.includes('..') || !FONT_WEIGHT.test(weight)
       || !['normal', 'italic', 'oblique'].includes(style)) {
       console.warn(`game.json: a font needs a family (letters, digits, spaces), a file of the game's folder (.woff2, .woff, .ttf, .otf), and a weight and style if any: ${JSON.stringify(entry)}`);
       continue;
@@ -398,7 +398,8 @@ async function loadGame() {
   $('settings-sound-note').hidden = sound.supported;
   gameLicense = readGameLicense(game);
   gameLandmarks = readLandmarks(game.landmarks);
-  await loadGameFonts(game.fonts);
+  // The fonts load while the theme's sheet does: the first screen waits for both together.
+  const fontsLoaded = loadGameFonts(game.fonts);
   readHud(game.hud);
   news.gameFile = gameNewsFile(game.news);
   news.fromUpdateHost = game.updateHostNews !== false;
@@ -418,6 +419,7 @@ async function loadGame() {
     });
     readTheme();
   }
+  await fontsLoaded;
 }
 
 // --- login -----------------------------------------------------------------------------------------------
@@ -8453,8 +8455,9 @@ function testRuns(holder) {
     const code = /(?:^| )text-code-(\d)(?: |$)/.exec(node.nodeType === Node.ELEMENT_NODE ? node.className : '');
     const style = getComputedStyle(element);
     runs.push({ text: node.textContent, code: code ? Number(code[1]) : null, color: style.color,
-      // Bold: heavier than the body's own weight (a theme may set the body at 600).
-      bold: Number(style.fontWeight) > Number(getComputedStyle(document.body).fontWeight), link: link || null });
+      // Bold: heavier than what holds it (a theme may set the body at 600, a label at 800).
+      bold: Number(style.fontWeight) > Number(getComputedStyle(element === holder ? holder.parentElement || holder : element.parentElement || holder).fontWeight),
+      link: link || null });
   };
   for (const node of holder.childNodes) read(node, holder, null);
   return runs;
