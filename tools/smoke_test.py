@@ -446,6 +446,12 @@ WALK_GRID_MARGIN = 24              # tiles read around the player and the target
 WALK_GRID_MOST = 400               # the largest side read; farther walks go the old way, straight at the target
 
 
+def on_map_canvas(session, point):
+    """Whether a point of the screen falls on the map itself, not on a control of the HUD over it."""
+    return bool(point) and session.js("(() => { const e = document.elementFromPoint(%f, %f); return !!e && e.id === 'game-canvas'; })()"
+                                      % (point["x"], point["y"]))
+
+
 def walkable_grid(session, x0, y0, x1, y1):
     """The walkable tiles of the rectangle (x0, y0)-(x1, y1), read in one call: free(x, y)."""
     rows = json.loads(session.js(
@@ -558,6 +564,8 @@ def clear_windows(session):
     """Closes a storage window, a shop or a dialog that a stray tap may have opened, so the ground can be tapped
     again."""
     windows = session.read("windows()")
+    if windows.get("minimapLarge"):
+        session.tap_control("closeMinimap")
     if windows.get("storage"):
         session.tap_control("closeStorage")
         try:
@@ -1828,7 +1836,8 @@ def drawn_track(session):
 def keys_walk(session, keys, held_s, what, late_tiles=1, then=None):
     """Holds `keys` (one or two arrows) for held_s seconds (then: other keys held after, for held_s more), lets go
     and checks the walk: drawn, the player never goes back along any way it walked, and it ends at most late_tiles
-    past the tile it was entering when the keys were let go. Returns (start, end)."""
+    past the tile it was entering when the keys were let go (player() gives the tile last reached: the one being
+    entered is the next). Returns (start, end)."""
     session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
     start = position(session)
     record_drawn(session, int((held_s * (2 if then else 1) + 3) * 1000))
@@ -1850,9 +1859,20 @@ def keys_walk(session, keys, held_s, what, late_tiles=1, then=None):
     for key in phases[-1]:
         way[0] += KEY_WAYS[key][0]
         way[1] += KEY_WAYS[key][1]
-    session.until("the player to stand still after %s" % what, lambda: not session.read("player()")["moving"], 8)
-    session.wait(0.6)
+    # Still for a whole second: over a late link the walk's last answers come after a pause.
+    last = [None, time.time()]
+
+    def settled():
+        at = (position(session), session.read("player()")["moving"])
+        if at != last[0]:
+            last[0], last[1] = at, time.time()
+        return not at[1] and time.time() - last[1] >= 1.0
+
+    session.until("the player to stand still after %s" % what, settled, 10)
     end = position(session)
+    opened = [name for name, shown in session.read("windows()").items() if shown and name not in ("game",)]
+    if opened:
+        raise Failure("%s: the arrows opened %s" % (what, opened))
     track = drawn_track(session)
     ways = set()
     for held in phases:
@@ -1870,8 +1890,9 @@ def keys_walk(session, keys, held_s, what, late_tiles=1, then=None):
     for axis in (0, 1):
         if way[axis]:
             past = (end[axis] - released[axis]) * way[axis]
-            if past < -0.01 or past > late_tiles:
-                raise Failure("%s: let go entering %s, the player ended on %s (%d tiles past)" % (what, released, end, past))
+            if past < -0.01 or past > late_tiles + 1:
+                raise Failure("%s: let go on %s, the player ended on %s (%d tiles past; the round trip %d ms)" % (
+                    what, released, end, past, session.read("connection()")["roundTrip"]))
     return start, end
 
 
@@ -1901,9 +1922,11 @@ def step_keys_release(session, args):
         # A tunnel: the walk's answers and the pings 300 ms late.
         session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE', 'SMSG_SERVER_PING'], 300)")
         try:
-            session.js("window.webClient.ping()")
-            session.until("the round trip measured", lambda: session.read("connection()")["roundTrip"] >= 280, 4)
-            late = 1 + math.ceil(session.read("connection()")["roundTrip"] / 150)
+            for _ in range(4):           # the arrows go by the middle of the last few round trips
+                session.js("window.webClient.ping()")
+                session.wait(0.4)
+            session.until("the round trip measured", lambda: session.read("connection()")["typicalRoundTrip"] >= 280, 4)
+            late = 1 + session.read("connection()")["typicalRoundTrip"] // 150
             for keys, held, what in ((("ArrowRight",), 1.2, "a held arrow, 300 ms late"),
                                      (("ArrowLeft",), 0.06, "a short press, 300 ms late"),
                                      (("ArrowLeft",), 1.0, "a held arrow back, 300 ms late")):
@@ -1921,7 +1944,9 @@ def step_keys_release(session, args):
         result.append("the server had it where it was shown, %s" % (shown,))
     finally:
         session.desktop(False)
-    while session.read("connection()")["legWaitMs"] > 1000:
+    for _ in range(60):                  # the round trip back to this network's, for the steps after
+        if session.read("connection()")["legWaitMs"] < 1000 and session.read("connection()")["typicalRoundTrip"] < 100:
+            break
         session.js("window.webClient.ping()")
         session.wait(0.2)
     return "; ".join(result)
@@ -2328,6 +2353,9 @@ def step_server_path(session, args):
             tried.append("stopped on %s, not %s" % (position(session), start))
             continue
         point = session.read("tilePoint(%d, %d)" % goal)
+        if not on_map_canvas(session, point):
+            tried.append("%s is under a control of the HUD from %s" % (goal, start))
+            continue
         # The tiles the player stands on, frame by frame, from the first tap until well after the walk.
         session.cdp.call("Runtime.evaluate", expression=(
             "(() => { const seen = window.smokeWalkTiles = []; const end = performance.now() + 4500; const next = () => { "
