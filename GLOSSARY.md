@@ -1278,6 +1278,11 @@ _Avoid_: instructions, tutorial, guide, help
 A short message the client shows for a moment and then removes. It may carry one button, and then stays longer.
 _Avoid_: toast, alert, notification
 
+**Map loading notice**:
+The line over the map, where the notices go, that says the next map is loading, once a map change has taken more
+than a moment (300 ms): the old map stays under it until the new one shows.
+_Avoid_: spinner, loading screen (nothing covers the map), progress bar
+
 **Text**:
 A piece of wording shown to the person, looked up by its key in the current language.
 _Avoid_: string, message, label, translation
