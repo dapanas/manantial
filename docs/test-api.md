@@ -8,7 +8,7 @@ What a test, or a person at the browser's console, can ask the running client. T
 `controlPoint`), so that a test can read the state and touch like a player without knowing the internal names.
 `controlPoint(name)` is the middle of the part of the control that shows: a control partly scrolled out of a row or
 a list that scrolls (a tab of the skills window, with a game's longer names on a phone) is tapped on the part in view,
-as a finger would; `controlBox(name)` stays its whole rectangle.
+as a finger would; `controlBox(name)` stays its whole rectangle. `scrollToControl(name)` scrolls a control into view inside a long window, as a finger would before tapping it.
 For the chat: `chat()` gives the players ignored (`ignored`), the history of every tab (`lines`: kind, speaker, recipient, text, the
 `tab` it belongs to, `{kind: general | party | whisper, name}`, its `links` to items and monsters, `{target, label}`, and, for a
 whisper sent, whether it was delivered), who the next line goes to (`recipient`, `toParty`), the open `tab`, every tab of the
