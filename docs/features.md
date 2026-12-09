@@ -596,7 +596,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   file gives the default), the ring buttons go in an arc beside the thumb button instead, above the bottom row of
   buttons: the action fan. What a real device must show and a headless browser cannot: a double tap on a phone neither zooms the page nor presses a ring button, a hold shows no menu or magnifier of the system, and the animation is smooth there. A mouse acts at once, as the Mana client's click: on an NPC it talks, on a monster it
   attacks, on a player it opens the player menu, on a floor item it picks it up (its own ring is for later).
-- The HUD, clean: the player card at the top left with the coins under it, the minimap in the top right corner as
+- The HUD, clean: the player card at the top left with the coins under it (the coins' HUD icon, in `--highlight`
+  where it is the client's, and the figure as the shop writes it), the minimap in the top right corner as
   far from the screen's edge as the player card from the left one and level with it (8 px, or the safe area where
   a notch takes more) (and, under it on a phone, the announcements, beside the party list while it shows), the party
   list under the coins while in a party, all clear of a notch on either side,
@@ -1188,18 +1189,54 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   as such).
 - A skill's blow (`SMSG_SKILL_DAMAGE`: a monster's poison or self-destruction, `skill.cpp`) is told as an
   attack's hit, as the Mana client does: the attack, the hit effect and the damage over the one struck.
-- Shops: tapping a shopkeeper opens a window with two tabs, what it sells and what it buys from the bag, with
-  icon and price. The player picks an item and how many, and the button says the total before accepting. A
-  purchase or a sale is pending until the server answers it (it answers every one), and for 350 ms after: the
-  button is off meanwhile and, until the answer, says "Buying…" or "Selling…" (`aria-busy`), so a double tap
-  or a second Enter asks nothing more. It is the same button from one drawing to the next, marked off
-  (`aria-disabled`) rather than disabled, so the focus a keyboard or a screen reader gave it stays. One never
-  answered is given up after 5 s; closing the shop, a death and a lost connection end it too. The server
-  answers in order, so an answer that comes after the 5 s is still matched to its own request: it releases
-  neither a request asked after it nor a shop opened again. After one that went through, the amount goes back to 1, as in the Mana
-  client's buy and sell dialogs; after a refusal it stays, with the notice that says why. Tested against the
-  server with a test shopkeeper (buy, sell, not enough coins, a double tap on Buy and on Sell asking once, the
-  server's answer lost), and also a shop opened from a dialog with the `shop` command.
+- Shops: tapping a shopkeeper opens a window with two tabs (Buy and Sell, each with its HUD icon), what it sells
+  and what it buys from the bag. Its top shows the shopkeeper's name (cut with an ellipsis when long), the bag
+  count (slots taken of tmwAthena's 100) and the coins, written as the HUD writes them: the coins' icon and the
+  figure in the language's way (`money()`), the same on the HUD, in the rows, under the amount and on the button.
+  A row per item: its icon (48 px), its name, how many the character carries ("You have 3") and its price with
+  the coin's icon; a row the coins cannot pay has its icon and name dimmed, its price whole in `--price-unaffordable`. The player picks an
+  item and how many with the amount buttons (`−`, `+`, `×5`, `×10` and Max): Max gives the most, as many as the
+  coins pay, the weight left allows (the client data's weight, as the Mana client's BuyDialog), the free slots
+  hold (one per unit of equipment, one for an item not carried yet, as the server's `npc_buylist` counts them)
+  and a stack takes (30000), never more than 99 at once; selling, what the slot has. Under them the total, the
+  coins left after it (selling: the coins after it), and buying something that weighs, the weight after it. Where
+  the most is 0 the button says why: how many coins are missing, too heavy, or no room in the bag.
+  A purchase or a sale is pending until the server answers it (it answers every one), and for 350 ms after: the
+  button is off meanwhile and, until the answer, a coin turns on it beside "Buying…" or "Selling…"
+  (`aria-busy`), so a double tap or a second Enter asks nothing more. It is the same button from one drawing to
+  the next, marked off (`aria-disabled`) rather than disabled, so the focus a keyboard or a screen reader gave it
+  stays. One never answered is given up after 5 s; closing the shop, a death and a lost connection end it too.
+  The server answers in order, so an answer that comes after the 5 s is still matched to its own request: it
+  releases neither a request asked after it nor a shop opened again.
+  The server's answer is the **shop answer**, on the button itself. Done: green (`--success`), "Bought ×3!" or
+  "Sold ×2!", for 1.1 s, and the amount back to 1, as in the Mana client's buy and sell dialogs. Refused: red
+  (`--danger`), shaken once, saying why for 2.6 s, and the amount kept. The reasons are the server's codes
+  (`SMSG_NPC_BUY_RESPONSE` and `SMSG_NPC_SELL_RESPONSE`, from `npc_buylist` and `npc_selllist` in
+  `tmwa/src/map/npc.cpp`): buying, 1 not enough coins (with how many are missing when the client can tell), 2 too
+  heavy (also a stack that would pass 30000), 3 no room in the bag, or, when the bag has room for it by the
+  client's count, "not available now" (the same code says the shopkeeper is out of reach or does not sell that
+  item), 4 while trading; selling, 1 the sale could not be done (a wrong slot or amount, out of reach), 2 while
+  trading, 3 an item shopkeepers do not take; any other code, that the purchase or the sale could not be done. An
+  answer to a shop closed meanwhile is said by a notice instead. A sale's coins are said by the shop, without
+  the "+N coins" notice.
+  The **flight** of an answer that went through, where the player looks: buying, the item's icon flies from the
+  button to the bag count (0.52 s), which bumps and throws a few sparks (`--highlight`) as it lands and counts to
+  its new figure, while the coins count down and the coins paid float up beside them ("−24", `--danger`);
+  selling, a coin flies to the coins, which count up, and what was paid floats ("+15", `--success`). The figures
+  of the top wait while the request is pending, so they move with the answer. Every part lasts under a second,
+  in a layer that takes no tap, and none moves where the device asks for reduced motion (the figures then change
+  at once, the colors and the words stay). A **tone** goes with each answer: a few square notes the client makes
+  itself (Web Audio), rising for a purchase, a coin's ring for a sale, falling for a refusal, at the volume of the
+  sound effects and not at all with the sound off.
+  On a phone held upright the window is at the bottom, as the others; on a wider screen (a phone held sideways,
+  a tablet, a computer) it stands at the left, half the screen at most and as tall as the screen, so the local
+  player in the middle stays in view; held sideways the list takes the height left and the description is left
+  out. The icons (coin, coins, buy, sell, weight, success, failure, bag) are HUD icons: the game's pictures where
+  its game file gives them (`hud.icons`), the client's line drawings elsewhere. Tested against the server with a
+  test shopkeeper (buy, sell, a double tap on Buy and on Sell asking once, the server's answer lost, the rows,
+  the amount buttons, the flight and the tone of a purchase and a sale), and also a shop opened from a dialog with
+  the `shop` command; the refusals and a few coins or a heavy load are simulated (the server's answer held back
+  and another given, the coins or the weight told for a moment).
 - Text codes in an NPC's lines, painted as the Mana client's `BrowserBox` paints them (`js/text-codes.js`,
   from `gui/widgets/browserbox.cpp`): `##0` to `##9` color what follows until the next code, each from a theme
   variable of its own (`--text-code-0` to `--text-code-9`: the Mana client's black, red, green, blue, orange,
@@ -1453,7 +1490,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   `soundFallback` and serves the same sounds converted to it, which the client asks for when the browser says it
   cannot play Ogg Vorbis; a sound in Ogg it said it could play that fails to decode is asked for again in that
   format, and from a second, different such file on every sound is. Where the browser plays neither,
-  the client stays silent and the settings window says so. Not measured on a real device.
+  the client stays silent and the settings window says so (the client's own tones too, which need only Web
+  Audio: they come with the same unlock). Tones: a shop answer's few square notes, made by the client itself (see
+  "Shops"), through the sound effects' volume. Not measured on a real device.
 - Settings window (`F9`, the Mana client's key, or the "Settings" button under "Quests"): sound on or off, the
   volume of the music and of the sound effects, whether names and speech bubbles show over the map (with
   names off, only the target's shows; with bubbles off, the chat keeps the lines), the smooth camera, the zoom

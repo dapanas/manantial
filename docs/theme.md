@@ -38,7 +38,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--surface-input` | Text fields | `#ffffff` |
 | `--surface-pressed` | A card or slot while pressed | `#e3e7ed` |
 | `--surface-selected` | The character card selected | `#e8f0fa` |
-| `--surface-tinted` | Labels of what an item does or a dialog changed, the trade summary, an equipped item's slot, a filled equipment box | `#e5e9ef` |
+| `--surface-tinted` | Labels of what an item does or a dialog changed, the trade summary, an equipped item's slot, a filled equipment box, the shop's bag count and coins | `#e5e9ef` |
 | `--preview-background` | Behind a character's preview (creation, selection) | `#dde3ea` |
 | `--border` | Borders and separators on panels | `#cbd2db` |
 | `--border-strong` | The border of an equipped item's slot and of a filled equipment box | `#8d98a8` |
@@ -76,16 +76,16 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--accent` | Buttons, focus, selection (the equipment box whose choice shows), ticks and sliders | `#2d62a6` |
 | `--accent-strong` | A pressed button; window titles, prices, coins, figures to notice | `#1e4577` |
 | `--accent-surface` | A light tint of the accent: a fact that takes away, the sound note | `#dfe9f6` |
-| `--highlight` | Experience, the stat points badge, coins, an equipped shortcut, announcements, the frame of the trade request and of the party invitation | `#f0b72f` |
+| `--highlight` | Experience, the stat points badge, coins (the HUD's icon of them), an equipped shortcut, announcements, the frame of the trade request and of the party invitation, the sparks of a shop's flight | `#f0b72f` |
 | `--highlight-surface` | An item the other player added late in a trade | `#fff3c7` |
-| `--danger` | Errors on panels, the delete button | `#b42318` |
+| `--danger` | Errors on panels, the delete button, a shop answer refused (the button's background), the coins a purchase floats ("−24") | `#b42318` |
 | `--danger-strong` | The delete button pressed | `#8b1a12` |
 | `--danger-surface` | The box that asks to type a character's name to delete it | `#fdeceb` |
 | `--danger-border` | Its border | `#edb7b2` |
 | `--danger-on-overlay` | A shortcut whose item ran out | `#ff958a` |
 | `--danger-on-overlay-soft` | An error under the overlay's text | `#ffcbc5` |
-| `--price-unaffordable` | A price the player cannot pay | `var(--danger)` |
-| `--success` | The agree button of a trade, "confirmed" | `#2b7a3d` |
+| `--price-unaffordable` | A price the player cannot pay (its shop row is dimmed) | `var(--danger)` |
+| `--success` | The agree button of a trade, "confirmed", a shop answer that went through (the button's background), the coins a sale floats ("+15") | `#2b7a3d` |
 | `--success-border` | A confirmed trade offer's border | `#67a674` |
 | `--success-surface` | A confirmed trade offer's background | `#ebf5ed` |
 | `--warning` | The "late" label of a trade | `#b54708` |

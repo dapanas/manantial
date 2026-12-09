@@ -146,7 +146,7 @@ How to read it:
 | Text prompt | Text field. | `gui/npcdialog.cpp` `textRequest` | Done |  | `SMSG_NPC_STR_INPUT`, `CMSG_NPC_STR_RESPONSE` |
 | Item prompt | The player drags up to 16 items onto the window. | `gui/npcdialog.cpp` `itemRequest` | Missing |  | `SMSG_NPC_COMMAND`, `CMSG_NPC_STR_RESPONSE` |
 | Script commands to the window | Closing the dialog or clearing the text on the server's order. | `net/tmwa/npchandler.cpp` (`SMSG_NPC_COMMAND`) | Done | Close and clear. | `SMSG_NPC_COMMAND` |
-| Shops | First it asks buy or sell; then a list with a slider and "Max" according to the coins; selling asks for confirmation. The amount goes back to 1 after each request. | `gui/buyselldialog.cpp`, `buydialog.cpp`, `selldialog.cpp`; `net/tmwa/buysellhandler.cpp` | Done | One window with tabs and the total on the button. The amount goes back to 1 when the server says the purchase or sale went through; until it answers, the button asks nothing more (the Mana client sends one request per press). | `SMSG_NPC_BUY_SELL_CHOICE`, `SMSG_NPC_BUY`, `SMSG_NPC_SELL`, `CMSG_NPC_BUY_REQUEST`, `CMSG_NPC_SELL_REQUEST` |
+| Shops | First it asks buy or sell; then a list with a slider and "Max" according to the coins; selling asks for confirmation. The amount goes back to 1 after each request. | `gui/buyselldialog.cpp`, `buydialog.cpp`, `selldialog.cpp`; `net/tmwa/buysellhandler.cpp` | Done | One window with tabs and the total on the button; rows with icon, name, price and how many are carried; `×5`, `×10` and a Max that counts the coins, the weight and the free slots (the Mana client's counts the coins and the weight). The amount goes back to 1 when the server says the purchase or sale went through; until it answers, the button asks nothing more (the Mana client sends one request per press). The answer shows on the button, with why when refused, and a flight to the bag count or the coins. | `SMSG_NPC_BUY_SELL_CHOICE`, `SMSG_NPC_BUY`, `SMSG_NPC_SELL`, `CMSG_NPC_BUY_REQUEST`, `CMSG_NPC_SELL_REQUEST` |
 | Colors and links in the text | It paints the `##0` to `##9` colors and `##B` bold of a line, draws a line of `---` as a separator, writes the key of `###keyName;`, and shows a link `@@id\|label@@` by its label or by the item's name, which can be clicked. The same in the quest details and the chat; not in speech bubbles (codes removed) nor in the list of a choice (shown as written). | `gui/widgets/browserbox.cpp` `addRow`, `layoutTextRow`, `replaceKeys`; `resources/theme.cpp` `getColorIdForChar`; `gui/npcdialog.cpp`; `being.cpp` `setSpeech` | Partial | Painted in a dialog's lines, a quest's text and the chat's lines (in colors of the chat's own, to read on its dark panel), each color a theme variable; a link to an item or a monster in the link color and to tap (see Item links); taken out of bubbles, announcements and options; in what a player typed only `##` and a digit or letter is a code. Not the chat colors by letter (`##H`, `##C`…). | — |
 
 ## Map
@@ -201,8 +201,9 @@ How to read it:
 - **No way, said.** A tap where no path leads crosses the walk marker out there; the Mana client does nothing.
 - **Login in one step.** Creating an account, creating a character and logging in with a single form, with an
   automatic retry.
-- **Shop in one window** with tabs, the total on the button and a notice of how much is missing; in the Mana
-  client it is three dialogs.
+- **Shop in one window** with tabs, the total on the button and how much is missing; in the Mana client it is
+  three dialogs. Its answer shows where the player looks: on the button (done or refused, and why), with the
+  item's icon flying to the bag count and the coins counting, and a short tone of the client's own.
 - **What an NPC gives, inside the dialog.** What an NPC hands over is listed in the same window where it speaks.
 - **Minimap without prepared art.** It draws it from the map itself; the Mana client needs an image per map.
 - **The whole party on the minimap.** Also the members out of sight, from the places the server sends and the

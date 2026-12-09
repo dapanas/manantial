@@ -102,14 +102,14 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/ignored.js` | The players an account ignores, kept in the browser's storage |
 | `js/item-links.js` | Item names between square brackets turned into item links in a line sent (from the Mana client's `chattab.cpp`) |
 | `js/whispers.js` | The kept whispers: an account's whisper tabs and their lines, kept in the browser's storage |
-| `js/audio.js` | Music and sound effects: unlocking, volumes, distance, fades, the page hidden |
+| `js/audio.js` | Music and sound effects: unlocking, volumes, distance, fades, the page hidden; the client's own tones (a shop answer's) |
 | `js/settings.js` | The settings of the device, kept in the browser's storage |
 | `js/texts.js`, `languages/` | Texts by language and the ones each game changes |
 | `js/particles.js` | Particle engine |
 | `js/news.js` | The news: where it is read from, reading it within limits, its rows, which links may be opened, and what the browser remembers of it |
 | `js/text-codes.js` | The text codes of a script's text or a chat line (colors, bold, links, key names), read into runs |
 | `js/hud-actions.js` | What the touch screen offers: a target's ring buttons and what the thumb button does now |
-| `js/hud-icons.js` | The client's own HUD icons (line drawings), which a game's pictures replace |
+| `js/hud-icons.js` | The client's own HUD icons (line drawings: the ring's and the thumb button's, the coins, the shop's), which a game's pictures replace |
 | `js/theme.js` | The theme variables the drawing on the canvas reads, read again when a game's theme loads |
 | `style.css` | The page's look: the theme variables (the neutral look) and every rule, which takes its colors from them |
 | `js/version.js` | The client version the page was served with and the version check that finds a new one |

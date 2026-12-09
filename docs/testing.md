@@ -99,9 +99,9 @@ test-world/smoke.sh --group map --log /tmp/map.log
 | `characters` | Character creation and several characters on an account | The character selection and creation screens, the char server's part of the session |
 | `account` | Logging in and out, a new account's password, the password change, the install card | The login screen, `session.js`, passwords, `install.js` |
 | `dialog` | Dialogs with NPCs: lines, text codes, prompts, choices, by touch and by key | Dialogs, prompts, choices, `js/text-codes.js` |
-| `items` | Shops, item facts, the shortcut bar, refused pick-ups, the storage | The bag, shops, the shortcut bar, the item index |
+| `items` | Shops (their rows, amount buttons, shop answers and flights), item facts, the shortcut bar, refused pick-ups, the storage | The bag, shops, the shortcut bar, the item index, the HUD's coins |
 | `storage` | The storage: against the server, fed, and with the second player's trade request | `storage.js`, the storage window, storage packets, what closes a window without the server's word |
-| `sound` | Sound effects, music, the unlock, the sound fallback, the settings' switches | `audio.js`, sounds of effects and fights, the sound settings |
+| `sound` | Sound effects, music, the unlock, the sound fallback, the settings' switches, a shop answer's tone | `audio.js`, sounds of effects and fights, the sound settings, tones |
 | `connection` | Lost connections and reconnections, held connections | `reconnection.js`, `net.js`, the bridge, the pass-through, coming back to the page |
 | `theme` | Fonts and font roles, the neutral look, the theme reaching the canvas, a theme's pictures, changes of the screen | `style.css`, `theme.js`, a theme variable |
 | `hud` | The touch screen's action ring, action fan and thumb button | `hud-actions.js`, `hud-icons.js`, a tap on the map, the thumb button, the HUD's layout at the bottom |
