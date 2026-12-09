@@ -3816,17 +3816,16 @@ function thingAt(clientX, clientY, minimum, self = false) {
   const { x, y } = toMap(clientX, clientY);
   let chosen = null;
   let distance = Infinity;
-  for (const being of world.beings.values()) {
-    if ((being === world.localPlayer && !self) || being.dead) continue;
+  const under = (being, least) => {
     const c = being.sprite ? being.boundsInto({}) : { x: -16, y: -32, width: 32, height: 32 };
-    // The local player counts only where it is drawn: a tap beside it, on the next tile, walks there.
-    const least = being === world.localPlayer ? 0 : minimum;
     const width = Math.max(c.width, least), height = Math.max(c.height, least);
     const cx = being.px + c.x + c.width / 2, cy = being.py + c.y + c.height / 2;
-    if (Math.abs(x - cx) <= width / 2 && Math.abs(y - cy) <= height / 2) {
-      const d = Math.hypot(x - cx, y - cy);
-      if (d < distance) { chosen = being; distance = d; }
-    }
+    return Math.abs(x - cx) <= width / 2 && Math.abs(y - cy) <= height / 2 ? Math.hypot(x - cx, y - cy) : null;
+  };
+  for (const being of world.beings.values()) {
+    if (being === world.localPlayer || being.dead) continue;
+    const d = under(being, minimum);
+    if (d !== null && d < distance) { chosen = being; distance = d; }
   }
   if (chosen) return { being: chosen };
   for (const [id, item] of world.floorItems) {
@@ -3835,6 +3834,9 @@ function thingAt(clientX, clientY, minimum, self = false) {
       return { floorItem: id };
     }
   }
+  // The local player last, and only where it is drawn: anyone else under the finger wins, and a tap beside it, on
+  // the next tile, walks there.
+  if (self && !world.localPlayer.dead && under(world.localPlayer, 0) !== null) return { being: world.localPlayer };
   return null;
 }
 
@@ -8855,6 +8857,9 @@ window.webClient = {
     if (right <= left || bottom <= top) return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
     return { x: (left + right) / 2, y: (top + bottom) / 2 };
   },
+  /** Scrolls a named control into view inside what scrolls around it (a long window), as a finger would before
+   *  tapping it. */
+  scrollToControl: (name) => { testElement(name)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); },
   /** The rectangle a named control takes on screen (CSS pixels), or null if it does not show. */
   controlBox: (name) => {
     const element = testElement(name);
