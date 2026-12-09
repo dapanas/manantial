@@ -103,6 +103,31 @@ async function readLayer(node, total, met = null) {
 }
 
 export class GameMap {
+  /**
+   * Reads a map's files ahead into `resources` (its file, its tilesets' files and their pictures), without
+   * decoding its layers: a load of it then asks for nothing. At most maxFiles files and pictures in all. Resolves
+   * to the paths read; rejects as a load would.
+   */
+  static async readAhead(resources, name, maxFiles = Infinity) {
+    const path = `maps/${name}.tmx`;
+    const root = await resources.xml(path);
+    const paths = [path];
+    const sources = [...root.querySelectorAll(':scope > tileset')];
+    const defs = await Promise.all(sources.map(async (node) => {
+      const source = node.getAttribute('source');
+      if (!source) return { def: node, base: dirOf(path) };
+      const tsxPath = joinPath(dirOf(path), source);
+      paths.push(tsxPath);
+      return { def: await resources.xml(tsxPath), base: dirOf(tsxPath) };
+    }));
+    // Past maxFiles, the pictures are not read ahead (the files are small, the pictures are not).
+    const images = defs.map(({ def }) => def.querySelector('image')?.getAttribute('source'))
+      .map((source, i) => (source ? joinPath(defs[i].base, source) : null)).filter(Boolean)
+      .slice(0, Math.max(0, maxFiles - paths.length));
+    await Promise.all(images.map((image) => resources.image(image)));
+    return [...paths, ...images];
+  }
+
   static async load(resources, name) {
     const path = `maps/${name}.tmx`;
     const root = await resources.xml(path);
@@ -244,8 +269,11 @@ export class GameMap {
         const name = object.getAttribute('name') || '';
         if (type !== 'WARP' && !(type === 'PARTICLE_EFFECT' && name)) continue;
         const number = (attribute) => parseInt(object.getAttribute(attribute), 10) || 0;
+        // A portal's destination, where its object names it (The Mana World's maps write dest_map).
+        const dest = type === 'WARP' ? object.querySelector(':scope > properties > property[name="dest_map"]')
+          ?.getAttribute('value') || null : null;
         m.effects.push({ file: type === 'WARP' ? null : name, portal: type === 'WARP', x: number('x') + offsetX,
-          y: number('y') + offsetY, width: number('width'), height: number('height') });
+          y: number('y') + offsetY, width: number('width'), height: number('height'), dest });
       }
     }
 

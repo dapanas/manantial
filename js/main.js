@@ -1604,6 +1604,7 @@ function leaveGame() {
   talk.answered = -Infinity;
   $('game-screen').classList.remove('local-dead');
   releaseMaps(null);
+  prefetch = null;
   forgetTouches();
   $('minimap-window').hidden = true;
   if (world) world.close();
@@ -2006,6 +2007,61 @@ const KEPT_MAP_RATIO = 4;        // kept when it has this many times the tiles o
 const KEPT_MAP_BYTES = 48 * 1024 * 1024;
 let keptMap = null;              // the large map kept while in a small one, or null
 
+// Near a portal whose object names where it leads (dest_map), that map's files are read ahead (GameMap.readAhead:
+// its file, tilesets and pictures, not decoded), one map at a time, so that walking through reads nothing more;
+// walked away from it, or on another map, what was read ahead is let go (what a map shown uses stays).
+const PREFETCH_NEAR = 6;         // tiles from a portal at which its map is read ahead
+const PREFETCH_FAR = 12;         // tiles from it at which what was read ahead goes
+const PREFETCH_EVERY_MS = 500;
+const PREFETCH_MAX_FILES = 40;   // files and pictures read ahead at most (one map: a town has about 50)
+let prefetch = null;             // {map, portal: {x, y}, on: the map it is on, status: reading | ready | failed, files}
+let prefetchNext = 0;
+let readAheadOn = true;           // the test API turns it off, to see a map change load as without it
+
+/** The paths a map shown holds: its files, its tilesets' pictures, its ambient layers'. */
+function heldPaths(map) {
+  return map ? [...map.files, ...map.tilesets.map((t) => t.imagePath), ...map.ambientLayers.map((l) => l.path)] : [];
+}
+
+/** Lets go what was read ahead, but what a map shown or kept holds. */
+function forgetPrefetch() {
+  const p = prefetch;
+  prefetch = null;
+  forgetRead(p);
+}
+
+function forgetRead(p) {
+  if (!p || !world) return;
+  const held = new Set([...heldPaths(world.map), ...heldPaths(keptMap), ...heldPaths(viewedMap && viewedMap.map)]);
+  for (const path of p.files) if (!held.has(path)) p.resources.forget(path);
+}
+
+/** Called every frame: reads ahead the map of the portal near the local player, or lets it go. */
+function followPortals(now) {
+  if (!world || now < prefetchNext) return;
+  prefetchNext = now + PREFETCH_EVERY_MS;
+  const map = world.map, me = world.localPlayer;
+  const away = (x, y) => Math.max(Math.abs(x - me.x), Math.abs(y - me.y));
+  if (prefetch && (prefetch.on !== map || prefetch.resources !== resources
+    || away(prefetch.portal.x, prefetch.portal.y) > PREFETCH_FAR)) forgetPrefetch();
+  // Not where the browser asks to save data.
+  if (prefetch || world.viewing || world.offline || !readAheadOn || navigator.connection?.saveData) return;
+  let near = null;
+  for (const e of map.effects) {
+    if (!e.portal || !e.dest || e.dest === map.name || (keptMap && keptMap.name === e.dest)) continue;
+    const x = Math.floor((e.x + e.width / 2) / TILE), y = Math.floor((e.y + e.height / 2) / TILE);
+    if (away(x, y) <= PREFETCH_NEAR && (!near || away(x, y) < away(near.x, near.y))) near = { x, y, dest: e.dest };
+  }
+  if (!near) return;
+  const p = { map: near.dest, portal: { x: near.x, y: near.y }, on: map, resources, status: 'reading', files: [] };
+  prefetch = p;
+  GameMap.readAhead(resources, near.dest, PREFETCH_MAX_FILES).then((files) => {
+    p.files = files;
+    p.status = 'ready';
+    if (prefetch !== p) forgetRead(p);   // let go meanwhile: what arrived goes too
+  }, () => { p.status = 'failed'; });
+}
+
 /** A map to go to: the one kept, if it is that one (made ready again), else null. */
 function takeKeptMap(name) {
   if (!keptMap || keptMap.name !== name) return null;
@@ -2319,6 +2375,7 @@ function frame(now) {
     updateZoom(now);
     followFinger(now);
     followKeys(now);
+    followPortals(now);
     world.update(elapsed);
     world.map.update(ms);
     updateCamera(elapsed);
@@ -9355,6 +9412,10 @@ window.webClient = {
    *  stop's tile asked for then (`stop`, null when nothing was asked: the walk ends on `before`), the server's lead
    *  in tiles it went by (`lead`) and how many tiles ahead the arrows asked (`ahead`); null before any. */
   keysRelease: () => keysReleased && JSON.parse(JSON.stringify(keysReleased)),
+  /** Turns reading ahead near portals on or off (off: a map change loads as it would without it). */
+  setReadAhead: (on) => { readAheadOn = !!on; if (!on) forgetPrefetch(); return readAheadOn; },
+  /** The map read ahead near a portal: [{map, status: reading | ready | failed, files: how many}] (none: []). */
+  prefetched: () => (prefetch ? [{ map: prefetch.map, status: prefetch.status, files: prefetch.files.length }] : []),
   /** The large map kept decoded while a much smaller one is played: {name, bytes} (its layers, collision and minimap
    *  image), or null. */
   keptMap: () => (keptMap ? { name: keptMap.name, bytes: keptMap.keptBytes() } : null),
