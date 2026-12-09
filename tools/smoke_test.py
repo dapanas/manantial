@@ -2626,8 +2626,13 @@ def step_no_way(session, args):
     if measured["legWaitMs"] < 3 * 600:
         raise Failure("with a round trip of %d ms a leg waits only %d ms" % (measured["roundTrip"], measured["legWaitMs"]))
     result.append("a round trip of %d ms measured: a leg waits %d ms" % (measured["roundTrip"], measured["legWaitMs"]))
-    session.js("window.webClient.ping()")
-    session.until("the round trip quick again", lambda: session.read("connection()")["legWaitMs"] < 1600, 30, step=0.5)
+    for _ in range(40):                  # each answer eases it down; a ping every 10 s would take half a minute
+        if session.read("connection()")["legWaitMs"] < 1600:
+            break
+        session.js("window.webClient.ping()")
+        session.wait(0.2)
+    else:
+        raise Failure("the round trip did not come down again: %r" % session.read("connection()"))
     session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE'], 2000)")
     try:
         start = position(session)
