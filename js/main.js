@@ -1612,8 +1612,12 @@ async function comeBack(onProgress) {
     if (stale()) throw new Error('the session ended while coming back');
     const name = result.mapName.replace(/\.gat$/, '');
     const current = playedMap();
+    const turn = ++mapTurn;
     const map = name === current.name ? current : await enterMap(name);
-    if (stale()) throw new Error('the session ended while coming back');
+    if (stale() || turn !== mapTurn) {
+      letGoOf(map, current);
+      throw new Error('the session ended while coming back');
+    }
     releaseMaps(map);
     viewedMap = null;             // a map the test API was drawing is forgotten: the game goes on where the server says
     if (testReconnectionLook) Object.assign(result.character, testReconnectionLook);
@@ -2187,13 +2191,39 @@ async function takeKeptMap(name) {
   const map = keptMap;
   keptMap = null;
   try {
+    await passUnparkGate();
     await map.unpark();
   } catch {
+    mapTurnStats.unparkFailed++;
     map.release(world ? world.map : null);
     return null;                 // loaded anew
   }
   map.setMask(1);                // a map entered starts at mask 1; the server says another one if it has one
   return map;
+}
+
+let mapTurn = 0;                 // map changes and comebacks begun: one that ends after a newer one began is let go
+const mapTurnStats = { unparkFailed: 0, discarded: 0 };   // for the test API
+// The test API's hold on a kept map's pictures coming back (unparkGate): 'fail' fails the next, 'hold' keeps them
+// back until the gate is lifted. The browser answers a picture it has shown from its memory, whatever the network.
+const unparkGate = { mode: null, held: 0, lift: null, lifted: null };
+
+function passUnparkGate() {
+  if (unparkGate.mode === 'fail') {
+    unparkGate.mode = null;
+    return Promise.reject(new Error('held by the test API'));
+  }
+  if (unparkGate.mode !== 'hold') return null;
+  unparkGate.held++;
+  return unparkGate.lifted;
+}
+
+/** A map obtained for a map change that no longer applies: given back unless it is the one played (or `current`,
+ *  which was not loaded for it). */
+function letGoOf(map, current) {
+  mapTurnStats.discarded++;
+  if (map === current || (world && map === world.map) || map === keptMap) return;
+  map.release(world ? world.map : null);
 }
 
 /** The map `name`: the one kept, or loaded. */
@@ -2232,18 +2262,22 @@ const MAP_LOADING_AFTER_MS = 300;    // a map change that loads longer than this
 
 async function onMapChange(name, x, y) {
   const playing = world;
-  // While the map loads the connection may be lost, or the player may go to the login screen: then this map
-  // change no longer applies.
-  const gone = () => world !== playing || playing.offline;
+  const turn = ++mapTurn;
+  // While the map loads the connection may be lost, the player may go to the login screen, or a newer map change
+  // may come (a slower load or unpark of an older one must not land after it): then this one no longer applies.
+  const gone = () => world !== playing || playing.offline || turn !== mapTurn;
   // Past MAP_LOADING_AFTER_MS of loading, a notice says so over the old map: a slow link takes seconds.
   const notice = setTimeout(() => { if (!gone()) $('map-loading').hidden = false; }, MAP_LOADING_AFTER_MS);
   try {
     const current = playedMap();
     const map = name === current.name ? current : await enterMap(name).finally(() => {
-      $('map-loading').hidden = true;
+      if (turn === mapTurn) $('map-loading').hidden = true;     // a newer map change's notice is its own
     });
     clearTimeout(notice);
-    if (gone()) return;
+    if (gone()) {
+      letGoOf(map, current);
+      return;
+    }
     releaseMaps(map);
     viewedMap = null;             // a map the test API was drawing is forgotten: viewMap(null) changes nothing now
     $('overlay').hidden = true;
@@ -9566,9 +9600,25 @@ window.webClient = {
   /** The large map kept while a much smaller one is played, or null: {name, mode: whole | layers (its pictures
    *  let go), bytes: what it holds kept whole (layers, collision and the pictures the map played does not use,
    *  decoded), images: those pictures, allImages: all its pictures, held: what it holds now, minimap: whether it
-   *  holds its minimap image, budget}. */
+   *  holds its minimap image, budget, dropped: the paths of the pictures let go}. */
   keptMap: () => (keptMap ? { name: keptMap.name, mode: keptMap.parked, ...keptMap.keptBytes(world.map),
-    minimap: keptMap.holdsMinimap(), budget: keptMapBudget() } : null),
+    minimap: keptMap.holdsMinimap(), budget: keptMapBudget(),
+    dropped: keptMap.tilesets.filter((t) => t.dropped).map((t) => t.imagePath) } : null),
+  /** Map changes: how many times a map kept with its layers only could not be made ready again (it was loaded
+   *  anew), and how many maps obtained for a map change that no longer applied were let go. */
+  mapChanges: () => ({ ...mapTurnStats }),
+  /** Holds ('hold') or fails ('fail', the next one) a kept map's pictures coming back; null lifts the hold. */
+  unparkGate: (mode) => {
+    if (mode === 'hold' && unparkGate.mode !== 'hold') {
+      unparkGate.lifted = new Promise((resolve) => { unparkGate.lift = resolve; });
+      unparkGate.held = 0;
+    }
+    if (mode !== 'hold' && unparkGate.lift) { unparkGate.lift(); unparkGate.lift = null; }
+    unparkGate.mode = mode || null;
+    return unparkGate.mode;
+  },
+  /** How many kept maps' pictures the gate holds back. */
+  unparkHeld: () => (unparkGate.mode === 'hold' ? unparkGate.held : 0),
   /** Sets the kept map's budget in bytes (null: the device's own again). */
   setKeptMapBudget: (bytes) => { keptMapBudgetSet = bytes == null ? null : Math.max(0, Number(bytes) || 0); return keptMapBudget(); },
   /** The map loading notice: whether it shows, its text, and whether its sign moves (not with reduced motion). */
