@@ -374,7 +374,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   kept decoded, its chunks freed: its layers, collision, minimap image and files, up to 48 MiB, one map at most;
   going back to it shows it at once, nothing read nor decoded again (a town of 875 x 806 tiles took 3 s on a
   Raspberry Pi and 11 s over a slow link). Another large map, or leaving the game, lets it go. A layer's tiles are
-  kept in two bytes each where they fit (1.4 MB a layer of that town, not 2.8). Measured in the smoke test's headless Chromium on a Raspberry Pi 5, the view walked
+  kept in two bytes each where they fit (1.4 MB a layer of that town, not 2.8).
+  Every data file is asked for with the data's version (`/config.json`'s `dataVersion`), so the browser keeps it
+  for good and asks nothing more for it until the data changes (see [Deploying](deploying.md)). Measured in the smoke test's headless Chromium on a Raspberry Pi 5, the view walked
   over the whole of a map of 162 x 162 tiles one tile a frame (about nine times a walk's speed, 1141 frames): without the budget
   122 chunks kept, 122 MiB, worst frame 12.8 to 36.4 ms (four runs); with it 32 chunks at most and at the end,
   32 MiB, 141 to 145 painted and 109 to 113 freed, worst frame 20.4 to 44.4 ms (seven runs): the worst frame is that machine's noise

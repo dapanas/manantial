@@ -61,10 +61,20 @@ So `tools/serve.py` gives the client a **client version** and **versioned addres
   of now is served, asked again every time.
 - `version` answers the version served now, never kept (`no-store`).
 
-What does **not** go under the version: the game's own files (`game.json`, the theme's style sheet, icons, news)
-and the client data. They keep their revalidation with `Last-Modified`, which the iPhone did follow for the
-theme's style sheet; putting them under the client version would also make every device load all of the client
-data again whenever any client file changed.
+What does **not** go under the client version: the game's own files (`game.json`, the theme's style sheet,
+icons, news), which keep their revalidation with `Last-Modified` (the iPhone did follow it for the theme's style
+sheet), and the client data, which has a version of its own.
+
+**The data's version.** `serve.py` works out, when it starts, a short code of the path, size and time of change of
+every file of the data folders (a few thousand files looked at, none read), and `/config.json` gives it
+(`dataVersion`, also in each entry of a server list, from that server's folders). The client asks for every data
+file with it (`maps/town.tmx?v=…`), and `serve.py` answers a file asked for with the version of now with
+`Cache-Control: public, max-age=31536000, immutable`: the browser keeps it and asks nothing more, where it used to
+ask again for every file of a map each time it was entered (a town of 23 tilesets: 45 questions, seconds over a
+slow link). Asked for without the version, or with another one, it is asked again every time as before.
+**Start `serve.py` again whenever the data changes** (a map edited, new art): the version changes only then, and
+until then devices keep the files of before. The game's start scripts do (`docker rm` and `run` on every
+start); a server that serves the data itself must change the data's address, or not keep it for long.
 
 A page that stays open learns of an update by itself (see [What the client does](features.md#a-new-version)): it
 asks `version` at the start, when it shows again and every 5 minutes, reloads by itself on an untouched login
