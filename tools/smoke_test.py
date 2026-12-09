@@ -3228,9 +3228,9 @@ def step_kept_layers(session, args):
 
 def step_kept_map_races(session, args):
     """The large map kept with its layers only, made ready again while other things happen. Its pictures that do
-    not come back load the map anew, drawn right; a newer map change while they are on their way wins, the older
-    one let go; leaving the game meanwhile shows the login screen, nothing of the map change after. (The browser
-    answers a picture it has shown from its memory, whatever the cache or the network say: the test API holds or
+    not come back load the map anew, drawn right; a reconnection while they are on their way wins, the older map
+    change let go even once the connection is back (map changes themselves wait behind a pending one); leaving the
+    game meanwhile shows the login screen, nothing of the map change after. (The browser answers a picture it has shown from its memory, whatever the cache or the network say: the test API holds or
     fails the pictures' coming back, unparkGate().)"""
     clear_windows(session)
     close_chat(session)
@@ -3283,21 +3283,34 @@ def step_kept_map_races(session, args):
         session.js("window.webClient.setKeptMapBudget(null)")
         arrive(home, *me)
 
-        # A newer map change while the pictures are on their way: it wins.
+        # A reconnection while the pictures are on their way (map changes wait behind a pending one; a comeback
+        # does not): it wins, the older map change let go even once the connection is back.
         kept_with_layers()
         before = session.read("mapChanges()")
         session.js("window.webClient.unparkGate('hold')")
         feed_change(LARGE_MAP, *spot)
         session.until("the pictures held", lambda: session.read("unparkHeld()"), 5)
-        feed_change(home, *me)
-        session.until("back on %s" % home, lambda: session.read("state()")["map"] == home, 5)
+        session.js("window.webClient.dropConnection()")
+        session.until("back in the game after the reconnection",
+                      lambda: session.read("state()")["connected"] and session.read("state()")["map"] == home, 20)
         session.js("window.webClient.unparkGate(null)")
         session.until("the older map change let go", lambda: session.read("mapChanges()")["discarded"] > before["discarded"], 5)
         session.wait(0.5)
         if session.read("state()")["map"] != home or session.read("keptMap()"):
-            raise Failure("the older map change to %s came after the newer one: on %s, kept %r" % (
+            raise Failure("the map change to %s came after the reconnection: on %s, kept %r" % (
                 LARGE_MAP, session.read("state()")["map"], session.read("keptMap()")))
-        result.append("a newer map change while the pictures came won, the older one let go")
+        result.append("a reconnection while the pictures came won, the older map change let go")
+        # The server lets the old session go a few times over after a dropped connection (each one a reconnection,
+        # which drops a map change fed meanwhile): on once it has stayed connected a while.
+        steady_since = [None]
+
+        def steady():
+            if not session.read("state()")["connected"]:
+                steady_since[0] = None
+            elif steady_since[0] is None:
+                steady_since[0] = time.time()
+            return steady_since[0] is not None and time.time() - steady_since[0] > 4
+        session.until("the connection steady after the reconnection", steady, 60, step=0.25)
 
         # Leaving the game while the pictures are on their way.
         kept_with_layers()
