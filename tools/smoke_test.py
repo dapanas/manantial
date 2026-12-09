@@ -2986,6 +2986,72 @@ def load_page_again(session):
     session.until("the page again", page_again, 15)
 
 
+MAP_LOADING_LATENCY_MS = 400       # each request's round trip in the map loading step (a slow link)
+
+
+def step_map_loading(session, args):
+    """A map's files over a slow link: its tilesets are asked for all at once, not one after another (a town of
+    23 tilesets took 23 round trips), at the login's map; and a map change that takes a moment shows the map
+    loading notice over the old map, after 300 ms, gone once the new one shows; with reduced motion it does not
+    move. Needs --portal and --portal-back for the map change."""
+    result = []
+    session.cdp.call("Network.enable")
+    session.cdp.call("Network.emulateNetworkConditions", offline=False, latency=MAP_LOADING_LATENCY_MS,
+                     downloadThroughput=-1, uploadThroughput=-1)
+    try:
+        load_page_again(session)
+        log_in(session, args.user, os.environ["SMOKE_PASSWORD"], args.character)
+        in_view(session)
+        tsx = json.loads(session.js(
+            "JSON.stringify(performance.getEntriesByType('resource').filter((e) => e.name.endsWith('.tsx'))"
+            ".map((e) => ({name: e.name.split('/').pop(), start: e.startTime, end: e.responseEnd})))"))
+        if len(tsx) < 2:
+            raise Skip("the map played has %d tileset files: nothing to ask for at once" % len(tsx))
+        first_end = min(t["end"] for t in tsx)
+        late = [t["name"] for t in tsx if t["start"] > first_end]
+        if late:
+            raise Failure("the map's tilesets were asked for one after another over a %d ms link: %s started after the "
+                          "first came back (%r)" % (MAP_LOADING_LATENCY_MS, late, tsx))
+        result.append("the %d tilesets of the map asked for at once over a %d ms link" % (len(tsx), MAP_LOADING_LATENCY_MS))
+        if not args.portal or not args.portal_back:
+            result.append("SKIP the notice: no --portal and --portal-back")
+            return "; ".join(result)
+        for motion in (True, False):
+            reduced_motion(session, not motion)
+            try:
+                clear_windows(session)
+                played = session.read("state()")["map"]
+                session.js("window.smokeLoading = []; (() => { const look = () => { const n = window.webClient.mapLoading(); "
+                           "window.smokeLoading.push({at: performance.now(), map: window.webClient.state().map, ...n}); "
+                           "if (window.smokeLoading.length < 2000) requestAnimationFrame(look); }; look(); })()")
+                other = go_through_portal(session, tile_option(args.portal), "the map change over a slow link")
+                session.wait(0.6)
+                seen = session.js("window.smokeLoading")
+                shown = [s for s in seen if s["shown"]]
+                if not shown:
+                    raise Failure("a map change over a %d ms link showed no map loading notice" % MAP_LOADING_LATENCY_MS)
+                if any(s["map"] != played for s in shown):
+                    raise Failure("the map loading notice still showed once %s was on screen" % other)
+                if not shown[0]["text"]:
+                    raise Failure("the map loading notice says nothing")
+                if motion and not any(s["moving"] for s in shown):
+                    raise Failure("the map loading notice does not move (its sign of work)")
+                if not motion and any(s["moving"] for s in shown):
+                    raise Failure("with reduced motion the map loading notice moves")
+                if session.read("mapLoading()")["shown"]:
+                    raise Failure("the map loading notice stays on %s" % other)
+                back = go_through_portal(session, tile_option(args.portal_back), "the way back over a slow link")
+                if back != played:
+                    raise Failure("the portal back led to %s" % back)
+            finally:
+                reduced_motion(session, False)
+        result.append("a map change over a %d ms link showed %r over the old map, moving (still with reduced motion), "
+                      "gone with the new one" % (MAP_LOADING_LATENCY_MS, shown[0]["text"]))
+    finally:
+        session.cdp.call("Network.emulateNetworkConditions", offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
+    return "; ".join(result)
+
+
 def step_smooth_camera(session, args):
     """The smooth camera. While the player walks the camera trails it, never ahead of it, and after the player
     stops it ends centred on it within about a second; with the switch of the settings window off it is on the player
@@ -19134,6 +19200,7 @@ STEPS = [
     Step("ambient layers", step_ambient_layers, "map"),
     Step("fighting between players", step_player_fight, "attacking"),
     Step("map change", step_map_change, "map", wants=("portal", "portal_back")),
+    Step("map loading", step_map_loading, "map"),
     Step("catalog includes", step_catalog_includes, "beings map"),
     Step("administrator name", step_administrator_name, "beings"),
     Step("name overlap", step_name_overlap, "beings"),
