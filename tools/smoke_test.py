@@ -304,10 +304,13 @@ class Session:
         self.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
 
     def tap_control(self, name, settled=True):
-        """Taps a control. A button of a dialog is tapped once it takes taps (a dialog that came without the
-        player's doing takes none for a moment), unless settled is False."""
+        """Taps a control, scrolled into view first if it is inside a long window that scrolls. A button of a
+        dialog is tapped once it takes taps (a dialog that came without the player's doing takes none for a
+        moment), unless settled is False."""
         if settled and name.startswith("dialogButton"):
             self.until("the dialog to take taps", lambda: not self.read("dialog()").get("deaf"), 2, step=0.03)
+        # A control scrolled out of a long window is scrolled into view first, as a finger would.
+        self.read("scrollToControl(%s)" % json.dumps(name))
         point = self.read("controlPoint(%s)" % json.dumps(name))
         if not point:
             raise Failure("nothing to tap: the control %s is not on screen" % name)
@@ -495,12 +498,14 @@ def walk_next_to(session, target, reach=3, taps=30):
     useless = set()
     for _ in range(taps):
         clear_windows(session)       # a tap may have landed on an NPC: a shop or a dialog left open hides the HUD
+        close_ring(session)          # two taps that landed on one being opened its ring, which takes the next tap
         x, y = position(session)
         if max(abs(target["x"] - x), abs(target["y"] - y)) <= reach:
             return
         others = [b for b in session.read("beings()") if not b["dead"]]
-        # A tap that lands on someone talks to them, or attacks them, instead of walking (a being covers its own
-        # tile and the two above it).
+        # A tap that lands on someone picks them instead of walking (a being covers its own tile and the two above
+        # it), the local player too.
+        others.append(session.read("player()"))
         covered = lambda tx, ty: any(abs(b["x"] - tx) <= 1 and 0 <= b["y"] - ty <= 2 for b in others)
         goal = None
         x0, x1 = min(x, target["x"]) - WALK_GRID_MARGIN, max(x, target["x"]) + WALK_GRID_MARGIN
@@ -14279,7 +14284,16 @@ def step_action_ring(session, args):
             close_ring(session)
             opened = open_ring_on(session, "monster", FAKE_MONSTER, monster_point)
             ring_fits(session, opened, monster_point(), "the monster's ring " + name, metrics)
-            opened = session.read("openRingAt(%s)" % json.dumps({"x": 6, "y": metrics["height"] - 6}))
+            corner = {"x": 12, "y": 12}       # the top left: the ring slides down and right, over the finger
+            opened = session.read("openRingAt(%s)" % json.dumps(corner))
+            # Slid inside the screen, the ring may put a button under the finger that opened it: the other half
+            # of a double tap there presses nothing.
+            session.tap(corner)
+            session.wait(0.3)
+            if item_card(session)["open"] or session.read("player()").get("pendingAction") == "attack":
+                raise Failure("%s: a tap right after a ring opened in a corner pressed the button under it" % name)
+            close_ring(session)
+            opened = session.read("openRingAt(%s)" % json.dumps(corner))
             ring_fits(session, opened, None, "a ring opened in a corner " + name, metrics)
             if args.screenshots:
                 close_ring(session)
@@ -15946,7 +15960,9 @@ def step_license(session, args):
                       args.screenshots and args.screenshots / "phone-license-game.png")
     finally:
         if window_open(session, "settings"):
+            session.read("scrollToControl('closeSettings')")    # back up from the license link at its foot
             session.tap_control("closeSettings")
+            session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
     result.append("from the settings (game's language); keyboard and finger")
     result.append(check_license_early(args))
     return "; ".join(result)
