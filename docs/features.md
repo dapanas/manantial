@@ -563,7 +563,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   in the last 8 s, before anything lying at its feet; else pick up the nearest floor item (4 tiles at most); else
   talk to an NPC next to the local player (2 tiles at most); else open the me ring (showing the local player's face, drawn from its sprites with its hair, unless the game
   gives a picture for "Me"). It looks again four
-  times a second; pressed again while its me ring shows, it closes it. A being that leaves the sight, or another one the server tells of under its id, is no longer
+  times a second; pressed again while its me ring shows, it closes it. While the local player is dead it opens the
+  me ring still (the windows stay within reach; its sit is refused). A being that leaves the sight, or another one the server tells of under its id, is no longer
   the target nor the one answered, and its ring closes. Pressed from the keyboard (Tab, then Enter or Space), the
   ring it opens takes the focus on its first button (the ring is a menu to a screen reader) and gives it back to
   the thumb button when it closes. One on a tablet too. Its edge takes `--action` while it attacks and `--action-pick-up` while it
