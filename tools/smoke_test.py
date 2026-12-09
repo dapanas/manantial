@@ -1823,9 +1823,9 @@ def record_drawn(session, ms):
     the camera, the zoom and the being's point on screen). Read back with drawn_track()."""
     session.cdp.call("Runtime.evaluate", expression=(
         "(() => { const seen = window.smokeDrawn = []; const id = window.webClient.player().id; "
-        "const end = performance.now() + %d; const next = () => { const c = window.webClient.camera(); "
+        "const end = performance.now() + %d; const next = (ts = performance.now()) => { const c = window.webClient.camera(); "
         "const z = window.webClient.zoom().shown; const p = window.webClient.beingPoint(id); "
-        "if (p) { const r = devicePixelRatio || 1; seen.push([(c.x + p.x * r / z) / 32 - 0.5, (c.y + (p.y * r) / z + 14) / 32 - 1, performance.now()]); } "
+        "if (p) { const r = devicePixelRatio || 1; seen.push([(c.x + p.x * r / z) / 32 - 0.5, (c.y + (p.y * r) / z + 14) / 32 - 1, ts]); } "
         "if (performance.now() < end) requestAnimationFrame(next); }; next(); })()" % ms))
 
 
