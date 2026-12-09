@@ -14134,6 +14134,10 @@ def step_fonts(session, args):
                 "document.getElementById('settings').getBoundingClientRect().right + 0.5)).map((e) => e.textContent.trim()))")
             if json.loads(cut):
                 raise Failure("on %s the settings window cuts or lets out %r with the game's fonts" % (what, json.loads(cut)))
+            sideways = session.js("(() => { const w = document.getElementById('settings'); "
+                                  "return getComputedStyle(w).overflowX === 'hidden' ? 0 : w.scrollWidth - w.clientWidth; })()")
+            if sideways > 0:
+                raise Failure("on %s the settings window scrolls sideways by %d px with the game's fonts" % (what, sideways))
         three_screens(session, args, fits, "fonts-settings")
     finally:
         session.read("useLanguage(null)")
