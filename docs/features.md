@@ -536,11 +536,15 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   taps on the local player open the me ring:
   "Sit" (or "Stand"), "Emotes" (the chat's emote picker), "Bag", "Equipment", "Skills" (when the client data
   describes skills), "Status", "Quests" and "Settings". Each ring button is a HUD icon over a short label (two lines at most), 80 x 84
-  CSS px; the ring is as wide as its buttons need not to meet one another, leaves its target clear in the middle
-  (so the other half of a double tap presses nothing) and slides inside the screen where its target is near an
-  edge; it follows a target that walks. A tap anywhere on the map while it shows only closes it (a tap on its
-  target in the first 400 ms leaves it), and so do Escape, a window opening, a touch on any other control (which
-  then does its own thing), a dialog or a death, and its target leaving the sight. It opens with a short
+  CSS px; the ring is as wide as its buttons need not to meet one another and leaves its target clear in the middle
+  (so the other half of a double tap presses nothing). Near an edge of the screen the buttons go on an arc on the
+  far side of the target (half a turn, or more where they need it), and only where no arc fits does the whole ring
+  slide inside the screen; a button that comes under the finger then takes no tap for 400 ms. A ring button counts
+  only after a press of its own (or from the keyboard): the click a browser makes of the tap that opened the ring
+  presses nothing, wherever it lands. It follows a target that walks, and may open over a window. A tap anywhere on
+  the map while it shows only closes it (a tap on its target in the first 400 ms leaves it), and so do Escape, a
+  window opening, a touch on any other control (which then does its own thing), a dialog or a death, and its target
+  leaving the sight. It opens with a short
   animation (each button grows where it stands), taking taps from its first frame, and without it where the
   device asks for reduced motion. As a setting ("Actions on a target": "Around it" or "By the thumb"; the game
   file gives the default), the ring buttons go in an arc beside the thumb button instead, above the bottom row of
