@@ -2998,6 +2998,9 @@ def step_map_loading(session, args):
     session.cdp.call("Network.enable")
     session.cdp.call("Network.emulateNetworkConditions", offline=False, latency=MAP_LOADING_LATENCY_MS,
                      downloadThroughput=-1, uploadThroughput=-1)
+    # Maps not in the browser's cache yet (data files are kept for good once read), as on a first visit: the login's
+    # map and a map change take the link's round trips.
+    session.cdp.call("Network.setCacheDisabled", cacheDisabled=True)
     try:
         load_page_again(session)
         log_in(session, args.user, os.environ["SMOKE_PASSWORD"], args.character)
@@ -3029,9 +3032,6 @@ def step_map_loading(session, args):
         if not args.portal or not args.portal_back:
             result.append("SKIP the notice: no --portal and --portal-back")
             return "; ".join(result)
-        # A map not in the browser's cache yet (data files are kept for good once read): the map change takes
-        # the link's round trips.
-        session.cdp.call("Network.setCacheDisabled", cacheDisabled=True)
         for motion in (True, False):
             reduced_motion(session, not motion)
             try:
