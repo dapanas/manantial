@@ -389,7 +389,10 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   near a portal to it they are read ahead as any map's. Measured on that town from the café, a phone-sized page,
   from the tap on the door to the town on screen: on the local network kept whole 0.37 s, layers only 0.38 to
   0.41 s, not kept 1.5 s; over a link of 300 ms and 2 MB/s, 0.56 to 0.68 s, 0.57 to 0.79 s and 1.8 s (the files
-  in the browser's cache in all three). Another large map, or leaving the game, lets it go. A layer's tiles are kept in two bytes each where they fit (1.4 MB a layer of that town,
+  in the browser's cache in all three). If its pictures do not come back, it is loaded anew. A map obtained for a
+  map change that no longer applies when it arrives (the game left, the connection lost, a reconnection begun
+  meanwhile) is let go, not shown; map changes themselves wait behind a pending one, as the server sent them.
+  Another large map, or leaving the game, lets it go. A layer's tiles are kept in two bytes each where they fit (1.4 MB a layer of that town,
   not 2.8).
 - Every data file is asked for with the data's version (`/config.json`'s `dataVersion`), so the browser keeps it
   for good and asks nothing more for it until the data changes (see [Deploying](deploying.md)). The version check
