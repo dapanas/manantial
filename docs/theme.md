@@ -253,7 +253,7 @@ controls, its colors and its layout; the pictures only dress them.
   `--…-border-width` wide: the slice times the scale (a picture of 18 x 18 cut at 6, at twice: `12px`). On a
   panel it takes the place of the panel's padding (12 to 24 px) down to a gap of 6 px (8 on the forms of the
   first screens) left between it and what the panel holds, so a narrow phone loses little width; past that the
-  panel grows (the license notice, the news and the install steps have no padding and grow by it). A HUD piece draws it over its own edge, so the HUD's places do not move. The panels'
+  panel grows (the license notice, the news and the install steps have no padding and grow by it). A HUD piece draws it over its own edge, so the HUD's places do not move; what a piece holds (the minimap's map, the player card's bars, a shortcut's icon) keeps clear of it, inside a padding at least as wide (a shortcut's icon of 32 px fits up to 7 px). The panels'
   `--radius-large` and `--radius-panel` round only the texture, never the picture: a theme with a border
   picture sets them to its corners (`0px` for square ones).
 - **Readability.** Every color written on a texture keeps **4.5:1 with the texture's average color and 3:1 with
@@ -264,6 +264,9 @@ controls, its colors and its layout; the pictures only dress them.
   wants dark text and the text codes darkened further than the neutral look's (the smoke test's `theme pictures`
   step measures all of it with the test world's theme). Keep the grain soft: a texture whose darkest and
   lightest pixels are far apart fails these.
+- **Under a raised control's line.** What is raised on a panel keeps its line of `--border` and has no border
+  picture: its fill (color and texture) goes under that line, so a translucent `--border` shows the fill, not the
+  panel. A panel's fill stops inside its border, where its border picture goes.
 - **On a phone.** Keep the pictures small (a texture of a few hundred bytes to a few KiB, 64 x 32 or so): they
   are decoded once and repeated by the browser; nothing is drawn again while playing but a HUD piece whose
   figures change.
@@ -271,3 +274,13 @@ controls, its colors and its layout; the pictures only dress them.
 The test world's theme (`test-world/game/theme.css`, pictures drawn by `test-world/generate.py`) is an example:
 light wood in horizontal planks, the same texture on the panels and the HUD, a lighter one raised, a border
 picture of 18 x 18 cut at 6 for the panels and one of 9 x 9 cut at 3, drawn at its own size, for the HUD.
+
+**To try by hand on a device** (the smoke test's headless Chromium cannot show these):
+
+- Safari on an iPhone or an iPad, and on a Mac: the textures and border pictures drawn with their pixels sharp
+  (`image-rendering: pixelated` on `background-image` and on `border-image`; Safari has had it for a long time
+  on images, and a smoothed or blurred texture means it is not applied there), the border picture's corners and
+  sides in place, and the pictures found at all (the theme's addresses made whole from the sheet's).
+- A phone of a ratio that is not whole (an Android phone of 2.625 device pixels per CSS pixel): the texture's
+  pixels may come out of unequal sizes; say whether it shows.
+- A light theme's text over the textures, in daylight, on the phone's own screen.

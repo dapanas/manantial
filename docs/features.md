@@ -1418,7 +1418,7 @@ The death card is no overlay: while dead the chat and the windows open as always
 | `1` to `9` | In a choice, pick that option. While a dialog shows, the number keys do nothing else (no shortcut) |
 | Escape | Close the item card, else the window on top (keys, bag, equipment, outfits, status, quests, settings, party, the enlarged minimap), else the chat, else the shop. In a dialog: "Leave" on a choice, "Close" on its last step |
 | `H` | Close the windows (not the chat, a dialog or a shop) |
-| `F1`, `?` | The keys window. `?` by the character typed, whatever keys type it (Shift and `/` on a US keyboard, Shift and the key beside `0` on a Spanish one; not on a layout that needs AltGr for it); its browser action (Firefox's quick find) is cancelled |
+| `F1`, `?` | The keys window. `?` by the character typed, whatever keys type it (Shift and `/` on a US keyboard, Shift and the key beside `0` on a Spanish one; not on a layout that needs AltGr for it, where `F1` still opens it); its browser action (Firefox's quick find) is cancelled |
 | `F2`, `F3` | The status, the bag (on a wide screen, beside the equipment or outfits window when one is open) |
 | `F5` | The skills window (never the browser's reload while playing, also in a text field) |
 | `F6` | Open or close the enlarged minimap. While it is open the arrows move it and + and Shift + `-` (or the number pad's) zoom it, not the map |
