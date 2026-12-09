@@ -560,6 +560,12 @@ def open_me_ring(session):
     Returns the ring."""
     close_ring(session)
     session.until("the thumb button", lambda: session.read("controlPoint('thumb')"), 5)
+    # No target: the thumb button then offers the me ring unless something lies near or hit the player.
+    session.read("pickTouchTarget(null)")
+    try:
+        session.until("the thumb button to offer the me ring", lambda: session.read("thumb()")["does"] == "me", 1)
+    except Failure:
+        pass
     if session.read("thumb()")["does"] == "me":
         session.tap_control("thumb")
         return session.until("the me ring from the thumb button", lambda: (lambda r: r["open"] and r)(ring(session)), 3)
@@ -9452,7 +9458,7 @@ def step_shortcuts(session, args):
     # Big enough for a finger: 44 points, less what the browser's rounding takes.
     if not button or button["height"] < 43.9 or button["x"] < 0 or button["x"] + button["width"] > PHONE["width"]:
         raise Failure("1.5 s later the notice's button is not there to be tapped: %r" % (button,))
-    for name in ("status", "quests", "minimap", "shortcut:0", "shortcut:1"):
+    for name in ("status", "coins", "minimap", "shortcut:0", "shortcut:1"):
         if boxes_overlap(session.read("controlBox('notice')"), session.read("controlBox(%s)" % json.dumps(name))):
             raise Failure("the notice with a button covers the control %s" % name)
     session.tap_control("noticeButton")
@@ -15913,9 +15919,11 @@ def step_settings(session, args):
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
         session.screenshot(args.screenshots / "phone-settings-button.png")
-    for name in ("quests", "status", "minimap"):
-        if boxes_overlap(session.read("controlBox('settings')"), session.read("controlBox(%s)" % json.dumps(name)) or
-                         {"x": -99, "y": -99, "width": 0, "height": 0}):
+    # The settings are the me ring's: no settings button lies over the HUD (where one shows at all).
+    for name in ("coins", "status", "minimap"):
+        if session.read("controlBox('settings')") and boxes_overlap(session.read("controlBox('settings')"),
+                                                                  session.read("controlBox(%s)" % json.dumps(name)) or
+                                                                  {"x": -99, "y": -99, "width": 0, "height": 0}):
             raise Failure("the settings button covers the control %s" % name)
     session.tap_control("settings")
     session.until("the settings window", lambda: window_open(session, "settings"), 4)
