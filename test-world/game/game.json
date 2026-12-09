@@ -4,6 +4,14 @@
   "description": "A small world that exists only to test the web client.",
   "language": "en",
   "style": "theme.css",
+  "hud": {
+    "actionPlacement": "ring",
+    "thumbSide": "right",
+    "icons": {
+      "attack": "hud-attack.png",
+      "talk": "hud-talk.png"
+    }
+  },
   "news": "news.txt",
   "credits": [
     {

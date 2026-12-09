@@ -17,7 +17,7 @@ Written, next to this file:
   server/world/map/data/test-resnametable.txt
   server/world/map/npc/test-scripts.conf  the list of maps and scripts
   server/world/map/npc/NAME/*.txt         portals, monsters, map flags and NPC scripts
-  game/wood*.png                          the pictures of the test world's theme (game/theme.css): textures of
+  game/wood*.png, game/hud-*.png          the pictures of the test world's theme (game/theme.css): textures of
                                           light wood in horizontal planks and border pictures, drawn here
 
 Usage: generate.py [--check]    --check writes nothing and fails if a file is not what would be written
@@ -763,12 +763,33 @@ WOOD_RAISED = {"base": "#f0e0bd", "light": "#f6ead0", "grain": "#e8d4ab", "seam"
 FRAME = {"edge": "#3a2410", "rim": "#9c7444", "lit": "#c49a62", "shade": "#7a5530", "nail": "#2a1a0b"}
 
 
+# Two HUD icons of the test world's own (game.json, hud.icons), 16 x 16 drawn at twice: a game's icons in place of
+# the client's, for those two; the others stay the client's.
+HUD_ICONS = {
+    "attack": ["..............kk", ".............kwk", "............kwk.", "...........kwk..",
+               "..........kwk...", ".........kwk....", "..k.....kwk.....", "..kk...kwk......",
+               "...kk.kwk.......", "....kkwk........", "....kbk.........", "...kbkkk........",
+               "..kbk..kk.......", ".kbk....k.......", "kbk.............", "kk.............."],
+    "talk": ["................", "..kkkkkkkkkkkk..", ".kwwwwwwwwwwwwk.", ".kwwwwwwwwwwwwk.",
+             ".kwkkwkkwkkkwwk.", ".kwwwwwwwwwwwwk.", ".kwkkkwkkwkkwwk.", ".kwwwwwwwwwwwwk.",
+             "..kkkkwwkkkkkk..", "......kwk.......", ".......kk.......", "................",
+             "................", "................", "................", "................"],
+}
+ICON_COLORS = {"k": "#2a1a0b", "w": "#f6ead0", "b": "#8a5a33"}
+
+
+def hud_icon(rows):
+    return [[rgb(ICON_COLORS[c]) if c != "." else (0, 0, 0, 0) for c in row] for row in rows]
+
+
 def theme_pictures():
     """The test world theme's pictures: {path: bytes}."""
     return {
         "game/wood.png": png(planks(64, 16, 2, WOOD, 7)),              # panels and HUD pieces, drawn at 2x
         "game/wood-raised.png": png(planks(32, 8, 2, WOOD_RAISED, 11)),  # what is raised on a panel, at 2x
         "game/wood-border.png": png(border(18, FRAME)),               # panels: slice 6, at 2x (12 px)
+        "game/hud-attack.png": png(hud_icon(HUD_ICONS["attack"])),
+        "game/hud-talk.png": png(hud_icon(HUD_ICONS["talk"])),
         "game/wood-border-small.png": png(border(9, FRAME)),          # HUD pieces: slice 3, at its size (3 px)
     }
 

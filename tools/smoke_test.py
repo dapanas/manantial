@@ -539,16 +539,31 @@ PLAYER_MENU_DEAF_S = 0.6           # a little more than the moment the player me
 BEING_TAP_EVERY = 0.6
 
 
-def tap_being(session, being_id, opened, what):
-    """Taps a being once the player stands still and the camera is at rest (the camera follows the player, and
-    goes on for a moment after it stops, so a tap computed before can miss) and waits for `opened()`; taps again
-    if the first one missed."""
+# What a being's action ring is opened for by default, by its type: an NPC's talk, a monster's attack, a player's
+# look (its player menu).
+RING_DOES = {"npc": "talk", "monster": "attack", "player": "look"}
+
+
+def tap_being(session, being_id, opened, what, does=None):
+    """Acts on a being as a finger does: a tap makes it the target, a second opens its action ring, and the ring
+    button that does `does` (by default RING_DOES of its type) is tapped; then waits for `opened()`. Each tap waits
+    for the player to stand still and the camera to rest (the camera follows the player, and goes on for a moment
+    after it stops, so a tap computed before can miss); tries again if one missed."""
+    kind = next((b["type"] for b in session.read("beings()") if b["id"] == being_id), None)
+    if kind is None:
+        raise Failure("no being %d in view to tap for %s" % (being_id, what))
+    does = does or RING_DOES[kind]
     for _ in range(3):
-        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
-        camera_at_rest(session)
         session.wait(max(0.3, BEING_TAP_EVERY - (time.time() - getattr(session, "last_being_tap", 0))))
-        session.tap(session.read("beingPoint(%d)" % being_id))
-        session.last_being_tap = time.time()
+        try:
+            open_ring_on(session, kind, being_id, lambda: session.read("beingPoint(%d)" % being_id))
+            session.tap_control("ringButton:%d" % ring_button(session, does))
+        except Failure:
+            close_ring(session)
+            clear_windows(session)
+            continue
+        finally:
+            session.last_being_tap = time.time()
         try:
             shown = session.until(what, opened, 4)
         except Failure:
@@ -1491,8 +1506,8 @@ def step_spells(session, args):
         session.until("the dart still on", lambda: session.read("player()")["attackRange"] == 4, 3)
         mine = session.read("player()")["id"]
         # The test API keeps the last 16 missiles and blows: the dart's are the last three of the player's.
-        session.until("the attack button", lambda: session.read("controlPoint('attack')"), 5)
-        session.tap_control("attack")
+        session.until("a monster to attack", lambda: nearest_monster(session), 5)
+        attack_by_thumb(session)
         session.until("the dart's charges spent", lambda: session.read("player()")["shown"].get("weapon") != OVERRIDE_DART, 20)
         press(session, "Shift")      # the attack goes on with the fists: stopped, so that their blows are few
         session.wait(0.5)
@@ -2753,9 +2768,8 @@ def step_no_way(session, args):
         before = talks()
         session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE'], 2000)")
         try:
-            session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
-            camera_at_rest(session)
-            session.tap(session.read("beingPoint(%d)" % npc["id"]))
+            open_ring_on(session, "npc", npc["id"], lambda: session.read("beingPoint(%d)" % npc["id"]))
+            session.tap_control("ringButton:%d" % ring_button(session, "talk"))
             end = time.time() + 12
             at = None
             while time.time() < end and at is None:
@@ -5873,7 +5887,7 @@ def step_item_links(session, args):
 
 INVITE_EVERY = 2.3
 PARTY_ROWS = 4                     # the party list's row cap (js/main.js)
-HUD_CONTROLS = ("status", "quests", "settings", "minimap", "chat", "bag", "sit", "party", "partyList")
+HUD_CONTROLS = ("status", "quests", "settings", "minimap", "chat", "bag", "sit", "party", "partyList", "thumb")
 
 
 def party_of(session):
@@ -9204,7 +9218,7 @@ def check_bar_placement(session, places):
     """The shortcuts of these places (0-based) are on a phone's screen, big enough for a finger, and clear of the
     other controls. Returns the rectangle of each one, by place."""
     others = {}
-    for name in ("chat", "sit", "bag", "quests", "status", "minimap", "attack", "pickUp"):
+    for name in ("chat", "sit", "bag", "quests", "status", "minimap", "thumb"):
         box = session.read("controlBox(%s)" % json.dumps(name))
         if box:
             others[name] = box
@@ -10282,7 +10296,7 @@ def step_twelve_shortcuts(session, args):
         for n, b in enumerate(boxes[:count]):
             if b["x"] < 0 or b["x"] + b["width"] > width or b["y"] + b["height"] > height or b["width"] < 44:
                 raise Failure("%s: place %d is not on screen, a finger wide: %r" % (what, n + 1, b))
-            for name in ("chat", "sit", "bag", "quests", "status", "minimap", "equipment", "attack", "pickUp"):
+            for name in ("chat", "sit", "bag", "quests", "status", "minimap", "equipment", "thumb"):
                 other = session.read("controlBox(%s)" % json.dumps(name))
                 if other and boxes_overlap(b, other):
                     raise Failure("%s: place %d covers %s" % (what, n + 1, name))
@@ -10608,6 +10622,26 @@ def step_equipment_glows(session, args):
     return "a necklace's glow on the second player and a hat's on the local player, each seen by both; both gone when unequipped"
 
 
+def nearest_monster(session, reach=12):
+    """The living monster nearest to the local player, within reach tiles, or None."""
+    x, y = position(session)
+    near = [b for b in session.read("beings()") if b["type"] == "monster" and not b["dead"]
+            and max(abs(b["x"] - x), abs(b["y"] - y)) <= reach]
+    return min(near, key=lambda m: max(abs(m["x"] - x), abs(m["y"] - y)), default=None)
+
+
+def attack_by_thumb(session, monster=None):
+    """Attacks a monster (the nearest by default) as a finger does with the thumb button: the monster made the
+    target, then the thumb button, which attacks the target. Returns the monster, or None if none is near."""
+    monster = monster or nearest_monster(session)
+    if not monster:
+        return None
+    session.read("pickTouchTarget(%d)" % monster["id"])
+    session.until("the thumb button to attack the target", lambda: session.read("thumb()")["does"] == "attack", 3)
+    session.tap_control("thumb")
+    return monster
+
+
 def step_fight(session, args):
     monsters = lambda: [b for b in session.read("beings()") if b["type"] == "monster" and not b["dead"]]
     if args.summoner:
@@ -10621,31 +10655,32 @@ def step_fight(session, args):
         x, y = (int(n) for n in args.fight.split(","))
         walk_next_to(session, {"x": x, "y": y}, reach=4)
     for _ in range(20):
-        if session.read("controlPoint('attack')"):
+        if nearest_monster(session, 8):
             break
         x, y = position(session)
         nearest = min(monsters(), key=lambda m: max(abs(m["x"] - x), abs(m["y"] - y)), default=None)
         if nearest:
             walk_next_to(session, nearest, reach=8)
-            session.wait(0.5)                # the client refreshes its action buttons a few times a second
+            session.wait(0.5)
         else:
             session.wait(2.0)
-    if not session.read("controlPoint('attack')"):
-        raise Failure("no monster came near enough to attack (the Attack button never showed)")
+    if not nearest_monster(session, 8):
+        raise Failure("no monster came near enough to attack")
     started = session.read("player()")
-    session.tap_control("attack")
+    attack_by_thumb(session)
     hurt = lambda: any(m["maxHp"] and m["hp"] < m["maxHp"] for m in monsters()) or session.read("floorItems()")
     deadline = time.time() + 45
     while time.time() < deadline and not hurt():
         session.wait(1.0)
-        if not any(m["attacked"] for m in monsters()) and session.read("controlPoint('attack')"):
-            session.tap_control("attack")
+        if not any(m["attacked"] for m in monsters()) and nearest_monster(session, 8):
+            attack_by_thumb(session)
     if not hurt():
         raise Failure("attacked for 45 s without hurting any monster")
     result = "hurt a monster"
-    if session.read("controlPoint('pickUp')"):
+    session.wait(0.6)                        # the thumb button looks again a few times a second
+    if session.read("thumb()")["does"] == "pickUp":
         before = len(session.read("floorItems()"))
-        session.tap_control("pickUp")
+        session.tap_control("thumb")
         session.until("the loot to be picked up", lambda: len(session.read("floorItems()")) < before, 10)
         result += " and picked up its loot"
     # The kill's experience, as the server gives it: the number rises and the HUD's bar says the same share.
@@ -10654,8 +10689,8 @@ def step_fight(session, args):
     deadline = time.time() + 40
     while time.time() < deadline and not gained():
         session.wait(1.0)
-        if not any(m["attacked"] for m in monsters()) and session.read("controlPoint('attack')"):
-            session.tap_control("attack")
+        if not any(m["attacked"] for m in monsters()) and nearest_monster(session, 8):
+            attack_by_thumb(session)
     now = gained()
     if not now:
         raise Failure("no experience gained in 40 s of fighting: still %d at level %d" % (started["experience"], started["level"]))
@@ -13437,10 +13472,11 @@ def step_hover_card(session, args):
             raise Failure("a tap brought up the hover card: %r" % card())
         session.tap_control("closePlayerMenu")
         result.append("phone menu: %s" % menu["facts"])
-        # A double tap on a player: the second tap must not land on a button of the menu that the first one opened
-        # under the finger. The menu takes no tap for a moment after it opens, as the trade window takes no key.
+        # A tap right after the menu opens (a double tap on the ring's look) must not land on a button of the menu:
+        # it takes no tap for a moment after it opens, as the trade window takes no key.
         session.wait(0.4)
-        session.tap(session.read("beingPoint(%d)" % FAKE_PLAYER))
+        open_ring_on(session, "player", FAKE_PLAYER, lambda: session.read("beingPoint(%d)" % FAKE_PLAYER))
+        session.tap_control("ringButton:%d" % ring_button(session, "look"))
         session.until("the player menu", lambda: session.read("playerMenu()")["open"], 2, step=0.02)
         session.tap_control("playerMenuIgnore")
         hit = session.read("playerMenu()")
@@ -13593,7 +13629,7 @@ NEUTRAL_PROBE = r"""(async () => {
   const gameColors = new Set(colorsIn(gameSheet.replace(/\/\*[\s\S]*?\*\//g, '')).filter((c) => c !== '255,255,255' && c !== '0,0,0'));
   const controls = ['body', '#login-screen', '#login-form', '#login-form h1', '.tagline', '#login-form label', '#user',
     '#login-button', '#selection-form', '#selection-form button.secondary', '#creation-form', '#player-card',
-    '#hp-fill', '#coins', '#minimap', '#open-chat', '#open-quests', '#action-attack', '#action-pick-up', '#chat-history',
+    '#hp-fill', '#coins', '#minimap', '#open-chat', '#open-quests', '#thumb-button', '#chat-history',
     '#chat-form input', '#dialog', '#dialog-speaker', '#dialog-buttons', '#bag', '.item-slot', '#status', '#overlay',
     '#trade', '#shop'];
   const found = [];
@@ -13633,7 +13669,7 @@ NEUTRAL_PROBE = r"""(async () => {
   };
   const pairs = ['#login-form h1', '.tagline', '#login-form label', '#user', '#login-button', '#login-status.error',
     '#selection-form h1', '#selection-form button.secondary', '#selection-status.error', '#creation-form h1',
-    '#player-name', '#coins', '#hp-text', '#open-chat', '#open-quests', '#action-attack', '#action-pick-up',
+    '#player-name', '#coins', '#hp-text', '#open-chat', '#open-quests', '#thumb-button',
     '#chat-form input', '#chat-send', '#dialog-speaker', '#dialog-text', '#bag-empty', '#bag-item-description',
     '.window h2', '#status-stat-points', '#overlay-text', '#overlay-button', '#close-bag'];
   const contrast = [];
@@ -14000,6 +14036,457 @@ def step_theme_pictures(session, args):
     return ("%d controls with their texture and border picture; least contrast of a text with its texture's "
             "average %.2f:1 (%s), with any pixel %.2f:1 (%s); the focus ring on %s"
             % (len(seen), average[0], average[1], least[0], least[1], name))
+
+
+# --- action ring and thumb button --------------------------------------------------------------------------
+# On a touch screen a first tap makes a being or a floor item the target; a second tap on it opens its action ring
+# (or, as a setting, the action fan beside the thumb button); the thumb button does the most likely thing.
+
+RING_DEAF_S = 0.45                  # a little more than the moment a tap on the target leaves its new ring alone
+SIDEWAYS = {"width": 844, "height": 390, "deviceScaleFactor": 3, "mobile": True}
+# What each target's action ring offers, as the glossary says, in this order (trade only where the server lets
+# players trade; attack on a player only where PvP allows it).
+RING_OF = {"monster": ["attack", "look"], "npc": ["talk"], "floorItem": ["pickUp", "look"],
+           "player": ["whisper", "trade", "partyInvite", "ignore", "look"],
+           "me": ["sit", "emotes", "bag", "equipment", "skills", "status", "quests", "settings"]}
+
+
+def ring(session):
+    return session.read("ring()")
+
+
+def touch_target(session):
+    return session.read("touchTarget()")
+
+
+def close_ring(session):
+    if ring(session)["open"]:
+        session.js("window.webClient.closeRing()")
+        session.until("the action ring to close", lambda: not ring(session)["open"], 2)
+
+
+def ring_button(session, does):
+    """The index of the ring button that does `does` (ringButton:N), or a failure naming what the ring offers."""
+    buttons = ring(session)["buttons"]
+    for i, b in enumerate(buttons):
+        if b["does"] == does:
+            return i
+    raise Failure("the action ring offers %r, not %s" % ([b["does"] for b in buttons], does))
+
+
+def tap_point_settled(session, point_of):
+    """Taps what point_of() gives once the player stands still and the camera is at rest."""
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    camera_at_rest(session)
+    session.tap(point_of())
+
+
+def open_ring_on(session, kind, ident, point_of):
+    """Two taps on a target, as a finger: the first makes it the target and opens nothing, the second opens its
+    action ring (or fan). Returns the ring."""
+    close_ring(session)
+    for _ in range(3):
+        tap_point_settled(session, point_of)
+        try:
+            session.until("the first tap to make the %s the target" % kind,
+                          lambda: (lambda t: t and t["kind"] == kind and (ident is None or t["id"] == ident))(touch_target(session)), 2)
+            break
+        except Failure:
+            clear_windows(session)
+    else:
+        raise Failure("three taps never made the %s the target: the target is %r" % (kind, touch_target(session)))
+    if ring(session)["open"]:
+        raise Failure("the first tap on the %s opened its ring" % kind)
+    session.wait(0.35)                   # two taps apart, not a double tap's second half
+    tap_point_settled(session, point_of)
+    return session.until("the second tap to open the %s's action ring" % kind,
+                         lambda: (lambda r: r["open"] and r["target"]["kind"] == kind and r)(ring(session)), 2)
+
+
+def ring_fits(session, opened, centre, what, screen):
+    """Every ring button a finger wide, inside the screen, none over the point its target was tapped at (the
+    middle of an action ring stays clear) and none over another."""
+    boxes = []
+    for i in range(len(opened["buttons"])):
+        box = session.read("controlBox('ringButton:%d')" % i)
+        if not box:
+            raise Failure("%s: the ring button %d does not show" % (what, i))
+        if box["width"] < 44 or box["height"] < 44:
+            raise Failure("%s: the ring button %s is %r, less than a finger" % (what, opened["buttons"][i]["does"], box))
+        if box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > screen["width"] + 0.5 or box["y"] + box["height"] > screen["height"] + 0.5:
+            raise Failure("%s: the ring button %s is outside the screen: %r" % (what, opened["buttons"][i]["does"], box))
+        if centre and box["x"] <= centre["x"] <= box["x"] + box["width"] and box["y"] <= centre["y"] <= box["y"] + box["height"]:
+            raise Failure("%s: the ring button %s lies under the finger that opened the ring" % (what, opened["buttons"][i]["does"]))
+        for j, other in enumerate(boxes):
+            if boxes_touch(box, other):
+                raise Failure("%s: the ring buttons %d and %d cover each other" % (what, j, i))
+        boxes.append(box)
+    return boxes
+
+
+def quiet(session):
+    """What a touch could send that acts: walks, attacks, talks, pick-ups."""
+    return {name: sent(session, name) for name in ("CMSG_PLAYER_CHANGE_DEST", "CMSG_PLAYER_CHANGE_ACT", "CMSG_NPC_TALK",
+                                                   "CMSG_ITEM_PICKUP")}
+
+
+def step_action_ring(session, args):
+    """The action ring, by finger. A first tap on a monster, a floor item, another player or the local player makes
+    it the target and does nothing else (nothing sent); a second opens its action ring, which offers what can be
+    done with it (RING_OF), every button a finger wide, inside the screen, none over the finger; a third tap on
+    the target right after (a double tap's) presses nothing; a tap on the ground closes the ring and walks nowhere;
+    a ring button pressed at once counts. The monster's attack goes for it, its look opens its monster card; the
+    floor item's look its item card and its pick up asks for it; the player's look opens the player menu; the me
+    ring's bag opens the bag, its face drawn from the local player's sprites. The opening has a short animation,
+    none where the device asks for reduced motion. On a phone, sideways and on a computer's touch screen."""
+    clear_windows(session)
+    close_chat(session)
+    no_party(session)
+    if session.read("player()")["sitting"]:
+        press(session, "s")
+        session.until("the player to stand", lambda: not session.read("player()")["sitting"], 4)
+    if session.js("typeof window.webClient.ring !== 'function'"):
+        raise Failure("the test API has no action ring (ring(), touchTarget(), closeRing())")
+    me = session.read("player()")
+    spots = [free_ground_near(session, me, (d,)) for d in (2, 3)]
+    if not all(spots):
+        raise Skip("no free ground 2 and 3 tiles from the player")
+    item = 505                          # an item of the base data (the painter's)
+    result = []
+    try:
+        # A monster.
+        fake_monster_at(session, *spots[0])
+        session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        before = quiet(session)
+        monster_point = lambda: session.read("beingPoint(%d)" % FAKE_MONSTER)
+        opened = open_ring_on(session, "monster", FAKE_MONSTER, monster_point)
+        if [b["does"] for b in opened["buttons"]] != RING_OF["monster"]:
+            raise Failure("the monster's ring offers %r, not %r" % ([b["does"] for b in opened["buttons"]], RING_OF["monster"]))
+        if quiet(session) != before:
+            raise Failure("two taps on a monster sent %r (before %r): they only pick it and open its ring" % (quiet(session), before))
+        ring_fits(session, opened, monster_point(), "the monster's ring on a phone", PHONE)
+        session.tap(monster_point())                      # a double tap's other half, on the ring's clear middle
+        session.wait(0.4)
+        if not ring(session)["open"] or quiet(session) != before:
+            raise Failure("a tap on the target right after its ring opened closed it or acted: open %r, sent %r"
+                          % (ring(session)["open"], quiet(session)))
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            session.screenshot(args.screenshots / "ring-monster-phone.png")
+        session.tap_control("ringButton:%d" % ring_button(session, "look"))
+        card = session.until("the monster card from the ring", lambda: (lambda c: c["open"] and c)(item_card(session)), 3)
+        if card["kind"] != "monster" or ring(session)["open"]:
+            raise Failure("the monster's look opened %r and left the ring open %r" % (card, ring(session)["open"]))
+        close_item_card(session)
+        # Pressed at once: the ring takes the tap from its first frame.
+        session.tap(monster_point())
+        session.until("the ring again", lambda: ring(session)["open"], 2)
+        session.tap_control("ringButton:%d" % ring_button(session, "attack"))
+        session.until("the ring's attack to go for the monster", lambda: session.read("player()").get("pendingAction") == "attack"
+                      or sent(session, "CMSG_PLAYER_CHANGE_ACT") > before["CMSG_PLAYER_CHANGE_ACT"], 3)
+        press(session, "Shift")                           # stop attacking
+        result.append("a monster picked by a tap, its ring by a second (attack, look) with nothing sent")
+
+        # The ground: closes the ring, walks nowhere.
+        session.tap(monster_point())
+        session.until("the ring again", lambda: ring(session)["open"], 2)
+        before = quiet(session)
+        far = free_ground_near(session, session.read("player()"), (4, 5))
+        session.tap(session.read("tilePoint(%d, %d)" % far))
+        session.until("a tap on the ground to close the ring", lambda: not ring(session)["open"], 2)
+        session.wait(0.5)
+        if quiet(session)["CMSG_PLAYER_CHANGE_DEST"] != before["CMSG_PLAYER_CHANGE_DEST"]:
+            raise Failure("the tap that closed the ring also walked")
+        remove_fakes(session)
+
+        # A floor item.
+        feed(session, "SMSG_ITEM_VISIBLE", {"block id": FAKE_ITEM, "name id": item, "x": spots[1][0], "y": spots[1][1], "amount": 1})
+        item_point = lambda: session.read("tilePoint(%d, %d)" % spots[1])
+        opened = open_ring_on(session, "floorItem", FAKE_ITEM, item_point)
+        if [b["does"] for b in opened["buttons"]] != RING_OF["floorItem"]:
+            raise Failure("the floor item's ring offers %r" % [b["does"] for b in opened["buttons"]])
+        session.tap_control("ringButton:%d" % ring_button(session, "look"))
+        card = session.until("the item card from the ring", lambda: (lambda c: c["open"] and c)(item_card(session)), 3)
+        if card["kind"] != "item" or card["id"] != item:
+            raise Failure("the floor item's look opened %r" % card)
+        close_item_card(session)
+        pickups = sent(session, "CMSG_ITEM_PICKUP")
+        session.tap(item_point())
+        session.until("the ring again", lambda: ring(session)["open"], 2)
+        session.tap_control("ringButton:%d" % ring_button(session, "pickUp"))
+        session.until("the ring's pick up asked for", lambda: sent(session, "CMSG_ITEM_PICKUP") > pickups, 6)
+        feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
+        result.append("a floor item's (pick up, look)")
+
+        # Another player.
+        add_fake_player(session, *spots[0], name="Ring test")
+        player_point = lambda: session.read("beingPoint(%d)" % FAKE_PLAYER)
+        opened = open_ring_on(session, "player", FAKE_PLAYER, player_point)
+        offered = [b["does"] for b in opened["buttons"]]
+        # Trade only where the server lets players trade (the test world does).
+        if offered != RING_OF["player"]:
+            raise Failure("the player's ring offers %r, not %r" % (offered, RING_OF["player"]))
+        session.tap_control("ringButton:%d" % ring_button(session, "look"))
+        session.until("the player menu from the ring", lambda: window_open(session, "playerMenu"), 3)
+        session.wait(PLAYER_MENU_DEAF_S)
+        session.tap_control("closePlayerMenu")
+        session.until("the player menu to close", lambda: not window_open(session, "playerMenu"), 3)
+        remove_fakes(session)
+        result.append("a player's (%s)" % ", ".join(offered))
+
+        # The local player: the me ring.
+        me_point = lambda: session.read("beingPoint(%d)" % session.read("player()")["id"])
+        opened = open_ring_on(session, "me", None, me_point)
+        offered = [b["does"] for b in opened["buttons"]]
+        wanted = [d for d in RING_OF["me"] if d != "skills" or session.read("skills()")["described"]]
+        if offered != wanted:
+            raise Failure("the me ring offers %r, not %r" % (offered, wanted))
+        if not opened.get("face"):
+            raise Failure("the me ring shows no face drawn from the local player's sprites")
+        ring_fits(session, opened, me_point(), "the me ring on a phone", PHONE)
+        if not opened["animated"]:
+            raise Failure("the ring opened without its animation")
+        session.tap_control("ringButton:%d" % ring_button(session, "bag"))
+        session.until("the bag from the me ring", lambda: window_open(session, "bag"), 3)
+        session.tap_control("closeBag")
+        session.until("the bag to close", lambda: not window_open(session, "bag"), 3)
+        result.append("the me ring (%s) with its face" % ", ".join(offered))
+
+        # Reduced motion: no animation.
+        session.cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+        try:
+            session.tap(me_point())
+            calm = session.until("the me ring again", lambda: (lambda r: r["open"] and r)(ring(session)), 2)
+            if calm["animated"]:
+                raise Failure("the ring opens with its animation where the device asks for reduced motion")
+        finally:
+            session.cdp.call("Emulation.setEmulatedMedia", features=[])
+        close_ring(session)
+
+        # The three screens: a monster's ring, near the screen's edge too, inside each.
+        fake_monster_at(session, *spots[0])
+        session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        for name, metrics in (("phone", PHONE), ("sideways", SIDEWAYS), ("computer", TOUCH_COMPUTER)):
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
+            session.wait(0.8)
+            close_ring(session)
+            opened = open_ring_on(session, "monster", FAKE_MONSTER, monster_point)
+            ring_fits(session, opened, monster_point(), "the monster's ring " + name, metrics)
+            opened = session.read("openRingAt(%s)" % json.dumps({"x": 6, "y": metrics["height"] - 6}))
+            ring_fits(session, opened, None, "a ring opened in a corner " + name, metrics)
+            if args.screenshots:
+                close_ring(session)
+                open_ring_on(session, "monster", FAKE_MONSTER, monster_point)
+                session.screenshot(args.screenshots / ("ring-%s.png" % name))
+            close_ring(session)
+        result.append("inside a phone, sideways and a computer's touch screen, also from a corner")
+    finally:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        close_ring(session)
+        remove_fakes(session)
+        feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
+        press(session, "Shift")
+    errors = session.read("errors()")
+    if errors:
+        raise Failure("JavaScript errors: %s" % "; ".join(errors[:3]))
+    return "; ".join(result)
+
+
+TOUCH_COMPUTER = {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False}
+
+
+def quiet_spot(session, reach=4):
+    """A walkable tile a few steps away with no NPC within `reach` tiles, no floor item within 12 and no monster
+    within 6, where the thumb button has nothing to do but open the me ring; None if there is none near."""
+    me = session.read("player()")
+    beings = [b for b in session.read("beings()") if not b["dead"]]
+    for r in range(0, 16):
+        for dx in range(-r, r + 1):
+            for dy in (-r, r) if abs(dx) != r else range(-r, r + 1):
+                x, y = me["x"] + dx, me["y"] + dy
+                if not session.read("walkable(%d, %d)" % (x, y)):
+                    continue
+                if any(max(abs(b["x"] - x), abs(b["y"] - y)) <= (reach if b["type"] == "npc" else 6 if b["type"] == "monster" else -1)
+                       for b in beings):
+                    continue
+                return x, y
+    return None
+
+
+def step_thumb_button(session, args):
+    """The thumb button does the most likely thing, and shows it: with nothing around, it opens the me ring; while
+    sitting, it stands; with a monster as the target, it attacks it; with a floor item near, it picks it up; next to
+    an NPC, it talks to it; hit by a monster, it answers it. It sits in the bottom right corner, in the left one
+    for the left-handed (a setting; the game file's default until chosen), a finger wide and clear of the HUD."""
+    clear_windows(session)
+    close_chat(session)
+    close_ring(session)
+    press(session, "Shift")
+    if session.js("typeof window.webClient.thumb !== 'function'"):
+        raise Failure("the test API has no thumb button (thumb())")
+    defaults = session.read("hudDefaults()")
+    game = json.loads((Path(args.client_folder or ".") / "test-world" / "game" / "game.json").read_text()).get("hud", {}) \
+        if args.client_folder else None
+    if game is not None and (defaults.get("actionPlacement") != game.get("actionPlacement", "ring")
+                             or defaults.get("thumbSide") != game.get("thumbSide", "right")):
+        raise Failure("the game file's hud says %r, the client took %r" % (game, defaults))
+    spot = quiet_spot(session)
+    if not spot:
+        raise Skip("no quiet ground near the player")
+    session.read("goTo(%d, %d)" % spot)
+    session.until("the player at the quiet spot", lambda: (lambda p: (p["x"], p["y"]) == spot and not p["moving"])(session.read("player()")), 15)
+    does = lambda: session.read("thumb()")["does"]
+    result = []
+    try:
+        session.until("the thumb button to open the me ring with nothing around", lambda: does() == "me", 3)
+        box = session.read("controlBox('thumb')")
+        if box["width"] < 44 or box["height"] < 44 or box["x"] + box["width"] < PHONE["width"] - 24 or box["y"] + box["height"] < PHONE["height"] - 40:
+            raise Failure("the thumb button is %r: not a finger wide in the bottom right corner" % box)
+        clear_of_hud(session, ("thumb",), "the thumb button")
+        session.tap_control("thumb")
+        opened = session.until("the me ring from the thumb button", lambda: (lambda r: r["open"] and r)(ring(session)), 2)
+        if opened["target"]["kind"] != "me":
+            raise Failure("the thumb button opened %r" % opened["target"])
+        close_ring(session)
+        result.append("nothing around: the me ring")
+
+        press(session, "s")
+        session.until("the player to sit", lambda: session.read("player()")["sitting"], 4)
+        session.until("the thumb button to stand", lambda: does() == "stand", 3)
+        session.wait(1.2)                 # the server ignores a sit or stand asked too soon after the last
+        session.tap_control("thumb")
+        session.until("the thumb button to stand the player up", lambda: not session.read("player()")["sitting"], 4)
+        result.append("sitting: stand")
+
+        me = session.read("player()")
+        near = free_ground_near(session, me, (2, 3))
+        fake_monster_at(session, *near)
+        session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        session.until("the thumb button not to attack a monster that is no target nor hits", lambda: does() == "me", 3)
+        session.read("pickTouchTarget(%d)" % FAKE_MONSTER)
+        session.until("the thumb button to attack the target", lambda: does() == "attack", 3)
+        acts = sent(session, "CMSG_PLAYER_CHANGE_ACT")
+        session.tap_control("thumb")
+        session.until("the thumb button's attack", lambda: session.read("player()").get("pendingAction") == "attack"
+                      or sent(session, "CMSG_PLAYER_CHANGE_ACT") > acts, 3)
+        press(session, "Shift")
+        session.until("no target", lambda: touch_target(session) is None, 3)
+        result.append("a monster as the target: attack")
+
+        # Hit by the monster: answer it.
+        feed(session, "SMSG_BEING_ACTION", {"src id": FAKE_MONSTER, "dst id": me["id"], "damage": 1, "damage type": 0})
+        session.until("the thumb button to answer the monster that hits", lambda: does() == "attack", 3)
+        result.append("hit by a monster: attack it")
+        remove_fakes(session)
+        session.read("forgetAttacker()")
+
+        feed(session, "SMSG_ITEM_VISIBLE", {"block id": FAKE_ITEM, "name id": 505, "x": near[0], "y": near[1], "amount": 1})
+        session.until("the thumb button to pick up what lies near", lambda: does() == "pickUp", 3)
+        pickups = sent(session, "CMSG_ITEM_PICKUP")
+        session.tap_control("thumb")
+        session.until("the thumb button's pick up", lambda: sent(session, "CMSG_ITEM_PICKUP") > pickups, 6)
+        feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
+        result.append("a floor item near: pick up")
+
+        me = session.read("player()")
+        feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_NEIGHBOUR, "species": 120, "speed": 150,
+                                             "pos": pos1(me["x"] + 1, me["y"]), "hp": 0, "max hp": 0})
+        session.until("the thumb button to talk to the NPC next to the player", lambda: does() == "talk", 3)
+        remove_fakes(session)
+        result.append("an NPC next to it: talk")
+
+        # Icons: the game's where its game file gives one, the client's elsewhere.
+        icons = session.read("hudIcons()")
+        if game is not None:
+            for name, path in (game.get("icons") or {}).items():
+                if not (icons.get(name) or "").endswith("/game/" + path):
+                    raise Failure("the game's HUD icon for %s is %r, not its %s" % (name, icons.get(name), path))
+        if not session.read("thumb()").get("icon"):
+            raise Failure("the thumb button shows no icon")
+
+        # The thumb side.
+        session.read("setSetting('thumbSide', 'left')")
+        left = session.until("the thumb button in the bottom left corner", lambda: (lambda b: b and b["x"] < 24 and b)(
+            session.read("controlBox('thumb')")), 3)
+        clear_of_hud(session, ("thumb",), "the thumb button on the left")
+        for control in ("chat", "shortcut:0"):
+            other = session.read("controlBox(%s)" % json.dumps(control))
+            if other and boxes_touch(left, other):
+                raise Failure("on the left the thumb button covers %s: %r, %r" % (control, left, other))
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            session.screenshot(args.screenshots / "thumb-left-phone.png")
+        result.append("on the left for the left-handed")
+    finally:
+        session.read("forgetSetting('thumbSide')")
+        remove_fakes(session)
+        feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
+    box = session.until("the thumb button back on the game's side", lambda: (lambda b: b and b["x"] > PHONE["width"] / 2 and b)(
+        session.read("controlBox('thumb')")), 3)
+    session.cdp.call("Emulation.setDeviceMetricsOverride", **TABLET)
+    try:
+        session.wait(0.8)
+        if not session.read("controlBox('thumb')") or session.read("thumb()")["count"] != 1:
+            raise Failure("a tablet shows other than one thumb button")
+        if args.screenshots:
+            session.screenshot(args.screenshots / "thumb-tablet.png")
+    finally:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+    return "; ".join(result) + "; one on a tablet"
+
+
+def step_action_fan(session, args):
+    """The action fan, a setting: the second tap on a monster opens its ring buttons in an arc beside the thumb
+    button instead of around it, each a finger wide, inside the screen and clear of the thumb button; the thumb
+    button's me ring too. On a phone and sideways."""
+    clear_windows(session)
+    close_chat(session)
+    close_ring(session)
+    me = session.read("player()")
+    spot = free_ground_near(session, me, (2, 3))
+    if not spot:
+        raise Skip("no free ground near the player")
+    result = []
+    try:
+        session.read("setSetting('actionPlacement', 'fan')")
+        fake_monster_at(session, *spot)
+        session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        for name, metrics in (("phone", PHONE), ("sideways", SIDEWAYS)):
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
+            session.wait(0.8)
+            opened = open_ring_on(session, "monster", FAKE_MONSTER, lambda: session.read("beingPoint(%d)" % FAKE_MONSTER))
+            if opened["mode"] != "fan":
+                raise Failure("with the fan chosen the ring opened as %r" % opened["mode"])
+            boxes = ring_fits(session, opened, None, "the monster's fan " + name, metrics)
+            thumb = session.read("controlBox('thumb')")
+            middle = (thumb["x"] + thumb["width"] / 2, thumb["y"] + thumb["height"] / 2)
+            for b, box in zip(opened["buttons"], boxes):
+                if boxes_touch(box, thumb):
+                    raise Failure("%s: the fan's %s covers the thumb button" % (name, b["does"]))
+                if math.hypot(box["x"] + box["width"] / 2 - middle[0], box["y"] + box["height"] / 2 - middle[1]) > 260:
+                    raise Failure("%s: the fan's %s is far from the thumb button: %r" % (name, b["does"], box))
+            if args.screenshots:
+                args.screenshots.mkdir(parents=True, exist_ok=True)
+                session.screenshot(args.screenshots / ("fan-%s.png" % name))
+            close_ring(session)
+        remove_fakes(session)
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.wait(0.5)
+        session.until("the thumb button to open the me ring", lambda: session.read("thumb()")["does"] in ("me", "pickUp", "talk"), 3)
+        if session.read("thumb()")["does"] == "me":
+            session.tap_control("thumb")
+            opened = session.until("the me fan", lambda: (lambda r: r["open"] and r)(ring(session)), 2)
+            if opened["mode"] != "fan":
+                raise Failure("the me ring from the thumb button opened as %r with the fan chosen" % opened["mode"])
+            ring_fits(session, opened, None, "the me fan", PHONE)
+            result.append("the me fan")
+        result.insert(0, "a monster's fan beside the thumb button on a phone and sideways")
+    finally:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        close_ring(session)
+        session.read("forgetSetting('actionPlacement')")
+        remove_fakes(session)
+    return "; ".join(result)
 
 
 REPLACED_DIRECTIONS = {"": "all", "down": "down", "downall": "down", "up": "up", "upall": "up", "left": "left",
@@ -14960,8 +15447,7 @@ def step_sound(session, args):
             monsters(), key=lambda m: max(abs(m["x"] - position(session)[0]), abs(m["y"] - position(session)[1])),
             default=None), 6)
         start = page_clock(session)
-        session.until("the attack button", lambda: session.read("controlPoint('attack')"), 6)
-        session.tap_control("attack")
+        attack_by_thumb(session, monster)
         heard = session.until("the sounds of the fight", lambda: (lambda p: len({x["file"] for x in p}) >= 2 and p)(
             played(session, start)), 30, step=0.25)
         session.key("Shift", True)
@@ -17340,7 +17826,7 @@ def answer(url, path):
 
 CLIENT_VERSION_META = re.compile(r'<meta name="client-version" content="([0-9a-f]{6,40})">')
 # The HUD's controls, which the new version card must leave free.
-HUD_CONTROLS = ("status", "minimap", "chat", "bag", "sit", "quests", "equipment", "settings", "party")
+HUD_CONTROLS = ("status", "minimap", "chat", "bag", "sit", "quests", "equipment", "settings", "party", "thumb")
 
 
 def served_version(url):
@@ -18324,6 +18810,9 @@ STEPS = [
     Step("neutral look", step_neutral_look, "theme"),
     Step("theme on canvas", step_theme_canvas, "theme beings"),
     Step("theme pictures", step_theme_pictures, "theme windows"),
+    Step("action ring", step_action_ring, "hud beings items windows"),
+    Step("thumb button", step_thumb_button, "hud beings items"),
+    Step("action fan", step_action_fan, "hud beings"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
