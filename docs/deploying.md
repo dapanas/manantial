@@ -65,16 +65,17 @@ What does **not** go under the client version: the game's own files (`game.json`
 icons, news), which keep their revalidation with `Last-Modified` (the iPhone did follow it for the theme's style
 sheet), and the client data, which has a version of its own.
 
-**The data's version.** `serve.py` works out, when it starts, a short code of the path, size and time of change of
-every file of the data folders (a few thousand files looked at, none read), and `/config.json` gives it
-(`dataVersion`, also in each entry of a server list, from that server's folders). The client asks for every data
-file with it (`maps/town.tmx?v=…`), and `serve.py` answers a file asked for with the version of now with
+**The data's version.** `serve.py` works out a short code of the path, size and time of change of every file of
+the data folders (a few thousand files looked at, none read: some hundredths of a second), again at most every
+10 seconds, and `/config.json` gives it (`dataVersion`, also in each entry of a server list, from that server's
+folders). The client asks for every data file with it (`maps/town.tmx?v=…`), and `serve.py` answers a file asked
+for with the version of now, unchanged since it was worked out, with
 `Cache-Control: public, max-age=31536000, immutable`: the browser keeps it and asks nothing more, where it used to
 ask again for every file of a map each time it was entered (a town of 23 tilesets: 45 questions, seconds over a
-slow link). Asked for without the version, or with another one, it is asked again every time as before.
-**Start `serve.py` again whenever the data changes** (a map edited, new art): the version changes only then, and
-until then devices keep the files of before. The game's start scripts do (`docker rm` and `run` on every
-start); a server that serves the data itself must change the data's address, or not keep it for long.
+slow link). Asked for without the version, or with another one, it is asked again every time as before. Data
+changed while `serve.py` runs (a map edited, new art) gets a new version within 10 seconds, and a page loaded
+from then on reads the new files; a page already open keeps its version until it loads again. A server that
+serves the data itself must change the data's address when the data changes, or not keep it for long.
 
 A page that stays open learns of an update by itself (see [What the client does](features.md#a-new-version)): it
 asks `version` at the start, when it shows again and every 5 minutes, reloads by itself on an untouched login
