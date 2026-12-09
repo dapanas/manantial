@@ -532,8 +532,30 @@ _Avoid_: rewards, prizes, loot
 **Shop**:
 An NPC's offer of items to buy, together with the prices it pays for the player's items. A purchase or a sale
 the player asked for is **pending** until the server answers it (or a few seconds pass): meanwhile the shop's
-button says so and asks for nothing more.
-_Avoid_: store, market, trade (a trade is between two players)
+button says so and asks for nothing more. Its window has two tabs (buy, sell), a row per item, and at its top the
+shopkeeper's name, the **bag count** (how many slots of the inventory are taken, of the 100 tmwAthena has) and the
+coins.
+_Avoid_: store, market, trade (a trade is between two players), chip or purse (for the bag count and the coins)
+
+**Shop answer**:
+What the shop's button shows once the server answered a purchase or a sale of the open shop: **done**, in the
+success color, with what went through ("Bought ×3!"), or **refused**, in the danger color, with why (not enough
+coins and how many are missing, too heavy, no room in the bag, while trading, an item the shopkeeper does not
+take). It goes back to the plain button by itself; the game goes on meanwhile.
+_Avoid_: result, response (that is the packet), feedback, toast, error (a refusal is not the client's fault)
+
+**Amount buttons**:
+The buttons of the shop that set how many: `−` and `+` by one, `×5` and `×10` to that amount, and "Max" to the
+**most**, as many as the coins pay, the weight left allows and the free slots hold (and, selling, as many as the
+slot has). Under them the total and the coins left after it.
+_Avoid_: quantity shortcuts (a shortcut is the shortcut bar's), stepper, spinner, quick amounts
+
+**Flight**:
+How a shop answer that went through shows where the player looks: the item's icon flies from the button to the
+bag count (buying) or a coin to the coins (selling), which bump and count to their new figure, with the
+difference floating up beside the coins ("−24", "+15") and a few sparks. Under a second, never in the way of a
+tap, and left out where the device asks for reduced motion.
+_Avoid_: animation (any), tween, transfer, juice
 
 **Trade**:
 An exchange of items and coins between two players near each other, through the server: each puts in an offer,
@@ -625,8 +647,9 @@ The bottom corner of the thumb button, right or left: a setting, the game file's
 _Avoid_: handedness, dominant hand, layout
 
 **HUD icon**:
-The picture of a ring button or of the thumb button for one thing it does (attack, talk, pick up…), and of the send
-button. The client has plain ones of its own; a game gives its own pictures in its game file.
+The picture of a ring button or of the thumb button for one thing it does (attack, talk, pick up…), of the send
+button, and of the coins, the shop's tabs, the weight and a shop answer. The client has plain ones of its own; a
+game gives its own pictures in its game file.
 _Avoid_: glyph, emoji, symbol, sprite (that is a being's)
 
 **Send button**:
@@ -1051,6 +1074,12 @@ The other format a game serves its sounds in, beside the client data's Ogg Vorbi
 client asks for it when the browser says it cannot play Ogg Vorbis, or when an Ogg it said it could play fails to
 decode; "playable" when the browser says it can play that format.
 _Avoid_: alternative format, transcoded sounds, backup sounds
+
+**Tone**:
+A short sound the client makes itself, from a few square notes, rather than a file of the client data: a shop
+answer's (a purchase, a sale, a refusal). It plays at the volume of the sound effects and not at all with the
+sound off.
+_Avoid_: blip, beep, chime, sound effect (that is a file's)
 
 **Unlock**:
 What the first touch or key press of the page does for sound: browsers keep a page silent until then.
