@@ -72,4 +72,20 @@
   --radius-large: 0px;
   --radius-panel: 0px;
   --shadow: 0 4px 0 rgb(30 18 6 / 45%);
+  /* fonts: two of the game file's (game.json, "fonts"), a pixel font for titles and buttons and a rounded one for
+     the body, larger and more spaced than the neutral look's */
+  --font-display: "Test Title", var(--font-ui);
+  --font-title: "Test Title", var(--font-ui);
+  --font-button: "Test Title", var(--font-ui);
+  --font-body: "Test Body", var(--font-ui);
+  --font-size-body: 16px;
+  --font-weight-body: 600;
+  --line-height-body: 1.6;
+  --font-size-title: 22px;
+  --font-weight-title: 700;
+  --font-size-section: 15px;
+  --font-weight-section: 700;
+  --font-weight-label: 800;
+  --font-weight-button: 700;
+  --font-size-help: 14px;
 }

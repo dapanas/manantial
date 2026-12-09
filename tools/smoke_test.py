@@ -14015,6 +14015,134 @@ NEUTRAL_PROBE = r"""(async () => {
 })()"""
 
 
+FONT_ROLES = {"display": "--font-display", "title": "--font-title", "section": "--font-title", "body": "--font-body",
+              "label": "--font-body", "help": "--font-body", "button": "--font-button"}
+
+
+def first_family(value):
+    """The first family of a font-family list, unquoted."""
+    return (value or "").split(",")[0].strip().strip('"').strip("'")
+
+
+def step_fonts(session, args):
+    """A game's fonts and its theme's font roles: the fonts the game file names (`fonts`) are loaded before the
+    first screen shows (none still loading when the login form appears, so no text changes size once shown), a
+    file that is not there fails alone and a path out of the game's folder is never asked for; the window's and
+    the section's titles, the body, the labels, the help texts and the buttons take the family, size, weight and
+    line height of their theme variables; a role given a font that did not load falls back to the next family
+    of its list; the neutral look keeps the system's font everywhere; and the settings window in Spanish fits a
+    phone, sideways and a computer with the game's fonts."""
+    result = []
+    game = json.loads(fetch(session.url, "game.json") or b"{}")
+    declared = game.get("fonts") or []
+    # A fresh page: when the login form first shows, no font is still loading.
+    other = Session(args.cdp_port, args.url)
+    try:
+        other.until("the page and its test API", lambda: other.js("typeof window.webClient === 'object'"), 15)
+        first = other.until("the login form", lambda: (lambda w: other.read("fonts()") if w and w.get("login")
+                            and not other.js("document.body.classList.contains('loading')") else None)(
+            other.read("windows()")), 20, step=0.02)
+    finally:
+        other.close()
+    loading = [f for f in first if f["status"] == "loading"]
+    if loading:
+        raise Failure("the login form showed with the fonts %r still loading" % loading)
+    fonts = session.read("fonts()")
+    by_family = {f["family"]: f for f in fonts}
+    for entry in declared:
+        family, file = entry.get("family"), entry.get("file")
+        inside = isinstance(file, str) and re.fullmatch(r"[\w./-]+\.(woff2|woff|ttf|otf)", file) and ".." not in file
+        try:
+            served = inside and fetch(session.url, "game/" + file) is not None
+        except (urllib.error.URLError, OSError):
+            served = False
+        wanted = "loaded" if served else "error" if inside else "refused"
+        got = by_family.get(family, {}).get("status")
+        if got != wanted:
+            raise Failure("the game font %r (%s) is %r, not %r" % (family, file, got, wanted))
+        if wanted == "loaded" and not session.js("document.fonts.check(%s)" % json.dumps('16px "%s"' % family)):
+            raise Failure("the game font %r is said loaded and the page cannot draw with it" % family)
+    result.append("%d game fonts: %s, before the login form showed" % (
+        len(declared), ", ".join("%s %s" % (f["family"], f["status"]) for f in fonts)))
+
+    def roles_follow(what):
+        typography = session.read("typography()")
+        for role, variable in FONT_ROLES.items():
+            got = typography.get(role)
+            if not got:
+                raise Failure("%s: no %s text to read" % (what, role))
+            wanted = first_family(session.read("themeValue(%s)" % json.dumps(variable)))
+            if first_family(got["family"]) != wanted:
+                raise Failure("%s: the %s is drawn in %r, its variable %s says %r" % (what, role, got["family"], variable, wanted))
+        sizes = {"title": ("--font-size-title", "size"), "section": ("--font-size-section", "size"),
+                 "body": ("--font-size-body", "size"), "help": ("--font-size-help", "size"),
+                 "label": ("--font-weight-label", "weight"), "button": ("--font-weight-button", "weight")}
+        for role, (variable, field) in sizes.items():
+            wanted = session.read("themeValue(%s)" % json.dumps(variable)).strip()
+            got = str(typography[role][field])
+            if field == "size" and wanted.endswith("px") and abs(float(wanted[:-2]) - float(got.rstrip("px"))) > 0.5:
+                raise Failure("%s: the %s is %s, its variable %s says %s" % (what, role, got, variable, wanted))
+            if field == "weight" and wanted.isdigit() and got != wanted:
+                raise Failure("%s: the %s weighs %s, its variable %s says %s" % (what, role, got, variable, wanted))
+        return typography
+
+    typography = roles_follow("the game's theme")
+    result.append("roles: " + ", ".join("%s %s %s/%s" % (role, first_family(t["family"]), t["size"], t["weight"])
+                                        for role, t in typography.items()))
+
+    # A role given a font that did not load: the next family of its list draws it, and nothing breaks.
+    missing = next((f["family"] for f in fonts if f["status"] != "loaded"), "Nowhere Font")
+    errors = len(session.read("errors()"))
+    try:
+        session.read("setThemeVariable('--font-button', %s)" % json.dumps('"%s", "Test Title", sans-serif' % missing))
+        session.frames(2)
+        button = session.read("typography()")["button"]
+        if first_family(button["family"]) != missing or button["width"] <= 0:
+            raise Failure("a button given the font %r that did not load: %r" % (missing, button))
+    finally:
+        session.read("setThemeVariable('--font-button', null)")
+    if len(session.read("errors()")) > errors:
+        raise Failure("a role given a font that did not load threw: %r" % session.read("errors()")[errors:])
+    result.append("a role given %r drew with the next family of its list" % missing)
+
+    # The neutral look: the system's font in every role.
+    neutral = Session(args.cdp_port, args.url + ("&" if "?" in args.url else "?") + "theme=none")
+    try:
+        neutral.until("the page and its test API", lambda: neutral.js("typeof window.webClient === 'object'"), 15)
+        neutral.until("the login form", lambda: (neutral.read("windows()") or {}).get("login"), 20)
+        system = first_family(neutral.read("themeValue('--font-ui')"))
+        looks = neutral.read("typography()")
+        odd = {role: t["family"] for role, t in looks.items() if t and first_family(t["family"]) != system}
+        if odd:
+            raise Failure("in the neutral look these roles are not the system's font %r: %r" % (system, odd))
+    finally:
+        neutral.close()
+    result.append("the neutral look in the system's font")
+
+    # The settings window in Spanish, with the game's fonts, on three screens: nothing cut, nothing out of it.
+    clear_windows(session)
+    close_chat(session)
+    session.read("useLanguage('es')")
+    try:
+        def fits(what):
+            if not session.read("windows()")["settings"]:
+                session.tap_control("settings")
+                session.until("the settings window", lambda: session.read("windows()")["settings"], 3)
+            cut = session.js(
+                "JSON.stringify([...document.querySelectorAll('#settings :is(h2, h3, label span, p, button)')]"
+                ".filter((e) => e.offsetParent && (e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > "
+                "document.getElementById('settings').getBoundingClientRect().right + 0.5)).map((e) => e.textContent.trim()))")
+            if json.loads(cut):
+                raise Failure("on %s the settings window cuts or lets out %r with the game's fonts" % (what, json.loads(cut)))
+        three_screens(session, args, fits, "fonts-settings")
+    finally:
+        session.read("useLanguage(null)")
+        if session.read("windows()")["settings"]:
+            session.tap_control("closeSettings")
+    result.append("the settings window in Spanish fits a phone, sideways and a computer")
+    return "; ".join(result)
+
+
 def step_neutral_look(session, args):
     """Without a game's theme the client keeps a neutral look of its own, and whole. A second tab opens the
     client with ?theme=none (the game's style sheet is not loaded; nothing is logged in): every theme variable
@@ -19365,6 +19493,7 @@ STEPS = [
     Step("name overlap", step_name_overlap, "beings"),
     Step("hover card", step_hover_card, "beings windows items"),
     Step("neutral look", step_neutral_look, "theme"),
+    Step("fonts", step_fonts, "theme windows"),
     Step("theme on canvas", step_theme_canvas, "theme beings"),
     Step("theme pictures", step_theme_pictures, "theme windows"),
     Step("action ring", step_action_ring, "hud beings items windows"),

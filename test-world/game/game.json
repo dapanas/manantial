@@ -17,6 +17,10 @@
     {
       "text": "Tilesets, NPC classes, monsters, items and sounds: The Mana World client data and server data, GPLv2 (their COPYING); each graphic's authors and license (GPLv2, CC BY-SA, CC0) are in the client data's license file",
       "url": "https://git.themanaworld.org/tmw/clientdata"
+    },
+    {
+      "text": "Fonts: Pixelify Sans (© 2021 The Pixelify Sans Project Authors) and Nunito (© 2014 The Nunito Project Authors), SIL Open Font License 1.1; their texts are beside them in the test world's fonts folder",
+      "url": "https://openfontlicense.org"
     }
   ],
   "texts": {
@@ -78,5 +82,25 @@
         "icon": "../outside.png"
       }
     ]
-  }
+  },
+  "fonts": [
+    {
+      "family": "Test Title",
+      "file": "fonts/PixelifySans.ttf",
+      "weight": "400 700"
+    },
+    {
+      "family": "Test Body",
+      "file": "fonts/Nunito.ttf",
+      "weight": "200 1000"
+    },
+    {
+      "family": "Missing Font",
+      "file": "fonts/missing.woff2"
+    },
+    {
+      "family": "Outside",
+      "file": "../outside.ttf"
+    }
+  ]
 }
