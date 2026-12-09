@@ -9535,7 +9535,7 @@ window.webClient = {
   closeRing: () => closeRing(),
   /** Opens the action ring of the target at a screen point ({x, y}) instead of around the target, to see it kept
    *  inside the screen there; the me ring when there is no target. Returns ring(). */
-  openRingAt: (point) => { openRing(touchTarget() || { kind: 'me' }, point, point); return window.webClient.ring(); },
+  openRingAt: (point, me = false) => { openRing((!me && touchTarget()) || { kind: 'me' }, point, point); return window.webClient.ring(); },
   /** The target as the touch screen sees it: {kind: monster | npc | player | floorItem | me, id}, or null. */
   touchTarget: () => { const target = touchTarget(); return target ? { kind: target.kind, id: target.id ?? null } : null; },
   /** Makes a being (by id) or a floor item (by block id) the target, as a first tap on it would; null: no target. */
