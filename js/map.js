@@ -206,6 +206,8 @@ export class GameMap {
     const met = { flags: new Uint8Array(Math.min(1024, m.gidLimit)), limit: m.gidLimit, past: new Set() };   // the gids of the layers drawn (readLayer)
     for (const node of root.querySelectorAll(':scope > layer')) {
       const layerName = (node.getAttribute('name') || '').toLowerCase();
+      // Narrowed here, before the layer is registered anywhere (layerInfo, lowerLayers…): layerInfo is keyed by the
+      // array itself, so a layer narrowed after would no longer be found in it.
       const gids = narrowed(await readLayer(node, m.width * m.height, layerName === 'collision' ? null : met));
       const mask = node.querySelector(':scope > properties > property[name="Mask"]')?.getAttribute('value');
       if (layerName !== 'collision') {
@@ -963,24 +965,49 @@ export class GameMap {
    * images of the map, its tilesets and its ambient layers that `next` does not use (those it uses are not read
    * again). The map is not drawn after this.
    */
-  /** Bytes the map keeps decoded: its layers, its collision and its minimap image (not its chunks nor its
-   *  tilesets' pictures). */
-  keptBytes() {
+  /** Bytes the map holds once parked, as kept beside `next` (null: alone): its layers, its collision, and its
+   *  tileset and ambient pictures that `next` does not use, decoded (four bytes a pixel; on a town some 40 MB);
+   *  `images`: those pictures alone, `allImages`: all its pictures, as beside a map that shares none. */
+  keptBytes(next = null) {
     const layers = [...this.lowerLayers, ...this.upperLayers, ...(this.fringeLayer ? [this.fringeLayer] : [])];
-    return layers.reduce((sum, l) => sum + l.byteLength, 0) + this.blocked.byteLength + this.width * this.height * 4;
+    const decoded = layers.reduce((sum, l) => sum + l.byteLength, 0) + this.blocked.byteLength;
+    const shared = new Set(next ? next.picturePaths() : []);
+    const pictures = new Map();
+    for (const t of this.tilesets) if (t.image) pictures.set(t.imagePath, t.image);
+    for (const l of this.ambientLayers) if (l.image) pictures.set(l.path, l.image);
+    let images = 0, allImages = 0;
+    for (const [path, image] of pictures) {
+      const bytes = (image.naturalWidth || image.width || 0) * (image.naturalHeight || image.height || 0) * 4;
+      allImages += bytes;
+      if (!shared.has(path)) images += bytes;
+    }
+    return { bytes: decoded + images, images, allImages };
   }
 
-  /** Left for a smaller map and kept to come back to: its chunks freed (they are painted again), all else kept,
-   *  its files too. */
+  /** The paths of the pictures the map draws: its tilesets' and its ambient layers'. */
+  picturePaths() {
+    return [...this.tilesets.map((t) => t.imagePath), ...this.ambientLayers.map((l) => l.path)];
+  }
+
+  /** Left for a smaller map and kept to come back to: its chunks and its minimap image freed (they are painted
+   *  and built again), all else kept, its files too. */
   park() {
     for (const key of [...this.chunks.keys()]) this._freeChunk(key);
+    this._freeMinimap();
     this.lastView = null;
+  }
+
+  /** Whether the minimap image is held (for the test API: a parked map holds none). */
+  holdsMinimap() { return !!this._minimap; }
+
+  _freeMinimap() {
+    if (this._minimap) { this._minimap.canvas.width = 0; this._minimap.canvas.height = 0; }
+    this._minimap = null;
   }
 
   release(next) {
     for (const key of [...this.chunks.keys()]) this._freeChunk(key);
-    if (this._minimap) { this._minimap.canvas.width = 0; this._minimap.canvas.height = 0; }
-    this._minimap = null;
+    this._freeMinimap();
     for (const layer of this.ambientLayers) { layer.image = null; layer.pattern = null; }
     const own = (map) => [...map.files, ...map.tilesets.map((t) => t.imagePath), ...map.ambientLayers.map((l) => l.path)];
     const kept = new Set(next ? own(next) : []);

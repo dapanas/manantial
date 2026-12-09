@@ -2002,10 +2002,23 @@ function playedMap() { return viewedMap ? viewedMap.map : world.map; }
 
 // A large map left for a much smaller one (a town for a house) is kept decoded, its chunks freed, to come back to
 // at once: going back out of a house reloaded and decoded the whole town (seconds over a slow link). One map at
-// most, and only within KEPT_MAP_BYTES.
+// most, and only within keptMapBudget(): what it holds counted whole (keptBytes: its layers and collision, and
+// its pictures decoded, which the next map does not use; a town of ours held some 50 MB).
 const KEPT_MAP_RATIO = 4;        // kept when it has this many times the tiles of the map entered, or more
-const KEPT_MAP_BYTES = 48 * 1024 * 1024;
+const KEPT_MAP_BYTES = 128 * 1024 * 1024;
+// A phone, or a device with little memory: a browser there closes a tab that holds much (an iPhone's at about
+// 80 to 100 MB), so the budget is small there. iOS does not tell its memory (no navigator.deviceMemory): a touch
+// screen without it counts as a phone.
+const KEPT_MAP_BYTES_SMALL = 24 * 1024 * 1024;
+let keptMapBudgetSet = null;     // the test API's budget, or null
 let keptMap = null;              // the large map kept while in a small one, or null
+
+function keptMapBudget() {
+  if (keptMapBudgetSet != null) return keptMapBudgetSet;
+  const memory = navigator.deviceMemory;
+  const small = memory ? memory <= 4 : matchMedia('(pointer: coarse)').matches;
+  return small ? KEPT_MAP_BYTES_SMALL : KEPT_MAP_BYTES;
+}
 
 // Near a portal whose object names where it leads (dest_map), that map's files are read ahead (GameMap.readAhead:
 // its file, tilesets and pictures, not decoded), one map at a time, so that walking through reads nothing more;
@@ -2076,7 +2089,7 @@ function takeKeptMap(name) {
 function releaseMaps(next) {
   if (!world) return;
   const keep = (map) => next && map === world.map && !viewedMap
-    && map.width * map.height >= KEPT_MAP_RATIO * next.width * next.height && map.keptBytes() <= KEPT_MAP_BYTES;
+    && map.width * map.height >= KEPT_MAP_RATIO * next.width * next.height && map.keptBytes(next).bytes <= keptMapBudget();
   for (const map of new Set([world.map, playedMap()])) {
     if (map === next) continue;
     if (keep(map)) {
@@ -9418,7 +9431,10 @@ window.webClient = {
   prefetched: () => (prefetch ? [{ map: prefetch.map, status: prefetch.status, files: prefetch.files.length }] : []),
   /** The large map kept decoded while a much smaller one is played: {name, bytes} (its layers, collision and minimap
    *  image), or null. */
-  keptMap: () => (keptMap ? { name: keptMap.name, bytes: keptMap.keptBytes() } : null),
+  keptMap: () => (keptMap ? { name: keptMap.name, ...keptMap.keptBytes(world.map), minimap: keptMap.holdsMinimap(),
+    budget: keptMapBudget() } : null),
+  /** Sets the kept map's budget in bytes (null: the device's own again). */
+  setKeptMapBudget: (bytes) => { keptMapBudgetSet = bytes == null ? null : Math.max(0, Number(bytes) || 0); return keptMapBudget(); },
   /** The map loading notice: whether it shows, its text, and whether its sign moves (not with reduced motion). */
   mapLoading: () => ({ shown: !$('map-loading').hidden, text: $('map-loading').textContent,
     moving: getComputedStyle($('map-loading-sign')).animationName !== 'none' }),
