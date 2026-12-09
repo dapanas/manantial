@@ -3003,8 +3003,21 @@ def step_map_loading(session, args):
         log_in(session, args.user, os.environ["SMOKE_PASSWORD"], args.character)
         in_view(session)
         tsx = json.loads(session.js(
-            "JSON.stringify(performance.getEntriesByType('resource').filter((e) => e.name.endsWith('.tsx'))"
+            "JSON.stringify(performance.getEntriesByType('resource').filter((e) => /\\.tsx(\\?|$)/.test(e.name))"
             ".map((e) => ({name: e.name.split('/').pop(), start: e.startTime, end: e.responseEnd})))"))
+        # Asked for with the data's version (/config.json's dataVersion), which the file server keeps for good.
+        version = json.loads(fetch(session.url, "config.json")).get("dataVersion")
+        if not version:
+            raise Failure("/config.json gives no dataVersion: the data cannot be kept for good")
+        if version:
+            unversioned = [t["name"] for t in tsx if not t["name"].endswith("?v=" + version)]
+            if unversioned:
+                raise Failure("the map's files were asked for without the data's version %s: %r" % (version, unversioned))
+            kept = session.js("fetch(%s).then((r) => r.headers.get('cache-control'))" % json.dumps(
+                "data/maps/%s.tmx?v=%s" % (session.read("state()")["map"], version)))
+            if "immutable" not in (kept or ""):
+                raise Failure("a data file asked for with the data's version is not kept for good: %r" % kept)
+            result.append("the data asked for with its version %s, kept for good" % version)
         if len(tsx) < 2:
             raise Skip("the map played has %d tileset files: nothing to ask for at once" % len(tsx))
         first_end = min(t["end"] for t in tsx)
@@ -3021,6 +3034,8 @@ def step_map_loading(session, args):
             try:
                 clear_windows(session)
                 played = session.read("state()")["map"]
+                size = lambda: (lambda d: d["width"] * d["height"])(session.read("mapDrawing()"))
+                played_tiles = size()
                 session.js("window.smokeLoading = []; (() => { const look = () => { const n = window.webClient.mapLoading(); "
                            "window.smokeLoading.push({at: performance.now(), map: window.webClient.state().map, ...n}); "
                            "if (window.smokeLoading.length < 2000) requestAnimationFrame(look); }; look(); })()")
@@ -3042,6 +3057,9 @@ def step_map_loading(session, args):
                     raise Failure("the map loading notice stays on %s" % other)
                 # The map left, many times larger than this one, is kept decoded to come back to.
                 kept = session.read("keptMap()")
+                if played_tiles < 4 * size():
+                    raise Skip("the map change step's portal leads from %s to a map not four times smaller (%s): "
+                               "nothing to keep; it starts where --portal is" % (played, other))
                 if not kept or kept["name"] != played:
                     raise Failure("in %s the map %s left is not kept to come back to: %r" % (other, played, kept))
                 since = session.js("performance.now()")
@@ -3051,7 +3069,7 @@ def step_map_loading(session, args):
                     raise Failure("the portal back led to %s" % back)
                 asked = json.loads(session.js(
                     "JSON.stringify(performance.getEntriesByType('resource').filter((e) => e.startTime >= %f "
-                    "&& /\\.(tmx|tsx)$/.test(e.name)).map((e) => e.name.split('/').pop()))" % since))
+                    "&& /\\.(tmx|tsx)(\\?|$)/.test(e.name)).map((e) => e.name.split('/').pop()))" % since))
                 if asked:
                     raise Failure("back on %s, kept, its files were asked for again: %r" % (played, asked))
                 if any(s["shown"] for s in session.js("window.smokeLoading")):
