@@ -3029,6 +3029,9 @@ def step_map_loading(session, args):
         if not args.portal or not args.portal_back:
             result.append("SKIP the notice: no --portal and --portal-back")
             return "; ".join(result)
+        # A map not in the browser's cache yet (data files are kept for good once read): the map change takes
+        # the link's round trips.
+        session.cdp.call("Network.setCacheDisabled", cacheDisabled=True)
         for motion in (True, False):
             reduced_motion(session, not motion)
             try:
@@ -3082,6 +3085,7 @@ def step_map_loading(session, args):
                       "gone with the new one; %s kept (%d KiB) while in %s, and back at once, nothing asked for again" % (
                           MAP_LOADING_LATENCY_MS, shown[0]["text"], played, kept["bytes"] // 1024, other))
     finally:
+        session.cdp.call("Network.setCacheDisabled", cacheDisabled=False)
         session.cdp.call("Network.emulateNetworkConditions", offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
     return "; ".join(result)
 
