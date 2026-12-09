@@ -602,8 +602,8 @@ _Avoid_: self menu, character menu, profile, avatar menu
 The round button in a bottom corner of a touch screen (the right one, or the left for the left-handed: a setting
 the game file gives a default for) that does the most likely thing now, and shows its HUD icon: stand up while
 sitting, else act on the target (attack a monster, talk to an NPC, pick up a floor item, open a player's action
-ring), else pick up what lies near, else talk to the NPC near, else answer the monster that hits the local player,
-else open the me ring.
+ring), else answer the monster that hit the local player a moment ago, else pick up what lies a few steps away,
+else talk to the NPC next to it, else open the me ring.
 _Avoid_: action button, main button, smart button, FAB
 
 **Thumb side**:

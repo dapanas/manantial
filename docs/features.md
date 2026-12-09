@@ -553,11 +553,14 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - The thumb button, in a bottom corner of the screen (the right one; the left one with the setting "Thumb button",
   whose default the game file gives), 64 px round, does the most likely thing now and shows its HUD icon and
   label: stand up while sitting; else act on the target (attack a monster, talk to an NPC, open a player's action
-  ring, pick up a floor item); else pick up the nearest floor item (12 tiles at most); else talk to an NPC next to
-  the local player (2 tiles at most); else attack the monster (or the player, where PvP allows it) that hit the
-  local player in the last 10 s; else open the me ring (showing the local player's face, drawn from its sprites with its hair, unless the game
+  ring, pick up a floor item); else attack the monster (or the player, where PvP allows it) that hit the local player
+  in the last 8 s, before anything lying at its feet; else pick up the nearest floor item (4 tiles at most); else
+  talk to an NPC next to the local player (2 tiles at most); else open the me ring (showing the local player's face, drawn from its sprites with its hair, unless the game
   gives a picture for "Me"). It looks again four
-  times a second. One on a tablet too. Its edge takes `--action` while it attacks and `--action-pick-up` while it
+  times a second. A being that leaves the sight, or another one the server tells of under its id, is no longer
+  the target nor the one answered, and its ring closes. Pressed from the keyboard (Tab, then Enter or Space), the
+  ring it opens takes the focus on its first button (the ring is a menu to a screen reader) and gives it back to
+  the thumb button when it closes. One on a tablet too. Its edge takes `--action` while it attacks and `--action-pick-up` while it
   picks up. On the left, the chat button, the shortcut bar and the chat log move right to make room.
 - A walk of the local player goes in legs of at most 40 steps of its path, each ending on a tile the server's own
   search finds its way to (`GameMap.legOf`, with `serverPath`): tmwAthena refuses, without a word, a walk its
