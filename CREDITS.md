@@ -32,7 +32,7 @@ source file a rule comes from:
 - The Mana World Athena server (https://git.themanaworld.org/tmw/tmwa, GPL-3.0-or-later and AGPL-3.0-or-later):
   what each packet means, the limits and waits the server enforces, and its answers.
 
-The test world (`test-world/`). Its map layouts, scripts and configuration, and the pictures of its theme (drawn
+The test world (`test-world/`). Its game folder holds two fonts to test a game's fonts with: Pixelify Sans (© 2021 The Pixelify Sans Project Authors, https://github.com/eifetx/Pixelify-Sans) and Nunito (© 2014 The Nunito Project Authors, https://github.com/googlefonts/nunito), both under the SIL Open Font License 1.1, whose texts are beside them (`test-world/game/fonts/`). Its map layouts, scripts and configuration, and the pictures of its theme (drawn
 pixel by pixel by its own script), are written for this repository and are under the client's license. It copies no file of another project: it refers by path, number or name to
 tilesets, NPC classes, a monster, items and sounds of The Mana World's client data
 (https://git.themanaworld.org/tmw/clientdata) and to the tables and configuration of its server data

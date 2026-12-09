@@ -218,8 +218,22 @@ step measures them); a theme that changes the surface should look at these too.
 
 | Variable | Role | Default |
 |---|---|---|
-| `--font-ui` | The font of everything, the canvas's texts included | `system-ui, -apple-system, "Segoe UI", Roboto, sans-serif` |
+| `--font-ui` | The base font: the canvas's texts (names, speech bubbles, blows' numbers, the minimap's names) and the HUD's small figures and badges (HP, the stat points' badge, the party list, the PvP sign, a key's cap) | `system-ui, -apple-system, "Segoe UI", Roboto, sans-serif` |
 | `--font-display` | The titles of the first screens | `var(--font-ui)` |
+| `--font-title` | A window's title (and the dialog's speaker) and a section's title | `var(--font-ui)` |
+| `--font-body` | What windows, dialogs, notices and the chat say, labels and help texts included | `var(--font-ui)` |
+| `--font-button` | Buttons, the HUD's and the windows' alike | `var(--font-ui)` |
+| `--font-size-body` | The body's size | `16px` |
+| `--font-weight-body` | The body's weight | `400` |
+| `--line-height-body` | The body's line height | `1.4` |
+| `--font-size-title` | A window's title | `15px` |
+| `--font-weight-title` | A window's title | `700` |
+| `--font-size-section` | A section's title (the settings' groups, the storage's two lists, a trade offer, the spells) | `14px` |
+| `--font-weight-section` | A section's title | `700` |
+| `--font-weight-label` | A setting's name, a form's labels | `600` |
+| `--font-weight-button` | Buttons | `600` |
+| `--font-weight-strong` | Bold within a text (a text code's bold): heavier than the body's weight | `700` |
+| `--font-size-help` | Help under a setting | `13px` |
 | `--radius-small` | Text fields, item slots, HUD chips, chat lines | `8px` |
 | `--radius` | Buttons, cards, the minimap, boxes on panels | `10px` |
 | `--radius-large` | Windows, the dialog, the bag, the shop, the trade, the storage | `14px` |
@@ -232,6 +246,38 @@ them alone. `--thumb-size`, `--ring-button-width` and `--ring-button-height` are
 buttons' sizes, part of the layout (the code places the ring buttons by them). The variables `--safe-top`, `--safe-bottom`, `--safe-left` and `--safe-right` (the phone's safe areas) and `--cards-top` (where the trade
 request and the party invitation go, which the code sets as the party list grows) are part of the layout, not of
 a theme.
+
+## Fonts
+
+A game may bring its own fonts: files of its folder that its game file names under family names (`fonts`, see
+[the game file](game-file.md)), which its theme gives to the font roles. A theme cannot load a font itself (no
+`@font-face`: no at-rule is taken), only name one:
+
+```css
+:root {
+  --font-title: "Pixel Sans", var(--font-ui);
+  --font-button: "Pixel Sans", var(--font-ui);
+  --font-display: "Pixel Sans", var(--font-ui);
+  --font-body: "Round Sans", var(--font-ui);
+  --font-size-body: 16px;
+  --font-weight-body: 600;
+  --line-height-body: 1.6;
+}
+```
+
+- **Always a list ending in `var(--font-ui)`:** a font that does not load (a file missing, a slow network past 3
+  s) leaves its texts in the next one, never in a browser's default serif.
+- **Loaded before the first screen:** the client waits for the game's fonts (3 s at most) before the login form
+  shows, so no text changes its size once on screen; one that comes later is used as it arrives.
+- **What stays in `--font-ui`:** the texts drawn on the canvas (the beings' names, speech bubbles, the numbers of
+  blows, the minimap's names), which are drawn at sizes a pixel font is not made for, and the HUD's small figures
+  and badges (11 to 13 px). A game that wants its pixel font there too sets `--font-ui` to it.
+- **A pixel font** is drawn sharp at whole multiples of its grid (Pixelify Sans, for one, at 16 or 22 px for a
+  title; a button's text is 16 px): give titles and buttons sizes it was made for, and the body a font made for
+  reading. Larger body text and line height make the windows taller: the client's windows scroll, and the smoke
+  test's `fonts` step checks that the settings window in Spanish, the longest of its texts, fits a phone, a phone
+  held sideways and a computer.
+- **The neutral look** is the system's font in every role, at the sizes of the table above.
 
 ## Pictures
 

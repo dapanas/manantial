@@ -23,7 +23,7 @@ the test room (24 x 24), joined by a portal each way. Two tiles of the field's c
 (7, 44), hold the first gid of another tileset: free to the server, as tmwAthena's `tmx_converter.py` makes its
 `.wlk` (`generate.py` makes them the same way), and so to the client (`collisionFirstGids` in `world.json`). The
 game file (`game/game.json`) names landmarks on the field and on the large field, three close together there, one
-with an icon (`game/landmark.png`, made for this world) and some bad entries the client leaves out. On
+with an icon (`game/landmark.png`, made for this world) and some bad entries the client leaves out. It also names two fonts of `game/fonts/` (Pixelify Sans and Nunito, SIL Open Font License 1.1, their texts beside them) as Test Title and Test Body, which the theme gives to the font roles, and two bad ones (a file that is not there, a path out of the folder). On
 the field (and a tile walled in on its eight sides, `pocket` in `world.json`, which no path reaches):
 
 | NPC | Smoke test option | What it does |
