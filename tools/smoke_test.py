@@ -14151,7 +14151,7 @@ def step_fonts(session, args):
     session.cdp.call("Emulation.setDeviceMetricsOverride", **narrow)
     try:
         session.until("the narrow screen", lambda: session.js("innerWidth") == 320, 3)
-        session.tap_control("settings")
+        press(session, "F9")             # by its key: on so narrow a screen the player's ring may take others' taps
         session.until("the settings window", lambda: session.read("windows()")["settings"], 3)
         session.js("(() => { const p = document.createElement('p'); p.id = 'smoke-wide'; p.textContent = 'W'.repeat(120); "
                    "document.getElementById('settings').append(p); })()")
@@ -14161,7 +14161,8 @@ def step_fonts(session, args):
         if out > 0.5:
             raise Failure("a word of 120 letters in the settings window on a phone 320 px wide goes %.0f px past its edge" % out)
         session.js("document.getElementById('smoke-wide').remove()")
-        session.tap_control("closeSettings")
+        press(session, "Escape")
+        session.until("the settings window to close", lambda: not session.read("windows()")["settings"], 3)
         press(session, "F1")
         session.until("the keys window", lambda: session.read("windows()").get("keys"), 3)
         past = json.loads(session.js(
