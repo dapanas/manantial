@@ -504,9 +504,9 @@ def walk_next_to(session, target, reach=3, taps=30):
             return
         others = [b for b in session.read("beings()") if not b["dead"]]
         # A tap that lands on someone picks them instead of walking (a being covers its own tile and the two above
-        # it), the local player too.
-        others.append(session.read("player()"))
-        covered = lambda tx, ty: any(abs(b["x"] - tx) <= 1 and 0 <= b["y"] - ty <= 2 for b in others)
+        # it); on the local player, only where it is drawn (its own tile and the one above).
+        covered = lambda tx, ty: any(abs(b["x"] - tx) <= 1 and 0 <= b["y"] - ty <= 2 for b in others) \
+            or (tx == x and 0 <= y - ty <= 1)
         goal = None
         x0, x1 = min(x, target["x"]) - WALK_GRID_MARGIN, max(x, target["x"]) + WALK_GRID_MARGIN
         y0, y1 = min(y, target["y"]) - WALK_GRID_MARGIN, max(y, target["y"]) + WALK_GRID_MARGIN
@@ -14146,6 +14146,16 @@ def quiet(session):
                                                    "CMSG_ITEM_PICKUP")}
 
 
+def hud_free(session):
+    """Leaves the HUD free for a HUD step: no window (the key H closes them), no item card, no ring, no chat."""
+    clear_windows(session)
+    close_chat(session)
+    close_ring(session)
+    close_item_card(session)
+    press(session, "h")
+    session.until("the HUD free of windows", lambda: session.read("controlBox('thumb')"), 3)
+
+
 def into_the_open(session):
     """Walks the local player back to the middle of the screen when the map's edge holds it near a side, where the
     beings put beside it would lie under the HUD: to a free tile near the middle of the map."""
@@ -14179,6 +14189,7 @@ def step_action_ring(session, args):
         session.until("the player to stand", lambda: not session.read("player()")["sitting"], 4)
     if session.js("typeof window.webClient.ring !== 'function'"):
         raise Failure("the test API has no action ring (ring(), touchTarget(), closeRing())")
+    hud_free(session)
     into_the_open(session)
     me = session.read("player()")
     spots = [free_ground_near(session, me, (d,)) for d in (2, 3)]
@@ -14302,8 +14313,11 @@ def step_action_ring(session, args):
             close_ring(session)
             opened = open_ring_on(session, "monster", FAKE_MONSTER, monster_point)
             ring_fits(session, opened, monster_point(), "the monster's ring " + name, metrics)
-            # Against the left edge, half way down, where the map shows (the HUD's corners would take the tap).
-            corner = {"x": 12, "y": metrics["height"] // 2}
+            # Against the left edge, where the map shows (a control of the HUD there would take the tap).
+            corner = next(({"x": 12, "y": y} for y in range(metrics["height"] // 2, metrics["height"] - 60, 10)
+                           if session.js("document.elementFromPoint(12, %d) === document.getElementById('game-canvas')" % y)), None)
+            if not corner:
+                raise Failure("%s: no point of the map against the screen's left edge" % name)
             opened = session.read("openRingAt(%s)" % json.dumps(corner))
             # Slid inside the screen, the ring may put a button under the finger that opened it: the other half
             # of a double tap there presses nothing.
@@ -14325,6 +14339,8 @@ def step_action_ring(session, args):
     finally:
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         close_ring(session)
+        close_item_card(session)
+        press(session, "h")              # whatever a ring button opened
         remove_fakes(session)
         feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
         press(session, "Shift")
@@ -14373,6 +14389,7 @@ def step_thumb_button(session, args):
     if game is not None and (defaults.get("actionPlacement") != game.get("actionPlacement", "ring")
                              or defaults.get("thumbSide") != game.get("thumbSide", "right")):
         raise Failure("the game file's hud says %r, the client took %r" % (game, defaults))
+    hud_free(session)
     into_the_open(session)
     spot = quiet_spot(session)
     if not spot:
@@ -14464,6 +14481,8 @@ def step_thumb_button(session, args):
         result.append("on the left for the left-handed")
     finally:
         session.read("forgetSetting('thumbSide')")
+        close_ring(session)
+        press(session, "h")
         remove_fakes(session)
         feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
     box = session.until("the thumb button back on the game's side", lambda: (lambda b: b and b["x"] > PHONE["width"] / 2 and b)(
@@ -14486,7 +14505,7 @@ def step_action_fan(session, args):
     button's me ring too. On a phone and sideways."""
     clear_windows(session)
     close_chat(session)
-    close_ring(session)
+    hud_free(session)
     into_the_open(session)
     me = session.read("player()")
     spot = free_ground_near(session, me, (2, 3))
@@ -14530,6 +14549,7 @@ def step_action_fan(session, args):
     finally:
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         close_ring(session)
+        press(session, "h")
         session.read("forgetSetting('actionPlacement')")
         remove_fakes(session)
     return "; ".join(result)
