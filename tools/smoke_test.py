@@ -18744,6 +18744,7 @@ GROUPS = {
     "core": "the page, the login and the last look at the session: always run, whatever is chosen",
     "walking": "walking by touch and by key, sitting, turning, a stall while walking, the smooth camera, a pinch",
     "keys": "everything played with the keys of a computer",
+    "hud": "the touch screen's action ring, action fan and thumb button",
     "windows": "the windows and the screen: bag, status, quests, settings, license notice, install card, hover card, screen changes, the death card, the HUD's bars",
     "notices": "what the client tells the player: notices of refusals, announcements, the message of the day",
     "effects": "particles: effects, status effects, floating text, missiles",
