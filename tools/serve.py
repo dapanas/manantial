@@ -148,6 +148,7 @@ VERSIONED_REFERENCE = re.compile(r"""(\b(?:src|href)\s*=\s*|\bfrom\s*|\bimport\s
                                  r"""((?:js|languages)/[A-Za-z0-9_.-]+\.js|[A-Za-z0-9_.-]+\.css)\2""")
 VERSION_LENGTH = 12
 VERSION_REUSE = 1.0           # seconds a client version worked out is reused before the files are looked at again
+DATA_VERSION_REUSE = 10.0     # the same for the data's version (some thousands of files: some hundredths of a second)
 KEPT_FOR_GOOD = "public, max-age=31536000, immutable"
 # Seconds a connection may stay silent while its request is read, or stalled while one write of at most
 # CHUNK bytes goes out, before the server drops it: a slow or silent client cannot hold a thread forever.
@@ -169,9 +170,8 @@ def covered(relative, allowed):
 
 def data_version(folders):
     """The version of the data folders a server's page reads: a short code of the path, size and time of change of
-    every file in them, worked out when serve.py starts. The page asks for data files with it (?v=), which are then
-    kept for good: data that changes needs serve.py started again (the game's start scripts do), or pages would
-    keep the files of before. Some thousands of files looked at, none read."""
+    every file in them. The page asks for data files with it (?v=), which are then kept for good: data that changes
+    changes it. Some thousands of files looked at, none read."""
     digest = hashlib.sha256()
     for folder in folders:
         for root, dirs, files in os.walk(folder):
@@ -186,6 +186,34 @@ def data_version(folders):
                 relative = os.path.relpath(os.path.join(root, name), folder)
                 digest.update(("%s\0%d\0%d\n" % (relative, stat.st_size, stat.st_mtime_ns)).encode())
     return digest.hexdigest()[:VERSION_LENGTH]
+
+
+class DataVersion:
+    """The data's version of now, worked out again at most every DATA_VERSION_REUSE seconds (so data changed while
+    serve.py runs gets a new version within seconds), with the time (of the files' clock) the files were looked
+    at: a file changed since then may not be in the version yet, and is not kept for good under it."""
+
+    def __init__(self, folders):
+        self.folders = folders
+        self.lock = threading.Lock()
+        self.at, self.version, self.looked = -DATA_VERSION_REUSE, None, 0
+
+    def now(self):
+        with self.lock:
+            if time.monotonic() - self.at >= DATA_VERSION_REUSE:
+                self.looked = time.time_ns()
+                self.version = data_version(self.folders)
+                self.at = time.monotonic()
+            return self.version, self.looked
+
+    def keeps(self, target, file):
+        """Whether a data file asked for at `target` may be kept for good: asked for with the version of now, and
+        not changed since it was worked out."""
+        version, looked = self.now()
+        try:
+            return asked_version(target) == version and file.stat().st_mtime_ns < looked
+        except OSError:
+            return False
 
 
 def client_version(folder):
@@ -661,6 +689,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/config.json":
             name = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
             config = self.server.public_config if name == self.server.public else self.server.config
+            # With the data's version of now, the whole and each server of a list its own.
+            config = dict(config, dataVersion=self.server.data_version.now()[0])
+            if "servers" in config:
+                config["servers"] = [dict(entry, dataVersion=listed.data_version.now()[0])
+                                     for entry, listed in zip(config["servers"], self.server.servers)]
             body = json.dumps(config).encode()
             self._headers(200, "application/json", len(body))
             if with_body:
@@ -727,16 +760,16 @@ class Handler(BaseHTTPRequestHandler):
                 file = inside(folder, own.group(2))
                 if file:
                     break
-            if file and asked_version(self.path) == own_server.data_version:
+            if file and own_server.data_version.keeps(self.path, file):
                 cache = KEPT_FOR_GOOD
         elif path.startswith("/data/"):
             for folder in self.server.data:
                 file = inside(folder, path[len("/data/"):])
                 if file:
                     break
-            # Asked for with the data's version (the page's Resources): kept for good, the version changes with
-            # the data.
-            if file and asked_version(self.path) == self.server.data_version:
+            # Asked for with the data's version of now (the page's Resources do): kept for good, the version
+            # changes with the data.
+            if file and self.server.data_version.keeps(self.path, file):
                 cache = KEPT_FOR_GOOD
         elif path in PUBLIC_DOCUMENTS:
             file = inside(self.server.client, path[1:])    # the license and the credits: the notice shows them
@@ -930,12 +963,11 @@ def configure(server, args, data, index):
             "background_color": color, "theme_color": color, "icons": game.get("icons", []),
         }, ensure_ascii=False).encode()
     server.data = [d.resolve() for d in data]
-    server.data_version = data_version(server.data)
+    server.data_version = DataVersion(server.data)
     # The bridge is looked for under the same name the page was opened with (local IP, a VPN, a name…),
     # but the target asked of it is always the IP the game server announces: it is the only one the bridge
     # allows. Without --game-host the client uses the page's name, which only works if they match.
-    server.config = {"gamePort": args.game_port, "bridgePort": args.bridge_port, "data": "data/",
-                     "dataVersion": server.data_version}
+    server.config = {"gamePort": args.game_port, "bridgePort": args.bridge_port, "data": "data/"}
     if args.no_trade:
         server.config["trade"] = False
     if args.game_host:
@@ -963,8 +995,7 @@ def configure(server, args, data, index):
             entry = {"name": listed.name, "description": listed.description, "gameHost": listed.game_host,
                      "gamePort": listed.game_port, "bridge": listed.bridge_url or "bridge/%d/" % at,
                      "data": "servers/%d/data/" % at if listed.data else "data/"}
-            listed.data_version = data_version(listed.data) if listed.data else server.data_version
-            entry["dataVersion"] = listed.data_version
+            listed.data_version = DataVersion(listed.data) if listed.data else server.data_version
             if listed.data:
                 entry["itemIndex"] = "servers/%d/index/items.json" % at
                 listed.index, listed.index_gzip = packed_index(listed.data)
@@ -975,8 +1006,7 @@ def configure(server, args, data, index):
                 entry["viewRange"] = listed.view_range
             entries.append(entry)
         first = servers[0]
-        server.config = {"gameHost": first.game_host, "gamePort": first.game_port, "data": "data/",
-                         "dataVersion": server.data_version, "servers": entries}
+        server.config = {"gameHost": first.game_host, "gamePort": first.game_port, "data": "data/", "servers": entries}
         server.config.update({"bridge": first.bridge_url} if first.bridge_url else {"bridgeHere": True})
         if not entries[0]["trade"]:
             server.config["trade"] = False

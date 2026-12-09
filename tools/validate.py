@@ -575,8 +575,8 @@ def validate_file_server():
 
 def validate_data_caching():
     """tools/serve.py's data version: /config.json says it (dataVersion, also in each entry of a server list), a
-    data file asked for with it (?v=) is kept for good, without it or with another one is asked again each time;
-    a data folder that changes gives another version once serve.py starts again."""
+    data file asked for with it (?v=) is kept for good, without it or with another one is asked again each time,
+    and so is one changed since the version was worked out; a data folder that changes gives another version."""
     failures = 0
     with tempfile.TemporaryDirectory() as temp:
         data = Path(temp) / "data"
@@ -620,6 +620,16 @@ def validate_data_caching():
                         failures += 1
                         print("FAIL: tools/serve.py: %s answered %d with Cache-Control %r, not %r" % (
                             path, status, headers.get("Cache-Control"), wanted))
+                if not change:
+                    # Changed after the version was worked out (a time ahead of now): not surely of that version.
+                    (data / "maps" / "b.tmx").write_text("<map/>")
+                    ahead = time.time_ns() + 3600 * 10**9
+                    os.utime(data / "maps" / "b.tmx", ns=(ahead, ahead))
+                    status, headers, _ = get(port, "/data/maps/b.tmx?v=%s" % version)
+                    if status != 200 or headers.get("Cache-Control") != "no-cache":
+                        failures += 1
+                        print("FAIL: tools/serve.py: a data file changed after the version answered %d with "
+                              "Cache-Control %r, not no-cache" % (status, headers.get("Cache-Control")))
             finally:
                 server.terminate()
                 server.communicate(timeout=10)
