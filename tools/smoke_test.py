@@ -14112,7 +14112,7 @@ SIDEWAYS = {"width": 844, "height": 390, "deviceScaleFactor": 3, "mobile": True}
 # players trade; attack on a player only where PvP allows it).
 RING_OF = {"monster": ["attack", "look"], "npc": ["talk"], "floorItem": ["pickUp", "look"],
            "player": ["whisper", "trade", "partyInvite", "ignore", "look"],
-           "me": ["sit", "emotes", "bag", "equipment", "skills", "status", "quests", "settings"]}
+           "me": ["sit", "emotes", "bag", "equipment", "skills", "status", "quests", "party", "settings"]}
 
 
 def ring(session):
