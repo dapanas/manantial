@@ -1837,7 +1837,7 @@ def drawn_track(session):
 KEYS_JUMP_MARGIN = 2.2     # how much faster than its walk the player may be drawn moving for a frame (a step shortened)
 
 
-def keys_walk(session, keys, held_s, what, late_tiles=1, then=None, after_request=False):
+def keys_walk(session, keys, held_s, what, late_tiles=1, then=None, after_request=False, then_s=None):
     """Holds `keys` (one or two arrows) for held_s seconds (then: other keys held after, for held_s more), lets go
     and checks the walk: drawn, the player never goes back along any way it walked, and it ends at most late_tiles
     past the tile it was entering when the keys were let go (player() gives the tile last reached: the one being
@@ -1850,7 +1850,7 @@ def keys_walk(session, keys, held_s, what, late_tiles=1, then=None, after_reques
     for n, held in enumerate(phases):
         for key in held:
             session.key(key, True)
-        session.wait(held_s)
+        session.wait(held_s if n == 0 or then_s is None else then_s)
         if n + 1 < len(phases):
             for key in held:
                 if key not in phases[n + 1]:
@@ -1911,6 +1911,13 @@ def keys_walk(session, keys, held_s, what, late_tiles=1, then=None, after_reques
             if past < -0.01 or past > late_tiles + 1:
                 raise Failure("%s: let go on %s, the player ended on %s (%d tiles past; the round trip %d ms)" % (
                     what, released, end, past, session.read("connection()")["roundTrip"]))
+    # Where the client said, as it let go, the walk would end: the stop's tile it asked for, or else the tile the
+    # arrows last asked for; the lead and the tiles ahead it went by.
+    release = session.read("keysRelease()")
+    if release:
+        wanted = release["stop"] or release["before"]
+        if tuple(end) != (wanted["x"], wanted["y"]):
+            raise Failure("%s: let go (%r), the player ended on %s" % (what, release, end))
     return start, end
 
 
@@ -1958,6 +1965,14 @@ def step_keys_release(session, args):
                 what = "let go right after a request, 300 ms late (%d)" % (n + 1)
                 start, end = keys_walk(session, (key,), 0.9, what, late_tiles=late, after_request=True)
                 result.append("%s: %s to %s" % (what, start, end))
+            # A turn right before letting go: the stop goes the new way, the answers of the old one still coming.
+            for n, (first, then) in enumerate(((("ArrowRight",), ("ArrowDown",)), (("ArrowLeft",), ("ArrowUp",)))):
+                what = "a turn right before letting go, 300 ms late (%d)" % (n + 1)
+                start, end = keys_walk(session, first, 0.8, what, late_tiles=late, then=then, after_request=True, then_s=0.05)
+                result.append("%s: %s to %s" % (what, start, end))
+            stops = [line for line in session.read("diagnostics()") if "stopAt" in line]
+            if not stops or "in flight" not in stops[-1]:
+                raise Failure("the arrows' stops wrote no line in the diagnostics log: %r" % session.read("diagnostics()")[-5:])
         finally:
             session.js("window.webClient.delayMapPackets([], 0)")
         # Where the server has the player: the lost connection brings it back there.
