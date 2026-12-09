@@ -526,8 +526,34 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   no layer) and those that face a diagonal (beings here face four ways). The replacements reach the client in
   the item index (`"r"`).
 - Walking by tapping the ground, or by holding the finger (or the mouse button) down: the character goes toward
-  where the finger is and follows it. Talking to an NPC by tapping it (text, "Next", choices); attacking a
-  monster by tapping it; picking up a floor item by tapping it.
+  where the finger is and follows it.
+- The action ring, on a touch screen (a finger or a pen): a first tap on a being or a floor item makes it the
+  target (marked on the map; a monster is not attacked, an NPC not talked to, nothing is sent) and a second tap on
+  it opens its action ring around it: a monster's "Attack" and "Look" (its monster card), an NPC's "Talk", another
+  player's "Whisper", "Trade" (where the server lets players trade), "Invite" (unless in the party already),
+  "Attack" (only where PvP allows it), "Ignore" (or "Unignore") and "Look" (its player menu), a floor item's
+  "Pick up" and "Look" (its item card), as the Mana client's menu of a being offers (`gui/popupmenu.cpp`). Two
+  taps on the local player open the me ring, with its face drawn from its sprites (hair included) in the middle:
+  "Sit" (or "Stand"), "Emotes" (the chat's emote picker), "Bag", "Equipment", "Skills" (when the client data
+  describes skills), "Status", "Quests" and "Settings". Each ring button is a HUD icon over a short label, 64 x 84
+  CSS px; the ring is as wide as its buttons need not to meet one another, leaves its target clear in the middle
+  (so the other half of a double tap presses nothing) and slides inside the screen where its target is near an
+  edge; it follows a target that walks. A tap anywhere on the map while it shows only closes it (a tap on its
+  target in the first 400 ms leaves it), and so do Escape, a window opening, a touch on any other control (which
+  then does its own thing), a dialog or a death, and its target leaving the sight. It opens with a short
+  animation (each button grows where it stands), taking taps from its first frame, and without it where the
+  device asks for reduced motion. As a setting ("Actions on a target": "Around it" or "By the thumb"; the game
+  file gives the default), the ring buttons go in an arc beside the thumb button instead, above the bottom row of
+  buttons: the action fan. What a real device must show and a headless browser cannot: a double tap on a phone neither zooms the page nor presses a ring button, and the animation is smooth there. A mouse acts at once, as the Mana client's click: on an NPC it talks, on a monster it
+  attacks, on a player it opens the player menu, on a floor item it picks it up (its own ring is for later).
+- The thumb button, in a bottom corner of the screen (the right one; the left one with the setting "Thumb button",
+  whose default the game file gives), 64 px round, does the most likely thing now and shows its HUD icon and
+  label: stand up while sitting; else act on the target (attack a monster, talk to an NPC, open a player's action
+  ring, pick up a floor item); else pick up the nearest floor item (12 tiles at most); else talk to an NPC next to
+  the local player (2 tiles at most); else attack the monster (or the player, where PvP allows it) that hit the
+  local player in the last 10 s; else open the me ring (showing the local player's face). It looks again four
+  times a second. One on a tablet too. Its edge takes `--action` while it attacks and `--action-pick-up` while it
+  picks up. On the left, the chat button, the shortcut bar and the chat log move right to make room.
 - A walk of the local player goes in legs of at most 40 steps of its path, each ending on a tile the server's own
   search finds its way to (`GameMap.legOf`, with `serverPath`): tmwAthena refuses, without a word, a walk its
   search finds no path for (one of more than 47 steps by its own path, which may take more steps than the
@@ -790,12 +816,12 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   back, or the local player changed map. Then the mark goes, and the HP of 0 with it. A character cannot enter
   the game dead: tmwAthena saves a dead player alive on its save point when it leaves (`pc_makesavestatus`), and
   a death that comes with a map change is told after it and shows the card.
-- Trade between players (`js/trade.js`), as in the Mana client against tmwAthena. Tapping (or clicking)
-  another player on the map opens the player menu: under its name, its level, party and PvP channel when the
-  server tells them (what the hover card says on a computer), then "Trade", "Invite to party", "Whisper" and "Ignore", and "Attack" where the
-  server allows fighting between players (see below). For half a second after it opens the menu takes no tap:
-  it opens under the finger, and the second tap of a double tap on the player would press the button it finds
-  there. `/trade name` asks a
+- Trade between players (`js/trade.js`), as in the Mana client against tmwAthena. Another player's action ring
+  offers "Trade"; its "Look" (or a click on a computer) opens the player menu: under its name, its level, party and
+  PvP channel when the server tells them (what the hover card says on a computer), then "Trade", "Invite to
+  party", "Whisper" and "Ignore", and "Attack" where the server allows fighting between players (see below). For
+  half a second after it opens the menu takes no tap: the second tap of a double tap would press the button it
+  finds there. `/trade name` asks a
   player in sight (the Mana client has no such command). The client walks within 3 tiles first (the server
   takes 4, on the same map). The request shows to the other player as a card under the minimap with "Accept"
   and "Decline"; it takes no keys and no focus, so a dialog, a shop or the chat open goes on as it was. The one
@@ -912,10 +938,10 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   channel, which the server tells for every player in sight and for the local player (`SMSG_PVP_SET`): any
   player joins channel 1 with `@pvp` (GM level 0), an administrator sets a channel with `@charpvp`. The Mana
   client offers "Attack" on any player and ignores those packets; here the player menu offers it only there,
-  and elsewhere it does not show. A player is attacked only by that option or by an explicit key, X or Left Ctrl
-  with that player as the target picked with Q: a tap on a player only opens the player menu, which makes it a
-  target for spells only (marked as any target; X and Left Ctrl leave it alone and go for a monster), and the
-  "Attack" button of a phone goes only for monsters. An attack on a player that stops being allowed (the map or a channel
+  and elsewhere it does not show. A player is attacked only by that option (of the player menu or of its action
+  ring), by the thumb button while that player is the target or hit the local player, or by an explicit key, X or
+  Left Ctrl with that player as the target picked with Q: a tap on a player only makes it a target for spells
+  (marked as any target; X and Left Ctrl leave it alone and go for a monster). An attack on a player that stops being allowed (the map or a channel
   changes) stops, also one still on its way to the player (it is not sent on arrival, nor while following the
   player), and a notice says why: the local player is no longer in PvP, or the other is not in its channel.
   While the local player can fight other players (a PvP map, or its channel 1 or more), the PvP sign shows on
@@ -1261,9 +1287,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   in blue, a hit on a player in red, the local player's miss in aqua and anyone else's in yellow, a critical
   cycling through the hues, and a dodge (`SMSG_BEING_ACTION` type 11, the struck player's lucky dodge) with its
   own word, drawn like a critical as there. Mana's text bounces and lasts about 2 s; here it keeps rising straight.
-- "Attack" and "Pick up" buttons, which appear only when there is a monster or a floor item 12 tiles away or
-  closer, and "Sit"/"Stand" (while sitting, HP recovers twice as fast; walking or taking a hit makes the
-  character stand up). Other players are seen sitting.
+- "Sit"/"Stand" (while sitting, HP recovers twice as fast; walking or taking a hit makes the character stand
+  up), also in the me ring and the thumb button. Other players are seen sitting.
 - Particles (`js/particles.js`): an engine that reads the same effect files as the Mana client
   (`graphics/particles/*.xml`, 225 in the base) and moves them with their rules. Today it is used on level up, on
   every hit and critical hit (the hit effect the attacker's weapon or the monster's attack names, `hit-effect-id`

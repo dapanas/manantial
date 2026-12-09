@@ -108,6 +108,8 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/particles.js` | Particle engine |
 | `js/news.js` | The news: where it is read from, reading it within limits, its rows, which links may be opened, and what the browser remembers of it |
 | `js/text-codes.js` | The text codes of a script's text or a chat line (colors, bold, links, key names), read into runs |
+| `js/hud-actions.js` | What the touch screen offers: a target's ring buttons and what the thumb button does now |
+| `js/hud-icons.js` | The client's own HUD icons (line drawings), which a game's pictures replace |
 | `js/theme.js` | The theme variables the drawing on the canvas reads, read again when a game's theme loads |
 | `style.css` | The page's look: the theme variables (the neutral look) and every rule, which takes its colors from them |
 | `js/version.js` | The client version the page was served with and the version check that finds a new one |

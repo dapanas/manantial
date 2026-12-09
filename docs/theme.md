@@ -100,7 +100,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--overlay-hud` | The HUD's chips and buttons, the party list, the chat lines over the map | `color-mix(in srgb, var(--overlay) 72%, transparent)` |
 | `--overlay-panel` | The open chat, the emote picker | `color-mix(in srgb, var(--overlay) 86%, transparent)` |
 | `--overlay-cover` | The overlay that covers the whole screen (a lost connection) | `rgb(10 12 16 / 78%)` |
-| `--hud-surface` | The HUD pieces: the player card, the coins, the minimap, the HUD's buttons (quests, equipment, settings, skills, party, chat, bag, sit), the shortcuts and the party list | `var(--overlay-hud)` |
+| `--hud-surface` | The HUD pieces: the player card, the coins, the minimap, the HUD's buttons (quests, equipment, settings, skills, party, chat, bag, sit), the shortcuts and the party list; and the discs of the thumb button and of the ring buttons (with its texture, round, no border picture) | `var(--overlay-hud)` |
 | `--hud-surface-pressed` | A HUD piece while pressed (the player card, the party list, a shortcut) | `color-mix(in srgb, var(--overlay) 85%, transparent)` |
 | `--hud-texture` | The texture of the HUD pieces, over `--hud-surface` | `none` |
 | `--hud-texture-size` | Its size | `auto` |
@@ -114,8 +114,9 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--callout` | Announcements, the trade request and the party invitation (mixed at 90 and 92 %) | `#1a1f27` |
 | `--outline` | Shadows and outlines behind text over the map | `#000000` |
 | `--text-shadow` | The shadow of text over the map | `0 1px 1px color-mix(in srgb, var(--outline) 60%, transparent)` |
-| `--action` | The action buttons (attack), mixed at 88 % | `var(--accent)` |
-| `--action-pick-up` | The pick-up button, mixed at 88 % | `var(--success)` |
+| `--action` | The edge of the thumb button while it attacks, and of an action ring's "Attack" | `var(--accent)` |
+| `--action-pick-up` | The same while it picks up, and of a ring's "Pick up" | `var(--success)` |
+| `--hud-disc-border` | The edge of the thumb button and of the ring buttons' discs (round, so without the border picture) | `color-mix(in srgb, var(--text-on-overlay) 45%, transparent)` |
 | `--hp` | The HP bar: the local player's, a monster's, a party member's in the party list | `#c93c3c` |
 | `--mp` | The MP bar of the player card (a lighter blue than the Mana client's `#1a66e6`: 6.4:1 on `--overlay`, 3.5:1 on the bar's own track) | `#5b9bf5` |
 | `--experience` | The experience bar | `var(--highlight)` |
@@ -227,7 +228,8 @@ step measures them); a theme that changes the surface should look at these too.
 
 The variables `--panel-fill`, `--raised-fill` and `--hud-fill` are each role's color with its texture over it,
 and `--panel-padding` a window's padding less its border picture, made of the variables above; a theme leaves
-them alone. The variables `--safe-top`, `--safe-bottom`, `--safe-left` and `--safe-right` (the phone's safe areas) and `--cards-top` (where the trade
+them alone. `--thumb-size`, `--ring-button-width` and `--ring-button-height` are the thumb button's and the ring
+buttons' sizes, part of the layout (the code places the ring buttons by them). The variables `--safe-top`, `--safe-bottom`, `--safe-left` and `--safe-right` (the phone's safe areas) and `--cards-top` (where the trade
 request and the party invitation go, which the code sets as the party list grows) are part of the layout, not of
 a theme.
 
