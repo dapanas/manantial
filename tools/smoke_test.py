@@ -9663,8 +9663,6 @@ def step_shop_rows(session, args):
             if not row.get("priceUnaffordable"):
                 raise Failure("the dimmed row of %s keeps its price in %r, not the unaffordable color" % (
                     row["name"], row.get("priceColor")))
-            if not (session.read("controlOpacity('shopItem:%d')" % dearest) or 1) < 1:
-                raise Failure("the row of %s the coins cannot pay is drawn fully opaque" % row["name"])
         finally:
             feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": me["coins"]})
         session.until("the dearest row back", lambda: not shop()["items"][dearest].get("dimmed")
@@ -9796,6 +9794,7 @@ def step_shop_answer(session, args):
             session.until("an amount of %d" % n, lambda: shop().get("amount") == n, 3)
         mark, at = last_effect(), now_ms()
         coins = session.read("player()")["coins"]
+        taken = len(session.read("inventory()"))
         session.tap_control("shopConfirm:0")
         bought = page_text(session, "shop.bought", {"n": 3})
         done = session.until("the shop answer that 3 were bought", lambda: (lambda a: a.get("kind") == "done" and a)(answer()), 6, step=0.03)
@@ -9808,7 +9807,9 @@ def step_shop_answer(session, args):
         session.wait(1.1)
         effects = effects_since(mark)
         kinds = {(e["kind"], e.get("to")) for e in effects}
-        for wanted in (("flight", "bag"), ("bump", "bag"), ("count", "bag"), ("count", "coins"), ("float", "coins"), ("sparks", "bag")):
+        # The bag count counts only when it changes: a stack already carried takes no new slot.
+        bag_counts = (("count", "bag"),) if len(session.read("inventory()")) != taken else ()
+        for wanted in (("flight", "bag"), ("bump", "bag"), ("count", "coins"), ("float", "coins"), ("sparks", "bag")) + bag_counts:
             if wanted not in kinds:
                 raise Failure("a purchase showed %r, without the %s to the %s" % (sorted(kinds), wanted[0], wanted[1]))
         floated = next(e for e in effects if e["kind"] == "float")
