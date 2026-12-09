@@ -1825,12 +1825,16 @@ def record_drawn(session, ms):
         "(() => { const seen = window.smokeDrawn = []; const id = window.webClient.player().id; "
         "const end = performance.now() + %d; const next = () => { const c = window.webClient.camera(); "
         "const z = window.webClient.zoom().shown; const p = window.webClient.beingPoint(id); "
-        "if (p) { const r = devicePixelRatio || 1; seen.push([(c.x + p.x * r / z) / 32 - 0.5, (c.y + (p.y * r) / z + 14) / 32 - 1]); } "
+        "if (p) { const r = devicePixelRatio || 1; seen.push([(c.x + p.x * r / z) / 32 - 0.5, (c.y + (p.y * r) / z + 14) / 32 - 1, performance.now()]); } "
         "if (performance.now() < end) requestAnimationFrame(next); }; next(); })()" % ms))
 
 
 def drawn_track(session):
+    """[(x, y, at)] per frame: the tile it is drawn on, with fractions, and the page's clock."""
     return [tuple(t) for t in session.js("window.smokeDrawn")]
+
+
+KEYS_JUMP_MARGIN = 2.2     # how much faster than its walk the player may be drawn moving for a frame (a step shortened)
 
 
 def keys_walk(session, keys, held_s, what, late_tiles=1, then=None):
@@ -1878,6 +1882,15 @@ def keys_walk(session, keys, held_s, what, late_tiles=1, then=None):
     for held in phases:
         for key in held:
             ways.add(KEY_WAYS[key])
+    # Never faster than a walk (a diagonal is as fast along each axis as a straight step's 1/1.4) by more than the
+    # margin a step shortened to catch up takes: no jump of the drawn player in one frame.
+    step_ms = session.read("player()").get("speed") or 150
+    for a, b in zip(track, track[1:]):
+        moved = max(abs(b[0] - a[0]), abs(b[1] - a[1]))
+        allowed = (b[2] - a[2]) / step_ms * KEYS_JUMP_MARGIN + 0.04
+        if moved > allowed:
+            raise Failure("%s: the player was drawn jumping %.2f tiles in a frame of %.0f ms (at most %.2f)" % (
+                what, moved, b[2] - a[2], allowed))
     for axis in (0, 1):
         signs = {w[axis] for w in ways if w[axis]}
         for sign in signs:
@@ -1926,7 +1939,9 @@ def step_keys_release(session, args):
                 session.js("window.webClient.ping()")
                 session.wait(0.4)
             session.until("the round trip measured", lambda: session.read("connection()")["typicalRoundTrip"] >= 280, 4)
-            late = 1 + session.read("connection()")["typicalRoundTrip"] // 150
+            # Let go, the arrows ask for the tile being entered and the server's lead (a one-way trip at walking
+            # speed): it ends no further than that.
+            late = max(1, math.ceil(session.read("connection()")["typicalRoundTrip"] / 2 / 150))
             for keys, held, what in ((("ArrowRight",), 1.2, "a held arrow, 300 ms late"),
                                      (("ArrowLeft",), 0.06, "a short press, 300 ms late"),
                                      (("ArrowLeft",), 1.0, "a held arrow back, 300 ms late")):
