@@ -56,7 +56,7 @@ JOBS=(
   "world: walking map effects beings theme sound"
   "interface: windows notices dialog items storage keys characters skills"
   "players: players chat trade party attacking"
-  "session: account connection news servers"
+  "session: account connection news servers version"
 )
 
 ROOT="${CI_ROOT:-$HOME/.cache/manantial-ci}"
