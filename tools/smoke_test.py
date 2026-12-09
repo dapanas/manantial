@@ -13631,12 +13631,38 @@ def px_pair(text):
     return (numbers[0], numbers[1] if len(numbers) > 1 else None)
 
 
+def border_seen(session, control, picture, slice_, wide):
+    """Whether a control's border picture shows on screen, whole: along the middle of its top side, the row of
+    screen pixels at its outer edge and the one at its inner edge (wide CSS pixels in) are, nearly all, the
+    picture's own colors there (its pixel at the middle of its top row, and the one at its slice's last row), not
+    something the control holds painted over it. Returns a problem, or None."""
+    outer, inner = session.js("""(async () => {
+      const image = new Image(); image.src = %s; await image.decode();
+      const c = document.createElement('canvas'); c.width = image.naturalWidth; c.height = image.naturalHeight;
+      const g = c.getContext('2d'); g.drawImage(image, 0, 0);
+      const x = Math.floor(c.width / 2);
+      return [[...g.getImageData(x, 0, 1, 1).data].slice(0, 3), [...g.getImageData(x, %d - 1, 1, 1).data].slice(0, 3)];
+    })()""" % (json.dumps(picture), slice_))
+    box = session.read("controlBox(%s)" % json.dumps(control))
+    if not box:
+        return "%s does not show" % control
+    left, width = int(box["x"] + wide + 2), max(1, int(box["width"] - 2 * wide - 4))
+    near = lambda pixels, color: sum(1 for p in pixels if sum(abs(a - b) for a, b in zip(p, color)) < 60) / max(1, len(pixels))
+    for name, y, color in (("outer", box["y"] + 0.5, outer), ("inner", box["y"] + wide - 0.5, inner)):
+        pixels = session.pixels(left, int(y), width, 1)
+        if near(pixels, color) < 0.8:
+            return ("%s: the %s edge of its border picture is not on screen (%d%% of its row in %r; something it "
+                    "holds painted over it?)" % (control, name, round(near(pixels, color) * 100), color))
+    return None
+
+
 def step_theme_pictures(session, args):
     """A theme's pictures: the test world's theme gives the panels, what is raised on them and the HUD pieces a
     texture, and the panels and the HUD pieces a border picture (docs/theme.md). Each picture loads from the
     game's folder; each control of PICTURED_CONTROLS shows its texture at a whole multiple of the picture's size
     with its pixels kept sharp, and its border picture as wide as the theme says (a panel making room for it, a
-    HUD piece drawing it over its own edge, its size unchanged); on screen, the bag's padding
+    HUD piece drawing it over its own edge, its size unchanged), and whole on screen, outer and inner edge, also
+    on the HUD pieces with it drawn 8 px wide (nothing they hold painted over it); on screen, the bag's padding
     shows the grain and its edge the border picture. Every color written on a texture keeps its contrast with
     its average color and every pixel of it (TEXTURE_TEXTS), and a control reached with Tab shows its focus ring
     in --focus-ring, at least 3:1 against every pixel of the panel's texture."""
@@ -13696,6 +13722,19 @@ def step_theme_pictures(session, args):
                 found.append("%s: a border %r wide, not %r" % (control, look["borderWidths"], room))
         return found
 
+    # The HUD's border pictures show whole, also wider than the theme draws them (8 px): what a piece holds (the
+    # minimap's map, the player card's bars) stays inside them.
+    hud_slice = int(session.js("getComputedStyle(document.documentElement).getPropertyValue('--hud-border-slice')"))
+    try:
+        for wide in (session.read("themeLength('--hud-border-width')"), 8):
+            session.read("setThemeVariable('--hud-border-width', %s)" % json.dumps("%dpx" % wide))
+            session.frames(2)
+            for control in ("minimap", "status", "chat"):
+                problem = border_seen(session, control, pictures["--hud-border-picture"], hud_slice, wide)
+                if problem:
+                    problems.append("%s (%d px wide)" % (problem, wide))
+    finally:
+        session.read("setThemeVariable('--hud-border-width', null)")
     seen = []
     in_bag, in_settings = ("bagWindow", "bagItem:0"), ("settingsWindow", "settingZoomOut")
     for control, texture, border in PICTURED_CONTROLS:
@@ -13725,6 +13764,10 @@ def step_theme_pictures(session, args):
         problems.append("the bag's padding shows %d colors on screen: no texture drawn" % len(set(inside)))
     if not set(rim) - set(inside):
         problems.append("the bag's edge shows no color the padding has not: no border picture drawn")
+    panel_slice = int(session.js("getComputedStyle(document.documentElement).getPropertyValue('--panel-border-slice')"))
+    problem = border_seen(session, "bagWindow", pictures["--panel-border-picture"], panel_slice, edge)
+    if problem:
+        problems.append(problem)
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
         session.screenshot(args.screenshots / "theme-bag-phone.png")
