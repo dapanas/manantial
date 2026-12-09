@@ -562,6 +562,7 @@ def tap_being(session, being_id, opened, what, does=None):
         session.wait(max(0.3, BEING_TAP_EVERY - (time.time() - getattr(session, "last_being_tap", 0))))
         try:
             open_ring_on(session, kind, being_id, lambda: session.read("beingPoint(%d)" % being_id))
+            session.wait(RING_DEAF_S)    # a ring slid inside the screen may have a button under the finger, deaf a moment
             session.tap_control("ringButton:%d" % ring_button(session, does))
         except Failure:
             close_ring(session)
@@ -14301,17 +14302,19 @@ def step_action_ring(session, args):
             close_ring(session)
             opened = open_ring_on(session, "monster", FAKE_MONSTER, monster_point)
             ring_fits(session, opened, monster_point(), "the monster's ring " + name, metrics)
-            corner = {"x": 12, "y": 12}       # the top left: the ring slides down and right, over the finger
+            # Against the left edge, half way down, where the map shows (the HUD's corners would take the tap).
+            corner = {"x": 12, "y": metrics["height"] // 2}
             opened = session.read("openRingAt(%s)" % json.dumps(corner))
             # Slid inside the screen, the ring may put a button under the finger that opened it: the other half
             # of a double tap there presses nothing.
             session.tap(corner)
             session.wait(0.3)
-            if item_card(session)["open"] or session.read("player()").get("pendingAction") == "attack":
-                raise Failure("%s: a tap right after a ring opened in a corner pressed the button under it" % name)
+            if item_card(session)["open"] or session.read("player()").get("pendingAction") == "attack" \
+                    or any(window_open(session, w) for w in ("status", "bag", "settings")):
+                raise Failure("%s: a tap right after a ring opened at the screen's edge pressed something" % name)
             close_ring(session)
             opened = session.read("openRingAt(%s)" % json.dumps(corner))
-            ring_fits(session, opened, None, "a ring opened in a corner " + name, metrics)
+            ring_fits(session, opened, None, "a ring opened at the screen's edge " + name, metrics)
             if args.screenshots:
                 close_ring(session)
                 open_ring_on(session, "monster", FAKE_MONSTER, monster_point)
