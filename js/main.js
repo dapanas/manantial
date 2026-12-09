@@ -3892,7 +3892,7 @@ let touchItem = null;            // the floor item that is the target (its id), 
 let touchMe = false;             // the local player was tapped once: a second tap opens the me ring
 let hudIcons = {};               // the game's HUD icons: {name: address}
 let hudDefaults = {};            // what the game file said of the HUD's settings (and took)
-const actionRing = { open: false, target: null, mode: 'ring', openedAt: 0, centre: null, buttons: [], anchor: null };
+const actionRing = { open: false, target: null, mode: 'ring', openedAt: 0, centre: null, buttons: [], anchor: null, tapPoint: null };
 let thumbNextTime = 0;
 let thumbShown = '';             // what the thumb button shows: does, and the icon's name
 let thumbChoiceNow = { does: 'me', target: { kind: 'me' } };
@@ -3970,7 +3970,7 @@ function pickByTouch(clientX, clientY) {
     return;
   }
   const target = targetOfThing(thing);
-  if (sameTarget(target, touchTarget())) { openRing(target); return; }
+  if (sameTarget(target, touchTarget())) { openRing(target, null, { x: clientX, y: clientY }); return; }
   pickTouchTarget(target);
 }
 
@@ -4013,8 +4013,8 @@ function boxesMeet(a, b) {
 
 /** Where the ring buttons go around a point: on a circle wide enough that none meets another nor covers the
  *  point, the first at the top, going clockwise. Boxes relative to the point. */
-function ringLayout(n, size) {
-  const angles = n === 1 ? [-90] : n === 2 ? [-150, -30] : Array.from({ length: n }, (_, i) => -90 + (360 * i) / n);
+function ringLayout(n, size, angles = n === 1 ? [-90] : n === 2 ? [-150, -30]
+  : Array.from({ length: n }, (_, i) => -90 + (360 * i) / n)) {
   const centreClear = Math.hypot(size.width / 2, size.height / 2) + 6;
   for (let radius = Math.max(56, centreClear); ; radius += 4) {
     const boxes = angles.map((a) => {
@@ -4025,6 +4025,34 @@ function ringLayout(n, size) {
       && boxes.every((other, j) => j <= i || !boxesMeet(b, other)));
     if (clear || radius > 400) return boxes;
   }
+}
+
+/** Whether boxes around a point lie inside the screen. */
+function insideScreen(boxes, at) {
+  return boxes.every((b) => b.x + at.x >= RING_MARGIN && b.y + at.y >= RING_MARGIN
+    && b.x + at.x + b.width <= innerWidth - RING_MARGIN && b.y + at.y + b.height <= innerHeight - RING_MARGIN);
+}
+
+/** The ring buttons around a screen point, inside the screen, none over the point: the whole ring where it fits;
+ *  near an edge, an arc on the side away from it (half a turn, then two thirds, then most of one); where none fits,
+ *  the whole ring slid inside the screen as little as it must (a button may then lie over the point). Boxes in
+ *  screen px, and the middle they go around. */
+function ringAround(at, n, size) {
+  const whole = ringLayout(n, size);
+  if (insideScreen(whole, at)) return { boxes: whole.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at };
+  if (n > 1) {
+    const away = (Math.atan2(innerHeight / 2 - at.y, innerWidth / 2 - at.x) * 180) / Math.PI;
+    for (const span of [180, 240, 300]) {
+      const angles = Array.from({ length: n }, (_, i) => away - span / 2 + (span * i) / (n - 1));
+      const arc = ringLayout(n, size, angles);
+      if (insideScreen(arc, at)) return { boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at };
+    }
+  }
+  const left = Math.min(...whole.map((b) => b.x)), right = Math.max(...whole.map((b) => b.x + b.width));
+  const top = Math.min(...whole.map((b) => b.y)), bottom = Math.max(...whole.map((b) => b.y + b.height));
+  const x = Math.min(Math.max(at.x, RING_MARGIN - left), innerWidth - RING_MARGIN - right);
+  const y = Math.min(Math.max(at.y, RING_MARGIN - top), innerHeight - RING_MARGIN - bottom);
+  return { boxes: whole.map((b) => ({ ...b, x: b.x + x, y: b.y + y })), centre: { x, y } };
 }
 
 /** Where the action fan's buttons go: along arcs around the thumb button's middle, from the side away from the
@@ -4048,8 +4076,9 @@ function fanLayout(n, size, thumb, left) {
   return placed;
 }
 
-/** Opens a target's action ring (or fan). centreAt: a screen point to open it at instead of its target's. */
-function openRing(target, centreAt = null) {
+/** Opens a target's action ring (or fan). centreAt: a screen point to open it at instead of its target's;
+ *  tapPoint: where the finger that opened it is. */
+function openRing(target, centreAt = null, tapPoint = null) {
   if (!world) return;
   const does = ringButtons(target, world, { skills: skillsDescribed(),
     ignored: target.kind === 'player' && !!ignored && ignored.has(target.being.name) });
@@ -4073,11 +4102,23 @@ function openRing(target, centreAt = null) {
     label.className = 'ring-label';
     label.textContent = t(`ring.${what}`);
     button.append(disc, label);
-    button.addEventListener('click', () => pressRing(what));
+    // A click counts only after a press on this button, or from the keyboard (detail 0): the click a browser makes
+    // of the tap that opened the ring, wherever it lands, presses nothing.
+    button.addEventListener('pointerdown', () => { button.dataset.pressed = '1'; });
+    button.addEventListener('click', (e) => {
+      if (e.detail > 0 && button.dataset.pressed !== '1') return;
+      // A ring slid inside the screen may have put a button under the finger that opened it: right after, the
+      // other half of a double tap there presses nothing.
+      const at = actionRing.tapPoint, box = button.getBoundingClientRect();
+      if (e.detail > 0 && at && performance.now() - actionRing.openedAt < RING_DEAF_MS
+        && at.x >= box.left && at.x <= box.right && at.y >= box.top && at.y <= box.bottom) return;
+      pressRing(what);
+    });
     return button;
   });
   ring.replaceChildren(...buttons);
-  Object.assign(actionRing, { open: true, target, mode, openedAt: performance.now(), centre: null, buttons, anchor: centreAt });
+  Object.assign(actionRing, { open: true, target, mode, openedAt: performance.now(), centre: null, buttons, anchor: centreAt,
+    tapPoint });
   ring.hidden = false;
   placeRing(true);
   touchMe = false;
@@ -4107,14 +4148,7 @@ function placeRing(fresh = false) {
     if (!at) return;
     if (!fresh && actionRing.centre && Math.abs(at.x - actionRing.centre.x) < 0.5 && Math.abs(at.y - actionRing.centre.y) < 0.5) return;
     actionRing.centre = { x: at.x, y: at.y };
-    const around = ringLayout(actionRing.buttons.length, size);
-    // Kept inside the screen: the whole ring slides as little as it must.
-    const left = Math.min(...around.map((b) => b.x)), right = Math.max(...around.map((b) => b.x + b.width));
-    const top = Math.min(...around.map((b) => b.y)), bottom = Math.max(...around.map((b) => b.y + b.height));
-    const x = Math.min(Math.max(at.x, RING_MARGIN - left), innerWidth - RING_MARGIN - right);
-    const y = Math.min(Math.max(at.y, RING_MARGIN - top), innerHeight - RING_MARGIN - bottom);
-    centre = { x, y };
-    boxes = around.map((b) => ({ ...b, x: b.x + x, y: b.y + y }));
+    ({ boxes, centre } = ringAround(at, actionRing.buttons.length, size));
   }
   actionRing.buttons.forEach((button, i) => {
     const box = boxes[i];
@@ -4408,7 +4442,6 @@ function updateButtons() {
   for (const id of ['open-chat', 'bottom-right', 'quests-row', 'open-settings', 'thumb-button', 'minimap']) {
     $(id).hidden = !free;
   }
-  if (!free) closeRing();
   $('game-screen').classList.toggle('thumb-left', settings.get('thumbSide') === 'left');
   $('minimap').setAttribute('aria-expanded', String(minimapOpen()));
   const beside = !$('bag').hidden && BESIDE_BAG.some((id) => !$(id).hidden);
@@ -4515,6 +4548,7 @@ function besideEachOther(a, b) {
 }
 
 function openWindow(id, draw) {
+  closeRing();                                 // what it offered was about the map, which the window covers now
   if (id === 'party') partyKickFor = null;     // the kick's question belongs to the window that asked it
   if (id === 'outfits') outfitAdding = false;
   for (const other of WINDOWS) $(other).hidden = other !== id && ($(other).hidden || !besideEachOther(id, other));
@@ -9425,7 +9459,7 @@ window.webClient = {
   closeRing: () => closeRing(),
   /** Opens the action ring of the target at a screen point ({x, y}) instead of around the target, to see it kept
    *  inside the screen there; the me ring when there is no target. Returns ring(). */
-  openRingAt: (point) => { openRing(touchTarget() || { kind: 'me' }, point); return window.webClient.ring(); },
+  openRingAt: (point) => { openRing(touchTarget() || { kind: 'me' }, point, point); return window.webClient.ring(); },
   /** The target as the touch screen sees it: {kind: monster | npc | player | floorItem | me, id}, or null. */
   touchTarget: () => { const target = touchTarget(); return target ? { kind: target.kind, id: target.id ?? null } : null; },
   /** Makes a being (by id) or a floor item (by block id) the target, as a first tap on it would; null: no target. */
