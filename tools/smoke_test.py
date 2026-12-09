@@ -7236,8 +7236,11 @@ def step_party_minimap(session, args):
     far, near, away, gone = base + 1, base + 2, base + 3, base + 4
     members = [(me["id"], me["name"], here, 1, 1), (far, "Far test", here, 0, 1), (near, "Near test", here, 0, 1),
                (away, "Away test", "elsewhere-1", 0, 1), (gone, "Gone test", here, 0, 0)]
+    # The member told far is placed 6 tiles the other way: on the map, wherever the player stands (by its edge too).
+    size = session.read("mapDrawing()")
     spot = next(((me["x"] + dx, me["y"] + dy) for dx, dy in ((2, 0), (-2, 0), (0, 2), (0, -2))
-                 if all(session.read("walkable(%d, %d)" % (me["x"] + n * dx // 2, me["y"] + n * dy // 2)) for n in (2, 3, 4, 5))), None)
+                 if 0 <= me["x"] - 3 * dx < size["width"] and 0 <= me["y"] - 3 * dy < size["height"]
+                 and all(session.read("walkable(%d, %d)" % (me["x"] + n * dx // 2, me["y"] + n * dy // 2)) for n in (2, 3, 4, 5))), None)
     if not spot:
         raise Failure("no free row of tiles next to (%d, %d) for a fed party member" % (me["x"], me["y"]))
     step = (spot[0] - me["x"]) // 2, (spot[1] - me["y"]) // 2
