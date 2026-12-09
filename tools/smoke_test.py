@@ -501,6 +501,7 @@ def walk_next_to(session, target, reach=3, taps=30):
         close_ring(session)          # two taps that landed on one being opened its ring, which takes the next tap
         x, y = position(session)
         if max(abs(target["x"] - x), abs(target["y"] - y)) <= reach:
+            close_ring(session)
             return
         others = [b for b in session.read("beings()") if not b["dead"]]
         # A tap that lands on someone picks them instead of walking (a being covers its own tile and the two above
