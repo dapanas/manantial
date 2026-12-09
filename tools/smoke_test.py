@@ -14404,6 +14404,7 @@ def step_thumb_button(session, args):
     session.read("goTo(%d, %d)" % spot)
     session.until("the player at the quiet spot", lambda: (lambda p: (p["x"], p["y"]) == spot and not p["moving"])(session.read("player()")), 15)
     does = lambda: session.read("thumb()")["does"]
+    session.read("forgetAttacker()")    # a monster met on the way, away now, is not answered
     result = []
     try:
         session.until("the thumb button to open the me ring with nothing around", lambda: does() == "me", 3)
@@ -14424,7 +14425,9 @@ def step_thumb_button(session, args):
                 break
         else:
             raise Failure("Tab never reached the thumb button")
-        press(session, "Enter")
+        for kind in ("keyDown", "keyUp"):              # Enter as a keyboard types it, which presses a focused button
+            session.cdp.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13,
+                             **({"text": "\r"} if kind == "keyDown" else {}))
         session.until("the me ring by keyboard", lambda: ring(session)["open"], 2)
         session.until("the focus on the ring's first button", lambda: session.read("focused()") == "ringButton:0", 2)
         if session.read("controlAttribute('actionRing', 'role')") != "menu":
@@ -14587,6 +14590,7 @@ def step_action_fan(session, args):
                 session.screenshot(args.screenshots / ("fan-%s.png" % name))
             close_ring(session)
         remove_fakes(session)
+        session.read("forgetAttacker()")
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         session.wait(0.5)
         session.until("the thumb button to open the me ring", lambda: session.read("thumb()")["does"] in ("me", "pickUp", "talk"), 3)
