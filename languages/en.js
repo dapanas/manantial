@@ -250,6 +250,7 @@ export default {
   'ring.status': 'Status',
   'ring.quests': 'Quests',
   'ring.settings': 'Settings',
+  'ring.party': 'Party',
   'ring.me': 'Me',
   'ring.title': 'What to do with {name}',
   'ring.titleMe': 'What to do',

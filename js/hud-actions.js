@@ -35,7 +35,7 @@ export function ringButtons(target, world, options = {}) {
     }
     case 'me':
       return [world.localPlayer.sitting ? 'stand' : 'sit', 'emotes', 'bag', 'equipment',
-        ...(options.skills ? ['skills'] : []), 'status', 'quests', 'settings'];
+        ...(options.skills ? ['skills'] : []), 'status', 'quests', 'party', 'settings'];
     default:
       return [];
   }

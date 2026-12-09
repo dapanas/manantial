@@ -4033,10 +4033,15 @@ function ringLayout(n, size, angles = n === 1 ? [-90] : n === 2 ? [-150, -30]
   : Array.from({ length: n }, (_, i) => -90 + (360 * i) / n), least = 0) {
   // The buttons' middles far enough that none covers the point, nor the target drawn around it (least).
   const centreClear = Math.max(Math.hypot(size.width / 2, size.height / 2) + 6, least + Math.min(size.width, size.height) / 2);
+  // As wide and as tall as the screen allows: past that the ring grows the other way, an ellipse (many buttons on
+  // a narrow phone, a phone held sideways).
+  const widest = Math.max(centreClear, (innerWidth - 2 * RING_MARGIN - size.width) / 2);
+  const tallest = Math.max(centreClear, (innerHeight - 2 * RING_MARGIN - size.height) / 2);
   for (let radius = Math.max(56, centreClear); ; radius += 4) {
+    const rx = Math.min(radius, widest), ry = Math.min(radius, tallest);
     const boxes = angles.map((a) => {
       const r = (a * Math.PI) / 180;
-      return { x: Math.cos(r) * radius - size.width / 2, y: Math.sin(r) * radius - size.height / 2, width: size.width, height: size.height };
+      return { x: Math.cos(r) * rx - size.width / 2, y: Math.sin(r) * ry - size.height / 2, width: size.width, height: size.height };
     });
     const clear = boxes.every((b, i) => !(b.x < 0 && b.x + b.width > 0 && b.y < 0 && b.y + b.height > 0)
       && boxes.every((other, j) => j <= i || !boxesMeet(b, other)));
@@ -4231,15 +4236,37 @@ function doForMe(what) {
   if (panelInTheWay()) return;
   const windows = { bag: ['bag', drawBag], equipment: ['equipment', openedEquipment], skills: ['skills', openedSkills],
     status: ['status', drawStatus], quests: ['quests', drawQuests], settings: ['settings', drawSettings] };
+  if (what === 'party') { $('open-party').click(); return; }
   if (windows[what]) {
     if (!$('chat').hidden) closeChat();
     openWindow(...windows[what]);
   }
 }
 
-/** Draws the local player's face into a canvas: the top of its drawing, hair included, as it stands now. */
-function drawFace(canvasElement) {
+/** The local player's look standing and facing the camera, for its face: dressed again whenever the local
+ *  player's look changes (gender, hair, what it wears), whichever way the local player itself faces. */
+let faceBeing = null;
+let faceLook = '';
+
+function faceOfLocalPlayer() {
   const me = world && world.localPlayer;
+  if (!me) return null;
+  const look = JSON.stringify([me.gender, me.hairStyle, me.hairColor, me.look]);
+  if (!faceBeing || look !== faceLook) {
+    faceLook = look;
+    faceBeing = new Being(0, 'player', 0, 0, 0);
+    faceBeing.gender = me.gender;
+    faceBeing.hairStyle = me.hairStyle;
+    faceBeing.hairColor = me.hairColor;
+    faceBeing.look = { ...me.look };
+    dressBeing(faceBeing, data, resources);
+  }
+  return faceBeing;
+}
+
+/** Draws the local player's face into a canvas: the top of its drawing, hair included, facing the camera. */
+function drawFace(canvasElement) {
+  const me = faceOfLocalPlayer();
   const scale = 2;
   canvasElement.width = FACE_SIZE * scale;
   canvasElement.height = FACE_SIZE * scale;
@@ -4282,6 +4309,8 @@ function drawThumb(now) {
 /** The thumb button pressed: what it does now. A press from the keyboard (detail 0) hands the focus to a ring it opens. */
 function pressThumb(e) {
   const byKeyboard = !!e && e.detail === 0;
+  // Pressed again while the me ring it opened shows: it closes it.
+  if (actionRing.open && actionRing.target.kind === 'me') { closeRing(); return; }
   if (!world || deadRefusal() || !world.canAct()) return;
   const { does, target } = thumbChoice(world, touchTarget());
   closeRing();
@@ -4305,7 +4334,7 @@ function setUpThumb() {
   // does its own thing.
   window.addEventListener('pointerdown', (e) => {
     if (!actionRing.open || !(e.target instanceof Element)) return;
-    if (e.target.closest('#action-ring') || e.target === canvas) return;
+    if (e.target.closest('#action-ring, #thumb-button') || e.target === canvas) return;
     closeRing();
   }, { capture: true });
 }
@@ -4468,9 +4497,10 @@ function createButton(text, action, className = '') {
 function updateButtons() {
   const free = $('dialog').hidden && $('chat').hidden && $('shop').hidden && $('trade').hidden
     && $('storage').hidden && WINDOWS.every((id) => $(id).hidden);
-  for (const id of ['open-chat', 'bottom-right', 'quests-row', 'open-settings', 'thumb-button', 'minimap']) {
-    $(id).hidden = !free;
-  }
+  for (const id of ['open-chat', 'thumb-button', 'minimap']) $(id).hidden = !free;
+  // What the me ring offers is not a button of the HUD (the keys still open each): the HUD keeps what is looked at,
+  // the chat and the thumb button.
+  for (const id of ['bottom-right', 'quests-row', 'settings-row']) $(id).hidden = true;
   $('game-screen').classList.toggle('thumb-left', settings.get('thumbSide') === 'left');
   $('minimap').setAttribute('aria-expanded', String(minimapOpen()));
   const beside = !$('bag').hidden && BESIDE_BAG.some((id) => !$(id).hidden);
@@ -4479,7 +4509,7 @@ function updateButtons() {
   $('outfits-bag').hidden = !BESIDE_ROOM.matches || !$('bag').hidden;
   // The party's place of the HUD: the party list while in a party, else the button of the party window.
   const inParty = !!world && !!world.party.current;
-  $('open-party').hidden = !free || inParty;
+  $('open-party').hidden = true;
   $('party-list').hidden = !free || !inParty;
   placeCards();
   placeChoiceTakenOver();
@@ -4500,7 +4530,7 @@ function updateButtons() {
   // twelve in one) lifts it by that much more.
   const extra = $('shortcut-bar').hidden ? 0 : Math.max(0, $('shortcut-bar').offsetHeight - 46);
   $('chat-log').style.marginBottom = extra ? `${extra}px` : '';
-  $('open-skills').hidden = !free || !skillsDescribed();
+  $('open-skills').hidden = true;
 }
 
 function setUpActions() {
@@ -6252,7 +6282,7 @@ function partyRows() {
 /** Puts the trade request and the party invitation under the party's place of the HUD, wherever it ends now
  *  (the party list grows with its rows). While a window hides that place, they stay where they were. */
 function placeCards() {
-  const anchor = [$('party-list'), $('open-party')].find((element) => !element.hidden);
+  const anchor = [$('party-list'), $('coins')].find((element) => !element.hidden);
   const box = anchor ? anchor.getBoundingClientRect() : null;
   if (!box || !box.height) return;
   const top = Math.round(box.bottom + 8);
@@ -8111,7 +8141,7 @@ const TEST_CONTROLS = {
   passwordCancel: 'selection-password-cancel',
   playerMenuTrade: 'player-menu-trade', playerMenuWhisper: 'player-menu-whisper', playerMenuIgnore: 'player-menu-ignore',
   playerMenuAttack: 'player-menu-attack', playerMenuInvite: 'player-menu-invite',
-  party: 'open-party', partyList: 'party-list', closeParty: 'close-party', partyLeave: 'party-leave',
+  party: 'open-party', partyList: 'party-list', coins: 'coins', closeParty: 'close-party', partyLeave: 'party-leave',
   partyShareExperience: 'party-share-experience', partyShareItems: 'party-share-items',
   partyKickConfirm: 'party-kick-confirm', partyKickCancel: 'party-kick-cancel', partyAccept: 'party-accept',
   partyDecline: 'party-decline', partyDeclineIgnore: 'party-decline-ignore', partyInvitationText: 'party-invitation-text',
@@ -9519,6 +9549,7 @@ window.webClient = {
     const picture = $('thumb-icon').firstElementChild;
     return { does: thumbChoiceNow.does, label: $('thumb-label').textContent, side: settings.get('thumbSide'),
       icon: !picture ? null : picture.tagName === 'IMG' ? picture.src : picture.tagName === 'CANVAS' ? 'face' : 'client',
+      faceFacing: picture && picture.tagName === 'CANVAS' && faceBeing ? faceBeing.dir : null,
       count: document.querySelectorAll('#thumb-button').length };
   },
   /** Forgets who last hit the local player, whom the thumb button answers. */

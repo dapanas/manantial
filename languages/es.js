@@ -251,6 +251,7 @@ export default {
   'ring.status': 'Estado',
   'ring.quests': 'Misiones',
   'ring.settings': 'Ajustes',
+  'ring.party': 'Grupo',
   'ring.me': 'Yo',
   'ring.title': 'Qué hacer con {name}',
   'ring.titleMe': 'Qué hacer',
