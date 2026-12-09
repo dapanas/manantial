@@ -4095,7 +4095,7 @@ function fanLayout(n, size, thumb, left) {
 
 /** Opens a target's action ring (or fan). centreAt: a screen point to open it at instead of its target's;
  *  tapPoint: where the finger that opened it is. */
-function openRing(target, centreAt = null, tapPoint = null) {
+function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false) {
   if (!world) return;
   const does = ringButtons(target, world, { skills: skillsDescribed(),
     ignored: target.kind === 'player' && !!ignored && ignored.has(target.being.name) });
@@ -4139,6 +4139,13 @@ function openRing(target, centreAt = null, tapPoint = null) {
   ring.hidden = false;
   placeRing(true);
   touchMe = false;
+  // Opened from the keyboard (a focused control pressed with Enter or Space): the focus goes to its first button,
+  // and back where it was when the ring closes.
+  actionRing.focusBack = null;
+  if (byKeyboard) {
+    actionRing.focusBack = document.activeElement;
+    buttons[0].focus();
+  }
 }
 
 /** Puts the ring's buttons where they go now: around its target, which may walk (or around its fixed point), kept
@@ -4149,7 +4156,7 @@ function placeRing(fresh = false) {
   // What it was about went away, or acting is not possible now (a dialog, a death): the ring closes.
   if (!world || !world.canAct() || shownWindows() !== actionRing.windows || (target.kind === 'floorItem' && !world.floorItems.has(target.id))
     || ((target.kind === 'monster' || target.kind === 'npc' || target.kind === 'player')
-      && (!world.beings.has(target.id) || world.beings.get(target.id).dead))) {
+      && (world.beings.get(target.id) !== target.being || target.being.dead))) {
     closeRing();
     return;
   }
@@ -4178,10 +4185,14 @@ function placeRing(fresh = false) {
 
 function closeRing() {
   if (!actionRing.open) return;
+  const back = actionRing.focusBack;
+  const focusInside = $('action-ring').contains(document.activeElement);
   actionRing.open = false;
   actionRing.buttons = [];
+  actionRing.focusBack = null;
   $('action-ring').hidden = true;
   $('action-ring').replaceChildren();
+  if (back && focusInside && document.contains(back)) back.focus();
 }
 
 /** A ring button pressed: does what it says to the ring's target, then the ring closes. */
@@ -4268,17 +4279,18 @@ function drawThumb(now) {
   if ($('thumb-icon').firstChild !== picture) $('thumb-icon').replaceChildren(picture);
 }
 
-/** The thumb button pressed: what it does now. */
-function pressThumb() {
+/** The thumb button pressed: what it does now. A press from the keyboard (detail 0) hands the focus to a ring it opens. */
+function pressThumb(e) {
+  const byKeyboard = !!e && e.detail === 0;
   if (!world || deadRefusal() || !world.canAct()) return;
   const { does, target } = thumbChoice(world, touchTarget());
   closeRing();
   if (does === 'stand') { world.toggleSit(); return; }
-  if (does === 'me') { openRing({ kind: 'me' }); return; }
+  if (does === 'me') { openRing({ kind: 'me' }, null, null, byKeyboard); return; }
   if (does === 'pickUp') { world.tapFloorItem(target.id); return; }
   const being = target && target.being;
   if (!being) return;
-  if (does === 'ring') { openRing(target); return; }
+  if (does === 'ring') { openRing(target, null, null, byKeyboard); return; }
   if (does === 'talk') { world.tapBeing(being); return; }
   if (does === 'attack') {
     world.selectTarget(being);
@@ -9102,7 +9114,17 @@ window.webClient = {
   /** Closes the socket of the character selection's char server connection underneath, as the network would. */
   dropCharConnection: () => choosing.pending.char.dropUnderneath(),
   /** The named control (of controlPoint) that has the focus, or null when none of them has it. */
-  focused: () => Object.keys(TEST_CONTROLS).find((name) => $(TEST_CONTROLS[name]) === document.activeElement) ?? null,
+  focused: () => {
+    const named = Object.keys(TEST_CONTROLS).find((name) => $(TEST_CONTROLS[name]) === document.activeElement);
+    if (named) return named;
+    for (const [name, selector] of Object.entries(TEST_LISTS)) {
+      const index = [...document.querySelectorAll(selector)].indexOf(document.activeElement);
+      if (index >= 0) return `${name}:${index}`;
+    }
+    return null;
+  },
+  /** An attribute of a named control (controlAttribute('actionRing', 'role')), or null. */
+  controlAttribute: (name, attribute) => testElement(name)?.getAttribute(attribute) ?? null,
   /** Types in the field that asks for the name of the character to delete. */
   setDeleteName: (text) => {
     $('selection-delete-name').value = String(text);

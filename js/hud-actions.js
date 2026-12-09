@@ -6,7 +6,8 @@
 // being} (being: the being, for the three kinds of beings).
 
 const NPC_REACH = 2;             // tiles within which the thumb button talks to an NPC that is no target
-const ATTACKER_KEPT_MS = 10000;  // how long a blow taken keeps its attacker as the one the thumb button answers
+const PICK_UP_REACH = 4;         // tiles within which it picks up a floor item that is no target
+const ATTACKER_KEPT_MS = 8000;   // how long a blow taken keeps its attacker as the one the thumb button answers
 
 /**
  * The ring buttons of a target's action ring, in their order: each what it does (the name of its HUD icon and of
@@ -47,9 +48,9 @@ function reach(world, x, y) {
 
 /**
  * What the thumb button does now, by priority: stand up while sitting; act on the target (attack a monster, talk
- * to an NPC, open a player's action ring, pick up a floor item); pick up the floor item nearest; talk to an NPC
- * next to the local player; answer the monster (or the player, where PvP allows) whose blow it last took; else
- * open the me ring. Returns {does, target}: does is 'stand', 'attack', 'talk', 'ring', 'pickUp' or 'me'.
+ * to an NPC, open a player's action ring, pick up a floor item); answer the monster (or the player, where PvP
+ * allows) whose blow it took in the last few seconds; pick up the floor item nearest, a few steps away at most;
+ * talk to an NPC next to the local player; else open the me ring. Returns {does, target}: does is 'stand', 'attack', 'talk', 'ring', 'pickUp' or 'me'.
  */
 export function thumbChoice(world, target, now = performance.now()) {
   const me = world.localPlayer;
@@ -60,10 +61,6 @@ export function thumbChoice(world, target, now = performance.now()) {
     if (target.kind === 'player') return { does: 'ring', target };
     if (target.kind === 'floorItem') return { does: 'pickUp', target };
   }
-  const item = world.nearestFloorItem();
-  if (item !== null) return { does: 'pickUp', target: { kind: 'floorItem', id: item } };
-  const npc = world.nearestBeing('npc');
-  if (npc && reach(world, npc.x, npc.y) <= NPC_REACH) return { does: 'talk', target: { kind: 'npc', id: npc.id, being: npc } };
   const hit = world.lastAttacker;
   if (hit && now - hit.at < ATTACKER_KEPT_MS) {
     const attacker = world.beings.get(hit.id);
@@ -71,5 +68,10 @@ export function thumbChoice(world, target, now = performance.now()) {
       return { does: 'attack', target: { kind: attacker.type, id: attacker.id, being: attacker } };
     }
   }
+  const item = world.nearestFloorItem();
+  const entry = item !== null && world.floorItems.get(item);
+  if (entry && reach(world, entry.x, entry.y) <= PICK_UP_REACH) return { does: 'pickUp', target: { kind: 'floorItem', id: item } };
+  const npc = world.nearestBeing('npc');
+  if (npc && reach(world, npc.x, npc.y) <= NPC_REACH) return { does: 'talk', target: { kind: 'npc', id: npc.id, being: npc } };
   return { does: 'me', target: { kind: 'me' } };
 }

@@ -875,7 +875,12 @@ export class World {
 
   _being(id, type, species, x, y, extra = {}) {
     let being = this.beings.get(id);
-    if (being && being !== this.localPlayer && being.species !== species) { this.beings.delete(id); being = null; }
+    if (being && being !== this.localPlayer && being.species !== species) {
+      // Another being under the same id: nothing aimed at the one before goes on to this one.
+      this.beings.delete(id);
+      being = null;
+      this._forget(id);
+    }
     const { look, ...rest } = extra;
     if (!being) {
       being = new Being(id, type, species, x, y);
@@ -1128,7 +1133,7 @@ export class World {
           // whenever a player comes into sight (clif_getareachar_pc).
           this.pvpChannels.delete(id);
         }
-        if (this.target === id) { this.target = null; this.attacking = false; }
+        this._forget(id);
         break;
       }
       case 'SMSG_BEING_CHANGE_LOOKS2': {
@@ -1986,6 +1991,13 @@ export class World {
     if (this.pendingAction && this.pendingAction.id !== being.id) this.pendingAction = null;
     this.target = being.id;
     this.targetForSpells = being.type === 'player';
+  }
+
+  /** A being gone from sight, or replaced under its id: it is no longer the target, nor the attacker the thumb
+   *  button answers. */
+  _forget(id) {
+    if (this.target === id) { this.target = null; this.attacking = false; }
+    if (this.lastAttacker && this.lastAttacker.id === id) this.lastAttacker = null;
   }
 
   /** A target dropped without stopping anything else: a floor item became the target instead. */
