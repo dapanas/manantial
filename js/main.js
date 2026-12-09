@@ -3834,9 +3834,10 @@ function thingAt(clientX, clientY, minimum, self = false) {
       return { floorItem: id };
     }
   }
-  // The local player last, and only where it is drawn: anyone else under the finger wins, and a tap beside it, on
-  // the next tile, walks there.
-  if (self && !world.localPlayer.dead && under(world.localPlayer, 0) !== null) return { being: world.localPlayer };
+  // The local player last, and only on its own tile and the one above (its body, whatever empty room its sprite's
+  // frames have around it): anyone else under the finger wins, and a tap on the next tile walks there.
+  const me = world.localPlayer;
+  if (self && !me.dead && Math.abs(x - me.px) <= TILE / 2 && y <= me.py && y >= me.py - 2 * TILE) return { being: me };
   return null;
 }
 
