@@ -11,7 +11,7 @@ controls at a contrast of 4.5:1 or more.
 **A theme only redefines theme variables.** It is the game's style sheet (`style` in `game.json`), with one
 `:root { … }` rule that gives new values to the variables it wants changed; the others keep their defaults. It
 never targets the client's elements, classes or ids: those may change from one version of the client to the next,
-the variables do not. `tools/validate.py --theme FILE` checks a theme against this; on the client side it fails
+the variables do not. `tools/validate.py --theme FILE` checks a theme against this: one `:root` rule of the client's variables and nothing else (no at-rule, `@import` and `@font-face` among them, no other rule, no text outside it), and a `url()` only in a picture variable, to a path inside the game's folder relative to the sheet (no scheme such as `https:` or `data:`, no leading `/`, no `..`, no escapes); a table of bad sheets in the validator checks that check on every run; on the client side it fails
 on a color written in `style.css` outside the variables block, on a color in the JavaScript outside
 `js/theme.js` (which declares only which variables the drawing reads, and the rainbow's hues) and on a
 `var(--…)` that `style.css` does not declare. Allowed anywhere: `transparent`, `currentColor` and the CSS-wide
