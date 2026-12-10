@@ -14,7 +14,7 @@ const ATTACKER_KEPT_MS = 8000;   // how long a blow taken keeps its attacker as 
  * its label). The Mana client's menu of a being (gui/popupmenu.cpp) offers a player trade, attack where PvP
  * allows, whisper, invite to a party and ignore; an NPC talk; a monster attack; a floor item pick up.
  * options: {skills: whether the client data describes skills, ignored: whether that player is ignored, keys:
- * whether there is a keyboard (the me ring then offers the keys window)}.
+ * whether there is a keyboard or a mouse (the me ring then offers the keys window)}.
  */
 export function ringButtons(target, world, options = {}) {
   switch (target.kind) {

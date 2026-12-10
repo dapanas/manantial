@@ -254,8 +254,6 @@ export default {
   'ring.settings': 'Ajustes',
   'ring.party': 'Grupo',
   'ring.keys': 'Teclas',
-  'thumb.hint': '{action}. Teclas: ? o F1',
-  'thumb.hintMe': 'Yo: la bolsa, el equipo, las misiones, los ajustes y más. Teclas: ? o F1',
   'ring.me': 'Yo',
   'ring.title': 'Qué hacer con {name}',
   'ring.titleMe': 'Qué hacer',

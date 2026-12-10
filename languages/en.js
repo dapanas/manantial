@@ -253,8 +253,6 @@ export default {
   'ring.settings': 'Settings',
   'ring.party': 'Party',
   'ring.keys': 'Keys',
-  'thumb.hint': '{action}. Keys: ? or F1',
-  'thumb.hintMe': 'Me: the bag, the equipment, the quests, the settings and more. Keys: ? or F1',
   'ring.me': 'Me',
   'ring.title': 'What to do with {name}',
   'ring.titleMe': 'What to do',

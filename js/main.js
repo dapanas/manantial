@@ -4512,7 +4512,7 @@ function fanLayout(n, size, thumb, left) {
  *  tapPoint: where the finger that opened it is. */
 function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false) {
   if (!world) return;
-  const does = ringButtons(target, world, { skills: skillsDescribed(), keys: keyboardFirst(),
+  const does = ringButtons(target, world, { skills: skillsDescribed(), keys: keyboardFirst() || pointerMode === 'mouse',
     ignored: target.kind === 'player' && !!ignored && ignored.has(target.being.name) });
   if (!does.length) return;
   closeLinkCard();
@@ -4725,15 +4725,11 @@ function drawThumb(now) {
   const icon = does === 'ring' ? 'look' : does;
   const button = $('thumb-button');
   const label = t(does === 'ring' ? 'ring.look' : `ring.${does}`);
-  const shown = `${does}:${icon}:${label}:${keyboardFirst()}`;
+  const shown = `${does}:${icon}:${label}`;
   if (shown === thumbShown && does !== 'me') return;
   thumbShown = shown;
   button.dataset.does = does;
   button.setAttribute('aria-label', t('thumb.title', { action: label }));
-  // With a mouse, the pointer resting on it says what it opens and where the keys are told: the HUD has no other
-  // button to find the windows by.
-  if (keyboardFirst()) button.title = t(does === 'me' ? 'thumb.hintMe' : 'thumb.hint', { action: label });
-  else button.removeAttribute('title');
   $('thumb-label').textContent = label;
   let picture;
   if (does === 'me' && !hudIcons.me) {
@@ -4954,9 +4950,10 @@ function updateButtons() {
     && $('storage').hidden && WINDOWS.every((id) => $(id).hidden);
   for (const id of ['open-chat', 'thumb-button', 'minimap']) $(id).hidden = !free;
   // What the me ring offers is not a button of the HUD (the keys still open each): the HUD keeps what is looked at,
-  // the chat and the thumb button.
+  // the chat and, in the touch HUD, the thumb button. The mouse HUD has none, nor makes room for it.
   for (const id of ['bottom-right', 'quests-row', 'settings-row']) $(id).hidden = true;
-  $('game-screen').classList.toggle('thumb-left', settings.get('thumbSide') === 'left');
+  if (pointerMode === 'mouse') $('thumb-button').hidden = true;
+  $('game-screen').classList.toggle('thumb-left', pointerMode === 'touch' && settings.get('thumbSide') === 'left');
   $('minimap').setAttribute('aria-expanded', String(minimapOpen()));
   const beside = !$('bag').hidden && BESIDE_BAG.some((id) => !$(id).hidden);
   $('game-screen').classList.toggle('beside-bag', beside);
@@ -8738,6 +8735,52 @@ const TOUCH_POINTER = matchMedia('(any-pointer: coarse)');
 function keyboardFirst() { return FINE_POINTER.matches || !TOUCH_POINTER.matches; }
 function markKeyboardFirst() { document.body.classList.toggle('keyboard-first', keyboardFirst()); }
 
+/** The pointer mode: 'touch' (the touch HUD: the thumb button, taps and holds) or 'mouse' (the mouse HUD: no thumb
+ *  button, the left click as the Mana client's, the right click's action ring). It follows the pointer used last,
+ *  at once: a finger's or a pen's press gives the touch HUD, a mouse's press or a mouse that moves the mouse HUD. A
+ *  browser tells a still mouse again where it rests when what lies under it changes: a mouse event at the place
+ *  the mouse was last seen, or just after a touch, is no move. The keyboard changes nothing. The page starts with
+ *  the HUD of the screen's main pointer, and takes it again when the device's pointers change. body carries it as
+ *  data-pointer. */
+const MOUSE_AFTER_TOUCH_MS = 500;   // a mouse event this soon after a touch is the browser's, not the mouse's
+let pointerMode = keyboardFirst() ? 'mouse' : 'touch';
+let mouseSeenAt = null;             // where the mouse's pointer was last told: 'screenX,screenY'
+let touchedAt = -Infinity;          // when a finger or a pen last pressed or lifted
+
+function usePointer(mode) {
+  if (mode === pointerMode) return;
+  pointerMode = mode;
+  document.body.dataset.pointer = mode;
+  thumbNextTime = 0;
+  if (world) updateButtons();
+}
+
+function setUpPointerMode() {
+  document.body.dataset.pointer = pointerMode;
+  window.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') {
+      mouseSeenAt = `${e.screenX},${e.screenY}`;
+      usePointer('mouse');
+    } else if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+      touchedAt = performance.now();
+      usePointer('touch');
+    }
+  }, { capture: true, passive: true });
+  window.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') touchedAt = performance.now();
+  }, { capture: true, passive: true });
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const at = `${e.screenX},${e.screenY}`;
+    const moved = at !== mouseSeenAt && performance.now() - touchedAt >= MOUSE_AFTER_TOUCH_MS;
+    mouseSeenAt = at;
+    if (moved) usePointer('mouse');
+  }, { capture: true, passive: true });
+  const followDevice = () => usePointer(keyboardFirst() ? 'mouse' : 'touch');
+  FINE_POINTER.addEventListener('change', followDevice);
+  TOUCH_POINTER.addEventListener('change', followDevice);
+}
+
 /** Marks the button of a choice that Enter or Space would pick. */
 function highlightOption(index) {
   talk.highlight = index;
@@ -8989,6 +9032,7 @@ function init() {
   markKeyboardFirst();
   FINE_POINTER.addEventListener('change', markKeyboardFirst);
   TOUCH_POINTER.addEventListener('change', markKeyboardFirst);
+  setUpPointerMode();
   setUpChat();
   setUpBag();
   setUpEquipment();
@@ -10623,6 +10667,8 @@ window.webClient = {
       faceFacing: picture && picture.tagName === 'CANVAS' && faceBeing ? faceBeing.dir : null,
       count: document.querySelectorAll('#thumb-button').length };
   },
+  /** The pointer mode: 'touch' (the touch HUD) or 'mouse' (the mouse HUD). */
+  pointerMode: () => pointerMode,
   /** Forgets who last hit the local player, whom the thumb button answers. */
   forgetAttacker: () => { if (world) world.lastAttacker = null; thumbNextTime = 0; },
   /** What the game file said of the HUD's settings, as the client took it: {actionPlacement, thumbSide}, each
