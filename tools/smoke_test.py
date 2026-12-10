@@ -15532,7 +15532,7 @@ NEUTRAL_PROBE = r"""(async () => {
   const squash = (v) => v.replace(/\s+/g, '').toLowerCase();
   const root = getComputedStyle(document.documentElement);
   const changed = Object.keys(defaults).filter((name) => !name.startsWith('--safe-') && name !== '--cards-top'
-    && !['--hud-left', '--hud-right', '--hud-bottom', '--page-height'].includes(name)
+    && !['--hud-left', '--hud-right', '--hud-bottom'].includes(name)
     && squash(root.getPropertyValue(name)) !== squash(resolve(defaults[name])))
     .map((name) => `${name}: ${root.getPropertyValue(name).trim()} (default ${defaults[name]})`);
   const sheets = [...document.styleSheets].map((s) => s.href).filter((h) => h && !h.endsWith('/style.css'));
@@ -17185,15 +17185,53 @@ def edges_hold(session, label, width, height, inset, plain_gap=EDGE_GAP_PLAIN):
         label, width, height, inset, ", ".join(gaps) or "nothing")
 
 
+# How an installed app's page meets the screen, as an iPhone's installed web app fills it (iOS 26): the status bar
+# in the page's own color above the page ("default"; "black-translucent" lays the page out short by the status bar
+# and paints nothing under it), the screens as tall as the layout viewport (100dvh), no height made up by the code.
+EDGE_PAGE = r"""(async () => {
+  const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? null;
+  const css = await (await fetch('style.css', { cache: 'no-store' })).text();
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (plain.match(/(^|\n)\.screen\s*\{([^}]*)\}/) || [])[2] || '';
+  const manifest = await (await fetch(document.querySelector('link[rel="manifest"]').href, { cache: 'no-store' })).json();
+  const color = (value) => { const probe = document.createElement('i'); probe.style.color = value; document.body.append(probe);
+    const c = getComputedStyle(probe).color; probe.remove(); return c; };
+  return { statusBar: meta('apple-mobile-web-app-status-bar-style'), themeColor: meta('theme-color'),
+    themeColorComputed: meta('theme-color') ? color(meta('theme-color')) : null,
+    pageBackground: color(getComputedStyle(document.documentElement).getPropertyValue('--page-background').trim()),
+    screenRule: rule.trim(), pageHeight: /--page-height/.test(plain) || /--page-height/.test(document.documentElement.getAttribute('style') || ''),
+    viewport: meta('viewport'), display: manifest.display, background: manifest.background_color ?? null,
+    manifestTheme: manifest.theme_color ?? null };
+})()"""
+
+
 def step_screen_edges(session, args):
     """The map is drawn edge to edge, under a phone's notch, status bar and home indicator, while the HUD stays inside
     the safe areas, the chat button, the shortcut bar and the thumb button close above the bottom one: a phone upright
-    and sideways (its notch on one side), on either thumb side, and a computer. The installed app on an iPhone that
-    lays the page out shorter than the screen (by the status bar's height, simulated: the window shorter than the
-    screen) still fills the whole screen."""
+    and sideways (its notch on one side), on either thumb side, and a computer. An installed app gets the status bar
+    in the page's own dark color above the page ("default", not "black-translucent", which an iPhone's installed app
+    lays out short and leaves bare under it), the screens are as tall as the layout viewport (100dvh, after 100%),
+    no code makes a height up (no --page-height), and the manifest opens it standalone in the same color."""
     hud_free(session)
     into_the_open(session)
     result = []
+    page = session.js(EDGE_PAGE)
+    problems = []
+    if page["statusBar"] != "default":
+        problems.append("the status bar style is %r, not 'default'" % page["statusBar"])
+    if not page["themeColor"] or page["themeColorComputed"] != page["pageBackground"]:
+        problems.append("the theme color %r is not the page's background %r" % (page["themeColor"], page["pageBackground"]))
+    if "viewport-fit=cover" not in (page["viewport"] or ""):
+        problems.append("the viewport %r does not cover the screen" % page["viewport"])
+    if not re.search(r"height:\s*100%;\s*height:\s*100dvh", page["screenRule"]):
+        problems.append("a screen is not 100dvh tall (after 100%%): .screen { %s }" % page["screenRule"])
+    if page["pageHeight"]:
+        problems.append("the page still makes a height up (--page-height)")
+    if page["display"] != "standalone" or not page["background"] or not page["manifestTheme"]:
+        problems.append("the manifest gives display %r, background %r, theme %r" % (page["display"], page["background"], page["manifestTheme"]))
+    if problems:
+        raise Failure("; ".join(problems))
+    result.append("status bar 'default' in %s, screens 100dvh, nothing made up" % page["themeColor"])
     upright = {"top": 47, "bottom": 34}
     sideways = {"left": 47, "right": 47, "bottom": 21}
     try:
@@ -17214,18 +17252,16 @@ def step_screen_edges(session, args):
         session.desktop(True)
         result.append(edges_hold(session, "computer", DESKTOP["width"], DESKTOP["height"], {}))
         session.desktop(False)
-        # The installed app on an iPhone that lays the page out shorter than its screen, by the status bar's height:
-        # the window 59 px shorter than the screen, which the page knows from Safari's sign of the installed app.
+        # An iPhone's installed app with the status bar "default": the page below the status bar, none of it under
+        # it (no top safe area), the home indicator's at the bottom; and the window a status bar shorter than the
+        # screen, which the page now takes as it is: everything inside the window, nothing past it.
         short = dict(PHONE, height=PHONE["height"] - 59, screenWidth=PHONE["width"], screenHeight=PHONE["height"])
         session.cdp.call("Emulation.setDeviceMetricsOverride", **short)
         session.js("Object.defineProperty(navigator, 'standalone', {value: true, configurable: true}), "
                    "dispatchEvent(new Event('resize')), true")
-        safe_insets(session, {"top": 59, "bottom": 34})
-        session.until("the page to fill the screen", lambda: (lambda b: b and abs(b["height"] - PHONE["height"]) < 0.5)(
-            session.read("controlBox('gameScreen')")), 2)
-        result.append(edges_hold(session, "installed app laid out short", PHONE["width"], PHONE["height"],
-                                 {"top": 59, "bottom": 34}).replace("installed app laid out short: ", "installed app laid out "
-                                                                  "59 px short: "))
+        safe_insets(session, {"bottom": 34})
+        result.append(edges_hold(session, "installed app under the status bar", short["width"], short["height"],
+                                 {"bottom": 34}))
     finally:
         session.read("forgetSetting('thumbSide')")
         session.js("delete navigator.standalone, dispatchEvent(new Event('resize')), true")
