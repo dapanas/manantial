@@ -267,9 +267,10 @@ _Avoid_: aggressor, enemy, mob, hater
 
 **Keep fighting**:
 A setting, on unless the player turns it off: when the monster the local player was attacking dies while
-attackers are on it, the local player attacks the nearest of them at once, and so on while there are any.
-Only from an attack: a player that stood idle and is hit starts nothing by itself, and walking, choosing
-another target or talking to an NPC ends it as it ends any attack.
+attackers are on it, the local player attacks the nearest of them at once, and so on while there are any: only
+one that stands near (within its attack range and two tiles more), never one it walked away from, which a walk
+the player asks for leaves behind. Only from an attack: a player that stood idle and is hit starts nothing by
+itself, and walking, choosing another target or talking to an NPC ends it as it ends any attack.
 _Avoid_: auto-attack, auto-target, auto-fight, retaliate, chain attack
 
 **PvP**:
@@ -770,7 +771,8 @@ _Avoid_: notice (that is the short message that goes by itself), error, warning,
 A message the server sends to every player of the server or of one map: an administrator's broadcast or a
 script's `announce`. The chat history keeps it with a look of its own, and it shows over the map for a few
 seconds, longer the longer it is, also with the chat open: small, low on the screen, over the chat log (over the
-chat window while it is open), the newest lowest, never over the local player nor over the fight around it.
+chat window while it is open), the newest lowest, never over the local player nor over the fight around it, nor
+over the HUD, a notice or a card: one with no room there goes out of sight, kept in the chat history.
 _Avoid_: broadcast, server notice, notice (a notice is the client's own), banner, band
 
 **Message of the day**:
