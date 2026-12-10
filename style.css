@@ -688,6 +688,17 @@ button.danger:active { background: var(--danger-strong); }
 #hover-card strong { display: block; font-size: 14px; }
 #hover-card span { display: block; }
 
+/* The HUD tip: in the mouse HUD, the name and the key of the HUD button under the resting pointer, beside it (above
+   or below, placed by the code: main.js, showHudTip), never over it. The hover card's look. */
+#hud-tip {
+  position: absolute; z-index: 9; display: flex; align-items: baseline; gap: 8px; max-width: 260px;
+  padding: 4px 9px; border-radius: var(--radius-small); background: var(--overlay-panel); color: var(--text-on-overlay);
+  text-shadow: var(--text-shadow); font-size: 13px; pointer-events: none; white-space: nowrap;
+}
+#hud-tip strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; }
+#hud-tip kbd { padding: 0 4px; border: 1px solid var(--key-badge-border); border-radius: 4px;
+  background: var(--key-badge-surface); color: var(--key-badge-text); font: 700 11px/16px var(--font-ui); text-shadow: none; }
+
 /* A notice that carries a button: it takes touches, and stays long enough to be read and tapped. While one
    shows, the notices go under the minimap, where they cover no other control. */
 #notices:has(.notice.action) { top: var(--cards-top); }

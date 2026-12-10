@@ -3190,6 +3190,7 @@ const KEYS_HELP = [
   [['O'], 'keys.outfits'], [['keys.outfitKeys'], 'keys.putOnOutfit'], [['F5'], 'keys.skills'],
   [['F9'], 'keys.settings'], [['F11'], 'keys.party'], [['F6'], 'keys.minimap'], [['F7'], 'keys.chatWindow'], [['[', ']'], 'keys.chatTabs'], [['Alt + 1 – 0', '-', '='], 'keys.emotes'],
   [['keys.altArrows'], 'keys.turn'], [['+', 'keys.zoomOutKey'], 'keys.zoom'],
+  [['keys.leftClick'], 'keys.leftClickDoes'], [['keys.rightClick'], 'keys.rightClickDoes'],
 ];
 
 function keysHelp() {
@@ -5031,6 +5032,7 @@ function updateButtons() {
   $('chat-log').style.marginBottom = extra ? `${extra}px` : '';
   $('open-skills').hidden = true;
   placeKeyBadges();
+  followHudTip();
 }
 
 function setUpActions() {
@@ -5985,7 +5987,7 @@ function drawShortcuts() {
         b.dataset.key = SHORTCUT_KEYS[place];
         b.setAttribute('aria-label', choosing ? t('shortcuts.replace', { n: place + 1, name: state.name })
           : t('shortcuts.spell', { n: place + 1, line: state.name }));
-        b.title = state.name;
+        b.dataset.tip = state.name;
         b.addEventListener('contextmenu', (e) => e.preventDefault());
         return b;
       }
@@ -6000,6 +6002,7 @@ function drawShortcuts() {
         b.append(count);
       }
       if (state.equipped) b.dataset.label = t('bag.equipped');
+      b.dataset.tip = state.name;
       b.dataset.place = place;
       b.dataset.key = SHORTCUT_KEYS[place];
       b.setAttribute('aria-label', choosing ? t('shortcuts.replace', { n: place + 1, name: state.name })
@@ -8821,6 +8824,84 @@ function placeKeyBadges() {
   $('game-screen').classList.toggle('keys-open', !$('keys').hidden);
 }
 
+// --- HUD tips ---------------------------------------------------------------------------------------------
+// In the mouse HUD, the pointer resting on a button of the HUD shows its name and its key beside it, above it (a
+// button in the lower half of the screen) or below it, inside the screen: never over the button, so never under the
+// pointer. A shortcut's names its item or spell and its place's key.
+
+const HUD_TIP_MS = 350;          // how long the pointer rests on a button before its tip shows
+const HUD_TIP_GAP = 10;          // CSS px between a button and its tip, clear of its key badge
+const HUD_TIP_MARGIN = 4;        // CSS px a tip keeps from the screen's edges
+// The HUD's buttons that have a tip: the id and the name's text key (their keys are HUD_KEYS').
+const HUD_TIPS = { 'player-card': 'ring.status', minimap: 'hud.minimapTip', 'open-chat': 'hud.chat', 'party-list': 'ring.party',
+  'chat-send': 'hud.chatSend' };
+let hudTipFor = null;            // the button the pointer rests on, or null
+let hudTipTimer = 0;
+let hudTipPoint = null;          // where the mouse's pointer was last seen over the game screen: {x, y}
+
+/** What a button's tip says: {name, key}, or null for one that has none. */
+function hudTipOf(button) {
+  if (Object.hasOwn(HUD_TIPS, button.id)) return { name: t(HUD_TIPS[button.id]), key: keyName(HUD_KEYS[button.id]) };
+  if (button.matches('#shortcut-bar .shortcut') && button.dataset.tip) return { name: button.dataset.tip, key: button.dataset.key };
+  return null;
+}
+
+/** A button with a tip drawn anew under the resting pointer (a shortcut whose amount changed) hands its tip to the
+ *  one now there; a button gone, or hidden, takes its tip away. */
+function followHudTip() {
+  if (!hudTipFor || (hudTipFor.isConnected && testVisible(hudTipFor))) return;
+  const now = hudTipPoint && document.elementFromPoint(hudTipPoint.x, hudTipPoint.y)?.closest('button');
+  if (!now || !hudTipOf(now) || !testVisible(now)) { hideHudTip(); return; }
+  hudTipFor = now;
+  if (!$('hud-tip').hidden) showHudTip(now);
+}
+
+function hideHudTip() {
+  clearTimeout(hudTipTimer);
+  hudTipFor = null;
+  $('hud-tip').hidden = true;
+}
+
+function showHudTip(button) {
+  const said = hudTipOf(button);
+  if (!said || !testVisible(button) || pointerMode !== 'mouse') { hideHudTip(); return; }
+  const tip = $('hud-tip');
+  $('hud-tip-name').textContent = said.name;
+  $('hud-tip-key').textContent = said.key || '';
+  $('hud-tip-key').hidden = !said.key;
+  tip.hidden = false;
+  const box = button.getBoundingClientRect();
+  const screen = $('game-screen').getBoundingClientRect();
+  const width = tip.offsetWidth, height = tip.offsetHeight;
+  const above = box.top + box.height / 2 > innerHeight / 2;
+  const top = above ? box.top - height - HUD_TIP_GAP : box.bottom + HUD_TIP_GAP;
+  const left = Math.min(Math.max(HUD_TIP_MARGIN, box.left + box.width / 2 - width / 2), innerWidth - width - HUD_TIP_MARGIN);
+  tip.style.left = `${left - screen.left}px`;
+  tip.style.top = `${Math.min(Math.max(HUD_TIP_MARGIN, top), innerHeight - height - HUD_TIP_MARGIN) - screen.top}px`;
+}
+
+function setUpHudTips() {
+  const screen = $('game-screen');
+  screen.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse' || !(e.target instanceof Element)) return;
+    hudTipPoint = { x: e.clientX, y: e.clientY };
+    const button = e.target.closest('button');
+    if (!button || button === hudTipFor) return;
+    hideHudTip();
+    if (!hudTipOf(button)) return;
+    hudTipFor = button;
+    hudTipTimer = setTimeout(() => { if (hudTipFor === button) { followHudTip(); if (hudTipFor) showHudTip(hudTipFor); } }, HUD_TIP_MS);
+  });
+  screen.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') hudTipPoint = { x: e.clientX, y: e.clientY }; },
+    { passive: true });
+  screen.addEventListener('pointerout', (e) => {
+    if (!hudTipFor || (e.relatedTarget instanceof Node && hudTipFor.contains(e.relatedTarget))) return;
+    if (e.target instanceof Node && hudTipFor.contains(e.target)) hideHudTip();
+  });
+  window.addEventListener('pointerdown', hideHudTip, { capture: true, passive: true });
+  window.addEventListener('keydown', hideHudTip, { capture: true, passive: true });
+}
+
 /** The pointer mode: 'touch' (the touch HUD: the thumb button, taps and holds) or 'mouse' (the mouse HUD: no thumb
  *  button, the left click as the Mana client's, the right click's action ring). It follows the pointer used last,
  *  at once: a finger's or a pen's press gives the touch HUD, a mouse's press or a mouse that moves the mouse HUD. A
@@ -9120,6 +9201,7 @@ function init() {
   FINE_POINTER.addEventListener('change', markKeyboardFirst);
   TOUCH_POINTER.addEventListener('change', markKeyboardFirst);
   setUpPointerMode();
+  setUpHudTips();
   setUpChat();
   setUpBag();
   setUpEquipment();
@@ -10777,6 +10859,21 @@ window.webClient = {
         background: style.backgroundColor };
     }
     return out;
+  },
+  /** The HUD tip: whether it shows, its name and key (null without one) and where (CSS px). */
+  hudTip: () => {
+    const tip = $('hud-tip');
+    const box = tip.getBoundingClientRect();
+    return { open: !tip.hidden, name: tip.hidden ? null : $('hud-tip-name').textContent,
+      key: tip.hidden || $('hud-tip-key').hidden ? null : $('hud-tip-key').textContent,
+      box: tip.hidden ? null : { x: box.left, y: box.top, width: box.width, height: box.height } };
+  },
+  /** Puts an item (its id) on a place of the shortcut bar, as the place choice would; null empties the place. */
+  putShortcut: (item, place) => {
+    if (item === null) { if (shortcutBar.places[place] !== null) shortcutBar.remove(shortcutBar.places[place]); }
+    else shortcutBar.put(item, place);
+    drawShortcuts();
+    return true;
   },
   /** The pointer mode: 'touch' (the touch HUD) or 'mouse' (the mouse HUD). */
   pointerMode: () => pointerMode,
