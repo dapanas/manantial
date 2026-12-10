@@ -14,8 +14,9 @@
 //
 // The sky: the night and the weather's darker light and fog (weather.js) are drawn over the screen as ONE copy a
 // frame. Without lights in view and without fog, the rain's darker light and the night are one rectangle of the
-// color the two make together; otherwise they go into a layer of half the art's pixels (the rain's darker light,
-// the fog's banks, the night), the lights are cut out of all of it, and it is stretched once over the screen.
+// color the two make together; otherwise they go into a layer of half the art's pixels (the night with the
+// lights cut out of it, then the rain's darker light and the fog's banks over it, so the weather stays over a
+// lamp), and it is stretched once over the screen.
 // Plain source-over copies only: a multiply blend costs a phone far more.
 
 import { TILE, LIGHT_RADIUS_MOST, lightColor } from './map.js';
@@ -285,15 +286,17 @@ export class DayNight {
     this.drawn = 'none';
     if (amount <= 0 && rain <= 0.001 && fog <= 0.001) return;
     const width = ctx.canvas.width / zoom, height = ctx.canvas.height / zoom;   // the view, in art pixels
-    if (amount > 0) this._gatherLights(sky, width, height);
     const night = this._parts(sky.night, '--night'), shade = this._parts(sky.shade, '--rain-shade');
+    // Lights only where there is a night to take away (a theme may have none).
+    const dark = amount > 0 && night.alpha > 0;
+    if (dark) this._gatherLights(sky, width, height);
     if (!this.litCount && fog <= 0.001) {
-      // One rectangle: the rain's darker light and the night over it, as the one color the two make together.
+      // One rectangle: the night and the rain's darker light over it, as the one color the two make together.
       const key = `${amount}|${rain}|${sky.night}|${sky.shade}`;
       if (this.fill.key !== key) {
-        const a1 = rain * shade.alpha, a2 = amount * night.alpha;
-        const alpha = a2 + a1 * (1 - a2);
-        const rgb = alpha > 0 ? night.rgb.map((v, i) => (v * a2 + shade.rgb[i] * a1 * (1 - a2)) / alpha) : [0, 0, 0];
+        const below = amount * night.alpha, over = rain * shade.alpha;
+        const alpha = over + below * (1 - over);
+        const rgb = alpha > 0 ? shade.rgb.map((v, i) => (v * over + night.rgb[i] * below * (1 - over)) / alpha) : [0, 0, 0];
         this.fill = { key, style: hex(rgb), alpha };
       }
       if (this.fill.alpha <= 0) return;
@@ -315,18 +318,21 @@ export class DayNight {
     d.globalCompositeOperation = 'source-over';
     d.globalAlpha = 1;
     d.clearRect(0, 0, w, h);
+    // The night with its lights cut out and their tint, then the weather over all of it: the lights take the
+    // night away, not the rain's darker light nor the fog, which stay over a lamp as they do over the rest.
+    if (dark) {
+      d.globalAlpha = amount * night.alpha;
+      d.fillStyle = hex(night.rgb);
+      d.fillRect(0, 0, w, h);
+      if (this.litCount) this._cutLights(d, sky);
+    }
+    d.globalCompositeOperation = 'source-over';
     if (rain > 0.001 && shade.alpha > 0) {
       d.globalAlpha = rain * shade.alpha;
       d.fillStyle = hex(shade.rgb);
       d.fillRect(0, 0, w, h);
     }
     if (fog > 0.001) weather.paintFog(d, 1 / LAYER_SCALE, camera, sky.fog, w, h);
-    if (amount > 0 && night.alpha > 0) {
-      d.globalAlpha = amount * night.alpha;
-      d.fillStyle = hex(night.rgb);
-      d.fillRect(0, 0, w, h);
-    }
-    if (this.litCount) this._cutLights(d, sky);
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
