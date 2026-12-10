@@ -1730,7 +1730,10 @@ file asks for them (`dayNight` and `weather`, see [the game file](game-file.md))
   05:50, day from 06:00. Two states and the twilights between them, no hour by hour sky. It is one layer in the
   theme's `--night` (a translucent color) over the map, its beings, particles, weather and ambient layers, under
   the names, bars, speech bubbles and the HUD; the minimap and the enlarged minimap darken as much, never their
-  signs and dots. A map whose property `indoor` is `true` (a house, a cave) never darkens and never has weather.
+  signs and dots. A map whose property `indoor` is `true` (a house, a cave), or one the game file's `indoorMaps`
+  names (The Mana World's maps have no such property), never darkens and never has weather. A dusk equal to the
+  dawn is warned about in the console, and so is a `--night` the drawing cannot read (a color space other than
+  sRGB), which would otherwise leave the night silently clear.
   Reduced motion changes nothing of it (it does not move). A setting, "Night", shown only where the game has one.
 - **Map lights.** A light takes the night away in a soft circle, with a faint tint at its middle (`--night-light`,
   or the light's own color), only at night. A map declares them in either of two ways, both read by Tiled and
@@ -1765,15 +1768,20 @@ file asks for them (`dayNight` and `weather`, see [the game file](game-file.md))
   `mapmask N, 1` keeps N as the map of that NPC's and sends it to no one (a script of no map was not tried).
 - **For testing.** `?time=HH:MM` and `?weather=rain,fog` (or `heavyRain`, `none`) in the address force the game
   clock and the weather for as long as the page lives; a value that is neither is ignored.
-- **Cost.** Plain source-over copies, never a multiply blend. The night is one rectangle without lights in view;
-  with lights, a layer of half the art's pixels with the lights cut out, stretched once. The weather is one layer
-  of the screen's size (a plain fill for rain alone, else the fog drawn eight times smaller and stretched), plus
-  a copy of a small picture per streak. Measured in the smoke test's headless Chromium on a Raspberry Pi 5 at a
-  phone's size (1170 x 2532 real pixels), page's work per frame, medians of three: the night 0.06 ms, with five
-  lights in view 0.85 ms; heavy rain and fog 1.5 ms. The painting of each layer over the whole screen is what
-  costs there, as for an ambient layer: a frame of the small test field went from 0.8 ms to about 10 ms with
-  the night or the weather, and 11 to 12 ms with both (that Chromium paints without a GPU; a phone's GPU draws
-  each as one picture). Not yet measured on a phone.
+- **Cost.** The sky (the night, the rain's darker light and the fog) is one copy of the screen's size a frame,
+  plain source-over, never a multiply blend: without lights in view or fog, one rectangle of the color the rain's
+  light and the night make together; otherwise one layer of half the art's pixels holding the rain's light, the
+  fog's banks and the night, with the lights cut out of all of it (they cut through the fog too), stretched once
+  without smoothing. A player's light item is worked out again only when what it wears changes. The streaks are
+  a copy of a small picture each. Measured in the smoke test's headless Chromium on a Raspberry Pi 5 at a
+  phone's size (1170 x 2532 real pixels), the page's work per frame on the test field, medians of three: the
+  night 0.06 ms; the night with heavy rain 0.5 ms (the streaks); with fog too 2.4 ms (the fog painted at the
+  layer's size); on the lamp field at night with five lights 0.9 ms, with heavy rain and fog too 3.0 ms. Before
+  the layers were merged (the fog drawn eight times smaller than the screen and stretched with smoothing, the
+  night over it) the same took 0.5, 1.6 and 2.5 ms: merging saves a copy of the screen's size but paints more
+  fog, and in that Chromium the whole frame stayed within its noise (10 to 13 ms against 1 ms by day and clear:
+  each layer's painting over the whole screen is what costs there, as for an ambient layer, since it paints
+  without a GPU; a phone's GPU draws each as one picture). Not yet measured on a phone.
 
 ## Keys
 

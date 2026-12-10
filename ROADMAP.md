@@ -99,7 +99,9 @@ Without these a game built on the base data cannot be played whole.
 - **Ambient sound per map**, if a game wants it: neither client has it.
 - **Night, lights and weather, what is left.** Done (features.md, "Night, lights and weather"); still to come:
   trying them on real phones; lights for a map's fire effects and glowing particles; weather that does more than
-  show (sound of rain, a script or NPC that reacts); snow and wind.
+  show (sound of rain, a script or NPC that reacts); snow and wind. After a measurement on real phones: the
+  sky on a canvas of its own over the map's, so the browser's compositor lays it over the map instead of the
+  page copying it into the map's canvas every frame.
 
 ## 4. The repository itself
 

@@ -22,7 +22,7 @@ data, and its monsters and items are rows of The Mana World's server data.
 the test room (24 x 24), joined by a portal each way. Two tiles of the field's collision layer, (6, 44) and
 (7, 44), hold the first gid of another tileset: free to the server, as tmwAthena's `tmx_converter.py` makes its
 `.wlk` (`generate.py` makes them the same way), and so to the client (`collisionFirstGids` in `world.json`). The
-game file (`game/game.json`) gives a night (`dayNight`, in Asia/Tokyo time, with two of the outfitter's weapons as light items) and weather by the default bits, and names landmarks on the field and on the large field, three close together there, one
+game file (`game/game.json`) gives a night (`dayNight`, in Asia/Tokyo time, with two of the outfitter's weapons as light items) and weather by the default bits, lists `test-large` among its indoor maps (`indoorMaps`), and names landmarks on the field and on the large field, three close together there, one
 with an icon (`game/landmark.png`, made for this world) and some bad entries the client leaves out. It also names two fonts of `game/fonts/` (Pixelify Sans and Nunito, SIL Open Font License 1.1, their texts beside them) as Test Title and Test Body, which the theme gives to the font roles, and two bad ones (a file that is not there, a path out of the folder). On
 the field (and a tile walled in on its eight sides, `pocket` in `world.json`, which no path reaches):
 
