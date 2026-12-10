@@ -15008,6 +15008,39 @@ def step_action_ring(session, args):
         result.append("one tap on a monster attacked it, a second (on the target) opened its ring; a hold on a floor "
                       "item meanwhile opened that ring, the target and the attack kept")
 
+        # Attacking one monster, one tap on another next to the player switches the attack to it at once: its attack
+        # asked for, the first one's never stopped in between.
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+        here = session.read("player()")
+        remove_fakes(session)
+        session.wait(0.3)
+        first = free_ground_near(session, here, (1,))
+        if first:
+            fake_monster_at(session, *first)
+            session.until("the first fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+            second = free_ground_near(session, here, (1,))
+        if first and second:
+            feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_NEIGHBOUR, "species": FAKE_MONSTER_SPECIES, "speed": 150,
+                                                 "pos": pos1(*second), "hp": 50, "max hp": 50})
+            session.until("the second fake monster in view", lambda: any(b["id"] == FAKE_NEIGHBOUR for b in session.read("beings()")), 3)
+            acts = sent(session, "CMSG_PLAYER_CHANGE_ACT")
+            tap_point_settled(session, monster_point)
+            session.until("one tap to attack the first monster", lambda: session.read("player()").get("attackingId") == FAKE_MONSTER, 3)
+            acts, stops = sent(session, "CMSG_PLAYER_CHANGE_ACT"), sent(session, "CMSG_PLAYER_STOP_ATTACK")
+            session.wait(RING_DEAF_S)
+            session.tap(session.read("beingPoint(%d)" % FAKE_NEIGHBOUR))
+            session.until("one tap on another monster to switch the attack to it", lambda: session.read("player()").get("attackingId") == FAKE_NEIGHBOUR
+                          and sent(session, "CMSG_PLAYER_CHANGE_ACT") > acts, 1.0, step=0.05)
+            if sent(session, "CMSG_PLAYER_STOP_ATTACK") != stops or ring(session)["open"]:
+                raise Failure("switching the attack to another monster stopped the attack first (%d stops) or opened a ring"
+                              % (sent(session, "CMSG_PLAYER_STOP_ATTACK") - stops))
+            press(session, "Shift")
+            result.append("attacking one monster, one tap on another switched the attack to it with no stop between")
+        remove_fakes(session)
+        fake_monster_at(session, *spots[0])
+        session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        session.until("no target", lambda: touch_target(session) is None, 3)
+
         # A hold on it: its ring, nothing sent, no walk, no target; the finger lifted long after does nothing more.
         before = quiet(session)
         hold_on(session, monster_point, hold_ms=LONG_HOLD_MS)
