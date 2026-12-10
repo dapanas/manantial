@@ -9058,6 +9058,8 @@ function testElement(name) {
   const [kind, index] = name.split(':');
   // shortcut:N is the place N of the shortcut bar, whether it holds a shortcut or is drawn empty.
   if (kind === 'announcement') return document.querySelector('#announcements .announcement:last-child');
+  // titleBar:<window control> is that window's title bar (settingsWindow: the settings window's).
+  if (kind === 'titleBar') return testElement(index)?.querySelector(':scope > header') || null;
   if (kind === 'shortcut') return document.querySelector(`#shortcut-bar [data-place="${Number(index) || 0}"]`);
   // chatTabClose:N is the ✕ of the tab N of the strip (only a whisper tab has one).
   if (kind === 'chatTabClose') return document.querySelectorAll('#chat-tabs .chat-tab')[Number(index) || 0]?.querySelector('.chat-tab-close') || null;
@@ -9914,6 +9916,8 @@ window.webClient = {
       $(id).append(spacer);
     }
   },
+  /** Puts the focus on a named control, as a keyboard's Tab would: the browser scrolls it into view. */
+  focusControl: (name) => { testElement(name)?.focus(); },
   /** Scrolls a named control that scrolls (a long window) to its 'top' or its 'bottom', as a finger would, and
    *  says whether it moved. */
   scrollControlTo: (name, end) => {

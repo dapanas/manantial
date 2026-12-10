@@ -2399,7 +2399,7 @@ def step_windows(session, args):
     return "opened from the me ring by the thumb button and closed: %s; the status from the player card too" % ", ".join(opened)
 
 
-def title_bar_stays(session, window, closer, where, closed=None, mouse=False):
+def title_bar_stays(session, window, closer, where, closed=None, mouse=False, focus=None):
     """A long window scrolled to its bottom keeps its title bar: its ✕ stays inside the window, on screen and on
     top of everything, and a tap on it there (a click with a mouse) closes the window, when `closed` says how to
     tell; without it the ✕ is not tapped. What the window holds is made long first, so that it scrolls on any
@@ -2417,6 +2417,22 @@ def title_bar_stays(session, window, closer, where, closed=None, mouse=False):
             raise Failure("%s: scrolled to its bottom, the %s's ✕ is not in it: %r in %r" % (where, window, close, box))
         if not session.read("controlOnTop(%s)" % json.dumps(closer)):
             raise Failure("%s: scrolled to its bottom, the %s's ✕ is covered" % (where, window))
+        if focus:
+            # A control above the part in view that takes the focus is scrolled into view under the title bar,
+            # not behind it.
+            for how, call in (("focused", "focusControl(%s)"), ("scrolled to the nearest edge", "scrollToControl(%s)")):
+                session.read("scrollControlTo(%s, 'bottom')" % json.dumps(window))
+                session.frames(2)
+                session.read(call % json.dumps(focus))
+                session.frames(2)
+                bar = session.read("controlBox(%s)" % json.dumps("titleBar:" + window))
+                got = session.read("controlBox(%s)" % json.dumps(focus))
+                if not bar or not got or got["y"] < bar["y"] + bar["height"] - 0.5 \
+                        or (how == "focused" and session.read("focused()") != focus):
+                    raise Failure("%s: %s, %s with the %s scrolled to its bottom, came under its title bar: %r, %r" % (
+                        where, focus, how, window, got, bar))
+            session.read("scrollControlTo(%s, 'bottom')" % json.dumps(window))
+            session.frames(2)
         if closed:
             # Where it is now, without scrolling it into view first (the title bar must already be there).
             point = session.read("controlPoint(%s)" % json.dumps(closer))
@@ -2461,7 +2477,8 @@ def step_title_bars(session, args):
                 if name == "bag" and session.read("controlPoint('bagItem:0')"):
                     (session.click if not metrics else session.tap)(session.read("controlPoint('bagItem:0')"))
                     session.wait(0.3)
-                title_bar_stays(session, window, closer, where, shut(name), mouse=not metrics)
+                title_bar_stays(session, window, closer, where, shut(name), mouse=not metrics,
+                                focus="settingPlacementRing" if name == "settings" else None)
             if metrics:
                 session.tap_control("quests")
                 session.until("%s: the quests window" % where, open_now("quests"), 4)
@@ -5635,8 +5652,11 @@ def step_announcement_place(session, args):
     and on a computer, three announcements at once (one long) with lines in the chat log stand over the chat log
     and the chat button, the newest lowest, none over another nor over the local player (its drawing, its name)
     nor over the HUD; a short one is a single small line. With the chat window open they stand over it. The box
-    is a polite live region, and a long announcement stays longer than a short one. Fed as the server's
-    SMSG_GM_CHAT (the server notices step has them sent by the server)."""
+    is a polite live region, and a long announcement stays longer than a short one. Crowded (three long ones with
+    the chat window open, on a phone sideways and upright with a trade request's card showing) they still cover
+    neither the local player nor the HUD nor the card: what does not fit beside the player is hidden (it is in the
+    chat history). Their place is worked out again only when what it depends on changes, not every frame. Fed as
+    the server's SMSG_GM_CHAT (the server notices step has them sent by the server)."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
@@ -5650,7 +5670,41 @@ def step_announcement_place(session, args):
         last = "%s %s" % (texts[-1], mark)
         session.until("the announcement %s on screen" % mark, lambda: any(a["text"] == last
                       for a in session.read("announcements()")), 3)
-        return [a for a in session.read("announcements()") if a["text"].endswith(mark)]
+        return [a for a in session.read("announcements()") if a["text"].endswith(mark) and a.get("shown", True)]
+
+    def clear_of_all(where, boxes, width, height):
+        """Each announcement shown is wholly on screen and covers neither the local player (its drawing, its
+        name), nor the HUD, nor a card over the map."""
+        drawn = session.read("beingDrawing(%d)" % me["id"])
+        named = session.read("player()").get("nameBox")
+        for box in boxes:
+            if box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > width + 0.5 or box["y"] + box["height"] > height + 0.5:
+                raise Failure("%s: an announcement is not wholly on screen: %r" % (where, box))
+            for what, other in (("the local player", drawn), ("the local player's name", named)):
+                if other and boxes_overlap(box, other):
+                    raise Failure("%s: an announcement covers %s: %r, %r" % (where, what, box, other))
+            for control in ("status", "coins", "minimap", "thumb", "partyList", "tradeRequestText", "tradeAccept"):
+                other = session.read("controlBox(%s)" % json.dumps(control))
+                if other and boxes_overlap(box, other):
+                    raise Failure("%s: an announcement covers the %s: %r, %r" % (where, control, box, other))
+
+    def crowded(where):
+        """Three long announcements with the chat window open: whatever shows covers nothing it must not."""
+        width, height = session.js("innerWidth"), session.js("innerHeight")
+        open_chat(session)
+        session.js("document.activeElement && document.activeElement.blur()")
+        shown = announce([LONG_ANNOUNCEMENT, LONG_ANNOUNCEMENT, LONG_ANNOUNCEMENT + " last"])
+        session.frames(3)
+        shown = [a for a in session.read("announcements()") if a["text"] in {x["text"] for x in shown} and a.get("shown", True)]
+        clear_of_all(where, [a["box"] for a in shown], width, height)
+        chat = session.read("controlBox('chatWindow')")
+        if any(a["box"]["y"] + a["box"]["height"] > chat["y"] + 0.5 for a in shown):
+            raise Failure("%s: an announcement covers the chat window: %r" % (where, [a["box"] for a in shown]))
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            session.screenshot(args.screenshots / ("announcements-%s-crowded.png" % where))
+        close_chat(session)
+        return len(shown)
 
     def check(where, chat_open=False):
         width, height = session.js("innerWidth"), session.js("innerHeight")
@@ -5699,16 +5753,7 @@ def step_announcement_place(session, args):
                 where, lowest, "chat window" if chat_open else "chat log", under))
         if not chat_open and boxes[-1]["height"] > 36:
             raise Failure("%s: a short announcement is not one small line: %r" % (where, boxes[-1]))
-        drawn = session.read("beingDrawing(%d)" % me["id"])
-        named = session.read("player()").get("nameBox")
-        for box in boxes:
-            for what, other in (("the local player", drawn), ("the local player's name", named)):
-                if other and boxes_overlap(box, other):
-                    raise Failure("%s: an announcement covers %s: %r, %r" % (where, what, box, other))
-            for control in ("status", "coins", "minimap", "thumb", "partyList"):
-                other = session.read("controlBox(%s)" % json.dumps(control))
-                if other and boxes_overlap(box, other):
-                    raise Failure("%s: an announcement covers the %s: %r, %r" % (where, control, box, other))
+        clear_of_all(where, boxes, width, height)
         if args.screenshots:
             args.screenshots.mkdir(parents=True, exist_ok=True)
             session.screenshot(args.screenshots / ("announcements-%s%s.png" % (where, "-chat" if chat_open else "")))
@@ -5728,6 +5773,32 @@ def step_announcement_place(session, args):
         check("phone", chat_open=True)
         close_chat(session)
         result.append("over the chat window while it is open")
+        # Crowded: sideways with the chat window open; upright with a trade request's card too.
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **SIDEWAYS)
+        session.until("the screen sideways", lambda: session.js("innerWidth") == SIDEWAYS["width"], 3)
+        count = crowded("sideways")
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.until("the phone's screen again", lambda: session.js("innerWidth") == PHONE["width"], 3)
+        feed(session, "SMSG_TRADE_REQUEST", {"char name": "Card test"})
+        session.until("the trade request's card", lambda: session.read("windows()")["tradeRequest"], 3)
+        try:
+            count_card = crowded("phone")
+        finally:
+            session.tap_control("tradeDecline")
+            session.until("the card to go", lambda: not session.read("windows()")["tradeRequest"], 3)
+        result.append("crowded with the chat open: %d shown sideways, %d upright under a card, none over the player, "
+                      "the HUD or the card" % (count, count_card))
+        # Worked out again only when what it depends on changes: a still screen does not lay it out every frame.
+        announce(["Still call"])
+        session.frames(5)
+        before = session.read("announcementPlacements()") if session.js(
+            "typeof window.webClient.announcementPlacements === 'function'") else None
+        session.wait(1.0)
+        placed = session.read("announcementPlacements()")
+        if before is None or placed - before > 2:
+            raise Failure("on a still screen the announcements were placed %r times in a second" % (
+                None if before is None else placed - before))
+        result.append("placed %d times in a still second" % (placed - before))
         live = session.read("controlAttribute('announcements', 'aria-live')")
         if live != "polite":
             raise Failure("the announcements are a live region %r, not a polite one" % live)
@@ -12014,9 +12085,11 @@ def step_keep_fighting(session, args):
     """Keep fighting whoever attacks you: when the monster the local player was attacking dies while another
     monster is hitting it, the local player attacks that one at once (the nearest of them), never another player
     that hits it; with the setting off it does nothing; a player standing idle and hit starts nothing; a walk ends
-    it as it ends the attack. The setting is a switch of the settings window, on by default. The monsters and the
-    blows are fed as the server's packets (a fake monster's death, its blows); the attack asked of the server for
-    them is the real packet."""
+    it as it ends the attack. Nothing either for a hit older than 5 s, with a dialog open, after a map change, or
+    for an attacker far from the player (the player never runs back to one it fled). The setting is a switch of
+    the settings window, on by default. The monsters and the blows are fed as the server's packets (a fake
+    monster's death, its blows, a dialog, a map change); the attack asked of the server for them is the real
+    packet."""
     clear_windows(session)
     close_chat(session)
     to_quiet_spot(session)                   # where the thumb button opens the me ring, which offers the settings
@@ -12026,16 +12099,18 @@ def step_keep_fighting(session, args):
             if session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))]
     far = [(me["x"] + dx, me["y"] + dy) for dx in range(-2, 3) for dy in range(-2, 3) if max(abs(dx), abs(dy)) == 2
            and session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))]
-    if len(near) < 2 or not far:
-        raise Failure("too few walkable tiles around the player at (%d, %d): %r, %r" % (me["x"], me["y"], near, far))
+    distant = [(me["x"] + dx, me["y"] + dy) for dx in range(-5, 6) for dy in range(-5, 6) if max(abs(dx), abs(dy)) == 5
+               and session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))]
+    if len(near) < 2 or not far or not distant:
+        raise Failure("too few walkable tiles around the player at (%d, %d): %r, %r, %r" % (me["x"], me["y"], near, far, distant))
     ids = (FAKE_MONSTER, FAKE_SECOND_MONSTER, FAKE_THIRD_MONSTER)
     attacking = lambda: session.read("player()")["attackingId"]
     being_by_id = lambda block: next((b for b in session.read("beings()") if b["id"] == block), None)
 
-    def monsters_around():
-        """Three fake monsters around the player: the first to attack, next to it; the second also next to it, the
-        third two tiles away."""
-        for block, (x, y) in zip(ids, near[:2] + far[:1]):
+    def monsters_around(second=None):
+        """Three fake monsters around the player: the first to attack, next to it; the second also next to it (or
+        on `second`), the third two tiles away."""
+        for block, (x, y) in zip(ids, [near[0], second or near[1], far[0]]):
             feed(session, "SMSG_BEING_VISIBLE", {"block id": block, "species": FAKE_MONSTER_SPECIES, "speed": 150,
                                                  "pos": pos1(x, y), "hp": 50, "max hp": 50})
         session.until("the fake monsters in view", lambda: all(being_by_id(b) for b in ids), 3)
@@ -12055,6 +12130,8 @@ def step_keep_fighting(session, args):
             session.read("goTo(%d, %d)" % (me["x"], me["y"]))
             session.until("the player back where the step began", lambda: (lambda p: (p["x"], p["y"]) == (me["x"], me["y"])
                           and not p["moving"])(session.read("player()")), 10)
+
+    changed_map = []
 
     def attack_first():
         attack_by_thumb(session, being_by_id(FAKE_MONSTER))
@@ -12113,6 +12190,46 @@ def step_keep_fighting(session, args):
         result.append("after a walk: nothing")
         gone()
 
+        # A hit older than 5 s: that monster is no attacker any more.
+        monsters_around()
+        hits(FAKE_SECOND_MONSTER)
+        attack_first()
+        session.wait(5.5)
+        dies(FAKE_MONSTER)
+        session.wait(1.0)
+        if attacking() is not None:
+            raise Failure("after a hit 6 s old, the attack went on to %r" % attacking())
+        result.append("a hit older than 5 s: nothing")
+        gone()
+
+        # A dialog open: nothing.
+        monsters_around()
+        attack_first()
+        hits(FAKE_SECOND_MONSTER)
+        npc = 0x7fffff00 + 14
+        feed(session, "SMSG_NPC_MESSAGE", {"block id": npc}, "A line in the middle of a fight.\0")
+        feed(session, "SMSG_NPC_CLOSE", {"block id": npc})
+        session.until("the fed dialog", lambda: session.read("dialog()")["open"], 3)
+        dies(FAKE_MONSTER)
+        session.wait(1.0)
+        if attacking() is not None or session.read("player()")["pendingAction"]:
+            raise Failure("with a dialog open, the attack went on to %r" % attacking())
+        session.tap_control("dialogButton:0")
+        session.until("the fed dialog closed", lambda: not session.read("dialog()")["open"], 3)
+        result.append("a dialog open: nothing")
+        gone()
+
+        # An attacker far from the player (5 tiles): nothing; the player does not run back to it.
+        monsters_around(second=distant[0])
+        hits(FAKE_SECOND_MONSTER)
+        attack_first()
+        dies(FAKE_MONSTER)
+        session.wait(1.0)
+        if attacking() is not None or session.read("player()")["pendingAction"]:
+            raise Failure("the attack went on to an attacker 5 tiles away: %r" % attacking())
+        result.append("an attacker 5 tiles away: nothing")
+        gone()
+
         # Off: nothing. The switch is in the settings window, on by default.
         session.read("forgetAttacker()")
         session.tap_control("settings")
@@ -12131,9 +12248,32 @@ def step_keep_fighting(session, args):
         if attacking() is not None:
             raise Failure("with the setting off, the attack went on to %r" % attacking())
         result.append("off: nothing")
+        gone()
+        session.js("window.webClient.setSetting('keepFighting', true)")
+
+        # A map change between the hit and the death: nothing. Last: the beings the map change took away come
+        # back with the page loaded again.
+        monsters_around()
+        attack_first()
+        hits(FAKE_SECOND_MONSTER)
+        session.js(fed_map_change(session.read("state()")["map"], me["x"], me["y"]))
+        changed_map.append(True)
+        session.until("the map change to take the fake monsters away", lambda: not being_by_id(FAKE_MONSTER), 5)
+        session.wait(0.5)
+        monsters_around()
+        attack_first()
+        dies(FAKE_MONSTER)
+        session.wait(1.0)
+        if attacking() is not None:
+            raise Failure("after a map change, a hit from before it made the attack go on to %r" % attacking())
+        result.append("after a map change: nothing")
     finally:
         gone()
         session.js("window.webClient.setSetting('keepFighting', true)")
+        if changed_map:
+            load_page_again(session)
+            login_slot(session)
+            log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
     if session.read("errors()"):
         raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
     return "; ".join(result)
