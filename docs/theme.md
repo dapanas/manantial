@@ -249,7 +249,7 @@ and `--panel-padding` a window's padding less its border picture, made of the va
 `--window-padding-top` and `--window-padding-side`, a window's padding at its top and sides, which its title bar
 spans to stay at the very top of the window while the rest scrolls (a window that differs sets its own); a theme
 leaves them alone. `--thumb-size`, `--ring-button-width` and `--ring-button-height` are the thumb button's and the ring
-buttons' sizes, part of the layout (the code places the ring buttons by them). The variables `--safe-top`, `--safe-bottom`, `--safe-left` and `--safe-right` (the phone's safe areas), `--hud-left`, `--hud-right` and `--hud-bottom` (how far the HUD keeps from the screen's edges, made of them), `--page-height` (a screen's height, which main.js makes up where the browser lays the page out shorter than the screen) and `--cards-top` (where the trade
+buttons' sizes, part of the layout (the code places the ring buttons by them). The variables `--safe-top`, `--safe-bottom`, `--safe-left` and `--safe-right` (the phone's safe areas), `--hud-left`, `--hud-right` and `--hud-bottom` (how far the HUD keeps from the screen's edges, made of them) and `--cards-top` (where the trade
 request and the party invitation go, which the code sets as the party list grows) are part of the layout, not of
 a theme.
 

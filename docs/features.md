@@ -655,13 +655,16 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   a notch takes more), the party
   list under the coins while in a party, all clear of a notch on either side,
   the shortcut bar, the chat button and the thumb button. The map is drawn edge to edge, under a phone's status
-  bar, notch and home indicator (`viewport-fit=cover`, and in the installed app a status bar over the map), while
+  bar, notch and home indicator (`viewport-fit=cover`; in the installed app the status bar, of style `default`, over
+  the map, which iOS blurs under it), while
   the HUD stays inside the safe area: the chat button and the thumb button 4 px above its bottom edge (10 px above the
   screen's where there is none), the shortcut bar and the chat log over them, every piece of the HUD and the
-  windows clear of a notch on either side. An iPhone's installed app that lays the page out shorter than its screen
-  (iOS 26: by the status bar's height, which left the bottom of the screen bare) has its screens take the whole
-  screen's height, read from the screen when Safari says it is the installed app and the page lacks at most
-  100 px of it. What the me ring offers (sit, bag, equipment, quests,
+  windows clear of a notch on either side. The screens are as tall as the layout viewport (`100dvh`, after `100%`);
+  no code makes a height up. The status bar style is `default`, not `black-translucent`: with that one an iPhone's
+  installed app (iOS 26) lays the page out a status bar short and leaves the bottom of the screen bare, and draws
+  nothing past it. An app installed with the old style keeps it until it is removed from the home screen and added
+  again. The theme color (the browser's bars) is the game file's `themeColor`, or else the page's background as the
+  theme leaves it. What the me ring offers (sit, bag, equipment, quests,
   settings, skills, the party window) is not a button of the HUD, on a touch screen and on a computer alike: the
   thumb button and its me ring reach it by finger, a right click on the local player with a mouse, and the keys
   open each window. In the mouse HUD the me ring also offers the keys window. The face on the thumb

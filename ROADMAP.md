@@ -150,6 +150,7 @@ that lifts the item and a finger that scrolls are told apart in a headless brows
 finger trembles, and one that wanders less than 10 px in its first 350 ms still lifts the item, which wants a
 check by hand: that a scroll begun slowly is not taken for a hold, and that a hold is not lost to a tremor). The
 safe areas on a real iPhone, in Safari and in the installed app: that the map reaches under the status bar and the
-home indicator, and that the bottom of an installed app laid out short (iOS 26), which the screens now fill, takes
-taps (simulated only: a window shorter than its screen and Safari's sign of the installed app). The blur iOS 26 lays
-under its status bar over a page is the system's, out of the page's reach.
+home indicator, and that with the status bar style `default` the installed app (iOS 26) fills the screen to its
+bottom and takes taps there (simulated only: the safe areas and Safari's sign of the installed app; an app installed
+with the old style must be removed from the home screen and added again). The blur iOS 26 lays under its status bar
+over a page is the system's, out of the page's reach.
