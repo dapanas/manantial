@@ -144,7 +144,11 @@ Where the client's map and the server's may still part (the client walks beings 
   name starts with it, and compares gids with their flip flags.
 
 Not checked: the attack animations specific to each weapon (bow, spear) on a player (a monster drawn with a
-player's sprites plays its `attack_bow`) and the pieces of the `misc1` and `misc2` equipment positions. On real devices: Right Ctrl with a number on a computer's browser (a page may take
+player's sprites plays its `attack_bow`) and the pieces of the `misc1` and `misc2` equipment positions. The equipment
+choice's differences are checked against facts fed to the client, not against what the server adds (its tables, not
+the client data, decide a stat); an item for the necklace or the second ring at once (positions 0x88) is followed by
+reading the server, not played. On real devices: a screen reader on the rows of the equipment choice, the item tip
+with a real mouse, and Right Ctrl with a number on a computer's browser (a page may take
 it, but a browser or a system could keep it), dragging with a touchpad, and dragging by finger on a tablet (a hold
 that lifts the item and a finger that scrolls are told apart in a headless browser's emulated touch only; a real
 finger trembles, and one that wanders less than 10 px in its first 350 ms still lifts the item, which wants a

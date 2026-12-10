@@ -1192,12 +1192,32 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   height they stand around a larger one, where the Mana client places them. A filled box shows the item's icon
   (the ammunition's with its amount); an empty one, a short name of its place on the body (`equipment.short.*`,
   which a game's texts may change for its language; the full name is what a screen reader hears). A two-handed weapon also shows, faded, in
-  the shield's box, as there. Tapping a filled box (the faded one too) opens the item card with "Unequip",
-  which also takes off the ammunition (the server answers `SMSG_PLAYER_UNEQUIP` with the ammunition's position;
-  before, nothing could take arrows off). Tapping an empty box opens the equipment choice under the boxes
-  (beside them, held sideways): every item carried and not worn that goes there, with its icon and name, equipped
-  with a tap, or a line that says nothing goes there; tapping the box again closes it. The Mana client has no such
-  list: there an item is dragged from the inventory, which a phone cannot do. An item of the bag dragged onto the
+  the shield's box, as there. Tapping any box, filled (the faded one too) or empty, opens its equipment choice
+  under the boxes (beside them, held sideways), on every screen; tapping the box again closes it. First what the
+  box holds, marked equipped, with its item facts that are numbers; then every item carried and not worn that goes
+  there, in the inventory's order, with its icon, its name and its **differences**: for each item fact that is a
+  number (attack, magic attack, critical chance, accuracy, evasion, attack speed, attack range, defence, magic
+  defence, critical defence, HP, maximum HP, mana, maximum mana, the six stats, and weight) and would change, a
+  chip with ▲ when it is better or ▼ when it is worse, the fact's name and the signed difference ("▲ Defense +3",
+  "▼ Weight +8"), in green and red besides (`--difference-better`, `--difference-worse`). More of a fact is
+  better, more weight is worse; a fact that would not change shows nothing ("Changes nothing" when none would).
+  The differences are against everything equipping the item would unequip, as tmwAthena's `pc_equipitem` decides
+  it (`js/equipment.js`, `takenOff`): the item in that slot; both a weapon and a shield for a two-handed weapon (the
+  row says what else comes off: "also takes off Wooden Shield"); nothing when nothing is there (an attack range
+  of 1, a bare hand's). An attack range counts the longest of what is worn, the others their sum; a value that is
+  not a whole number ("5+") is not compared. An item whose client data asks a level (`level`) above the local
+  player's is dimmed, with "Needs level N", and its button is unavailable; the server's other refusal, the
+  other gender's item, the client data does not tell, so that item is listed as any other and the server's
+  refusal names it. A row tapped is selected and shows its button under it: "Put on" and the item's name, or for
+  the one equipped "Take off" and its name (which also takes off the ammunition: the server answers
+  `SMSG_PLAYER_UNEQUIP` with the ammunition's position); either closes the choice. The client never says which
+  item is best. Each row's accessible name says its name, whether it is equipped, the level it lacks, each
+  difference in words ("better: Attack +5") and what else comes off; the arrow keys go from row to row, Enter
+  selects one and Tab reaches its button. The Mana client has no such list: there an item is dragged from the
+  inventory, which a phone cannot do, and its item popup shows an item's facts without comparing them. On a
+  computer, the pointer resting on an item of the bag for 350 ms shows its **item tip** beside it, never over it:
+  its name and, for an item that can be equipped and is not, the same differences; for any other item, its item
+  facts. A finger shows none. An item of the bag dragged onto the
   window is equipped (the server picks its slot), and an item dragged out of a box and let go outside the window
   is unequipped, as there; on a wide screen with room for both (taller than 500 px, or with a mouse) the bag
   stays open beside the window (the window on the left, the bag on the right) when either is opened while the
@@ -1212,8 +1232,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   unequip of an inventory slot waits for the server's answer, and a moment (350 ms) after it, before another
   request of that slot goes: a double tap asks once, where the second tap would be refused, or would take off
   what the first put on once the bag's button turned into "Unequip". A refusal (the item's level, the
-  character's gender) names the item. The item card's buttons take no tap for 300 ms after it opens, as the
-  player menu's; the card goes with the window that opened it (its ✕, `F4`, `O`, another outfit shown).
+  character's gender) names the item. The choice goes with the window (its ✕, `F4`), and the window opens again
+  with none.
 - Outfits (`O`, and the equipment window's "Outfits"), as the Mana client's outfit window: 15 outfits, one shown
   at a time (◀ and ▶ go round), each a list of items without repeats and its "Unequip first" (on for a new
   one). "Put on" (or Right Ctrl with `1` to `0`, `-`, `=`, `Backspace`, `Insert` or `Home`, for the outfits 1 to

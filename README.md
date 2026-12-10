@@ -98,7 +98,7 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/world.js` | Game state: beings and their clothing, floor items, bag, chat history; incoming packets and the player's actions |
 | `js/main.js` | Screens (login, character selection, character creation, game), drawing loop, touches, keys and interface (HUD, bag, shortcut bar, chat and its commands, speech bubbles, dialog, keys window) |
 | `js/shortcuts.js` | The places of the shortcut bar, the item each one holds, and how they are kept in the browser's storage |
-| `js/equipment.js` | The equipment slots as the equipment window shows them, the slot an item goes in, what fits a slot (from the Mana client's `inventoryhandler.cpp` and `equipmentwindow.cpp`) |
+| `js/equipment.js` | The equipment slots as the equipment window shows them, the slot an item goes in, what fits a slot (from the Mana client's `inventoryhandler.cpp` and `equipmentwindow.cpp`); what equipping an item takes off (as tmwAthena's `pc_equipitem`) and its differences |
 | `js/outfits.js` | The outfits, kept in the browser's storage per account and server, and which items one puts on (from the Mana client's `outfitwindow.cpp`) |
 | `js/ignored.js` | The players an account ignores, kept in the browser's storage |
 | `js/item-links.js` | Item names between square brackets turned into item links in a line sent (from the Mana client's `chattab.cpp`) |

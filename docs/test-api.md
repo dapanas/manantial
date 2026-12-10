@@ -194,15 +194,21 @@ controls are `placeChoice` (the line with its button) and `placeChoiceCancel`.
 For the equipment: `equipment()` gives whether the equipment window is `open`, its `boxes` in the order of
 `equipmentBox:N` (`slot`: `head`, `necklace`, `torso`, `gloves`, `weapon`, `shield`, `ring1`, `ring2`, `legs`, `feet`
 or `ammunition`; the `item` in it or 0, its `name`, the `amount` of the ammunition, and whether a two-handed weapon
-`blocked` it), the equipment `choice` (`open`, its `slot`, its `items` in the order of `equipmentChoice:N`:
-`inventorySlot`, `item` and `name`; and `none`, the line that says nothing fits, or `''`), the `preview` (`drawn`:
+`blocked` it), the equipment `choice` (`open`, its `slot`, its rows as `items` in the order of `equipmentChoice:N`:
+`inventorySlot`, `item`, `name`, whether it is the one `equipped` (with its `facts`' texts), `selected`, `dimmed`
+with the `reason` (a level not reached), its `differences` (`fact`, signed `difference`, `better`, `text`), the
+names of what else it takes off (`also`) and its accessible name (`label`); `none`, the line that says nothing (else)
+fits, or `''`; and the selected row's button, `action`: `open`, its `row`, `text`, `disabled`), the `preview` (`drawn`:
 its pixels are not an empty canvas's, and a `checksum` of them) and whether the bag shows `beside` it. `outfits()`
 gives whether the outfits window is `open`, the `number` shown, its `items` in the order of `outfitItem:N` (`item`,
 `name`, whether it is `carried` and `worn`), its `unequipFirst`, the `adding` list (`open`, its `items` in the order of
 `outfitAddItem:N`), the outfits `kept` in the browser's storage for this account (`number`, `items`,
 `unequipFirst`) and the `server` they are kept under; `forgetOutfits()` takes them all away. The item card's
-buttons are `itemCardAction:N` (Unequip, or "Take out of the outfit"). Controls: `equipment` (the HUD's button),
-`equipmentWindow`, `closeEquipment`, `equipmentPreview`, `equipmentOutfits`, `equipmentBag` and `outfitsBag` (the
+buttons are `itemCardAction:N` ("Take out of the outfit"). `itemTip()` gives the item tip: whether it is `open`, its
+`item` and `name`, the `differences` it shows (as the choice's) and the `facts` (texts) of an item it does not
+compare. `setItemFacts(id, {facts: [[attribute, value]…], weight})` gives an item other item facts and weight, as other
+client data would (`null` puts the data's back). Controls: `equipment` (the HUD's button),
+`equipmentWindow`, `closeEquipment`, `equipmentChoiceAction` (the selected row's Put on or Take off), `itemTip`, `equipmentPreview`, `equipmentOutfits`, `equipmentBag` and `outfitsBag` (the
 windows' "Bag", shown where the bag fits beside them), `outfitsWindow`, `closeOutfits`,
 `outfitPrevious`, `outfitNext`, `outfitUnequipFirst`, `outfitPutOn`, `outfitAdd`, `outfitTakeWorn`; `windows()` says
 whether `equipment` and `outfits` show. `player()` and, for players, `beings()` carry their `equipmentGlows`

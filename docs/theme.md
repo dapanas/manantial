@@ -86,6 +86,9 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--danger-on-overlay` | A shortcut whose item ran out | `#ff958a` |
 | `--danger-on-overlay-soft` | An error under the overlay's text | `#ffcbc5` |
 | `--price-unaffordable` | A price the player cannot pay (its shop row is dimmed) | `var(--danger)` |
+| `--difference-better` | A better difference (▲) in the equipment choice and the item tip: its text and its chip's edge (4.5:1 or more on its chip; the smoke test's `neutral look` and `equipment differences` steps measure it) | `#17602a` |
+| `--difference-worse` | A worse difference (▼): the same | `#a61f15` |
+| `--difference-better-surface`, `--difference-worse-surface` | Their chips, opaque, so the contrast does not hang on the panel or its texture | `color-mix(in srgb, var(--difference-better) 10%, var(--surface-raised))`, the same with `--difference-worse` |
 | `--success` | The agree button of a trade, "confirmed", a shop answer that went through (the button's background), the coins a sale floats ("+15") | `#2b7a3d` |
 | `--success-border` | A confirmed trade offer's border | `#67a674` |
 | `--success-surface` | A confirmed trade offer's background | `#ebf5ed` |
