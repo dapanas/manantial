@@ -16675,7 +16675,8 @@ def step_clean_hud(session, args):
     top right corner as far from the edge as the player card from the left one, level with it; the coins under the
     player card, nothing covering anything. The thumb
     button pressed again closes the me ring it opened. Its face looks at the camera whichever way the local player
-    faces."""
+    faces. With a mouse there is no thumb button: a right click on the local player opens the me ring, which offers
+    the keys window."""
     hud_free(session)
     into_the_open(session)
     session.read("forgetAttacker()")
@@ -16761,32 +16762,24 @@ def step_clean_hud(session, args):
             feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
             session.js("window.webClient.loseMapPackets([], [])")
 
-        # With a mouse: the thumb button says what it opens and where the keys are; the me ring offers the keys window.
+        # With a mouse: no thumb button; a right click on the local player opens the me ring, which offers the keys
+        # window.
         session.desktop(True)
         try:
-            session.until("the thumb button's action to be the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
-            # The button is looked at a few times a second: its title follows the mouse at its next look.
-            has_keys = lambda t: "?" in t and "F1" in t
-            title = ""
-            try:
-                title = session.until("the thumb button's title", lambda: (lambda t: has_keys(t) and t)(
-                    session.read("controlAttribute('thumb', 'title')") or ""), 2)
-            except Failure:
-                title = session.read("controlAttribute('thumb', 'title')") or ""
-            if not has_keys(title):
-                raise Failure("with a mouse the thumb button's title %r says nothing of the keys (? or F1)" % title)
-            session.click(session.read("controlPoint('thumb')"))
-            opened = session.until("the me ring by a click", lambda: (lambda r: r["open"] and r)(ring(session)), 3)
+            if session.read("controlPoint('thumb')"):
+                raise Failure("with a mouse the HUD shows the thumb button")
+            opened, _ = ring_by_mouse(session, "me", lambda: session.read("beingPoint(%d)" % me["id"]), "the local player")
             offered = [b["does"] for b in opened["buttons"]]
             if "keys" not in offered:
                 raise Failure("with a mouse the me ring offers %r, not the keys window" % offered)
-            session.wait(RING_DEAF_S)
             session.click(session.read("controlPoint('ringButton:%d')" % offered.index("keys")))
             session.until("the keys window from the me ring", lambda: window_open(session, "keys"), 3)
             press(session, "Escape")
-            result.append("with a mouse the thumb button's title names the keys and the me ring offers the keys window")
+            result.append("with a mouse no thumb button, and the me ring of a right click offers the keys window")
         finally:
             session.desktop(False)
+            if session.js("typeof window.webClient.pointerMode === 'function'") and session.read("pointerMode()") != "touch":
+                touch_again(session)
     finally:
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         close_ring(session)
@@ -17070,6 +17063,205 @@ def step_left_click(session, args):
         else:
             result.append("SKIP the click on an NPC: no --npc given")
     finally:
+        remove_fakes(session)
+        feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
+        session.desktop(False)
+        if session.js("typeof window.webClient.pointerMode === 'function'") and session.read("pointerMode()") != "touch":
+            touch_again(session)
+    return "; ".join(result)
+
+
+MENUS_SEEN = """(() => { window.smokeMenus = []; window.addEventListener('contextmenu', (e) => window.smokeMenus.push({
+  on: String(e.target.id || e.target.getAttribute('class') || e.target.tagName), prevented: e.defaultPrevented })); return true; })()"""
+
+
+def right_click(session, point):
+    """A click of the mouse's right button, for a computer's screen (see Session.desktop)."""
+    if not point:
+        raise Failure("nothing to right-click: the point is not on screen")
+    session.cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=point["x"], y=point["y"], button="none", buttons=0)
+    session.wait(0.05)
+    for kind in ("mousePressed", "mouseReleased"):
+        session.cdp.call("Input.dispatchMouseEvent", type=kind, x=point["x"], y=point["y"], button="right",
+                         buttons=2 if kind == "mousePressed" else 0, clickCount=1)
+        session.wait(0.05)
+
+
+def last_menu(session):
+    """The last context menu the page was asked for: where, and whether the page kept the browser's from showing."""
+    menus = session.js("window.smokeMenus || []")
+    return menus[-1] if menus else None
+
+
+def ring_by_mouse(session, kind, point_of, what):
+    """Right-clicks what point_of() gives, once the player stands still, and waits for the ring of `kind`. Returns
+    the ring and the point clicked."""
+    close_ring(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    camera_at_rest(session)
+    point = point_of()
+    right_click(session, point)
+    opened = session.until("a right click on %s to open its ring" % what,
+                           lambda: (lambda r: r["open"] and r["target"]["kind"] == kind and r)(ring(session)), 2)
+    return opened, point
+
+
+def by_the_pointer(session, opened, point, what, screen):
+    """A ring a right click opened: around the point clicked (or, near an edge, an arc from it, never far), every
+    button inside the screen, none over the point nor over another."""
+    boxes = ring_fits(session, opened, point, what, screen)
+    nearest = min(math.hypot(b["x"] + b["width"] / 2 - point["x"], b["y"] + b["height"] / 2 - point["y"]) for b in boxes)
+    if nearest > 160:
+        raise Failure("%s: the nearest ring button is %d px from the pointer" % (what, nearest))
+    return boxes
+
+
+def corner_tile(session, corner):
+    """A tile whose middle shows on the map near a corner of the screen ({x, y}), the map's canvas under it."""
+    me = session.read("player()")
+    best = None
+    for dx in range(-30, 31):
+        for dy in range(-20, 21):
+            point = session.read("tilePoint(%d, %d)" % (me["x"] + dx, me["y"] + dy))
+            if not point or point["x"] < 0 or point["y"] < 0:
+                continue
+            d = math.hypot(point["x"] - corner["x"], point["y"] - corner["y"])
+            if (best is None or d < best[0]) and session.js(
+                    "document.elementFromPoint(%d, %d) === document.getElementById('game-canvas')" % (point["x"], point["y"] - 14)):
+                best = (d, (me["x"] + dx, me["y"] + dy))
+    if not best or best[0] > 60:
+        raise Failure("no tile of the map shows near the screen's corner %r" % corner)
+    return best[1]
+
+
+def step_right_click(session, args):
+    """The mouse's right click opens the action ring by the pointer, as the Mana client's opens its menu of a being
+    (gui/viewport.cpp, Viewport::mousePressed; gui/popupmenu.cpp): on a monster, a floor item, another player and
+    an NPC their own rings (RING_OF; the NPC's with its one button, "Talk"), on the local player the me ring, with
+    the keys window. Around the point clicked, none of its buttons over it, inside the screen near a corner too;
+    nothing sent, no walk, the target as it was. Escape closes it, and so does a click elsewhere on the map, which
+    then does nothing else; a ring button clicked does its thing; Tab reaches its buttons and Enter presses one. The
+    browser's own menu is kept from showing over the map (and the ring on it), and only there: over the HUD and a
+    window it is the browser's."""
+    hud_free(session)
+    into_the_open(session)
+    if session.read("player()")["sitting"]:
+        press(session, "s")
+        session.until("the player to stand", lambda: not session.read("player()")["sitting"], 4)
+    result = []
+    item = 505
+    session.desktop(True)
+    screen = DESKTOP
+    try:
+        session.js(MENUS_SEEN)
+        session.read("pickTouchTarget(null)")
+        me = session.read("player()")
+        spots = free_tiles(session, me, 3)
+        fake_monster_at(session, *spots[0])
+        add_fake_player(session, *spots[1], "Ring test")
+        feed(session, "SMSG_ITEM_VISIBLE", {"block id": FAKE_ITEM, "name id": item, "x": spots[2][0], "y": spots[2][1], "amount": 1})
+        session.until("the fake beings in view", lambda: {FAKE_MONSTER, FAKE_PLAYER} <= {b["id"] for b in session.read("beings()")}, 3)
+        session.until("the fake player's name", lambda: any(b["id"] == FAKE_PLAYER and b["name"] for b in session.read("beings()")), 3)
+        points = {"monster": lambda: session.read("beingPoint(%d)" % FAKE_MONSTER),
+                  "player": lambda: session.read("beingPoint(%d)" % FAKE_PLAYER),
+                  "floorItem": lambda: session.read("tilePoint(%d, %d)" % spots[2]),
+                  "me": lambda: session.read("beingPoint(%d)" % me["id"])}
+        for kind in ("monster", "floorItem", "player", "me"):
+            before = quiet(session)
+            opened, point = ring_by_mouse(session, kind, points[kind], "the " + kind)
+            does = [b["does"] for b in opened["buttons"]]
+            wanted = RING_OF[kind] + (["keys"] if kind == "me" else [])
+            if kind == "me" and "skills" not in does:
+                wanted.remove("skills")
+            if does != wanted:
+                raise Failure("the %s's ring by a right click offers %r, not %r" % (kind, does, wanted))
+            by_the_pointer(session, opened, point, "the %s's ring by a right click" % kind, screen)
+            menu = last_menu(session)
+            if not menu or not menu["prevented"]:
+                raise Failure("a right click on the map let the browser's menu show: %r" % menu)
+            session.wait(0.3)
+            if quiet(session) != before or touch_target(session) is not None:
+                raise Failure("a right click on the %s sent %r or changed the target to %r" % (
+                    kind, {k: v - before[k] for k, v in quiet(session).items() if v != before[k]}, touch_target(session)))
+            press(session, "Escape")
+            session.until("Escape to close the ring", lambda: not ring(session)["open"], 2)
+        result.append("a right click opened the rings of a monster, a floor item, a player and the local player (with the "
+                      "keys window) around the pointer, nothing sent, the target kept; the browser's menu kept away")
+        # A click elsewhere on the map closes it and does nothing else; a ring button clicked does its thing.
+        opened, point = ring_by_mouse(session, "monster", points["monster"], "the monster")
+        right_click(session, session.read("controlPoint('ringButton:0')"))
+        menu = last_menu(session)
+        if not menu or not menu["prevented"]:
+            raise Failure("a right click on a ring button let the browser's menu show: %r" % menu)
+        if not ring(session)["open"]:
+            raise Failure("a right click on a ring button closed the ring")
+        far = next(p for p in map_points(session, 4) if all(math.hypot(p["x"] - b["x"] - b["width"] / 2, p["y"] - b["y"] - b["height"] / 2) > 90
+                                                         for b in [session.read("controlBox('ringButton:%d')" % i) for i in range(len(opened["buttons"]))]))
+        before = quiet(session)
+        session.click(far)
+        session.until("a click elsewhere to close the ring", lambda: not ring(session)["open"], 2)
+        session.wait(0.4)
+        if quiet(session) != before:
+            raise Failure("the click that closed the ring also sent %r" % {k: v - before[k] for k, v in quiet(session).items() if v != before[k]})
+        opened, point = ring_by_mouse(session, "player", points["player"], "the player")
+        session.click(session.read("controlPoint('ringButton:%d')" % ring_button(session, "look")))
+        session.until("the player menu from the ring's look", lambda: session.read("playerMenu()")["open"], 3)
+        session.wait(PLAYER_MENU_DEAF_S)
+        session.click(session.read("controlPoint('closePlayerMenu')"))
+        session.until("the player menu to close", lambda: not session.read("playerMenu()")["open"], 2)
+        result.append("a click elsewhere on the map closed it and did nothing else; a ring button clicked did its thing")
+        # By keyboard: Tab reaches the ring's buttons, Enter presses one.
+        opened, point = ring_by_mouse(session, "me", points["me"], "the local player")
+        bag = ring_button(session, "bag")
+        for _ in range(80):
+            press(session, "Tab")
+            if session.read("focused()") == "ringButton:%d" % bag:
+                break
+        else:
+            raise Failure("Tab never reached the me ring's bag button (the focus on %r)" % session.read("focused()"))
+        press(session, "Enter")
+        session.until("Enter on the ring's bag button to open the bag", lambda: window_open(session, "bag"), 3)
+        press(session, "Escape")
+        result.append("Tab reached the ring's buttons and Enter pressed one")
+        # Over the HUD and over a window, the browser's own menu.
+        for control in ("chat", "status"):
+            right_click(session, session.read("controlPoint(%s)" % json.dumps(control)))
+            menu = last_menu(session)
+            if not menu or menu["prevented"]:
+                raise Failure("a right click on the HUD's %s kept the browser's menu away: %r" % (control, menu))
+        press(session, "?")
+        session.until("the keys window", lambda: window_open(session, "keys"), 3)
+        right_click(session, session.read("controlPoint('keysWindow')"))
+        menu = last_menu(session)
+        if not menu or menu["prevented"]:
+            raise Failure("a right click on the keys window kept the browser's menu away: %r" % menu)
+        press(session, "Escape")
+        result.append("over the HUD and a window, the browser's own menu")
+        # Near the screen's corner, inside the screen and by the pointer.
+        remove_fakes(session)
+        corner = corner_tile(session, {"x": screen["width"] - 20, "y": screen["height"] - 30})
+        fake_monster_at(session, *corner)
+        session.until("the fake monster in the corner", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        opened, point = ring_by_mouse(session, "monster", points["monster"], "a monster in the screen's corner")
+        by_the_pointer(session, opened, point, "a ring in the screen's corner", screen)
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            session.screenshot(args.screenshots / "right-click-ring-corner.png")
+        press(session, "Escape")
+        result.append("in the screen's corner, inside it by the pointer")
+        if args.npc:
+            npc = find_being(session, args.npc)
+            opened, point = ring_by_mouse(session, "npc", lambda: session.read("beingPoint(%d)" % npc["id"]), "an NPC")
+            if [b["does"] for b in opened["buttons"]] != RING_OF["npc"]:
+                raise Failure("an NPC's ring by a right click offers %r" % [b["does"] for b in opened["buttons"]])
+            session.click(session.read("controlPoint('ringButton:0')"))
+            session.until("the NPC's dialog from its ring's talk", lambda: session.read("dialog()")["open"], 5)
+            clear_windows(session)
+            result.append("an NPC's ring: talk")
+        else:
+            result.append("SKIP the NPC's ring: no --npc given")
+    finally:
+        close_ring(session)
         remove_fakes(session)
         feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
         session.desktop(False)
@@ -21426,6 +21618,7 @@ STEPS = [
     Step("clean HUD", step_clean_hud, "hud windows"),
     Step("pointer mode", step_pointer_mode, "hud mouse keys"),
     Step("left click", step_left_click, "hud mouse beings items"),
+    Step("right click", step_right_click, "hud mouse beings items windows"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
