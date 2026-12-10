@@ -491,8 +491,10 @@ chance, accuracy, evasion, attack speed, attack range, defence, magic defence, c
 mana, maximum mana, the six stats, and weight), against everything equipping it would unequip, as the server
 decides it: the item in that equipment slot, a weapon and a shield both for a two-handed weapon, nothing when
 nothing is there (an attack range of 1, a bare hand's). Shown as the fact's name and its signed difference after
-▲ when it is **better** or ▼ when it is **worse**: more of a fact is better, more weight is worse. A fact that
-would not change has no difference. The client never says which item is best.
+▲ when it is **better** or ▼ when it is **worse**: more of a fact is better, more weight is worse. A value in
+percent ("10%") is compared with the others in percent, apart from the plain ones; a value that is no number
+("fast") is shown as it is, neither better nor worse, when it is not the same as what comes off. A fact that would
+not change has no difference. The client never says which item is best.
 _Avoid_: delta, comparison, upgrade, downgrade, stat change (stats are the character's), best
 
 ### Talking, trading and quests
@@ -1257,7 +1259,8 @@ _Avoid_: slot (that is the inventory's), cell, socket
 
 **Equipment choice**:
 The list an equipment box opens under the boxes (beside them on a phone held sideways), on every screen: first
-the item in that equipment slot, marked equipped, with its item facts that are numbers; then every item of the
+the item in that equipment slot, marked equipped, with its description and all its item facts (what it needs
+too), as its item card showed them; then every item of the
 inventory that goes in that slot, each with its icon, its name and its differences, and what else equipping it
 would unequip; or a line that says nothing carried goes there. An item whose client data asks a level above the
 local player's is listed dimmed, with that level. A row tapped is selected (the selection, as in the bag), and
