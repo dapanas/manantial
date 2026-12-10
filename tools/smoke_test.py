@@ -11149,14 +11149,33 @@ def close_equipment(session):
         session.until("the equipment window to close", lambda: not session.read("windows()").get("equipment"), 4)
 
 
+def open_choice(session, slot):
+    """Taps the box of an equipment slot (filled or empty) and returns its equipment choice, once it shows."""
+    choice = equipment_of(session)["choice"]
+    if choice["open"] and choice["slot"] == slot:
+        return choice
+    session.tap_control("equipmentBox:%d" % EQUIPMENT_BOXES.index(slot))
+    return session.until("the equipment choice of the %s" % slot, lambda: (lambda c: c["open"] and c["slot"] == slot and c)(
+        equipment_of(session)["choice"]), 3)
+
+
+def select_row(session, index):
+    """Taps a row of the equipment choice and waits for it to be selected, its button under it; returns the
+    choice."""
+    session.tap_control("equipmentChoice:%d" % index)
+    return session.until("the row %d of the equipment choice selected, with its button" % index, lambda: (lambda c: (
+        c["items"][index]["selected"] and c["action"]["open"] and c["action"]["row"] == index and c))(
+        equipment_of(session)["choice"]), 3)
+
+
 def choose_for(session, slot, item=None):
-    """Taps the empty box of an equipment slot and, in its equipment choice, the item (the first when None);
-    waits for the server to equip it. Returns the choice as the window gave it."""
+    """Taps the empty box of an equipment slot and, in its equipment choice, the item (the first when None), and
+    its Put on; waits for the server to equip it. Returns the choice as the window gave it."""
     if box(session, slot)["item"]:
         raise Failure("the %s box is not empty: %r" % (slot, box(session, slot)))
-    session.tap_control("equipmentBox:%d" % EQUIPMENT_BOXES.index(slot))
-    choice = session.until("the equipment choice of the %s" % slot, lambda: (lambda c: c["open"] and c["slot"] == slot and c)(
-        equipment_of(session)["choice"]), 3)
+    choice = open_choice(session, slot)
+    if any(listed["equipped"] for listed in choice["items"]):
+        raise Failure("the equipment choice of the empty %s lists an item equipped: %r" % (slot, choice["items"]))
     if not choice["items"]:
         raise Failure("the equipment choice of the %s lists nothing: %r" % (slot, choice))
     carried = {e["slot"]: e["item"] for e in session.read("inventory()")}
@@ -11167,34 +11186,46 @@ def choose_for(session, slot, item=None):
     index = 0 if item is None else next((i for i, e in enumerate(choice["items"]) if e["item"] == item), None)
     if index is None:
         raise Failure("the equipment choice of the %s does not list item %d: %r" % (slot, item, choice["items"]))
-    chosen = choice["items"][index]["item"]
-    session.tap_control("equipmentChoice:%d" % index)
-    session.until("the %s box to show item %d" % (slot, chosen), lambda: box(session, slot)["item"] == chosen, 5)
+    chosen = choice["items"][index]
+    selected = select_row(session, index)
+    wanted = session.read("text('equipment.putOn', %s)" % json.dumps({"name": chosen["name"]}))
+    if selected["action"]["text"] != wanted or selected["action"]["disabled"]:
+        raise Failure("the selected %s offers %r, not %r" % (chosen["name"], selected["action"], wanted))
+    equips = sent(session, "CMSG_PLAYER_EQUIP")
+    session.tap_control("equipmentChoiceAction")
+    session.until("the %s box to show item %d" % (slot, chosen["item"]), lambda: box(session, slot)["item"] == chosen["item"], 5)
+    if sent(session, "CMSG_PLAYER_EQUIP") != equips + 1:
+        raise Failure("Put on %s asked %d times to equip it" % (chosen["name"], sent(session, "CMSG_PLAYER_EQUIP") - equips))
     if equipment_of(session)["choice"]["open"]:
         raise Failure("the equipment choice stays open once an item of it was equipped")
     return choice
 
 
 def unequip_from_box(session, slot):
-    """Taps a filled box, checks the item card it opens and its Unequip, and waits for the box to empty."""
+    """Taps a filled box: its equipment choice lists what it holds first, marked equipped, whose button is Take
+    off; waits for the box to empty."""
     held = box(session, slot)
-    unequips = sent(session, "CMSG_PLAYER_UNEQUIP")
-    # The card's button takes no tap right after the card opens, as the player menu's: a second tap of the box
-    # coming down on it unequips nothing.
-    session.js("""(() => { document.querySelectorAll('#equipment-boxes .equipment-box')[%d].click();
-        document.querySelector('#item-card-actions button')?.click(); })()""" % EQUIPMENT_BOXES.index(slot))
-    card = session.until("the item card of the %s" % slot, lambda: (lambda c: c["open"] and c)(item_card(session)), 3)
-    session.wait(0.5)
-    if sent(session, "CMSG_PLAYER_UNEQUIP") != unequips or not box(session, slot)["item"]:
-        raise Failure("a tap on the item card's Unequip as the card opened unequipped the %s" % slot)
-    if card["id"] != held["item"]:
-        raise Failure("the %s box holds item %d and its card shows %r" % (slot, held["item"], card["id"]))
-    if card["buttons"] != [session.read("text('itemCard.unequip')")]:
-        raise Failure("the item card of an equipment box offers %r, not Unequip" % card["buttons"])
-    session.tap_control("itemCardAction:0")
-    session.until("the %s box to empty" % slot, lambda: not box(session, slot)["item"], 5)
+    choice = open_choice(session, slot)
+    first = choice["items"][0] if choice["items"] else {}
+    if not first.get("equipped") or first.get("item") != held["item"]:
+        raise Failure("the %s box holds item %d and its choice lists first %r" % (slot, held["item"], first))
+    if [e for e in choice["items"][1:] if e["equipped"]]:
+        raise Failure("the %s choice marks more than its first row equipped: %r" % (slot, choice["items"]))
     if item_card(session)["open"]:
-        raise Failure("the item card stays open after Unequip")
+        raise Failure("a filled box opened the item card: %r" % item_card(session))
+    unequips = sent(session, "CMSG_PLAYER_UNEQUIP")
+    selected = select_row(session, 0)
+    wanted = session.read("text('equipment.takeOff', %s)" % json.dumps({"name": first["name"]}))
+    if selected["action"]["text"] != wanted:
+        raise Failure("the %s equipped offers %r, not %r" % (slot, selected["action"]["text"], wanted))
+    if sent(session, "CMSG_PLAYER_UNEQUIP") != unequips:
+        raise Failure("selecting the %s equipped unequipped it" % slot)
+    session.tap_control("equipmentChoiceAction")
+    session.until("the %s box to empty" % slot, lambda: not box(session, slot)["item"], 5)
+    if sent(session, "CMSG_PLAYER_UNEQUIP") != unequips + 1:
+        raise Failure("Take off sent %d unequips" % (sent(session, "CMSG_PLAYER_UNEQUIP") - unequips))
+    if equipment_of(session)["choice"]["open"]:
+        raise Failure("the equipment choice stays open after Take off")
 
 
 def equipment_fits(session, what):
@@ -11438,8 +11469,8 @@ def bag_point(session, item):
 
 def step_equipment_window(session, args):
     """The equipment window, as the Mana client's: a box per equipment slot around the local player; an empty box
-    lists what fits it and equips it with a tap; a filled one opens the item card with Unequip, also the
-    ammunition's; a two-handed weapon shows in the shield's box too; it fits a phone, a phone held sideways and a
+    lists what fits it and equips the row selected with its Put on; a filled one lists what it holds first, with
+    Take off, also the ammunition's; a two-handed weapon shows in the shield's box too; it fits a phone, a phone held sideways and a
     computer, with long names; on a computer F4 opens it, the bag stays open beside it and an item dragged from the
     bag onto it is equipped, and one dragged out of a box is unequipped."""
     items = outfitter_items(args)
@@ -11491,7 +11522,7 @@ def step_equipment_window(session, args):
         raise Failure("unequipping the ammunition did not send one unequip")
     if any(e["item"] == items["ammunition"] and e["equipped"] for e in session.read("inventory()")):
         raise Failure("the inventory still has the ammunition equipped")
-    results.append("ammunition equipped from its box (%d) and unequipped from its item card" % carried_ammo)
+    results.append("ammunition equipped from its box (%d) and taken off from its equipment choice" % carried_ammo)
 
     # Every other slot the outfitter lends for.
     for slot in ("head", "necklace", "gloves", "ring1", "ring2", "legs", "feet"):
@@ -11524,7 +11555,7 @@ def step_equipment_window(session, args):
             session.js("window.webClient.stretchWindows(Math.round(innerHeight * 0.78))")
             session.frames(2)
             for n in range(len(equipment_of(session)["choice"]["items"])):
-                session.js("document.querySelectorAll('#equipment-choice-items button')[%d].scrollIntoView({block: 'nearest'})" % n)
+                session.js("document.querySelectorAll('#equipment-choice-items .equipment-choice-item')[%d].scrollIntoView({block: 'nearest'})" % n)
                 session.frames(1)
                 if not session.read("controlOnTop('equipmentChoice:%d')" % n):
                     raise Failure("%s: the equipment choice's item %d cannot be tapped" % (what, n))
@@ -11578,18 +11609,20 @@ def step_equipment_window(session, args):
         weapon = session.read("controlPoint('equipmentBox:%d')" % EQUIPMENT_BOXES.index("weapon"))
         mouse_drag(session, weapon, {"x": 720, "y": 120})
         session.until("the dagger dragged out of its box to be unequipped", lambda: not box(session, "weapon")["item"], 5)
-        # A card the window opened goes with it.
+        # A filled box clicked opens its choice, not the item card; the choice goes with the window.
         session.click(session.read("controlPoint('equipmentBox:%d')" % EQUIPMENT_BOXES.index("torso")))
-        session.until("the shirt's item card", lambda: item_card(session)["open"], 3)
+        session.until("the shirt's equipment choice", lambda: equipment_of(session)["choice"]["slot"] == "torso", 3)
+        if item_card(session)["open"]:
+            raise Failure("a click on the shirt's box opened the item card")
         press(session, "F4")
         session.until("F4 to close the equipment window", lambda: not session.read("windows()").get("equipment"), 3)
-        if item_card(session)["open"]:
-            raise Failure("F4 closed the equipment window and left its item card with Unequip")
         if not session.read("windows()")["bag"]:
             raise Failure("closing the equipment window closed the bag beside it")
         # Turned into a phone, the bag beside goes; turned back, nothing is left of it.
         press(session, "F4")
         session.until("the equipment window beside the bag", lambda: equipment_of(session)["beside"], 3)
+        if equipment_of(session)["choice"]["open"]:
+            raise Failure("the equipment window opened again with the choice it had when it closed")
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         session.until("the screen of a phone", lambda: session.js("innerWidth") == PHONE["width"], 3)
         session.frames(3)
@@ -11622,6 +11655,361 @@ def step_equipment_window(session, args):
     results.append("on a computer F4 opened it beside the bag; a dagger dragged in was equipped and dragged out unequipped")
     close_bag(session)
     close_equipment(session)
+    undress(session, args, items)
+    return "; ".join(results)
+
+
+# --- differences: the equipment choice and the item tip --------------------------------------------------------
+
+DIFFERENCE_SHIELD = 602      # the base data's Wooden Shield: fed to the inventory, worn, the shield no world lends
+DIFFERENCE_SLOT = 470        # the inventory slot it is fed in (beyond the real ones and the shop's fed cases)
+# The item facts and weights the step gives the lent weapons and the fed shield, so that every difference is known.
+DIFFERENCE_FACTS = {
+    "oneHanded": {"facts": [["attack", "15"], ["dex", "+2"]], "weight": 40},
+    "twoHanded": {"facts": [["attack", "20"], ["mattack", "-2"], ["attack-range", "5"]], "weight": 20},
+    "shield": {"facts": [["defense", "7"], ["agi", "-1"]], "weight": 60},
+}
+
+# Measures, in the page, each difference of the equipment choice against what is behind it: [{better, ratio}].
+DIFFERENCE_CONTRAST = r"""(() => {
+  const rgba = (text) => {
+    let m = text.match(/^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)/);
+    if (m) return [Number(m[1]) * 255, Number(m[2]) * 255, Number(m[3]) * 255, m[4] === undefined ? 1 : Number(m[4])];
+    m = text.match(/rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : [0, 0, 0, 0];
+  };
+  const over = (top, below) => [0, 1, 2].map((i) => top[i] * top[3] + below[i] * (1 - top[3])).concat(1);
+  const backdrop = (element) => {
+    const layers = [];
+    for (let e = element; e; e = e.parentElement) {
+      const c = rgba(getComputedStyle(e).backgroundColor);
+      if (c[3] > 0) layers.push(c);
+      if (c[3] >= 1) break;
+    }
+    let color = rgba(getComputedStyle(document.documentElement).backgroundColor);
+    if (color[3] < 1) color = [255, 255, 255, 1];
+    for (const layer of layers.reverse()) color = over(layer, color);
+    return color;
+  };
+  const luminance = (c) => {
+    const [r, g, b] = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  return [...document.querySelectorAll(%s)].map((chip) => {
+    const behind = backdrop(chip);
+    const text = over(rgba(getComputedStyle(chip).color), behind);
+    const [hi, lo] = [luminance(text), luminance(behind)].sort((a, b) => b - a);
+    return { better: chip.classList.contains('better'), ratio: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100 };
+  });
+})()"""
+
+
+def expected_differences(session, pairs):
+    """The differences the client must show for [(fact, signed difference)], in that order: each with whether it
+    is better (more of a fact, less weight) and its text, ▲ or ▼ before the fact's own text with its sign."""
+    shown = []
+    for fact, difference in pairs:
+        better = difference < 0 if fact == "weight" else difference > 0
+        key = "item.weight" if fact == "weight" else "item.fact." + fact
+        text = session.read("text(%s, %s)" % (json.dumps(key), json.dumps({"value": "%+d" % difference})))
+        shown.append({"fact": fact, "difference": difference, "better": better, "text": ("▲ " if better else "▼ ") + text})
+    return shown
+
+
+def choice_row(choice, item):
+    """The row of an item in the equipment choice that is not the one equipped, and its index."""
+    for index, row in enumerate(choice["items"]):
+        if row["item"] == item and not row["equipped"]:
+            return index, row
+    raise Failure("the equipment choice does not list item %d: %r" % (item, [r["item"] for r in choice["items"]]))
+
+
+def differences_of(row):
+    return [{key: d[key] for key in ("fact", "difference", "better", "text")} for d in row["differences"]]
+
+
+def says_differences(session, row, what):
+    """The row's accessible name holds its name and each difference in words (better or worse), and each
+    difference's text its ▲ or ▼ and its sign: none of it is told by color alone."""
+    for d in row["differences"]:
+        if not d["text"].startswith("▲ " if d["better"] else "▼ ") or ("%+d" % d["difference"]) not in d["text"]:
+            raise Failure("%s: the difference %r does not say ▲ or ▼ and its sign" % (what, d))
+        plain = d["text"][2:]
+        said = session.read("text(%s, %s)" % (json.dumps("equipment.better" if d["better"] else "equipment.worse"),
+                                              json.dumps({"difference": plain})))
+        if said not in row["label"]:
+            raise Failure("%s: the row's accessible name %r does not say %r" % (what, row["label"], said))
+    if row["name"] not in row["label"]:
+        raise Failure("%s: the row's accessible name %r does not name the item" % (what, row["label"]))
+
+
+def choice_fits(session, what):
+    """The equipment choice inside the equipment window: every row inside it and over no other, every difference
+    whole inside its row, every row and the selected row's button big enough for a finger and on top once
+    scrolled to; and the window as equipment_fits() wants it."""
+    window = session.read("controlBox('equipmentWindow')")
+    rows = equipment_of(session)["choice"]["items"]
+    seen = []
+    for n in range(len(rows)):
+        session.read("scrollToControl('equipmentChoice:%d')" % n)
+        session.frames(1)
+        there = session.read("controlBox('equipmentChoice:%d')" % n)
+        if not there or there["height"] < 43.9:
+            raise Failure("%s: the row %d of the equipment choice is %r" % (what, n, there))
+        if there["x"] < window["x"] - 0.5 or there["x"] + there["width"] > window["x"] + window["width"] + 0.5:
+            raise Failure("%s: the row %d sticks out of the window: %r in %r" % (what, n, there, window))
+        if not session.read("controlOnTop('equipmentChoice:%d')" % n):
+            raise Failure("%s: the row %d of the equipment choice cannot be tapped" % (what, n))
+    cut = json.loads(session.js("""JSON.stringify([...document.querySelectorAll('#equipment-choice-items .equipment-choice-item')]
+      .flatMap((row) => [...row.querySelectorAll('.difference, .equipment-choice-name, .equipment-choice-note')].filter((e) => {
+        const a = e.getBoundingClientRect(), b = row.getBoundingClientRect();
+        return e.scrollWidth > e.clientWidth + 0.5 || a.left < b.left - 0.5 || a.right > b.right + 0.5
+          || a.top < b.top - 0.5 || a.bottom > b.bottom + 0.5;
+      }).map((e) => e.textContent)))"""))
+    if cut:
+        raise Failure("%s: what the rows of the equipment choice show does not fit them: %s" % (what, cut[:4]))
+    if equipment_of(session)["choice"]["action"]["open"]:
+        session.read("scrollToControl('equipmentChoiceAction')")
+        session.frames(1)
+        action = session.read("controlBox('equipmentChoiceAction')")
+        if not action or action["height"] < 43.9 or not session.read("controlOnTop('equipmentChoiceAction')"):
+            raise Failure("%s: the selected row's button is %r, or covered" % (what, action))
+        if action["x"] < window["x"] - 0.5 or action["x"] + action["width"] > window["x"] + window["width"] + 0.5:
+            raise Failure("%s: the selected row's button sticks out of the window: %r" % (what, action))
+    session.js("document.getElementById('equipment').scrollTop = 0")
+    session.frames(1)
+    equipment_fits(session, what)
+
+
+def item_tip(session):
+    return session.read("itemTip()")
+
+
+def step_equipment_differences(session, args):
+    """Comparing when equipping: a box tapped lists what it holds first, marked equipped with its facts, then
+    every item carried that goes there, in the inventory's order, each with its differences against everything
+    equipping it would take off (nothing; a dagger; a dagger and a shield, for a bow), the weight's inverted, and
+    no word of a best one; an item whose data asks a level above the character's is dimmed with that level and
+    cannot be put on; a row selected and its Put on equip it, the equipped one's Take off unequips it; the arrow
+    keys go from row to row; every row's accessible name says its differences in words; the differences keep
+    4.5:1 on the window; on a computer, the pointer resting on an item of the bag shows its item tip with the
+    same differences (an item that is not equipment, its facts), and a phone shows none; it all fits a phone,
+    one held sideways and a computer, with a long name and a tall window. The facts are fed to the client."""
+    items = outfitter_items(args)
+    dress(session, args, items)
+    for entry in session.read("inventory()"):
+        if entry["equipped"] and entry["item"] != SHIRT:
+            wear(session, entry["item"], False)
+    dagger, bow = items["oneHanded"], items["twoHanded"]
+    fed = {dagger: DIFFERENCE_FACTS["oneHanded"], bow: DIFFERENCE_FACTS["twoHanded"],
+           DIFFERENCE_SHIELD: DIFFERENCE_FACTS["shield"]}
+    results = []
+    shield_fed = False
+    try:
+        for item, given in fed.items():
+            session.read("setItemFacts(%d, %s)" % (item, json.dumps(given)))
+        open_equipment(session)
+
+        # Nothing worn: each weapon against nothing, in the inventory's order.
+        choice = open_choice(session, "weapon")
+        carried = sorted((e["slot"], e["item"]) for e in session.read("inventory()") if e["item"] in (dagger, bow))
+        if [(r["inventorySlot"], r["item"]) for r in choice["items"]] != carried:
+            raise Failure("with no weapon worn the weapon's choice lists %r, not %r"
+                          % ([(r["inventorySlot"], r["item"]) for r in choice["items"]], carried))
+        wanted = {dagger: [("attack", 15), ("dex", 2), ("weight", 40)],
+                  bow: [("attack", 20), ("mattack", -2), ("attack-range", 4), ("weight", 20)]}
+        for item, pairs in wanted.items():
+            _, row = choice_row(choice, item)
+            if differences_of(row) != expected_differences(session, pairs):
+                raise Failure("against nothing, item %d shows %r, not %r" % (item, differences_of(row), expected_differences(session, pairs)))
+            if row["dimmed"] or row["also"]:
+                raise Failure("against nothing, item %d is dimmed or takes something else off: %r" % (item, row))
+            says_differences(session, row, "item %d against nothing" % item)
+        if choice["action"]["open"]:
+            raise Failure("the weapon's choice opened with a row selected: %r" % choice["action"])
+        results.append("against nothing: the dagger %s; the bow %s" % (
+            ", ".join(d["text"] for d in differences_of(choice_row(choice, dagger)[1])),
+            ", ".join(d["text"] for d in differences_of(choice_row(choice, bow)[1]))))
+
+        # The contrast of a better and a worse difference on the window.
+        ratios = session.js(DIFFERENCE_CONTRAST % json.dumps("#equipment-choice-items .difference"))
+        if {r["better"] for r in ratios} != {True, False} or min(r["ratio"] for r in ratios) < 4.5:
+            raise Failure("the differences on the window: %r (4.5:1 wanted, better and worse)" % ratios)
+        results.append("differences from %.2f:1 on the window" % min(r["ratio"] for r in ratios))
+
+        # The keys: the arrows go from row to row, Enter selects, Tab reaches the button.
+        session.desktop(True)
+        try:
+            choice = open_choice(session, "weapon")
+            session.read("focusControl('equipmentChoice:0')")
+            walks = sent(session, "CMSG_PLAYER_CHANGE_DEST")
+            press(session, "ArrowDown")
+            focused = lambda: session.js("[...document.querySelectorAll('#equipment-choice-items .equipment-choice-item')].indexOf(document.activeElement)")
+            if focused() != 1:
+                raise Failure("ArrowDown on the first row of the choice focused row %r" % focused())
+            session.wait(0.4)
+            if sent(session, "CMSG_PLAYER_CHANGE_DEST") != walks or session.read("player()")["moving"]:
+                raise Failure("ArrowDown on a row of the choice walked the character")
+            press(session, "ArrowUp")
+            if focused() != 0:
+                raise Failure("ArrowUp on the second row focused row %r" % focused())
+            press(session, "ArrowDown")
+            press(session, "Enter")
+            session.until("Enter to select the second row", lambda: (lambda c: c["items"][1]["selected"] and c["action"]["row"] == 1)(
+                equipment_of(session)["choice"]), 2)
+            press(session, "Tab")
+            if not session.js("document.activeElement === document.getElementById('equipment-choice-action')"):
+                raise Failure("Tab from the selected row does not reach its button")
+            press(session, "Escape")
+        finally:
+            session.desktop(False)
+        close_equipment(session)
+        open_equipment(session)
+        results.append("the arrows went from row to row, Enter selected, Tab reached Put on")
+
+        # Put on from the choice: the dagger.
+        choose_for(session, "weapon", dagger)
+        # A shield fed as worn beside it: the bow would take off both.
+        feed(session, "SMSG_PLAYER_INVENTORY_ADD", {"ioff2": DIFFERENCE_SLOT, "name id": DIFFERENCE_SHIELD, "amount": 1,
+                                                    "epos": 0x20, "identify": 1})
+        shield_fed = True
+        session.until("the fed shield carried", lambda: any(e["slot"] == DIFFERENCE_SLOT for e in session.read("inventory()")), 3)
+        feed(session, "SMSG_PLAYER_EQUIP", {"ioff2": DIFFERENCE_SLOT, "epos": 0x20, "ok": 1})
+        session.until("the fed shield worn", lambda: box(session, "shield")["item"] == DIFFERENCE_SHIELD, 3)
+        shield_name = box(session, "shield")["name"]
+        choice = open_choice(session, "weapon")
+        first = choice["items"][0]
+        own = [session.read("text('item.fact.attack', {value: '+15'})"), session.read("text('item.fact.dex', {value: '+2'})"),
+               session.read("text('item.weight', {value: 40})")]
+        if not first["equipped"] or first["item"] != dagger or first["facts"] != own or first["differences"]:
+            raise Failure("the weapon's choice lists first %r, not the dagger equipped with %r" % (first, own))
+        if session.read("text('bag.equipped')") not in first["label"]:
+            raise Failure("the equipped row's accessible name %r does not say it is equipped" % first["label"])
+        index, row = choice_row(choice, bow)
+        pairs = [("attack", 5), ("mattack", -2), ("attack-range", 4), ("defense", -7), ("agi", 1), ("dex", -2), ("weight", -80)]
+        if differences_of(row) != expected_differences(session, pairs):
+            raise Failure("the bow against the dagger and the shield shows %r, not %r" % (differences_of(row), expected_differences(session, pairs)))
+        if row["also"] != [shield_name]:
+            raise Failure("the bow says it also takes off %r, not the shield" % row["also"])
+        says_differences(session, row, "the bow against the dagger and the shield")
+        if shield_name not in row["label"]:
+            raise Failure("the bow's accessible name %r does not say the shield comes off too" % row["label"])
+        results.append("against the dagger and a shield the bow %s, and says the shield comes off"
+                       % ", ".join(d["text"] for d in differences_of(row)))
+        # The shield's box: the shield first, nothing else carried goes there.
+        choice = open_choice(session, "shield")
+        if [(r["item"], r["equipped"]) for r in choice["items"]] != [(DIFFERENCE_SHIELD, True)] or not choice["none"]:
+            raise Failure("the shield's choice is %r, not the shield worn and a line that nothing else goes there" % choice)
+
+        # A level the character does not have: dimmed, with it, and no Put on.
+        level = session.read("player()")["level"]
+        session.read("setItemFacts(%d, %s)" % (bow, json.dumps(dict(DIFFERENCE_FACTS["twoHanded"],
+            facts=DIFFERENCE_FACTS["twoHanded"]["facts"] + [["level", str(level + 1)]]))))
+        session.tap_control("equipmentBox:%d" % EQUIPMENT_BOXES.index("shield"))
+        session.until("the shield's choice closed", lambda: not equipment_of(session)["choice"]["open"], 3)
+        choice = open_choice(session, "weapon")
+        index, row = choice_row(choice, bow)
+        reason = session.read("text('item.fact.level', %s)" % json.dumps({"value": str(level + 1)}))
+        if not row["dimmed"] or row["reason"] != reason or reason not in row["label"]:
+            raise Failure("a bow that asks level %d, for a character of %d, is listed %r" % (level + 1, level, row))
+        selected = select_row(session, index)
+        if not selected["action"]["disabled"]:
+            raise Failure("the bow that asks a level above the character's can be put on: %r" % selected["action"])
+        session.read("setItemFacts(%d, %s)" % (bow, json.dumps(dict(DIFFERENCE_FACTS["twoHanded"],
+            facts=DIFFERENCE_FACTS["twoHanded"]["facts"] + [["level", str(level)]]))))
+        close_equipment(session)
+        open_equipment(session)
+        if choice_row(open_choice(session, "weapon"), bow)[1]["dimmed"]:
+            raise Failure("a bow that asks the character's own level is dimmed")
+        results.append("a bow asking level %d dimmed with %r and no Put on; asking %d, not" % (level + 1, reason, level))
+
+        # Long names and a tall window, the bow selected, on the three screens.
+        session.js("window.webClient.setItemText(%d, {name: %s})" % (bow, json.dumps("A " + "very " * 14 + "long bow")))
+        try:
+            def fits(what):
+                session.js("window.webClient.stretchWindows(Math.round(innerHeight * 0.78))")
+                session.frames(2)
+                choice = open_choice(session, "weapon")
+                index, _ = choice_row(choice, bow)
+                if not choice["items"][index]["selected"]:
+                    select_row(session, index)
+                choice_fits(session, what)
+            three_screens(session, args, fits, "equipment-differences")
+        finally:
+            session.read("stretchWindows(null)")
+            session.js("window.webClient.setItemText(%d, null)" % bow)
+        results.append("rows, differences and Put on fit a phone, sideways and a computer with a long name and a tall window")
+
+        # The item tip on a computer: the bow's differences, as the choice gives them; the slime's facts.
+        close_equipment(session)
+        open_equipment(session)
+        in_choice = differences_of(choice_row(open_choice(session, "weapon"), bow)[1])
+        close_equipment(session)
+        session.desktop(True)
+        try:
+            press(session, "F3")
+            session.until("the bag", lambda: session.read("windows()")["bag"], 3)
+            at = bag_point(session, bow)
+            hover(session, {"x": at["x"] + 1, "y": at["y"] + 1})
+            tip = session.until("the bow's item tip", lambda: (lambda t: t["open"] and t)(item_tip(session)), 3)
+            if tip["item"] != bow or tip["differences"] != in_choice:
+                raise Failure("the bow's item tip shows %r, not the choice's %r" % (tip, in_choice))
+            box_tip = session.read("controlBox('itemTip')")
+            slot = session.read("controlBox('bagItem:%d')" % next(i for i, e in enumerate(session.read("bag()")["items"]) if e["item"] == bow))
+            width, height = session.js("innerWidth"), session.js("innerHeight")
+            if boxes_overlap(box_tip, slot) or box_tip["x"] < 0 or box_tip["y"] < 0 \
+                    or box_tip["x"] + box_tip["width"] > width or box_tip["y"] + box_tip["height"] > height:
+                raise Failure("the item tip %r covers the bow's slot %r or leaves the screen" % (box_tip, slot))
+            slime = next(e["item"] for e in session.read("inventory()") if not e["equipment"] and not e["equipped"]
+                         and e["item"] != SHIRT)
+            hover(session, bag_point(session, slime))
+            tip = session.until("the slime's item tip", lambda: (lambda t: t["open"] and t["item"] == slime and t)(item_tip(session)), 3)
+            if tip["differences"] or tip["facts"] != session.read("itemFacts(%d)" % slime):
+                raise Failure("the item tip of an item that is not equipment shows %r" % tip)
+            hover(session, {"x": 5, "y": height - 5})
+            session.until("the item tip gone with the pointer", lambda: not item_tip(session)["open"], 3)
+            press(session, "F3")
+        finally:
+            session.desktop(False)
+        close_bag(session)
+        select_in_bag(session, bow)
+        session.wait(0.6)
+        if item_tip(session)["open"]:
+            raise Failure("a phone's tap on the bow in the bag showed the item tip")
+        close_bag(session)
+        results.append("on a computer the bow's item tip showed the choice's differences, the slime's its facts; a phone none")
+
+        # The fed shield goes; the bow put on from the choice, then taken off from its row.
+        feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": DIFFERENCE_SLOT, "amount": 1})
+        shield_fed = False
+        session.until("the fed shield gone", lambda: not box(session, "shield")["item"], 3)
+        open_equipment(session)
+        _, row = choice_row(open_choice(session, "weapon"), bow)
+        pairs = [("attack", 5), ("mattack", -2), ("attack-range", 4), ("dex", -2), ("weight", -20)]
+        if differences_of(row) != expected_differences(session, pairs) or row["also"]:
+            raise Failure("the bow against the dagger alone shows %r, not %r" % (row, expected_differences(session, pairs)))
+        session.tap_control("equipmentBox:%d" % EQUIPMENT_BOXES.index("weapon"))
+        session.until("the weapon's choice closed", lambda: not equipment_of(session)["choice"]["open"], 3)
+        unequip_from_box(session, "weapon")
+        choose_for(session, "weapon", bow)
+        if not box(session, "shield")["blocked"]:
+            raise Failure("the bow put on from the choice does not hold the shield's box")
+        choice = open_choice(session, "shield")
+        if not choice["items"] or choice["items"][0]["item"] != bow or not choice["items"][0]["equipped"]:
+            raise Failure("the shield's box held by the bow lists first %r" % choice["items"][:1])
+        unequip_from_box(session, "shield")
+        if box(session, "weapon")["item"]:
+            raise Failure("Take off in the shield's box left the bow in the weapon's")
+        results.append("the bow put on from its row and taken off from the shield's box")
+        if session.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    finally:
+        if shield_fed:
+            feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": DIFFERENCE_SLOT, "amount": 1})
+        for item in fed:
+            session.read("setItemFacts(%d, null)" % item)
+        close_bag(session)
+        close_equipment(session)
     undress(session, args, items)
     return "; ".join(results)
 
@@ -15622,6 +16010,17 @@ NEUTRAL_PROBE = r"""(async () => {
     const [hi, lo] = [luminance(text), luminance(behind)].sort((a, b) => b - a);
     contrast.push({ selector: `#dialog-text .text-code-${code}`, ratio: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100 });
   }
+  // A better and a worse difference, as a row of the equipment choice shows them: on the window.
+  for (const kind of ['better', 'worse']) {
+    const chip = document.createElement('span');
+    chip.className = `difference ${kind}`;
+    document.querySelector('#equipment-choice-items').append(chip);
+    const behind = backdrop(chip);
+    const text = over(rgba(getComputedStyle(chip).color), behind);
+    chip.remove();
+    const [hi, lo] = [luminance(text), luminance(behind)].sort((a, b) => b - a);
+    contrast.push({ selector: `#equipment-choice-items .difference.${kind}`, ratio: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100 });
+  }
   // No picture of a theme: no texture, no border picture, no border on the panels and the HUD pieces.
   const pictures = [];
   for (const name of ['bagWindow', 'keysWindow', 'settingsWindow', 'dialogWindow', 'status', 'minimap', 'chat', 'bag',
@@ -15812,7 +16211,7 @@ def step_neutral_look(session, args):
     game's theme sheet shows in the main controls of any screen (measured while hidden too), and the text of
     each main control keeps a contrast of at least 4.5:1 with what is behind it (translucent layers over the
     map are measured over the page background), and so does a run of a dialog's line in each of the ten text
-    code colors. No panel nor HUD piece has a texture, a border picture or a border, and a raised control's fill
+    code colors, and a better and a worse difference of the equipment choice. No panel nor HUD piece has a texture, a border picture or a border, and a raised control's fill
     goes under its border line."""
     url = args.url + ("&" if "?" in args.url else "?") + "theme=none"
     other = Session(args.cdp_port, url)
@@ -15896,7 +16295,8 @@ PICTURED_CONTROLS = (
 # 3:1 with every pixel.
 TEXTURE_TEXTS = {
     "--surface-texture": ("--surface", ["--text", "--text-secondary", "--text-muted", "--accent-strong", "--danger",
-                                        "--text-link", "--price-unaffordable"] + ["--text-code-%d" % n for n in range(10)]),
+                                        "--text-link", "--price-unaffordable", "--difference-better",
+                                        "--difference-worse"] + ["--text-code-%d" % n for n in range(10)]),
     "--surface-raised-texture": ("--surface-raised", ["--text", "--text-secondary", "--text-muted"]),
     "--hud-texture": ("--hud-surface", ["--text-on-hud"]),
 }
@@ -22965,6 +23365,7 @@ STEPS = [
     Step("twelve shortcuts", step_twelve_shortcuts, "items keys skills"),
     Step("place choice", step_place_choice, "items keys skills"),
     Step("equipment window", step_equipment_window, "equipment items windows keys", option="outfitter"),
+    Step("equipment differences", step_equipment_differences, "equipment items windows keys theme", option="outfitter"),
     Step("outfits", step_outfits, "equipment items keys", option="outfitter"),
     Step("touch dragging", step_touch_dragging, "equipment items windows"),
     Step("storage", step_storage, "storage items dialog", wants=("storage_chest", "banker", "unstorable_item")),
