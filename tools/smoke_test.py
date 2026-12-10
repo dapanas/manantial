@@ -16967,6 +16967,21 @@ def step_pointer_mode(session, args):
         mode_now(session, "mouse", "the mouse moved")
         touch_again(session)
         mode_now(session, "touch", "a tap after the mouse")
+        # A fan open beside the thumb button goes with it when the mouse takes over.
+        placement = session.read("settings()")["actionPlacement"]
+        session.js("window.webClient.setSetting('actionPlacement', 'fan')")
+        try:
+            fan = session.read("openRingAt(%s, true)" % json.dumps(c))
+            if not fan["open"] or fan["mode"] != "fan":
+                raise Failure("the me fan did not open: %r" % fan)
+            session.wait(MOUSE_AFTER_TOUCH_S)
+            hover(session, b)
+            mode_now(session, "mouse", "the mouse moved with a fan open")
+            if ring(session)["open"]:
+                raise Failure("the mouse HUD kept the fan beside the thumb button it hides")
+            touch_again(session)
+        finally:
+            session.js("window.webClient.setSetting('actionPlacement', %s)" % json.dumps(placement))
         hover(session, a)                        # where the mouse already was: the browser telling it again
         session.wait(0.2)
         mode_now(session, "touch", "the mouse's pointer told again where it rests, after a tap")
@@ -17414,6 +17429,11 @@ def step_key_badges(session, args):
         bare = map_points(session, 1)[0]
         hover(session, bare)
         session.frames(2)
+        # The keys reach a screen reader too, whatever the setting: aria-keyshortcuts.
+        for name, key in KEYED_HUD.items():
+            told = session.read("controlAttribute(%s, 'aria-keyshortcuts')" % json.dumps(name))
+            if told != ("Enter" if key == "keys.enter" else key):
+                raise Failure("the %s's aria-keyshortcuts is %r" % (name, told))
         boxes_before = {name: session.read("controlBox(%s)" % json.dumps(name)) for name in KEYED_HUD}
         if shown_badges(session):
             raise Failure("on mouse hover, with nothing under the pointer, key badges show: %r" % sorted(shown_badges(session)))
@@ -17449,6 +17469,8 @@ def step_key_badges(session, args):
         session.js("document.activeElement && document.activeElement.blur()")
         opened, _ = ring_by_mouse(session, "me", lambda: session.read("beingPoint(%d)" % me["id"]), "the local player")
         bag = ring_button(session, "bag")
+        if session.read("controlAttribute('ringButton:%d', 'aria-keyshortcuts')" % bag) != "F3":
+            raise Failure("the me ring's bag says %r as its aria-keyshortcuts" % session.read("controlAttribute('ringButton:%d', 'aria-keyshortcuts')" % bag))
         hover(session, session.read("controlPoint('ringButton:%d')" % bag))
         session.frames(2)
         badges_fit(session, {"ringButton:%d" % bag: "F3"}, "the pointer on the me ring's bag", DESKTOP)
@@ -17542,8 +17564,13 @@ def tip_fits(session, name, text, key, what, screen, away):
         raise Failure("the HUD tip of %s lies under the pointer" % what)
     if box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > screen["width"] + 0.5 or box["y"] + box["height"] > screen["height"] + 0.5:
         raise Failure("the HUD tip of %s is outside the screen: %r" % (what, box))
+    described = session.read("controlAttribute(%s, 'aria-describedby')" % json.dumps(name))
+    if described != "hud-tip":
+        raise Failure("the HUD tip of %s does not describe it to a screen reader (aria-describedby %r)" % (what, described))
     hover(session, away)
     session.until("the HUD tip of %s to go with the pointer" % what, lambda: not hud_tip(session)["open"], 2)
+    if session.read("controlAttribute(%s, 'aria-describedby')" % json.dumps(name)):
+        raise Failure("the HUD tip of %s gone, the button is still described by it" % what)
 
 
 def step_hud_tips(session, args):
@@ -17635,6 +17662,259 @@ def step_hud_tips(session, args):
         raise Failure("a tap brought up a HUD tip: %r" % hud_tip(session))
     press(session, "Escape")
     result.append("none by finger")
+    return "; ".join(result)
+
+
+MAC_USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 (KHTML, like Gecko) "
+                  "Chrome/126.0.0.0 Safari/537.36")
+
+
+def ctrl_click(session, point):
+    """Left Ctrl pressed and, at once, a click of the mouse's main button with it held, then both let go."""
+    session.cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=point["x"], y=point["y"], button="none", buttons=0)
+    session.wait(0.05)
+    session.key("Control", True, MODIFIERS["Control"])
+    for kind in ("mousePressed", "mouseReleased"):
+        session.cdp.call("Input.dispatchMouseEvent", type=kind, x=point["x"], y=point["y"], button="left",
+                         buttons=1 if kind == "mousePressed" else 0, clickCount=1, modifiers=MODIFIERS["Control"])
+    session.key("Control", False)
+
+
+def step_mac_ctrl_click(session, args):
+    """On a Mac, Ctrl and a click is the right click (the browser's own menu comes with it): it opens the action ring
+    and never acts, the Ctrl pressed for it attacking nothing. Left Ctrl held alone still attacks there, and on any
+    other computer Left Ctrl with a click attacks, as the Mana client's attack key does."""
+    hud_free(session)
+    into_the_open(session)
+    result = []
+    me = session.read("player()")
+    spot = free_ground_near(session, me, (2, 3))
+    attacking = lambda before: session.read("player()").get("pendingAction") == "attack" \
+        or sent(session, "CMSG_PLAYER_CHANGE_ACT") > before["CMSG_PLAYER_CHANGE_ACT"]
+    try:
+        session.desktop(True)
+        fake_monster_at(session, *spot)
+        session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        camera_at_rest(session)
+        before = quiet(session)
+        ctrl_click(session, session.read("beingPoint(%d)" % FAKE_MONSTER))
+        session.until("Left Ctrl and a click to attack, not on a Mac", lambda: attacking(before), 3)
+        if ring(session)["open"]:
+            raise Failure("not on a Mac, Ctrl and a click opened a ring")
+        press(session, "Shift")
+        session.until("no target", lambda: touch_target(session) is None, 3)
+        result.append("elsewhere Ctrl and a click attacked")
+        remove_fakes(session)
+        session.desktop(False)
+        session.cdp.call("Emulation.setUserAgentOverride", userAgent=MAC_USER_AGENT, platform="MacIntel")
+        load_page_again(session)
+        log_in(session, args.user, os.environ["SMOKE_PASSWORD"], args.character)
+        in_view(session)
+        session.desktop(True)
+        hud_free(session)
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+        spot = free_ground_near(session, session.read("player()"), (2, 3))
+        fake_monster_at(session, *spot)
+        session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        camera_at_rest(session)
+        session.read("pickTouchTarget(null)")
+        before = quiet(session)
+        ctrl_click(session, session.read("beingPoint(%d)" % FAKE_MONSTER))
+        session.until("Ctrl and a click on a Mac to open the monster's ring",
+                      lambda: (lambda r: r["open"] and r["target"]["kind"] == "monster")(ring(session)), 2)
+        session.wait(1.0)
+        if quiet(session) != before or session.read("player()").get("pendingAction") or touch_target(session):
+            raise Failure("on a Mac Ctrl and a click acted: sent %r, pending %r, target %r" % (
+                {k: v - before[k] for k, v in quiet(session).items() if v != before[k]},
+                session.read("player()").get("pendingAction"), touch_target(session)))
+        press(session, "Escape")
+        result.append("on a Mac Ctrl and a click opened the ring and did nothing else")
+        before = quiet(session)
+        session.key("Control", True, MODIFIERS["Control"])
+        try:
+            session.until("Left Ctrl held alone on a Mac to attack", lambda: attacking(before), 3)
+        finally:
+            session.key("Control", False)
+        press(session, "Shift")
+        result.append("Left Ctrl held alone attacked there")
+    finally:
+        remove_fakes(session)
+        close_ring(session)
+        session.desktop(False)
+        session.cdp.call("Emulation.setUserAgentOverride", userAgent=PHONE_USER_AGENT, platform="iPhone")
+        load_page_again(session)
+        log_in(session, args.user, os.environ["SMOKE_PASSWORD"], args.character)
+        in_view(session)
+    return "; ".join(result)
+
+
+def ring_shape(session, opened):
+    """The ring's buttons relative to the point they go around, rounded: what tells one layout from another."""
+    centre = ring(session)["centre"]
+    boxes = [session.read("controlBox('ringButton:%d')" % i) for i in range(len(opened["buttons"]))]
+    if not centre or not all(boxes):
+        return None
+    return tuple((round(b["x"] - centre["x"]), round(b["y"] - centre["y"])) for b in boxes)
+
+
+def step_ring_in_a_corner(session, args):
+    """A ring near a corner of the screen keeps the layout it opened with while its target walks a step one way and
+    back (no other arc, no jump), worked out once rather than at every frame, its buttons inside the screen. On a
+    phone and sideways, by finger."""
+    hud_free(session)
+    into_the_open(session)
+    if session.read("player()")["sitting"]:
+        press(session, "s")
+        session.until("the player to stand", lambda: not session.read("player()")["sitting"], 4)
+    result = []
+    try:
+        for name, metrics in (("phone", PHONE), ("sideways", SIDEWAYS)):
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
+            session.wait(0.6)
+            hud_free(session)
+            corner = {"x": metrics["width"] - 36, "y": metrics["height"] - 140}
+            x, y = corner_tile(session, corner)
+            fake_monster_at(session, x, y)
+            session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+            opened = open_ring_on(session, "monster", FAKE_MONSTER, lambda: session.read("beingPoint(%d)" % FAKE_MONSTER))
+            session.wait(0.3)
+            if "searches" not in ring(session):
+                raise Failure("the test API's ring() does not say how many times its layout was searched for (searches)")
+            shapes = {ring_shape(session, opened)}
+            for step in range(4):
+                there = (x - 1, y) if step % 2 == 0 else (x, y)
+                here = (x, y) if step % 2 == 0 else (x - 1, y)
+                feed(session, "SMSG_BEING_MOVE", {"block id": FAKE_MONSTER, "species": FAKE_MONSTER_SPECIES, "speed": 150,
+                                                  "pos2": pos2(here[0], here[1], there[0], there[1]), "hp": 50, "max hp": 50})
+                for _ in range(6):
+                    session.wait(0.08)
+                    if not ring(session)["open"]:
+                        raise Failure("%s: the ring closed while its target walked" % name)
+                    shape = ring_shape(session, opened)
+                    if shape:
+                        shapes.add(shape)
+                    ring_fits(session, opened, None, "%s: the ring of a walking target in a corner" % name, metrics)
+            searched = ring(session)["searches"]
+            if len(shapes) > 2 or searched > 2:
+                raise Failure("%s: the ring in a corner took %d layouts while its target walked, searched for %d times"
+                              % (name, len(shapes), searched))
+            if args.screenshots:
+                args.screenshots.mkdir(parents=True, exist_ok=True)
+                session.screenshot(args.screenshots / ("ring-in-a-corner-%s.png" % name))
+            close_ring(session)
+            remove_fakes(session)
+            result.append("%s: %d layout(s), searched for %d time(s)" % (name, len(shapes), searched))
+    finally:
+        close_ring(session)
+        remove_fakes(session)
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+    return "; ".join(result)
+
+
+def right_click_does_nothing(session, what, me):
+    """A right click on the local player and on a monster beside it opens nothing and sends nothing."""
+    before = quiet(session)
+    for point in (session.read("beingPoint(%d)" % me["id"]), session.read("beingPoint(%d)" % FAKE_MONSTER)):
+        right_click(session, point)
+        session.wait(0.4)
+        if ring(session)["open"]:
+            raise Failure("with %s open a right click opened a ring: %r" % (what, ring(session)["target"]))
+    if quiet(session) != before:
+        raise Failure("with %s open a right click sent %r" % (what, {k: v - before[k] for k, v in quiet(session).items() if v != before[k]}))
+
+
+TRADE_FED = ["CMSG_TRADE_REQUEST", "CMSG_TRADE_RESPONSE", "CMSG_TRADE_CANCEL_REQUEST", "CMSG_TRADE_ITEM_ADD_REQUEST",
+             "CMSG_TRADE_ADD_COMPLETE", "CMSG_TRADE_OK"]
+
+
+def step_right_click_refused(session, args):
+    """A right click while a dialog, a shop or a trade is open (when the player cannot act) opens no ring and sends
+    nothing, on the local player as on a monster; and a mouse's press on a monster that then drags over the ground
+    attacks it and never guides the player where the pointer went."""
+    hud_free(session)
+    into_the_open(session)
+    result = []
+    session.desktop(True)
+    try:
+        me = session.read("player()")
+        if args.npc:
+            npc = find_being(session, args.npc)
+            me = session.read("player()")
+            fake_monster_at(session, *free_ground_near(session, me, (2, 3)))
+            camera_at_rest(session)
+            session.click(session.read("beingPoint(%d)" % npc["id"]))
+            session.until("the NPC's dialog", lambda: session.read("dialog()")["open"], 5)
+            right_click_does_nothing(session, "a dialog", me)
+            close_dialog(session)
+            remove_fakes(session)
+            result.append("a dialog")
+        else:
+            result.append("SKIP the dialog: no --npc given")
+        if args.shopkeeper:
+            keeper = find_being(session, args.shopkeeper)
+            me = session.read("player()")
+            fake_monster_at(session, *free_ground_near(session, me, (2, 3)))
+            camera_at_rest(session)
+            session.click(session.read("beingPoint(%d)" % keeper["id"]))
+            session.until("the shop", lambda: session.read("windows()").get("shop"), 6)
+            right_click_does_nothing(session, "a shop", me)
+            press(session, "Escape")
+            session.until("the shop to close", lambda: not session.read("windows()").get("shop"), 4)
+            remove_fakes(session)
+            result.append("a shop")
+        else:
+            result.append("SKIP the shop: no --shopkeeper given")
+        # A trade, fed: the server hears none of it.
+        me = session.read("player()")
+        session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(TRADE_FED))
+        try:
+            fake_monster_at(session, *free_ground_near(session, me, (2, 3)))
+            feed(session, "SMSG_TRADE_REQUEST", {"char name": "Ring trader"})
+            session.until("the trade request", lambda: session.read("windows()")["tradeRequest"], 3)
+            session.click(session.read("controlPoint('tradeAccept')"))
+            feed(session, "SMSG_TRADE_RESPONSE", {"type": 3})
+            session.until("the trade window", lambda: session.read("windows()")["trade"], 3)
+            right_click_does_nothing(session, "a trade", me)
+            feed(session, "SMSG_TRADE_CANCEL", {})
+            session.until("the trade to end", lambda: not session.read("windows()")["trade"], 4)
+            result.append("a trade (fed)")
+        finally:
+            session.js("window.webClient.loseMapPackets([], [])")
+            remove_fakes(session)
+        # A press on a monster next to the player, dragged over the ground: an attack, no guiding.
+        hud_free(session)
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+        me = session.read("player()")
+        near = free_ground_near(session, me, (1,))
+        far = free_ground_near(session, me, (5, 6))
+        if not near or not far:
+            raise Skip("no free ground 1 and 5 tiles from the player")
+        fake_monster_at(session, *near)
+        session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        camera_at_rest(session)
+        start = session.read("beingPoint(%d)" % FAKE_MONSTER)
+        end = session.read("tilePoint(%d, %d)" % far)
+        session.cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=start["x"], y=start["y"], button="none", buttons=0)
+        session.cdp.call("Input.dispatchMouseEvent", type="mousePressed", x=start["x"], y=start["y"], button="left", buttons=1, clickCount=1)
+        for i in range(1, 9):
+            session.wait(0.1)
+            session.cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=start["x"] + (end["x"] - start["x"]) * i / 8,
+                             y=start["y"] + (end["y"] - start["y"]) * i / 8, button="left", buttons=1)
+        session.cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=end["x"], y=end["y"], button="left", buttons=0, clickCount=1)
+        session.wait(1.5)
+        here = session.read("player()")
+        if max(abs(here["x"] - far[0]), abs(here["y"] - far[1])) < max(abs(me["x"] - far[0]), abs(me["y"] - far[1])):
+            raise Failure("a press on a monster dragged over the ground walked the player towards %r: from %r to %r"
+                          % (far, (me["x"], me["y"]), (here["x"], here["y"])))
+        if here.get("attackingId") != FAKE_MONSTER and here.get("pendingAction") != "attack":
+            raise Failure("a press on a monster dragged away did not attack it: %r" % here.get("attackingId"))
+        press(session, "Shift")
+        result.append("a press on a monster dragged over the ground attacked it and walked nowhere")
+    finally:
+        remove_fakes(session)
+        session.desktop(False)
+        if session.read("pointerMode()") != "touch":
+            touch_again(session)
     return "; ".join(result)
 
 
@@ -21989,6 +22269,9 @@ STEPS = [
     Step("right click", step_right_click, "hud mouse beings items windows"),
     Step("key badges", step_key_badges, "hud mouse windows keys"),
     Step("HUD tips", step_hud_tips, "hud mouse windows party"),
+    Step("right click refused", step_right_click_refused, "hud mouse beings dialog items trade", wants=("npc", "shopkeeper")),
+    Step("Mac Ctrl click", step_mac_ctrl_click, "hud mouse beings keys"),
+    Step("ring in a corner", step_ring_in_a_corner, "hud beings"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
