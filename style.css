@@ -207,6 +207,10 @@
   /* a window's padding at its sides and foot: a border picture takes its place (as much of it as it is wide, down
      to 6 px left between it and what the window holds), so that what the window holds keeps its room */
   --panel-padding: max(6px, 16px - var(--panel-border-width));
+  /* a window's padding at its top and at its sides, which its title bar spans to stay at its very top while the
+     rest scrolls (not part of a theme: each window that differs sets its own) */
+  --window-padding-top: max(6px, 14px - var(--panel-border-width));
+  --window-padding-side: var(--panel-padding);
   font: var(--font-weight-body) var(--font-size-body)/var(--line-height-body) var(--font-body);
   color: var(--text);
 }
@@ -1164,7 +1168,7 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
   bottom: calc(10px + var(--safe-bottom));
   max-width: 560px;
   margin: 0 auto;
-  padding: max(6px, 14px - var(--panel-border-width)) var(--panel-padding) var(--panel-padding);
+  padding: var(--window-padding-top) var(--window-padding-side) var(--panel-padding);
   border-radius: var(--radius-large);
   background: var(--panel-fill);
   box-shadow: var(--shadow);
@@ -1172,11 +1176,25 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
   -webkit-user-select: text;
 }
 
+/* The title bar (a window's name, its ✕ and what a window keeps beside them) stays at the top of the window
+   while what is under it scrolls, on the window's own background, from edge to edge of it: the ✕ is always in
+   reach. main.js (setUpTitleBars) keeps what is scrolled into view from going under it. */
+:is(#bag, #shop, #trade, #storage, .window, #item-card) > header {
+  position: sticky;
+  top: calc(-1 * var(--window-padding-top));
+  z-index: 1;
+  margin: calc(-1 * var(--window-padding-top)) calc(-1 * var(--window-padding-side)) 0;
+  padding: var(--window-padding-top) var(--window-padding-side) 0;
+  background: var(--panel-fill);
+}
+
 #dialog-speaker { font-family: var(--font-title); font-weight: var(--font-weight-title); }
 #dialog-speaker, #bag h2, #shop h2, .window h2 { margin: 0 0 6px; font-size: var(--font-size-title); color: var(--accent-strong); }
 
 /* --- bag --- */
 #bag, #shop { user-select: none; -webkit-user-select: none; }
+/* Taller than the screen (a phone held sideways, a long description), the bag scrolls under its title bar. */
+#bag { max-height: calc(100% - 20px - var(--safe-top) - var(--safe-bottom)); overflow: hidden auto; overscroll-behavior: contain; }
 #bag header, #shop header { display: flex; justify-content: space-between; align-items: center; }
 #close-bag, #close-shop { min-height: 44px; margin: -8px -8px 0 0; padding: 0 14px; background: none; color: var(--text); }
 #bag-empty { margin: 4px 0 8px; color: var(--text-muted); }
@@ -1291,8 +1309,9 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 #skills-tabs button { flex: none; min-height: 40px; padding: 0 12px; background: var(--raised-fill); color: var(--text);
   border: 2px solid var(--border); font-size: 14px; white-space: nowrap; }
 #skills-tabs button[aria-selected="true"] { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
-/* The window keeps its points, its raise and its spells in view: the list of skills scrolls between them. */
-#skills { display: flex; flex-direction: column; overflow: hidden; }
+/* The window keeps its points, its raise and its spells in view: the list of skills scrolls between them. Where
+   even that does not fit (a short screen, a game's long texts), the window scrolls under its title bar. */
+#skills { display: flex; flex-direction: column; overflow: hidden auto; }
 #skills > * { flex: none; }
 #skills-empty { margin: 4px 0 8px; color: var(--text-muted); }
 #skills-list { display: grid; align-content: start; gap: 6px; flex: 0 1 auto; min-height: 58px; overflow: auto; padding: 2px; }
@@ -1623,7 +1642,7 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 }
 /* A phone held sideways: the list takes what height is left. */
 @media (max-height: 500px) and (min-width: 700px) {
-  #shop { padding-top: max(4px, 8px - var(--panel-border-width)); }
+  #shop { --window-padding-top: max(4px, 8px - var(--panel-border-width)); }
   #shop-modes { margin-bottom: 4px; }
   #shop-modes button { min-height: 44px; }
   #shop-slots { max-height: none; min-height: 60px; flex: 1 1 auto; }
@@ -1662,7 +1681,9 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
   max-width: 420px;
   max-height: calc(100% - 24px - var(--safe-top) - var(--safe-bottom));
   margin: 0 auto;
-  padding: max(6px, 12px - var(--panel-border-width)) max(6px, 16px - var(--panel-border-width)) max(6px, 16px - var(--panel-border-width));
+  --window-padding-top: max(6px, 12px - var(--panel-border-width));
+  --window-padding-side: max(6px, 16px - var(--panel-border-width));
+  padding: var(--window-padding-top) var(--window-padding-side) var(--window-padding-side);
   overflow: auto;
   overscroll-behavior: contain;
   border-radius: var(--radius-large);

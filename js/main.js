@@ -5073,6 +5073,17 @@ function openWindow(id, draw) {
   draw();
 }
 
+/** The title bars stay at the top of their windows while the rest scrolls under them (style.css): what is
+ *  scrolled into view (a field that takes the focus, a key's choice) comes under the title bar, not behind it. */
+function setUpTitleBars() {
+  const bars = document.querySelectorAll(':is(#bag, #shop, #trade, #storage, .window, #item-card) > header');
+  if (typeof ResizeObserver !== 'function') return;
+  const observer = new ResizeObserver(() => {
+    for (const bar of bars) bar.parentElement.style.scrollPaddingTop = `${bar.offsetHeight}px`;
+  });
+  for (const bar of bars) observer.observe(bar);
+}
+
 function setUpStatus() {
   $('player-card').addEventListener('click', () => { if (world && !panelInTheWay()) openWindow('status', drawStatus); });
   $('close-status').addEventListener('click', () => { $('status').hidden = true; updateButtons(); });
@@ -8939,6 +8950,7 @@ function init() {
   setUpDeathCard();
   setUpActions();
   setUpStatus();
+  setUpTitleBars();
   setUpSkills();
   setUpQuests();
   setUpVersion();
