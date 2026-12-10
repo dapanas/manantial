@@ -5777,6 +5777,26 @@ def step_announcement_place(session, args):
         session.cdp.call("Emulation.setDeviceMetricsOverride", **SIDEWAYS)
         session.until("the screen sideways", lambda: session.js("innerWidth") == SIDEWAYS["width"], 3)
         count = crowded("sideways")
+        # Short ones upright with the chat open, where there is little room under the local player: each is as
+        # wide as its line, so those that end short of the player stand beside it.
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.until("the phone's screen again", lambda: session.js("innerWidth") == PHONE["width"], 3)
+        open_chat(session)
+        session.js("document.activeElement && document.activeElement.blur()")
+        words = ["%s%d" % (token()[:2], n) for n in range(3)]     # each a short line of its own (no long mark)
+        for word in words:
+            feed(session, "SMSG_GM_CHAT", {}, word)
+        session.until("the short announcements", lambda: any(a["text"] == words[-1] for a in session.read("announcements()")), 3)
+        session.frames(3)
+        short = [a for a in session.read("announcements()") if a["text"] in words and a["shown"]]
+        clear_of_all("phone, short ones", [a["box"] for a in short], PHONE["width"], PHONE["height"])
+        drawn = session.read("beingDrawing(%d)" % me["id"])
+        widest = max(a["box"]["x"] + a["box"]["width"] for a in short) if short else 0
+        if drawn and drawn["x"] > widest + 10 and len(short) < 3:
+            raise Failure("upright with the chat open, short announcements that end short of the player (at %.0f) are "
+                          "out of sight: %r" % (drawn["x"], [(a["text"], a["shown"]) for a in session.read("announcements()")]))
+        short_note = "player at %.0f, lines to %.0f" % (drawn["x"] if drawn else -1, widest)
+        close_chat(session)
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         session.until("the phone's screen again", lambda: session.js("innerWidth") == PHONE["width"], 3)
         feed(session, "SMSG_TRADE_REQUEST", {"char name": "Card test"})
@@ -5786,8 +5806,8 @@ def step_announcement_place(session, args):
         finally:
             session.tap_control("tradeDecline")
             session.until("the card to go", lambda: not session.read("windows()")["tradeRequest"], 3)
-        result.append("crowded with the chat open: %d shown sideways, %d upright under a card, none over the player, "
-                      "the HUD or the card" % (count, count_card))
+        result.append("crowded with the chat open: %d shown sideways (short ones upright: %s), %d upright under a card, "
+                      "none over the player, the HUD or the card" % (count, "%d, %s" % (len(short), short_note), count_card))
         # Worked out again only when what it depends on changes: a still screen does not lay it out every frame.
         announce(["Still call"])
         session.frames(5)
@@ -12099,8 +12119,10 @@ def step_keep_fighting(session, args):
             if session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))]
     far = [(me["x"] + dx, me["y"] + dy) for dx in range(-2, 3) for dy in range(-2, 3) if max(abs(dx), abs(dy)) == 2
            and session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))]
-    distant = [(me["x"] + dx, me["y"] + dy) for dx in range(-5, 6) for dy in range(-5, 6) if max(abs(dx), abs(dy)) == 5
-               and session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))]
+    # Far: 3 tiles beyond what the weapon reaches (keep fighting goes no farther than 2).
+    away = me["attackRange"] + 3
+    distant = [(me["x"] + dx, me["y"] + dy) for dx in range(-away, away + 1) for dy in range(-away, away + 1)
+               if max(abs(dx), abs(dy)) == away and session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))]
     if len(near) < 2 or not far or not distant:
         raise Failure("too few walkable tiles around the player at (%d, %d): %r, %r, %r" % (me["x"], me["y"], near, far, distant))
     ids = (FAKE_MONSTER, FAKE_SECOND_MONSTER, FAKE_THIRD_MONSTER)
@@ -12221,15 +12243,15 @@ def step_keep_fighting(session, args):
         result.append("a dialog open: nothing")
         gone()
 
-        # An attacker far from the player (5 tiles): nothing; the player does not run back to it.
+        # An attacker far from the player (its attack range and 3 tiles): nothing; it does not run back to it.
         monsters_around(second=distant[0])
         hits(FAKE_SECOND_MONSTER)
         attack_first()
         dies(FAKE_MONSTER)
         session.wait(1.0)
         if attacking() is not None or session.read("player()")["pendingAction"]:
-            raise Failure("the attack went on to an attacker 5 tiles away: %r" % attacking())
-        result.append("an attacker 5 tiles away: nothing")
+            raise Failure("the attack went on to an attacker %d tiles away: %r" % (away, attacking()))
+        result.append("an attacker %d tiles away: nothing" % away)
         gone()
 
         # Off: nothing. The switch is in the settings window, on by default.
@@ -12258,6 +12280,7 @@ def step_keep_fighting(session, args):
         monsters_around()
         attack_first()
         hits(FAKE_SECOND_MONSTER)
+        struck = time.time()
         session.js(fed_map_change(session.read("state()")["map"], me["x"], me["y"]))
         changed_map.append(True)
         session.until("the map change to take the fake monsters away", lambda: not being_by_id(FAKE_MONSTER), 5)
@@ -12268,10 +12291,14 @@ def step_keep_fighting(session, args):
         monsters_around()
         attack_first()
         dies(FAKE_MONSTER)
+        since = time.time() - struck
         session.wait(1.0)
         if attacking() is not None:
             raise Failure("after a map change, a hit from before it made the attack go on to %r" % attacking())
-        result.append("after a map change: nothing")
+        if since > 4:
+            raise Skip("%s; after a map change the death came %.1f s after the hit, too late to tell the map change "
+                       "from the 5 s a hit counts" % ("; ".join(result), since))
+        result.append("after a map change: nothing (the hit %.1f s before the death)" % since)
     finally:
         gone()
         session.js("window.webClient.setSetting('keepFighting', true)")
