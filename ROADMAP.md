@@ -63,10 +63,8 @@ Without these a game built on the base data cannot be played whole.
   (`being.cpp` `updateName`); here nothing marks it. Choosing a gender is not the client's to offer: the
   protocol has no field for it at character creation and the server ignores a new account's; a script of the
   game gives it.
-- **The HUD, the next stages.** With a mouse: the left click as the Mana client's (done) and the right click
-  opening the action ring beside the pointer, with no thumb button; the keys of the ring buttons shown on their
-  icons while the keys window is open, on the pointer's rest, or always (a setting). Then the settings and the
-  feedback items asked for. More for the rings: "Follow" a player (neither client has it), a friend list, "name
+- **The HUD, the next stages.** The mouse HUD is done (the pointer mode, the left and right clicks, key badges
+  and HUD tips). Next the settings and the feedback items asked for. More for the rings: "Follow" a player (neither client has it), a friend list, "name
   to chat", a profile beyond the player menu. A joystick on screen, which would bring back the fan's sense.
 - **Game controller** (`joystick.cpp`), to explore after the phone's ring and fan of shortcuts, which a
   controller would reuse (the right stick choosing in the ring). Browsers read it through the Gamepad API (Safari on

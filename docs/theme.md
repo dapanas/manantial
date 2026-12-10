@@ -116,6 +116,9 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--text-shadow` | The shadow of text over the map | `0 1px 1px color-mix(in srgb, var(--outline) 60%, transparent)` |
 | `--action` | The edge of the thumb button while it attacks, and of an action ring's "Attack" | `var(--accent)` |
 | `--action-pick-up` | The same while it picks up, and of a ring's "Pick up" | `var(--success)` |
+| `--key-badge-surface` | A key badge (the key of a HUD button or a me ring's, over it) and the key in a HUD tip: opaque enough to read over any HUD piece and its texture | `color-mix(in srgb, var(--overlay) 92%, transparent)` |
+| `--key-badge-text` | Its text | `var(--text-on-overlay)` |
+| `--key-badge-border` | Its edge | `color-mix(in srgb, var(--text-on-overlay) 55%, transparent)` |
 | `--hud-disc-border` | The edge of the thumb button and of the ring buttons' discs (round, so without the border picture) | `color-mix(in srgb, var(--text-on-overlay) 45%, transparent)` |
 | `--hp` | The HP bar: the local player's, a monster's, a party member's in the party list | `#c93c3c` |
 | `--mp` | The MP bar of the player card (a lighter blue than the Mana client's `#1a66e6`: 6.4:1 on `--overlay`, 3.5:1 on the bar's own track) | `#5b9bf5` |

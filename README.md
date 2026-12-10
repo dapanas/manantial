@@ -1,7 +1,8 @@
 # manantial
 
 A web client for tmwAthena servers, designed for phones first: ordinary text fields (the phone's keyboard appears
-by itself), an HTML interface and buttons made for fingers, and the Mana client's keys on a computer. It speaks
+by itself), an HTML interface and buttons made for fingers, and on a computer the Mana client's keys and clicks
+(the HUD follows the pointer used last: a finger's or a mouse's). It speaks
 the tmwAthena protocol with the same server and the same client data (`.tmx` maps, XML sprites) as the Mana
 client, from a browser, with nothing to install.
 
@@ -108,7 +109,7 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/particles.js` | Particle engine |
 | `js/news.js` | The news: where it is read from, reading it within limits, its rows, which links may be opened, and what the browser remembers of it |
 | `js/text-codes.js` | The text codes of a script's text or a chat line (colors, bold, links, key names), read into runs |
-| `js/hud-actions.js` | What the touch screen offers: a target's ring buttons and what the thumb button does now |
+| `js/hud-actions.js` | What the HUD offers: a target's ring buttons (by finger or a right click) and what the thumb button does now |
 | `js/hud-icons.js` | The client's own HUD icons (line drawings: the ring's and the thumb button's, the coins, the shop's), which a game's pictures replace |
 | `js/theme.js` | The theme variables the drawing on the canvas reads, read again when a game's theme loads |
 | `style.css` | The page's look: the theme variables (the neutral look) and every rule, which takes its colors from them |

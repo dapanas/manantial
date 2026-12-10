@@ -556,6 +556,16 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   `shownLook` in `js/world.js`). Not applied: a replacement of the body (`race`), of amulets and rings (they have
   no layer) and those that face a diagonal (beings here face four ways). The replacements reach the client in
   the item index (`"r"`).
+- The pointer mode, touch HUD or mouse HUD, follows the pointer used last, at once and either way: a finger's or a
+  pen's press gives the touch HUD (the thumb button, taps, holds), a mouse's press or a mouse that moves the mouse
+  HUD (no thumb button, and no room kept for it: the chat button, the shortcut bar and the chat log keep the left
+  corner whatever the thumb button's side; the left click as the Mana client's; the right click's action ring). The
+  keyboard changes nothing. A browser tells a still mouse again where it rests when what lies under it changes:
+  a mouse event where the mouse was last seen is no move, and nor is one within half a second of a touch, so a
+  laptop with a touch screen used by finger keeps the touch HUD. The page starts with the HUD of the screen's
+  main pointer (the mouse HUD where it is a mouse or a touchpad, or there is no touch pointer) and takes it again
+  whenever the device's pointers change. The me ring offers the keys window in the mouse HUD, wherever there is a
+  keyboard otherwise.
 - Walking by tapping the ground, or by holding the finger (or the mouse button) down on it: the character goes
   toward where the finger is and follows it.
 - Tap actions, on a touch screen (a finger or a pen), as the Mana client's click: one tap on a monster attacks it
@@ -605,8 +615,25 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   read and decoded when the game file is), fading in and growing from 85% in 0.12 s; none moves, and it takes taps
   from its first frame; without the animation where the device asks for reduced motion. As a setting ("Actions on a target": "Around it" or "By the thumb"; the game
   file gives the default), the ring buttons go in an arc beside the thumb button instead, above the bottom row of
-  buttons: the action fan. What a real device must show and a headless browser cannot: a double tap on a phone neither zooms the page nor presses a ring button, a hold shows no menu or magnifier of the system, and the animation is smooth there. A mouse acts at once, as the Mana client's click: on an NPC it talks, on a monster it
-  attacks, on a player it opens the player menu, on a floor item it picks it up (its own ring is for later).
+  buttons: the action fan. What a real device must show and a headless browser cannot: a double tap on a phone neither zooms the page nor presses a ring button, a hold shows no menu or magnifier of the system, and the animation is smooth there. Near a corner of the screen, where no arc of the least radius fits, the arc
+  goes a quarter or half a turn towards the middle of the screen (or turned up to 45° from it), a little farther
+  out at each try (up to 160 px more), before the whole ring slides over the point.
+- The left click, in the mouse HUD, as the Mana client's (`gui/viewport.cpp`, `Viewport::mousePressed`): on a
+  monster it attacks it (the monster becomes the target), on an NPC it talks to it, on a floor item it picks it up
+  (the floor item becomes the target), on the ground (the local player's tile too) it walks there; on another
+  player it makes it the target and does nothing else, as a first tap does: nothing sent, no player menu (its
+  ring's "Look" opens that). The Mana client walks up to the player and attacks it, which tmwAthena refuses
+  outside PvP.
+- The right click, in the mouse HUD, opens the action ring of what lies under the pointer, as the Mana client's
+  menu of a being (`gui/popupmenu.cpp`): a monster's, a floor item's, another player's, an NPC's (its one button,
+  "Talk": a right click never acts by itself) and, on the local player, the me ring (also while dead), always as a
+  ring around the point clicked, never the fan, with only the pointer clear in its middle. Nothing is sent, nobody
+  walks, the target stays. Escape, a click elsewhere on the map (which does nothing else) or on any other control
+  closes it; its buttons are clicked, or reached with Tab and pressed with Enter. The hover card goes while a ring
+  shows. The browser's own menu is kept from showing over the map and over that ring, and only there: over the
+  HUD, the windows and the chat it is the browser's (the shortcut bar's places keep theirs away, as before, for a
+  phone's long touch). A pen's second button opens the ring as well. A Mac's Ctrl + click is not a right click
+  here (Left Ctrl is the attack key).
 - The HUD, clean: the player card at the top left with the coins under it (the coins' HUD icon, in `--highlight`
   where it is the client's, and the figure as the shop writes it), the minimap in the top right corner as
   far from the screen's edge as the player card from the left one and level with it (8 px, or the safe area where
@@ -614,9 +641,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   list under the coins while in a party, all clear of a notch on either side,
   the shortcut bar, the chat button and the thumb button. What the me ring offers (sit, bag, equipment, quests,
   settings, skills, the party window) is not a button of the HUD, on a touch screen and on a computer alike: the
-  thumb button and its me ring reach it by finger or click, and the keys open each window. With a mouse the
-  thumb button's title says what it opens and that `?` or `F1` list the keys, and the me ring also offers the keys
-  window. The face on the thumb
+  thumb button and its me ring reach it by finger, a right click on the local player with a mouse, and the keys
+  open each window. In the mouse HUD the me ring also offers the keys window. The face on the thumb
   button is drawn from a copy of the local player's look standing and facing the camera, whichever way it faces.
 - The thumb button, in a bottom corner of the screen (the right one; the left one with the setting "Thumb button",
   whose default the game file gives), 64 px round, does the most likely thing now and shows its HUD icon and
@@ -663,6 +689,24 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   (its answer came after it moved on) first walks there; one more than 3 tiles off is put there at once. A path
   that comes back through the tile the being is on (a walk stopped once the server had stepped past it) is walked
   from there, without the step ahead and back.
+- Key badges: the key that does what a button does, as the keys window lists it, shown over the button as a small
+  badge of plain text in its own theme variables (`--key-badge-surface`, `--key-badge-text`, `--key-badge-border`),
+  readable over any HUD piece and its texture: `F2` on the player card (at its bottom right, clear of the stat
+  points badge), `F6` on the minimap (inside its corner, which clips what goes past its edge), `Enter` on the chat
+  button and the send button, `F11` on the party list, on the me ring's buttons `S` (sit or stand), `F3`, `F4`,
+  `F5`, `F2`, `F11`, `F9` and `F1`, and on the thumb button the key of what it does now (`X` attack, `T` talk,
+  `Z` pick up, `S` stand up). None on the emotes, the quests, a being's ring (its keys act on the target, which a
+  ring does not change) nor the shortcut bar, whose places keep showing their own numbers with a mouse. The
+  setting "Keys over the icons": "On mouse hover" (the default), in the mouse HUD the badges show while the keys
+  window is open (the HUD then stays beside it, but for the shortcut bar), on the button under the pointer and on
+  one reached with Tab; "Never"; "Always", in either HUD. The game file gives its default (`hud.keyBadges`). A
+  badge takes no press and moves nothing.
+- HUD tips, in the mouse HUD: the pointer resting a third of a second on a button of the HUD shows its name and
+  its key beside it, above it in the lower half of the screen and below it in the upper half, inside the screen,
+  never over the button (so never under the pointer, nor over its key badge): the player card ("Status", `F2`), the
+  minimap ("Map", `F6`), the chat button ("Chat", `Enter`), the party list ("Party", `F11`), the send button
+  ("Send", `Enter`) and a shortcut (its item or spell, and its place's key; a spell shortcut's browser title is
+  gone). The hover card's look, the key in a badge's. It goes with the pointer, a press or a key. None by finger.
 - The hover card, on a computer, as the Mana client's being popup (`gui/beingpopup.cpp`, `Viewport::mouseMoved`):
   resting the mouse on a being or a floor item shows a small card by the pointer with its name; for a player,
   also its party (`SMSG_PLAYER_GUILD_PARTY_INFO`, which the server sends after the name of a player in a party)
@@ -1536,14 +1580,15 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   volume of the music and of the sound effects, whether names and speech bubbles show over the map (with
   names off, only the target's shows; with bubbles off, the chat keeps the lines), the smooth camera, the zoom
   (see "Zoom"), where the action ring opens and the thumb button's side, "Keep fighting whoever attacks you" (see
-  "Keep fighting", on by default), and "Keep whispers on this device" (see "Kept whispers"). It
+  "Keep fighting", on by default), "Keys over the icons" (see "Key badges") and "Keep whispers on this device"
+  (see "Kept whispers"). A setting's choices go onto another row rather than cut a word in two. It
   takes effect at once and is kept in the browser's storage (`js/settings.js`), for whoever uses that browser;
   where storage is blocked it lasts for the page. The smooth camera, while the person has not touched its
   switch, follows the device: off where it asks for reduced motion (`prefers-reduced-motion: reduce`).
 - Turning without walking, on a computer: Alt + an arrow, as in the Mana client; the others see the turn. A phone
   has no control for it (the character faces where it walks).
 - Keys, on a computer: the Mana client's factory keys (`keyboardconfig.cpp`) for the actions this client has; see
-  "Keys" below. `F1` or `?` opens the keys window, which lists them.
+  "Keys" below. `F1` or `?` opens the keys window, which lists them, and the mouse's left and right clicks.
 - It can be "installed" on the phone: the manifest and the icons come from the game's folder (`--game`), where
   the game builds its icons with a tool of its own.
 - The install card, at the foot of the login form (in its flow, under the login's status line: it never covers a
@@ -1600,7 +1645,7 @@ The death card is no overlay: while dead the chat and the windows open as always
 | `1` to `9` | In a choice, pick that option. While a dialog shows, the number keys do nothing else (no shortcut) |
 | Escape | Close the item card, else the window on top (keys, bag, equipment, outfits, status, quests, settings, party, the enlarged minimap), else the chat, else the shop. In a dialog: "Leave" on a choice, "Close" on its last step |
 | `H` | Close the windows (not the chat, a dialog or a shop) |
-| `F1`, `?` | The keys window. `?` by the character typed, whatever keys type it (Shift and `/` on a US keyboard, Shift and the key beside `0` on a Spanish one; not on a layout that needs AltGr for it, where `F1` still opens it); its browser action (Firefox's quick find) is cancelled |
+| `F1`, `?` | The keys window (in the mouse HUD the HUD stays beside it, its buttons showing their key badges; it also tells the left and the right click). `?` by the character typed, whatever keys type it (Shift and `/` on a US keyboard, Shift and the key beside `0` on a Spanish one; not on a layout that needs AltGr for it, where `F1` still opens it); its browser action (Firefox's quick find) is cancelled |
 | `F2`, `F3` | The status, the bag (on a wide screen, beside the equipment or outfits window when one is open) |
 | `F5` | The skills window (never the browser's reload while playing, also in a text field) |
 | `F6` | Open or close the enlarged minimap. While it is open the arrows move it and + and Shift + `-` (or the number pad's) zoom it, not the map |
