@@ -7095,7 +7095,7 @@ function shopFly(layer, flying, piece, fromElement, toElement, delay, landed) {
   ], { duration: FLIGHT_MS, delay, easing: 'cubic-bezier(.4,0,.6,1)' });
   flight.onfinish = () => {
     flying.remove();
-    if (landed) landed();
+    if (landed && !$('shop').hidden) landed();     // a shop closed meanwhile has nothing to bump nor float under
   };
 }
 
@@ -7114,6 +7114,7 @@ function centreIn(layer, element) {
 
 /** What the coins changed by, floating up under them. */
 function shopFloat(layer, coinsChip, text, minus) {
+  if ($('shop').hidden) return;
   const float = document.createElement('span');
   float.className = `shop-float ${minus ? 'minus' : 'plus'}`;
   float.dataset.piece = 'float';

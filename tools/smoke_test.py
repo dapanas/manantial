@@ -10229,7 +10229,7 @@ def step_shop_answer_looks(session, args):
             if not f["onTop"]:
                 raise Failure("what was paid floats at (%.0f, %.0f) under something" % (f["x"], f["y"]))
             if f["y"] < coins["y"] + coins["height"] / 2:
-                raise Failure("what was paid floats at %.0f, over the coins (%r), not under them" % (f["y"], coins))
+                raise Failure("what was paid floats at %.0f, over the coins (%r), not under them: %r" % (f["y"], coins, f))
         paid_coins = [p for p in session.read("shopLayer('now')") if p["piece"] == "coin"]
         if not paid_coins:
             raise Failure("a purchase flew no coin from the coins to the button")
