@@ -9,6 +9,9 @@ What a test, or a person at the browser's console, can ask the running client. T
 `controlPoint(name)` is the middle of the part of the control that shows: a control partly scrolled out of a row or
 a list that scrolls (a tab of the skills window, with a game's longer names on a phone) is tapped on the part in view,
 as a finger would; `controlBox(name)` stays its whole rectangle. `scrollToControl(name)` scrolls a control into view inside a long window, as a finger would before tapping it.
+`gameScreen`, `gameCanvas` and `shortcutBar` name the game screen, the map's canvas and the shortcut bar.
+`safeArea()` gives the phone's safe areas as the page has them (`top`, `right`, `bottom`, `left`, in CSS px; 0
+where there is none).
 For the chat: `chat()` gives the players ignored (`ignored`), the history of every tab (`lines`: kind, speaker, recipient, text, the
 `tab` it belongs to, `{kind: general | party | whisper, name}`, its `links` to items and monsters, `{target, label}`, and, for a
 whisper sent, whether it was delivered), who the next line goes to (`recipient`, `toParty`), the open `tab`, every tab of the
@@ -166,7 +169,10 @@ its price has the coin's icon (`coinIcon`). `money(n)` writes an amount of coins
 the shop alike, without the icon). `shopEffects()` lists the parts of the shop's flights shown lately, oldest
 first: `n` (counted from the page's start), `kind` (`flight`, `bump`, `count`, `float`, `sparks`, `shake`), `to`
 (`bag`, `coins`, `button`), the `text` that floated (or, for a shake, what the button said then), its `duration` in ms, when it began (`at`, as
-`performance.now()`) and whether the layer it shows in takes taps (`blocks`). A shop answer's tone is in
+`performance.now()`) and whether the layer it shows in takes taps (`blocks`). `shopLayer(at)` lists what the shop's answer shows over the
+screen, each piece drawn at `at` of its animation (0 its first frame, 1 its last, `'now'` as it is; the animations
+are put back where they were): `piece` (`item`, `coin`, `spark`, `float`), its middle `x`, `y` and `width`, `height`
+in CSS px, and `onTop`, whether nothing covers it there. A shop answer's tone is in
 `sound().played` as `tone:buy`, `tone:sell` or `tone:refused`. The shop's controls are `shopTitle`,
 `shopBuyTab`, `shopSellTab`, `shopBag`, `shopCoins`, `shopItem:N`, `shopLess`, `shopMore`, `shopFive`,
 `shopTen`, `shopMax`, `shopConfirm:0` and `closeShop`; in `bag()` the `selected` entry carries its `facts` too, each as `{name, value,

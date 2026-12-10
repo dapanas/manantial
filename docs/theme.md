@@ -76,7 +76,8 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--accent` | Buttons, focus, selection (the equipment box whose choice shows), ticks and sliders | `#2d62a6` |
 | `--accent-strong` | A pressed button; window titles, prices, coins, figures to notice | `#1e4577` |
 | `--accent-surface` | A light tint of the accent: a fact that takes away, the sound note | `#dfe9f6` |
-| `--highlight` | Experience, the stat points badge, coins (the HUD's icon of them), an equipped shortcut, the frame of the trade request and of the party invitation, the sparks of a shop's flight | `#f0b72f` |
+| `--highlight` | Experience, the stat points badge, coins (the HUD's icon of them), an equipped shortcut, the frame of the trade request and of the party invitation | `#f0b72f` |
+| `--shop-spark`, `--shop-spark-light` | The sparks a shop's answer bursts from its button, one of each in turn | `var(--highlight)`, `#ffffff` |
 | `--highlight-surface` | An item the other player added late in a trade | `#fff3c7` |
 | `--danger` | Errors on panels, the delete button, a shop answer refused (the button's background), the coins a purchase floats ("−24") | `#b42318` |
 | `--danger-strong` | The delete button pressed | `#8b1a12` |
@@ -248,7 +249,7 @@ and `--panel-padding` a window's padding less its border picture, made of the va
 `--window-padding-top` and `--window-padding-side`, a window's padding at its top and sides, which its title bar
 spans to stay at the very top of the window while the rest scrolls (a window that differs sets its own); a theme
 leaves them alone. `--thumb-size`, `--ring-button-width` and `--ring-button-height` are the thumb button's and the ring
-buttons' sizes, part of the layout (the code places the ring buttons by them). The variables `--safe-top`, `--safe-bottom`, `--safe-left` and `--safe-right` (the phone's safe areas) and `--cards-top` (where the trade
+buttons' sizes, part of the layout (the code places the ring buttons by them). The variables `--safe-top`, `--safe-bottom`, `--safe-left` and `--safe-right` (the phone's safe areas), `--hud-left`, `--hud-right` and `--hud-bottom` (how far the HUD keeps from the screen's edges, made of them), `--page-height` (a screen's height, which main.js makes up where the browser lays the page out shorter than the screen) and `--cards-top` (where the trade
 request and the party invitation go, which the code sets as the party list grows) are part of the layout, not of
 a theme.
 

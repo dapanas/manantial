@@ -22564,7 +22564,7 @@ GROUPS = {
     "core": "the page, the login and the last look at the session: always run, whatever is chosen",
     "walking": "walking by touch and by key, sitting, turning, a stall while walking, the smooth camera, a pinch",
     "keys": "everything played with the keys of a computer",
-    "hud": "the touch HUD's action ring, action fan and thumb button; the pointer mode",
+    "hud": "the touch HUD's action ring (also while its target walks, and as the zoom changes), action fan and thumb button; the pointer mode; the map edge to edge and the HUD inside a phone's safe areas",
     "mouse": "the mouse HUD: the pointer mode, the left and right clicks, key badges and HUD tips",
     "windows": "the windows and the screen: bag, status, quests, settings, license notice, install card, hover card, screen changes, the death card, the HUD's bars",
     "notices": "what the client tells the player: notices of refusals, announcements, the message of the day",

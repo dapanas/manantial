@@ -599,14 +599,20 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   me ring offers "Sit" (or "Stand"), "Emotes" (the chat's emote picker), "Bag", "Equipment", "Skills" (when the client data
   describes skills), "Status", "Quests", "Party" (the party window) and "Settings". Each ring button is a HUD icon over a short label (two lines at most), 80 x 84
   CSS px (72 px wide on a screen 480 px wide or less, a phone held upright); the ring goes around the middle of its
-  target's drawing, on the tightest ellipse that holds its buttons spaced evenly along it without one meeting another
-  nor covering the target however large the zoom draws it (on a phone held upright the me ring's nine buttons lie
-  about 150 px from the local player, where a circle widened only as far as the screen allowed put them 202 px
-  away), and leaves its target clear in the middle (so the other half of a double tap presses nothing). The ellipse is
-  worked out once per number of buttons, their size, the screen and how far the target is drawn (taken as the ring
-  opens), trying 600 ellipses at most before falling back to a plain ring; a pinch closes an open ring. Near an edge of the screen the buttons go on an arc on the
-  far side of the target (half a turn, or more where they need it), and only where no arc fits does the whole ring
-  slide inside the screen; a button that comes under the finger then takes no tap for 400 ms. A ring button counts
+  target's drawing (halfway from its feet to its drawing top, the same point in every frame of a walk), on the
+  tightest ellipse that holds its buttons spaced evenly along it without one meeting another, each kept the
+  target's reach from that point: half the drawing's height at the zoom shown and 4 px, so the ring hugs a target
+  drawn small at the farthest zoom and widens as the zoom draws it larger, laid out anew when the zoom changes while
+  it is open (on a phone held upright the me ring's nine buttons lie about 150 px from the local player at every
+  zoom: their number, not the reach, holds them there; a circle widened only as far as the screen allowed put them
+  202 px away), and leaves its target clear in the middle (so the other half of a double tap presses nothing). The
+  ellipse is worked out once per number of buttons, their size, the screen and the reach, trying 600 ellipses at
+  most before falling back to a plain ring; a pinch closes an open ring. Where the whole ring does not fit around
+  its target (a target off the middle of the screen, a camera that lags behind a walk), the same ring slides inside
+  the screen when it still keeps the reach from the target, so a me ring opened while walking keeps its shape; near
+  an edge of the screen, where that would bring a button over the target, the buttons go on an arc on the far side
+  of the target (half a turn, or more where they need it), and only where no arc fits does the whole ring slide
+  inside the screen over it; a button that comes under the finger then takes no tap for 400 ms. A ring button counts
   only after a press of its own (or from the keyboard): the click a browser makes of the tap that opened the ring
   presses nothing, wherever it lands. It follows a target that walks, and may open over a window (another window coming
   afterwards closes it). A tap anywhere on the map while it shows only closes it (a tap on its target in the first
@@ -644,7 +650,14 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   far from the screen's edge as the player card from the left one and level with it (8 px, or the safe area where
   a notch takes more), the party
   list under the coins while in a party, all clear of a notch on either side,
-  the shortcut bar, the chat button and the thumb button. What the me ring offers (sit, bag, equipment, quests,
+  the shortcut bar, the chat button and the thumb button. The map is drawn edge to edge, under a phone's status
+  bar, notch and home indicator (`viewport-fit=cover`, and in the installed app a status bar over the map), while
+  the HUD stays inside the safe area: the chat button and the thumb button 4 px above its bottom edge (10 px above the
+  screen's where there is none), the shortcut bar and the chat log over them, every piece of the HUD and the
+  windows clear of a notch on either side. An iPhone's installed app that lays the page out shorter than its screen
+  (iOS 26: by the status bar's height, which left the bottom of the screen bare) has its screens take the whole
+  screen's height, read from the screen when Safari says it is the installed app and the page lacks at most
+  100 px of it. What the me ring offers (sit, bag, equipment, quests,
   settings, skills, the party window) is not a button of the HUD, on a touch screen and on a computer alike: the
   thumb button and its me ring reach it by finger, a right click on the local player with a mouse, and the keys
   open each window. In the mouse HUD the me ring also offers the keys window. The face on the thumb
@@ -1298,13 +1311,18 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   answer to a shop closed meanwhile is said by a notice instead. A screen reader is told the answer through two
   live regions of the shop, politely when it went through and at once (`assertive`) when refused, besides the
   button's label; the shake comes once the button says why. A sale's coins are said by the shop, without
-  the "+N coins" notice.
-  The **flight** of an answer that went through, where the player looks: buying, the item's icon flies from the
-  button to the bag count (0.52 s), which bumps and throws a few sparks (`--highlight`) as it lands and counts to
-  its new figure, while the coins count down and the coins paid float up beside them ("−24", `--danger`);
-  selling, a coin flies to the coins, which count up, and what was paid floats ("+15", `--success`). The figures
+  the "+N coins" notice, and a purchase's items without the "+N name" notice.
+  The **flight** of an answer that went through, where the player looks: buying, the item's icon flies whole
+  (32 px) from the button to the bag count in an arc 60 px over the higher of the two, growing to 1.25 at its top and
+  landing at half its size on the bag count's middle (0.56 s), one icon per unit bought up to five, 70 ms apart; the
+  bag count bumps as the last lands and counts to its new figure; coins fly from the coins to the button (one per
+  unit, up to three), the coins bump and count down, and the coins paid float up 30 px under them ("−24",
+  `--danger`); ten sparks, 4 px squares in `--shop-spark` and `--shop-spark-light` in turn, burst 26 px from the
+  button. Selling, coins fly from the button to the coins, which bump and count up as the last lands, and what was
+  paid floats under them ("+15", `--success`), with the same sparks. The figures
   of the top wait while the request is pending, so they move with the answer. Every part lasts under a second,
-  in a layer that takes no tap, and none moves where the device asks for reduced motion (the figures then change
+  in a layer of its own over the game screen and every window (the shop's title bar covered what landed on the
+  bag count and the coins while the layer was the shop's) that takes no tap, and none moves where the device asks for reduced motion (the figures then change
   at once, the colors and the words stay). A **tone** goes with each answer: a few square notes the client makes
   itself (Web Audio), rising for a purchase, a coin's ring for a sale, falling for a refusal, at the volume of the
   sound effects and not at all with the sound off.
