@@ -17578,11 +17578,13 @@ def step_hud_tips(session, args):
             raise Failure("always, the send button's badge is %r" % shown_badges(session).get("chatSend"))
         session.js("window.webClient.setSetting('keyBadges', 'hover')")
         session.js("document.activeElement && document.activeElement.blur()")
-        close_chat(session)
+        press(session, "Escape")                 # with the keyboard: a finger's tap would give the touch HUD
+        session.until("the chat to close", lambda: not session.read("controlBox('chatSend')"), 3)
         # A shortcut: its item, and its place's key.
-        item = next((i for i in session.read("inventory()") if i.get("amount")), None)
+        kept = session.read("shortcuts()")
+        on_bar = {k["item"] for k in kept if k and k.get("item") is not None}
+        item = next((i for i in session.read("inventory()") if i.get("amount") and i["item"] not in on_bar), None)
         if item and session.js("typeof window.webClient.putShortcut === 'function'"):
-            kept = session.read("shortcuts()")
             session.read("putShortcut(%d, 2)" % item["item"])
             try:
                 session.until("the shortcut", lambda: session.read("controlBox('shortcut:2')"), 3)
