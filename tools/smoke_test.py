@@ -5520,6 +5520,127 @@ def step_server_notices(session, args):
     return "; ".join(result)
 
 
+# A long announcement: two or three lines on a phone held upright, as a script's call to arms may be.
+LONG_ANNOUNCEMENT = ("The king of the pigeons calls his flock: every pigeon of the square comes flying to defend "
+                     "him, so mind your back and keep a potion at hand")
+
+
+def step_announcement_place(session, args):
+    """Announcements show small and low on the screen, never over the fight: on a phone held upright, sideways
+    and on a computer, three announcements at once (one long) with lines in the chat log stand over the chat log
+    and the chat button, the newest lowest, none over another nor over the local player (its drawing, its name)
+    nor over the HUD; a short one is a single small line. With the chat window open they stand over it. The box
+    is a polite live region, and a long announcement stays longer than a short one. Fed as the server's
+    SMSG_GM_CHAT (the server notices step has them sent by the server)."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    me = session.read("player()")
+    result = []
+
+    def announce(texts):
+        mark = token()
+        for text in texts:
+            feed(session, "SMSG_GM_CHAT", {}, "%s %s" % (text, mark))
+        last = "%s %s" % (texts[-1], mark)
+        session.until("the announcement %s on screen" % mark, lambda: any(a["text"] == last
+                      for a in session.read("announcements()")), 3)
+        return [a for a in session.read("announcements()") if a["text"].endswith(mark)]
+
+    def check(where, chat_open=False):
+        width, height = session.js("innerWidth"), session.js("innerHeight")
+        if not chat_open:
+            for n in range(2):
+                session.js("window.webClient.receivePacket('SMSG_BEING_CHAT', {'block id': %d}, %s)"
+                           % (me["id"], json.dumps("%s : a line of the chat log %d" % (me["name"], n))))
+        session.frames(3)
+        shown = announce(["Short call", LONG_ANNOUNCEMENT, "Last call"])
+        session.frames(3)
+        newest = session.read("controlBox('announcement')")
+        if not newest or newest["y"] + newest["height"] <= height / 2:
+            raise Failure("%s: the newest announcement is not low on the screen: %r (screen %dx%d)" % (
+                where, newest, width, height))
+        if len(shown) != 3:
+            raise Failure("%s: of three announcements at once, %d show" % (where, len(shown)))
+        boxes = [a.get("box") for a in shown]
+        if not all(boxes):
+            raise Failure("%s: announcements() gives no box for %r" % (where, [a["text"][:20] for a in shown]))
+        for box in boxes:
+            if box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > width + 0.5 or box["y"] + box["height"] > height + 0.5:
+                raise Failure("%s: an announcement is not wholly on screen: %r" % (where, box))
+        for older, newer in zip(boxes, boxes[1:]):
+            if newer["y"] < older["y"] + older["height"] - 0.5:
+                raise Failure("%s: the announcements are not stacked, the newest lowest: %r" % (where, boxes))
+        floor = session.read("controlBox('chatWindow')") if chat_open else session.read("controlBox('chatLog')")
+        if not floor:
+            raise Failure("%s: no %s to stand over" % (where, "chat window" if chat_open else "chat log with lines"))
+        under = [floor] + [b for b in (session.read("controlBox(%s)" % json.dumps(c)) for c in ("chat", "shortcut:0")) if b]
+        lowest = boxes[-1]["y"] + boxes[-1]["height"]
+        if lowest > min(b["y"] for b in under) + 0.5:
+            raise Failure("%s: the announcements (down to %.0f) are not over the %s and the chat button: %r" % (
+                where, lowest, "chat window" if chat_open else "chat log", under))
+        if boxes[0]["height"] > 36:
+            raise Failure("%s: a short announcement is not one small line: %r" % (where, boxes[0]))
+        drawn = session.read("beingDrawing(%d)" % me["id"])
+        named = session.read("player()").get("nameBox")
+        for box in boxes:
+            for what, other in (("the local player", drawn), ("the local player's name", named)):
+                if other and boxes_overlap(box, other):
+                    raise Failure("%s: an announcement covers %s: %r, %r" % (where, what, box, other))
+            for control in ("status", "coins", "minimap", "thumb", "partyList"):
+                other = session.read("controlBox(%s)" % json.dumps(control))
+                if other and boxes_overlap(box, other):
+                    raise Failure("%s: an announcement covers the %s: %r, %r" % (where, control, box, other))
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            session.screenshot(args.screenshots / ("announcements-%s%s.png" % (where, "-chat" if chat_open else "")))
+        return boxes
+
+    try:
+        for where, metrics in (("phone", PHONE), ("sideways", SIDEWAYS)):
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
+            session.until("the screen of %s" % where, lambda: session.js("innerWidth") == metrics["width"], 3)
+            boxes = check(where)
+            result.append("%s: three over the chat log, down to %.0f of %d" % (
+                where, boxes[-1]["y"] + boxes[-1]["height"], metrics["height"]))
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.until("the phone's screen again", lambda: session.js("innerWidth") == PHONE["width"], 3)
+        open_chat(session)
+        session.js("document.activeElement && document.activeElement.blur()")
+        check("phone", chat_open=True)
+        close_chat(session)
+        result.append("over the chat window while it is open")
+        live = session.read("controlAttribute('announcements', 'aria-live')")
+        if live != "polite":
+            raise Failure("the announcements are a live region %r, not a polite one" % live)
+        session.desktop(True)
+        try:
+            boxes = check("computer")
+            result.append("computer: down to %.0f" % (boxes[-1]["y"] + boxes[-1]["height"]))
+            # How long each stays: a short one goes before a long one, which stays some seconds more.
+            shown = announce(["Short call", LONG_ANNOUNCEMENT])
+            started = time.time()
+            session.until("the short announcement to go", lambda: not any(a["text"] == shown[0]["text"]
+                          for a in session.read("announcements()")), 9)
+            short = time.time() - started
+            if not any(a["text"] == shown[1]["text"] for a in session.read("announcements()")):
+                raise Failure("the long announcement went with the short one, after %.1f s" % short)
+            session.until("the long announcement to go", lambda: not any(a["text"] == shown[1]["text"]
+                          for a in session.read("announcements()")), 14)
+            long = time.time() - started
+            if long < short + 3:
+                raise Failure("a long announcement stayed %.1f s, a short one %.1f s" % (long, short))
+            result.append("a short one stayed %.1f s, a long one %.1f s" % (short, long))
+        finally:
+            session.desktop(False)
+    finally:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        close_chat(session)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
 def chat_lines(session):
     return session.read("chat()")["lines"]
 
@@ -20544,6 +20665,7 @@ STEPS = [
     Step("sit", step_sit, "walking"),
     Step("particles", step_effect, "effects"),
     Step("server notices", step_server_notices, "notices chat", wants=("announcer",)),
+    Step("announcement place", step_announcement_place, "notices"),
     Step("pick-up refusals", step_pickup_refusals, "notices items"),
     Step("silent refusals", step_silent_refusals, "notices attacking"),
     Step("status effects", step_status_effects, "effects"),
