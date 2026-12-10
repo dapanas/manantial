@@ -5690,8 +5690,7 @@ def step_chat(session, args):
         "p = b.querySelector('img, svg'); return {text: b.textContent.trim(), label: b.getAttribute('aria-label'), "
         "title: b.title, picture: p ? (p.tagName === 'IMG' ? p.src : 'client') : null, width: r.width, height: r.height}; })())"))
     send_word = session.read("text('hud.chatSend')")
-    game = json.loads((Path(args.client_folder) / "test-world" / "game" / "game.json").read_text()).get("hud", {}).get("icons", {}) \
-        if args.client_folder else {}
+    game = json.loads(fetch(session.url, "game.json") or b"{}").get("hud", {}).get("icons", {})
     wanted = ("/game/" + game["send"]) if game.get("send") else "client"
     if look["text"] or look["label"] != send_word or look["title"] != send_word or not look["picture"] \
             or not look["picture"].endswith(wanted) or look["width"] < 44 or look["height"] < 44:
@@ -9705,8 +9704,7 @@ def step_shop_rows(session, args):
         session.tap_control("shopLess")
 
         # The game's coin picture where its game file gives one; the client's own drawings for the others.
-        game = json.loads((Path(args.client_folder) / "test-world" / "game" / "game.json").read_text()).get("hud", {}).get("icons", {}) \
-            if args.client_folder else {}
+        game = json.loads(fetch(session.url, "game.json") or b"{}").get("hud", {}).get("icons", {})
         icons = shop().get("icons") or {}
         for name in SHOP_ICONS:
             if name not in icons:
@@ -15868,8 +15866,7 @@ def step_thumb_button(session, args):
     if session.js("typeof window.webClient.thumb !== 'function'"):
         raise Failure("the test API has no thumb button (thumb())")
     defaults = session.read("hudDefaults()")
-    game = json.loads((Path(args.client_folder or ".") / "test-world" / "game" / "game.json").read_text()).get("hud", {}) \
-        if args.client_folder else None
+    game = json.loads(fetch(session.url, "game.json") or b"{}").get("hud", {})
     if game is not None and (defaults.get("actionPlacement") != game.get("actionPlacement", "ring")
                              or defaults.get("thumbSide") != game.get("thumbSide", "right")):
         raise Failure("the game file's hud says %r, the client took %r" % (game, defaults))
