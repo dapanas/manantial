@@ -1290,7 +1290,7 @@ export class World {
         }
         // What is retrieved shows in the storage window's two lists: no notice per move.
         // A purchase of the open shop is said by the shop's answer, not by a notice.
-        if (!arrival && !this.storage.open && !this._shopQuietItems) this.events.notice(`+${amount} ${this.data.item(item).name}`);
+        if (!arrival && !this.storage.open && !this._shopQuietItem(item)) this.events.notice(`+${amount} ${this.data.item(item).name}`);
         this._inventoryChanged();
         break;
       }
@@ -2504,9 +2504,10 @@ export class World {
     return asked;
   }
 
-  /** A purchase of the open shop waits for its answer: the items it brings are said by the shop, not by a notice. */
-  get _shopQuietItems() {
-    return !!this.shop && this._shopAsked.some((asked) => asked.shop === this.shop && asked.mode === 'buy');
+  /** A purchase of this item in the open shop waits for its answer: what it brings is said by the shop, not by a
+   *  notice. Another item that comes meanwhile keeps its notice. */
+  _shopQuietItem(item) {
+    return !!this.shop && this._shopAsked.some((asked) => asked.shop === this.shop && asked.mode === 'buy' && asked.item === item);
   }
 
   /** A sale of the open shop waits for its answer: the coins it brings are said by the shop, not by a notice. */
