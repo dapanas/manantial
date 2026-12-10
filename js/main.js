@@ -4254,6 +4254,7 @@ function onTap(clientX, clientY, pointerType = 'touch') {
 const RING_DEAF_MS = 400;        // a tap on the target this soon after its ring opened leaves the ring alone
 const RING_MARGIN = 4;           // CSS px a ring keeps from the screen's edges
 const RING_GAP = 4;              // CSS px between two ring buttons
+const RING_KEEP_SLACK = 8;       // CSS px a ring slid already may come nearer its target than its reach, and stay slid
 const RING_FARTHER_STEP = 8;     // CSS px a ring in a corner goes out at each try
 const RING_FARTHER_MOST = 160;   // and at most
 const FAN_RADII = [104, 184, 264, 344, 424, 504];   // the arcs the action fan fills, from the thumb button's middle out
@@ -4579,8 +4580,8 @@ function insideScreen(boxes, at) {
 }
 
 /** The ring buttons around a screen point, inside the screen, none over the point: the whole ring where it fits;
- *  where it does not, the whole ring slid inside the screen when it still keeps half the target's reach (least) from
- *  the point (one slid already: while no button comes over it), the same shape a little off it (a target off the middle of the screen, a camera that lags behind a walk);
+ *  where it does not, the whole ring slid inside the screen when it still keeps the target's reach (least) from the
+ *  point (one slid already: all but RING_KEEP_SLACK of it), the same shape a little off it (a target off the middle of the screen, a camera that lags behind a walk);
  *  near an edge, an arc on the side away from it (half a turn, then two thirds, then most of one); in a corner, a
  *  quarter or half a turn towards the middle of the screen, farther out (an arc taken stays while it fits); where
  *  none fits, the whole ring slid
@@ -4592,10 +4593,11 @@ function ringAround(at, n, size, least = 0, kept = null, wasSlid = false) {
   if (kept && insideScreen(kept, at)) return { boxes: kept.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: kept, placement: 'arc' };
   const whole = ringLayout(n, size, undefined, least);
   if (insideScreen(whole, at)) return { boxes: whole.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: null, placement: 'whole' };
-  // Slid, it may come as near its target as half the reach; a ring slid already stays so until a button would come
-  // over the target: never back and forth between this and an arc as a target walks along where they meet.
+  // Slid, it keeps the target's reach from the point; a ring slid already stays so while it keeps all but
+  // RING_KEEP_SLACK of it, so it does not go back and forth with an arc as its target walks along where they meet.
   const slid = slideInside(whole, at);
-  if (ringClear(whole.map((b) => ({ ...b, x: b.x + slid.x - at.x, y: b.y + slid.y - at.y })), wasSlid ? 1 : least / 2)) {
+  if (ringClear(whole.map((b) => ({ ...b, x: b.x + slid.x - at.x, y: b.y + slid.y - at.y })),
+    wasSlid ? Math.max(1, least - RING_KEEP_SLACK) : least)) {
     return { boxes: whole.map((b) => ({ ...b, x: b.x + slid.x, y: b.y + slid.y })), centre: slid, layout: null, placement: 'slid' };
   }
   const found = (arc) => ({ boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: arc, searched: true, placement: 'arc' });
@@ -4744,7 +4746,7 @@ function placeRing(fresh = false) {
     if (least !== actionRing.least && actionRing.least !== null) actionRing.kept = null;
     actionRing.least = least;
     const placed = ringAround(at, actionRing.buttons.length, size, actionRing.least, actionRing.kept,
-      actionRing.placement === 'slid' || actionRing.placement === 'whole');
+      actionRing.placement === 'slid');
     ({ boxes, centre } = placed);
     actionRing.kept = placed.layout;
     if (placed.searched) actionRing.searches++;
