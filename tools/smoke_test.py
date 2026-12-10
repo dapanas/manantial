@@ -10027,7 +10027,7 @@ def step_shop_most(session, args):
         return got
 
     def refused(code, reason, before_answer=None):
-        session.js("window.webClient.loseMapPackets(['CMSG_NPC_BUY_REQUEST'], ['SMSG_NPC_BUY_RESPONSE'])")
+        session.js("window.webClient.loseMapPackets(['CMSG_NPC_BUY_REQUEST'], [])")
         try:
             session.tap_control("shopConfirm:0")
             session.until("the purchase pending", lambda: confirm().get("busy"), 2, step=0.03)
