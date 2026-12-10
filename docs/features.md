@@ -844,7 +844,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   (`CMSG_ONLINE_LIST`: every player on the server with its level, hidden GMs left out); tapping a name opens
   that player's tab.
 - Chat commands: a line that starts with `/` is a command of the client and is never sent as chat: `/w`
-  (also `/whisper`, `/msg`), `/who`, `/me text` (sent as `*text*`, as the Mana client does), `/ignore`,
+  (also `/whisper`, `/msg`), `/who`, `/where` (the map played and the local player's tile, "test-1, coordinates: 16,
+  28", as the Mana client's), `/me text` (sent as `*text*`, as the Mana client does), `/ignore`,
   `/unignore`, `/clear` (empties the open tab, as the Mana client's), `/help`;
   an unknown one answers with a notice. A line that starts with `@` is a command of the server and travels as
   it is.
