@@ -11178,6 +11178,11 @@ window.webClient = {
   setInstallNotNow: (until) => { install.notNow.set(until === null ? null : Number(until)); drawInstallCard(); },
   /** Screen position (CSS pixels) of the centre of a map tile, of a being, or of a named control. */
   tilePoint: (x, y) => testScreenPoint(x * TILE + TILE / 2, y * TILE + TILE / 2),
+  /** The screen point (CSS pixels) of a point of the map, in map pixels. */
+  mapPoint: (x, y) => testScreenPoint(x, y),
+  /** The sky's layer at a point of the map (map pixels) as the last frame drew it, [r, g, b, a] 0 to 255, or
+   *  null when it drew no layer (night.js, drawSky). */
+  skyPixel: (x, y) => dayNight.layerPixel(x, y),
   /** Whether a being can stand on a tile of the current map. */
   walkable: (x, y) => world.map.walkable(x, y),
   beingPoint: (id) => { const b = world.beings.get(id); return b ? testScreenPoint(b.px, b.py - 14) : null; },

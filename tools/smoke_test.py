@@ -24052,16 +24052,46 @@ def step_map_lights(session, args):
             raise Failure("under reduced motion a light still flickers")
         result.append("the torch and the second lamp flicker, the others are steady, none under reduced motion; the "
                       "faint one at %.2f" % samples[0][middle(18, 12)]["power"])
-        # Fog and rain go into the same layer, and the lights cut through them too.
-        session.js("window.webClient.setWeather('rain,fog')")
-        session.until("rain and fog on the lamp field", lambda: (lambda w: w["rain"] == 0.5 and w["fog"] == 1)(weather_of(session)), 6)
-        session.frames(3)
-        foggy = (brightness(session, lit_point), brightness(session, dark_point))
-        sky = night_of(session)["sky"]
-        session.js("window.webClient.setWeather('none')")
-        if sky != "layer" or foggy[0] < foggy[1] * 1.1:
-            raise Failure("at night in rain and fog: drawn as %r; at a light %.0f, away from it %.0f" % (sky, *foggy))
-        result.append("in rain and fog one layer still, the lights cutting through it (%.0f/%.0f)" % foggy)
+        # The lights take the night away, not the weather: the rain's darker light and the fog stay over a lamp.
+        # Sampled with the fog still (reduced motion), in the sky's layer and on the screen, around every light.
+        sky_at = lambda x, y: session.read("skyPixel(%d, %d)" % (x, y))
+        around = [(x + dx, y + dy) for (x, y) in wanted if (x, y) != middle(21, 18) for dx in (-16, 0, 16) for dy in (-16, 0, 16)]
+        reduced_motion(session, True)
+        try:
+            session.frames(3)
+            clear_night = {at: sky_at(*at) for at in around}
+            session.js("window.webClient.setWeather('rain')")
+            session.until("rain on the lamp field", lambda: weather_of(session)["rain"] == 0.5, 6)
+            session.frames(3)
+            rainy = sky_at(*middle(12, 11))
+            session.js("window.webClient.setWeather('fog')")
+            session.until("fog alone on the lamp field", lambda: (lambda w: w["rain"] == 0 and w["fog"] == 1)(weather_of(session)), 6)
+            session.frames(3)
+            sky = night_of(session)["sky"]
+            fogged = {at: sky_at(*at) for at in around}
+            # Only the points inside the view (the torch and the faint light are at its edges).
+            around = [at for at in around if clear_night[at] and fogged[at]]
+            if len(around) < 18:
+                raise Failure("the sky's layer has only %d of the points near the lights (drawn as %r)" % (len(around), sky))
+            # The point near a light where the fog adds the most to the layer.
+            best = max(around, key=lambda at: fogged[at][3] - clear_night[at][3])
+            point = session.read("mapPoint(%d, %d)" % best)
+            with_fog = brightness(session, point, 6)
+            session.js("window.webClient.setWeather('none')")
+            session.until("no weather on the lamp field", lambda: weather_of(session)["fog"] == 0, 6)
+            session.frames(3)
+            without_fog = brightness(session, point, 6)
+        finally:
+            reduced_motion(session, False)
+            session.js("window.webClient.setWeather('none')")
+        added = fogged[best][3] - clear_night[best][3]
+        window = middle(12, 11)
+        dimmer = rainy[3] - clear_night[window][3]
+        if sky != "layer" or dimmer < 10 or added < 25 or with_fog < without_fog + 3:
+            raise Failure("near a lit lamp: the rain adds %d of 255 at the window's middle, the fog %d of 255 at %r "
+                          "(screen %.0f with fog, %.0f without); drawn as %r" % (dimmer, added, best, with_fog, without_fog, sky))
+        result.append("near the lights the rain stays dim (+%d of 255 at the window's middle) and the fog stays over them "
+                      "(+%d of 255 at %r, the screen %.0f to %.0f)" % (dimmer, added, best, without_fog, with_fog))
         # The switch itself is the night step's: on a map only drawn the HUD's me ring is not the player's.
         session.js("window.webClient.setSetting('night', false)")
         session.frames(3)

@@ -335,6 +335,7 @@ export class DayNight {
     ctx.drawImage(this.layer, 0, 0, w * scale, h * scale);
     ctx.restore();
     this.drawn = 'layer';
+    this.layerCamera = { x: camera.x, y: camera.y };
   }
 
   /** This frame's lights in view, into the pool: the map's (only the squares near the view are looked at) and
@@ -405,6 +406,14 @@ export class DayNight {
       d.globalAlpha = Math.min(1, warm.alpha * amount * p.power);
       d.drawImage(this.spots.get(key), p.sx - p.r * 0.8, p.sy - p.r * 0.8, p.r * 1.6, p.r * 1.6);
     }
+  }
+
+  /** The sky's layer at a point of the map as the last frame drew it, [r, g, b, a], or null: for the test API. */
+  layerPixel(x, y) {
+    if (this.drawn !== 'layer' || !this.layerCamera) return null;
+    const px = Math.floor((x - this.layerCamera.x) / LAYER_SCALE), py = Math.floor((y - this.layerCamera.y) / LAYER_SCALE);
+    if (px < 0 || py < 0 || px >= this.layer.width || py >= this.layer.height) return null;
+    return [...this.layer.getContext('2d').getImageData(px, py, 1, 1).data];
   }
 
   /** The lights the last frame drew, for the test API. */
