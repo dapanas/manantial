@@ -418,12 +418,26 @@ async function loadGame() {
     });
     readTheme();
   }
-  // The browser's bars (the theme color): the game file's color, or else the page's own background as the theme
-  // leaves it, so they look part of the page.
-  const barColor = game.themeColor
-    || getComputedStyle(document.documentElement).getPropertyValue('--page-background').trim();
-  if (barColor) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', barColor);
+  gameThemeColor = typeof game.themeColor === 'string' ? game.themeColor : '';
+  placeThemeColor();
   await fontsLoaded;
+}
+
+let gameThemeColor = '';         // the game file's themeColor, or ''
+
+/** The browser's bars (the theme color): the game file's color, or else the page's own background as the theme
+ *  leaves it, so they look part of the page; as #rrggbb, whatever the theme wrote (a var(), a color-mix()). */
+function placeThemeColor() {
+  const probe = document.createElement('i');
+  probe.style.color = gameThemeColor || 'var(--page-background)';
+  document.body.append(probe);
+  const computed = getComputedStyle(probe).color;
+  probe.remove();
+  const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  g.fillStyle = computed;
+  g.fillRect(0, 0, 1, 1);
+  const hex = `#${[...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', hex);
 }
 
 // --- login -----------------------------------------------------------------------------------------------
@@ -11253,6 +11267,7 @@ window.webClient = {
   setThemeVariable: (name, value) => {
     if (value === null) document.documentElement.style.removeProperty(name);
     else document.documentElement.style.setProperty(name, value);
+    placeThemeColor();
     return { ...readTheme() };
   },
   /** The sound: whether this browser can play the data's sounds (supported, and the format it gets: "ogg" or the
