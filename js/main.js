@@ -7822,7 +7822,6 @@ function showAnnouncement(line) {
   placeAnnouncements();
 }
 
-/** The box (CSS pixels) of the local player on screen: what its sprites take now and its name under its feet. */
 /** A point of the map (map pixels) on screen (CSS pixels). */
 function mapToScreen(px, py) {
   const box = canvas.getBoundingClientRect();
@@ -7830,28 +7829,33 @@ function mapToScreen(px, py) {
   return { x: box.left + ((px - camera.x) * zoom) / dpr, y: box.top + ((py - camera.y) * zoom) / dpr };
 }
 
+/** The box (CSS pixels) of the local player on screen, from its drawing top to its name under its feet, as wide as
+ *  its tile (a character's drawing keeps within it; its frames are wider, mostly empty) or its name. */
 function localPlayerOnScreen() {
   const me = world && world.localPlayer;
   if (!me || !me.sprite) return null;
-  const c = me.boundsInto({});
-  const from = mapToScreen(me.px + c.x, me.py + c.y), to = mapToScreen(me.px + c.x + c.width, me.py + c.y + c.height);
-  return { left: from.x, top: from.y, right: to.x, bottom: to.y + 18 };   // the name: a small line under the feet
+  const dpr = window.devicePixelRatio || 1;
+  const feet = mapToScreen(me.px, me.py), head = mapToScreen(me.px, me.py + (me.drawingTop() ?? -48));
+  const half = Math.max((TILE / 2) * zoom / dpr, me.nameBox ? me.nameBox.width / dpr / 2 : 0);
+  return { left: feet.x - half, top: head.y, right: feet.x + half, bottom: feet.y + 18 };   // the name: a line under the feet
 }
 
 let announcementsBase = '';        // what the announcements' place was last worked out for
 let announcementPlacements = 0;      // how many times it was worked out (the test API counts them)
 
-/** What the announcements' place depends on, read without laying the page out: the screen, the chat window and
- *  the chat log, the shortcut bar, the announcements and notices and cards shown, the party list, and where the
- *  local player is on screen (to 8 CSS pixels). */
+/** What the announcements' place depends on: the screen, the chat window (open, its emote picker, its height) and
+ *  the chat log, the shortcut bar (shown, its height), the announcements and notices and cards shown, the party
+ *  list, and the local player on screen (where, to 8 CSS pixels, and whether it sits). Read without laying the
+ *  page out but for two heights, which cost nothing when nothing changed since the last frame. */
 function announcementsBaseNow() {
   const me = world && world.localPlayer;
   const dpr = window.devicePixelRatio || 1;
   const at = me ? [Math.round(((me.px - camera.x) * zoom) / dpr / 8), Math.round(((me.py - camera.y) * zoom) / dpr / 8)] : [];
   const cards = [...$('cards').children].filter((card) => !card.hidden).length;
-  return [innerWidth, innerHeight, $('chat').hidden, $('chat-log').childElementCount,
-    $('chat-history').childElementCount, $('shortcut-bar').hidden, $('announcements').childElementCount,
-    $('notices').childElementCount, cards, $('party-list').hidden, $('party-rows').childElementCount, zoom, ...at].join();
+  return [innerWidth, innerHeight, $('chat').hidden, $('emote-picker').hidden, $('chat').offsetHeight,
+    $('chat-log').childElementCount, $('chat-history').childElementCount, $('shortcut-bar').hidden,
+    $('shortcut-bar').offsetHeight, $('announcements').childElementCount, $('notices').childElementCount, cards,
+    $('party-list').hidden, $('party-rows').childElementCount, zoom, me ? me.sitting : false, ...at].join();
 }
 
 /** Puts the announcements over the highest of what lies at the bottom of the screen (the chat log with its lines,
@@ -7891,26 +7895,28 @@ function placeAnnouncements() {
   const gap = parseFloat(getComputedStyle(box).rowGap) || 0;
   const whole = box.getBoundingClientRect();
   const bottom = floor - ANNOUNCEMENT_GAP;
-  // How many of the newest fit between the ceiling and the floor, clear of the local player, from left to right.
-  const fitting = (heights, left, right) => {
+  // How many of the newest fit between the ceiling and the floor, each clear of the local player where it lies:
+  // each is as wide as its own lines (they start at the left), so a short one under the player's side stays.
+  const fitting = (boxes) => {
     let top = bottom;
     let count = 0;
-    for (let i = heights.length - 1; i >= 0; i--) {
-      const next = top - heights[i] - (count ? gap : 0);
-      const overPlayer = me && next < me.bottom + ANNOUNCEMENT_GAP && bottom > me.top - ANNOUNCEMENT_GAP
-        && left < me.right + ANNOUNCEMENT_GAP && right > me.left - ANNOUNCEMENT_GAP;
-      if (next < ceiling || overPlayer) break;
-      top = next;
+    for (let i = boxes.length - 1; i >= 0; i--) {
+      const itemBottom = top - (count ? gap : 0);
+      const itemTop = itemBottom - boxes[i].height;
+      const overPlayer = me && itemTop < me.bottom + ANNOUNCEMENT_GAP && itemBottom > me.top - ANNOUNCEMENT_GAP
+        && boxes[i].left < me.right + ANNOUNCEMENT_GAP && boxes[i].right > me.left - ANNOUNCEMENT_GAP;
+      if (itemTop < ceiling || overPlayer) break;
+      top = itemTop;
       count++;
     }
     return count;
   };
-  let shown = fitting(items.map((item) => item.getBoundingClientRect().height), whole.left, whole.right);
+  let shown = fitting(items.map((item) => item.getBoundingClientRect()));
   let right = '';
   const besideRight = me ? me.left - ANNOUNCEMENT_GAP : 0;
   if (shown < items.length && me && besideRight - whole.left >= ANNOUNCEMENT_LEAST_WIDTH) {
     box.style.right = `${innerWidth - besideRight}px`;
-    const beside = fitting(items.map((item) => item.getBoundingClientRect().height), whole.left, besideRight);
+    const beside = fitting(items.map((item) => item.getBoundingClientRect()));
     if (beside > shown) { shown = beside; right = box.style.right; }
   }
   // Writes.
