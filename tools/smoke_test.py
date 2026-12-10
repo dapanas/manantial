@@ -5679,8 +5679,23 @@ def step_players_meet(session, args):
 
 def step_chat(session, args):
     """A line of map chat: a bubble over the local player, a line in the history and, if there is a second
-    player, both for that player too."""
+    player, both for that player too. The send button is a paper plane, its HUD icon send (the game's picture
+    where its game file gives one), a finger wide, with no word on it and "Send" as its label for screen readers
+    and its title."""
     me = session.read("player()")
+    open_chat(session)
+    look = json.loads(session.js(
+        "JSON.stringify((() => { const b = document.getElementById('chat-send'), r = b.getBoundingClientRect(), "
+        "p = b.querySelector('img, svg'); return {text: b.textContent.trim(), label: b.getAttribute('aria-label'), "
+        "title: b.title, picture: p ? (p.tagName === 'IMG' ? p.src : 'client') : null, width: r.width, height: r.height}; })())"))
+    send_word = session.read("text('hud.chatSend')")
+    game = json.loads((Path(args.client_folder) / "test-world" / "game" / "game.json").read_text()).get("hud", {}).get("icons", {}) \
+        if args.client_folder else {}
+    wanted = ("/game/" + game["send"]) if game.get("send") else "client"
+    if look["text"] or look["label"] != send_word or look["title"] != send_word or not look["picture"] \
+            or not look["picture"].endswith(wanted) or look["width"] < 44 or look["height"] < 44:
+        raise Failure("the send button is %r: not a paper plane (%s) a finger wide labelled %r with no word on it"
+                      % (look, wanted, send_word))
     before = len(chat_lines(session))
     # Longer than a bubble holds, so the cut and the wrapping are seen too.
     text = "%s %s" % (token(), " ".join("palabra%d" % n for n in range(1, 16)))

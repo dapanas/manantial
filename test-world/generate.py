@@ -763,8 +763,8 @@ WOOD_RAISED = {"base": "#f0e0bd", "light": "#f6ead0", "grain": "#e8d4ab", "seam"
 FRAME = {"edge": "#3a2410", "rim": "#9c7444", "lit": "#c49a62", "shade": "#7a5530", "nail": "#2a1a0b"}
 
 
-# Two HUD icons of the test world's own (game.json, hud.icons), 16 x 16 drawn at twice: a game's icons in place of
-# the client's, for those two; the others stay the client's.
+# Three HUD icons of the test world's own (game.json, hud.icons), 16 x 16 drawn at twice: a game's icons in place of
+# the client's, for those three (the send button's among them); the others stay the client's.
 HUD_ICONS = {
     "attack": ["..............kk", ".............kwk", "............kwk.", "...........kwk..",
                "..........kwk...", ".........kwk....", "..k.....kwk.....", "..kk...kwk......",
@@ -774,6 +774,10 @@ HUD_ICONS = {
              ".kwkkwkkwkkkwwk.", ".kwwwwwwwwwwwwk.", ".kwkkkwkkwkkwwk.", ".kwwwwwwwwwwwwk.",
              "..kkkkwwkkkkkk..", "......kwk.......", ".......kk.......", "................",
              "................", "................", "................", "................"],
+    "send": ["................", "..............kk", "...........kkkwk", "........kkkwwwk.",
+             ".....kkkwwwwwk..", "..kkkwwwwwwwk...", ".kwwwwwwwwwk....", "..kkkkkwwwk.....",
+             "......kbwwk.....", "......kbbwk.....", "......kbkwk.....", "......kk.kk.....",
+             "......k...k.....", "................", "................", "................"],
 }
 ICON_COLORS = {"k": "#2a1a0b", "w": "#f6ead0", "b": "#8a5a33"}
 
@@ -790,6 +794,7 @@ def theme_pictures():
         "game/wood-border.png": png(border(18, FRAME)),               # panels: slice 6, at 2x (12 px)
         "game/hud-attack.png": png(hud_icon(HUD_ICONS["attack"])),
         "game/hud-talk.png": png(hud_icon(HUD_ICONS["talk"])),
+        "game/hud-send.png": png(hud_icon(HUD_ICONS["send"])),
         "game/wood-border-small.png": png(border(9, FRAME)),          # HUD pieces: slice 3, at its size (3 px)
     }
 

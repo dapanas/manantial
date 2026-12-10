@@ -9,7 +9,8 @@
     "thumbSide": "right",
     "icons": {
       "attack": "hud-attack.png",
-      "talk": "hud-talk.png"
+      "talk": "hud-talk.png",
+      "send": "hud-send.png"
     }
   },
   "news": "news.txt",
