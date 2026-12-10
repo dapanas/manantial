@@ -885,6 +885,8 @@ const CREATION_ACTIONS = ['stand', 'walk'];   // what the preview plays: the box
 const CREATION_MARGIN = 1;         // map pixels left clear around a figure in a view
 const SAMPLE_PART = 0.55;          // how much of a figure's height a hair style sample shows, from the top
 const SAMPLE_BATCH = 6;            // hair style samples dressed together, between two pauses
+// The box a figure is drawn in when nothing of the look paints (map pixels from its feet): two tiles high.
+const DEFAULT_FIGURE_BOX = { left: -TILE / 2, top: -2 * TILE, right: TILE / 2, bottom: CREATION_MARGIN };
 const NAME_SAY_PAUSE_MS = 900;     // a name hint of the same kind is told to a screen reader after this pause in the typing
 const creation = {
   pending: null,                 // session.js's Characters while the screen shows
@@ -901,7 +903,10 @@ const creation = {
   samplesReady: false,           // every sample is drawn in the hair color chosen
   figureBox: null,               // the box every hair style's figure fits in (map pixels from its feet), once known
   figureBoxes: new Map(),        // that box by the hair styles offered (their numbers joined), kept for the next time
-  growingBox: null,              // the box of the samples dressed so far, while the first ones are dressed
+  growingBox: null,              // the box of the samples measured so far, while the first ones are dressed
+  measured: new Set(),           // the hair styles whose samples were measured into it
+  opening: 0,                    // counts the openings of the screen (and its closings): a pass of an earlier one stops
+  dressing: null,                // the views being dressed in the look chosen (a promise)
   sampleLayout: '',              // the size the samples were laid out at when they were last drawn
   saidKind: 'info',              // the kind of name hint a screen reader was last told
   sayTimer: null,                // tells it the hint after a pause in the typing
@@ -1096,6 +1101,8 @@ async function openCreation(pending, user, fromSelection = false) {
   creation.samplesReady = false;
   creation.figureBox = null;
   creation.growingBox = null;
+  creation.measured = new Set();
+  endSamplePasses();
   creation.sampleLayout = '';
   creation.saidKind = 'info';
   clearTimeout(creation.sayTimer);
@@ -1190,6 +1197,12 @@ async function openCreation(pending, user, fromSelection = false) {
   requestAnimationFrame(drawPreview);
 }
 
+/** Stops the samples' passes under way: the screen opened again, or was left. */
+function endSamplePasses() {
+  creation.opening++;
+  creation.sampleTicket++;
+}
+
 /** A hair style's name as the page shows it: the data's, in the page's language where it has it. */
 function hairStyleName(hairStyle) {
   const styles = creation.choices ? creation.choices.hairStyles : [];
@@ -1221,7 +1234,7 @@ function changeLook(change, all = false) {
   Object.assign(creation.look, change);
   creation.ready = false;
   const ticket = ++creation.ticket;
-  Promise.all(creation.views.map((view) => {
+  creation.dressing = Promise.all(creation.views.map((view) => {
     Object.assign(view.being, creation.look);
     return dressBeing(view.being, data, resources);
   })).then(() => { if (ticket === creation.ticket) creation.ready = true; });
@@ -1230,43 +1243,74 @@ function changeLook(change, all = false) {
 }
 
 /** Dresses every hair style sample in the hair color chosen, SAMPLE_BATCH at a time with a pause between (the screen
- *  keeps answering whatever the number of hair styles), the one chosen first. The first time, the box every figure
- *  fits in is worked out from them as they come, and the views are drawn once it is known, so that they never
- *  change their enlargement whatever the hair style; it is kept for the next time the screen opens. */
+ *  keeps answering whatever the number of hair styles), the one chosen first, then those not measured yet. A new hair color starts them over;
+ *  leaving the screen, or opening it again, stops them (a pass checks its opening and its ticket after every
+ *  pause). The first time, the box every figure fits in is worked out from them as they come, each hair style
+ *  measured once whatever the hair color it was dressed in (also by a pass cut short), and fixed as soon as every
+ *  one is: the views are drawn only then, so that they never change their enlargement whatever the hair style. It is
+ *  kept for the next time the screen opens. Where the samples paint nothing (broken data), the box is the look
+ *  chosen's own. */
 async function dressSamples() {
   creation.samplesReady = false;
   const ticket = ++creation.sampleTicket;
+  const opening = creation.opening;
+  const styles = creation.choices.hairStyles.slice();
+  const samples = creation.samples;
   const color = creation.look.hairColor;
-  const chosen = creation.samples.findIndex((sample) => sample.hairStyle === creation.look.hairStyle);
-  const order = chosen > 0 ? [creation.samples[chosen], ...creation.samples.filter((_, i) => i !== chosen)] : creation.samples.slice();
+  // The one chosen first; then, while the box is worked out, those not measured yet, so that passes cut short one
+  // after another still get to the end of them.
+  const rank = (sample) => (sample.hairStyle === creation.look.hairStyle ? 0 : creation.measured.has(sample.hairStyle) ? 2 : 1);
+  const order = samples.map((sample, index) => ({ sample, index }))
+    .sort((a, b) => rank(a.sample) - rank(b.sample) || a.index - b.index).map(({ sample }) => sample);
   for (let i = 0; i < order.length; i += SAMPLE_BATCH) {
-    await creationPause();
-    if (ticket !== creation.sampleTicket) return;
+    const current = () => opening === creation.opening && ticket === creation.sampleTicket;
+    await creationPause(current);
+    if (!current()) return;
     const batch = order.slice(i, i + SAMPLE_BATCH);
     await Promise.all(batch.map(async (sample) => {
       sample.being.hairColor = color;
       await dressBeing(sample.being, data, resources);
       sample.version++;
     }));
+    if (opening !== creation.opening) return;
+    measureSamples(batch, styles);           // also for a pass a new hair color cut short: the hair styles are the same
     if (ticket !== creation.sampleTicket) return;
-    if (!creation.figureBox) creation.growingBox = figureBox(batch.map((sample) => sample.being), creation.growingBox);
   }
-  if (!creation.figureBox && creation.growingBox) {
-    creation.figureBox = creation.growingBox;
-    creation.figureBoxes.set(creation.choices.hairStyles.join(), creation.figureBox);
+  if (!creation.figureBox) {
+    await creation.dressing;                 // the look chosen, whose own box stands in where the samples gave none
+    if (opening !== creation.opening || ticket !== creation.sampleTicket) return;
+    creation.figureBox = figureBox([creation.being]) || DEFAULT_FIGURE_BOX;
   }
   creation.samplesReady = true;
 }
 
-let creationSamplesHeld = false;   // the test API holds the samples undressed
+/** Joins the boxes of samples just dressed into the one being worked out, once for each hair style, and fixes it
+ *  (and keeps it for the next opening) once every hair style offered was measured. */
+function measureSamples(batch, styles) {
+  if (creation.figureBox) return;
+  for (const sample of batch) {
+    if (creation.measured.has(sample.hairStyle)) continue;
+    creation.measured.add(sample.hairStyle);
+    if (!creationPaintsNothing) creation.growingBox = figureBox([sample.being], creation.growingBox);
+  }
+  if (creation.growingBox && styles.every((id) => creation.measured.has(id))) {
+    creation.figureBox = creation.growingBox;
+    creation.figureBoxes.set(styles.join(), creation.figureBox);
+  }
+}
+
+let creationLetThrough = Infinity;   // how many more batches of samples the test API lets be dressed
+let creationPaintsNothing = false;   // the test API has the samples count as painting nothing
 
 /** A pause between two batches of samples: until the browser is idle (a short while at most), and for as long as
- *  the test API holds them. */
-function creationPause() {
+ *  the test API holds them; none for a pass that is no longer current(). */
+function creationPause(current) {
   return new Promise((resolve) => {
     const go = () => {
-      if (creationSamplesHeld) setTimeout(go, 50);
-      else if (window.requestIdleCallback) requestIdleCallback(() => resolve(), { timeout: 50 });
+      if (!current()) { resolve(); return; }      // a pass that stopped meanwhile lets no batch through
+      if (creationLetThrough <= 0) { setTimeout(go, 50); return; }
+      creationLetThrough--;
+      if (window.requestIdleCallback) requestIdleCallback(() => resolve(), { timeout: 50 });
       else setTimeout(resolve, 0);
     };
     go();
@@ -1566,6 +1610,7 @@ async function submitCreation() {
     creation.pending = null;
     creation.being = null;
     creation.views = [];
+    endSamplePasses();
     setCreationStatus('');
   } catch (error) {
     log(`character creation failed: ${error.stack || error.message}`);
@@ -1592,6 +1637,7 @@ function setUpCreation() {
     creation.pending = null;
     creation.being = null;
     creation.views = [];
+    endSamplePasses();
     setCreationStatus('');
     if (fromSelection) { openSelection(pending, user); return; }
     pending.cancel();
@@ -2155,6 +2201,7 @@ function forgetAccount() {
   creation.pending = null;
   creation.being = null;
   creation.views = [];
+  endSamplePasses();
 }
 
 /** Leaves the game (if in it) for the login screen, forgetting the account; reason, if any, goes on its status
@@ -11241,6 +11288,8 @@ window.webClient = {
         label: sample.button.getAttribute('aria-label'), role: sample.button.getAttribute('role'),
         checked: sample.button.getAttribute('aria-checked') === 'true', checksum: testCanvasChecksum(sample.canvas) })),
       samplesReady: creation.samplesReady,
+      measured: creation.choices ? creation.choices.hairStyles.filter((id) => creation.measured.has(id)) : [],
+      boxKnown: !!creation.figureBox,
       swatches: listed('creationColor').map((button, index) => ({ hairColor: creation.choices.hairColors[index].id,
         name: button.title, label: button.getAttribute('aria-label'), role: button.getAttribute('role'),
         checked: button.getAttribute('aria-checked') === 'true', tones: button.children.length })),
@@ -11260,8 +11309,14 @@ window.webClient = {
     $('creation-name').value = String(name);
     $('creation-name').dispatchEvent(new Event('input'));
   },
-  /** Holds the character creation's hair style samples undressed (true) from now on, or lets them be dressed. */
-  holdCreationSamples: (on) => { creationSamplesHeld = !!on; return creationSamplesHeld; },
+  /** Holds the character creation's hair style samples undressed from now on (true), lets them be dressed (false), or
+   *  lets that many more batches of them be dressed and then holds them (a number). */
+  holdCreationSamples: (on) => {
+    creationLetThrough = on === true ? 0 : on === false || on === null ? Infinity : Math.max(0, Number(on) || 0);
+    return creationLetThrough;
+  },
+  /** Has the character creation's hair style samples count as painting nothing (broken data) from now on, or not. */
+  paintNothingInSamples: (on) => { creationPaintsNothing = !!on; return creationPaintsNothing; },
   /** Scrolls the character creation screen to that many CSS px from its top (as far as it goes); returns where
    *  it is. */
   scrollCreation: (y) => {
