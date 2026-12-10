@@ -618,7 +618,7 @@ The round of ring buttons of what can be done with a being or a floor item, each
 finger it opens around a being or floor item held under the finger (a hold), or around the target tapped again
 (another player tapped a second time, a monster being attacked); with a mouse, a right click on a being or floor
 item opens it around the point clicked, kept inside the screen, an NPC's too (its one button, "Talk"): a right
-click never acts by itself. Each
+click never acts by itself. On a Mac, Ctrl and a click is a right click. Each
 button shows where it stands from the first frame, fading in and growing a little (at once where the device asks
 for reduced motion). A monster's: attack and look (its monster card); an NPC's:
 talk; another player's: whisper, trade, invite to the party, attack where PvP allows, ignore and look (its player

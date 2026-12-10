@@ -617,7 +617,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   file gives the default), the ring buttons go in an arc beside the thumb button instead, above the bottom row of
   buttons: the action fan. What a real device must show and a headless browser cannot: a double tap on a phone neither zooms the page nor presses a ring button, a hold shows no menu or magnifier of the system, and the animation is smooth there. Near a corner of the screen, where no arc of the least radius fits, the arc
   goes a quarter or half a turn towards the middle of the screen (or turned up to 45° from it), a little farther
-  out at each try (up to 160 px more), before the whole ring slides over the point.
+  out at each try (up to 160 px more), before the whole ring slides over the point. A ring keeps the arc it took
+  while it still fits, as its target walks: searched for again only when it does not, never at every frame.
 - The left click, in the mouse HUD, as the Mana client's (`gui/viewport.cpp`, `Viewport::mousePressed`), at the
   press, however long the button stays down (on the ground, held, it guides the character): on a
   monster it attacks it (the monster becomes the target), on an NPC it talks to it, on a floor item it picks it up
@@ -633,8 +634,11 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   closes it; its buttons are clicked, or reached with Tab and pressed with Enter. The hover card goes while a ring
   shows. The browser's own menu is kept from showing over the map and over that ring, and only there: over the
   HUD, the windows and the chat it is the browser's (the shortcut bar's places keep theirs away, as before, for a
-  phone's long touch). A pen's second button opens the ring as well. A Mac's Ctrl + click is not a right click
-  here (Left Ctrl is the attack key).
+  phone's long touch). A pen's second button opens the ring as well. On a Mac, Ctrl and a click is the right
+  click (the system's own) and attacks nothing: there Left Ctrl pressed alone waits 250 ms for a click before it
+  attacks, held as everywhere; on any other computer Left Ctrl with a click attacks, the Mana client's attack key.
+  Nothing happens with a dialog, a shop, a trade or the storage open. A mouse that changes to the mouse HUD with
+  the action fan open closes it, as the thumb button it goes by hides.
 - The HUD, clean: the player card at the top left with the coins under it (the coins' HUD icon, in `--highlight`
   where it is the client's, and the figure as the shop writes it), the minimap in the top right corner as
   far from the screen's edge as the player card from the left one and level with it (8 px, or the safe area where
@@ -701,13 +705,14 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   setting "Keys over the icons": "On mouse hover" (the default), in the mouse HUD the badges show while the keys
   window is open (the HUD then stays beside it, but for the shortcut bar), on the button under the pointer and on
   one reached with Tab; "Never"; "Always", in either HUD. The game file gives its default (`hud.keyBadges`). A
-  badge takes no press and moves nothing.
+  badge takes no press and moves nothing. It is hidden from screen readers, which hear the key from the button's
+  `aria-keyshortcuts` (the shortcuts' places carry theirs too) whatever the setting.
 - HUD tips, in the mouse HUD: the pointer resting a third of a second on a button of the HUD shows its name and
   its key beside it, above it in the lower half of the screen and below it in the upper half, inside the screen,
   never over the button (so never under the pointer, nor over its key badge): the player card ("Status", `F2`), the
   minimap ("Map", `F6`), the chat button ("Chat", `Enter`), the party list ("Party", `F11`) and a shortcut (its item
   or spell, and its place's key; a spell shortcut's browser title is gone). The send button keeps its browser title,
-  "Send", and no HUD tip over it. The hover card's look, the key in a badge's. It goes with the pointer, a press or a key. None by finger.
+  "Send", and no HUD tip over it. A button with its tip showing is described by it (`aria-describedby`). The hover card's look, the key in a badge's. It goes with the pointer, a press or a key. None by finger.
 - The hover card, on a computer, as the Mana client's being popup (`gui/beingpopup.cpp`, `Viewport::mouseMoved`):
   resting the mouse on a being or a floor item shows a small card by the pointer with its name; for a player,
   also its party (`SMSG_PLAYER_GUILD_PARTY_INFO`, which the server sends after the name of a player in a party)
