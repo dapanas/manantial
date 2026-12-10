@@ -17929,7 +17929,7 @@ def step_ring_while_walking(session, args):
     close_ring(session)
     result = []
     try:
-        for dx, dy in ((4, 4), (-4, -4), (4, -4), (-4, 4)):
+        for dx, dy in ((6, 6), (-6, -6), (6, -6), (-6, 6)):
             me = session.read("player()")
             goal = diagonal_goal(session, me, dx, dy)
             if not goal:
@@ -17939,8 +17939,8 @@ def step_ring_while_walking(session, args):
             session.wait(0.25)
             me_ring_by_thumb(session)
             shapes, covered, frames = set(), 0, 0
-            while session.read("player()")["moving"] and frames < 40:
-                session.wait(0.05)
+            while session.read("player()")["moving"] and frames < 80:
+                session.wait(0.02)
                 if not ring(session)["open"]:
                     raise Failure("walking %+d, %+d: the me ring closed" % (dx, dy))
                 shape = ring_shape(session, None)
@@ -17950,6 +17950,8 @@ def step_ring_while_walking(session, args):
                 covered += hole == 0
                 frames += 1
             close_ring(session)
+            if not frames:
+                continue
             if shapes - {standing}:
                 odd = sorted(shapes - {standing})[0]
                 raise Failure("walking %+d, %+d the me ring took %d shape(s) other than its standing one, as %r against %r"
@@ -18030,9 +18032,10 @@ def step_ring_and_zoom(session, args):
             at_zoom(step)
             me_ring_by_thumb(session)
             session.wait(0.2)
-            me_holes[step] = ring_hole(session, session.read("beingPoint(%d)" % me["id"]))
+            me_holes[step] = ring_hole(session, ring(session)["targetPoint"])
             close_ring(session)
-        if not me_holes[least] or me_holes[least] > me_holes[most] + 0.5:
+        # As near as its buttons allow at either zoom: one layout may differ from the other by a step of its search.
+        if not me_holes[least] or me_holes[least] > me_holes[most] + 4.5:
             raise Failure("the me ring keeps %r px from the player at the farthest zoom and %r px at the closest" % (
                 me_holes[least], me_holes[most]))
         result.append("the me ring %.0f px from the player at the closest, %.0f px at the farthest" % (me_holes[most], me_holes[least]))

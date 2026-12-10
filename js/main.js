@@ -4416,7 +4416,9 @@ function ringShown() { return actionRing.open; }
 /** Which windows show, as one word: a ring closes when another window comes. */
 function shownWindows() { return WINDOWS.filter((id) => !$(id).hidden).join(' '); }
 
-/** The screen point a target's ring goes around: the middle of its being's drawing, or its floor item's tile. */
+/** The screen point a target's ring goes around: halfway up its being's drawing, from its feet to its drawing top
+ *  (the same in every frame, walking or standing: the box of a frame changes with the frame), or its floor item's
+ *  tile. */
 function ringCentre(target) {
   if (target.kind === 'floorItem') {
     const item = world.floorItems.get(target.id);
@@ -4425,18 +4427,20 @@ function ringCentre(target) {
   const being = target.kind === 'me' ? world.localPlayer : world.beings.get(target.id);
   if (!being) return null;
   if (!being.sprite) return testScreenPoint(being.px, being.py - 14);
-  const box = being.boundsInto({});
-  return testScreenPoint(being.px + box.x + box.width / 2, being.py + box.y + box.height / 2);
+  return testScreenPoint(being.px, being.py + being.drawingTop() / 2);
 }
 
-/** How far from its middle a target is drawn on screen (CSS px): the ring goes around it, not over it. */
+/** How far from its middle a target is drawn on screen at the zoom shown (CSS px), and a gap: the ring goes around
+ *  it, not over it, as near as that. Half of its drawing's height, the same in every frame (half a tile for a floor
+ *  item), in even pixels, so that a zoom gliding lays the ring out anew a few times only. */
 function targetReach(target) {
   const scale = zoom / (window.devicePixelRatio || 1);
-  if (target.kind === 'floorItem') return (TILE / 2) * scale + RING_GAP;
-  const being = target.kind === 'me' ? world.localPlayer : world.beings.get(target.id);
-  if (!being || !being.sprite) return 0;
-  const box = being.boundsInto({});
-  return (Math.hypot(box.width, box.height) / 2) * scale * 0.8;
+  let half = TILE / 2;
+  if (target.kind !== 'floorItem') {
+    const being = target.kind === 'me' ? world.localPlayer : world.beings.get(target.id);
+    if (being && being.sprite) half = -being.drawingTop() / 2;
+  }
+  return Math.ceil((half * scale + RING_GAP) / 2) * 2;
 }
 
 // A phone held upright, where ring buttons are at most 72 px wide: the same as style.css's rule.
@@ -4455,33 +4459,39 @@ function boxesMeet(a, b) {
 }
 
 /** Where the ring buttons go around a point, the first at the top, going clockwise; none meets another nor covers
- *  the point, nor the target drawn around it (least). A whole ring (no angles given) of three buttons or more is
- *  the tightest ellipse that holds them, spaced evenly along it; given angles (an arc), a circle wide enough that
- *  grows into an ellipse where the screen is too narrow or too low. Boxes relative to the point. */
+ *  the point, and each keeps the target's reach (least) from it. A whole ring (no angles given) of three buttons or
+ *  more is the tightest ellipse that holds them, spaced evenly along it; given angles (an arc), a circle wide enough
+ *  that grows into an ellipse where the screen is too narrow or too low. Boxes relative to the point. */
 function ringLayout(n, size, angles = null, least = 0) {
-  // The buttons' middles far enough that none covers the point, nor the target drawn around it (least).
-  const centreClear = Math.max(Math.hypot(size.width / 2, size.height / 2) + 6, least + Math.min(size.width, size.height) / 2);
+  // The nearest the buttons' middles can be: half a button past the target's reach.
+  const nearest = least + Math.min(size.width, size.height) / 2;
   // As wide and as tall as the screen allows.
-  const widest = Math.max(centreClear, (innerWidth - 2 * RING_MARGIN - size.width) / 2);
-  const tallest = Math.max(centreClear, (screenHeight() - 2 * RING_MARGIN - size.height) / 2);
+  const widest = Math.max(nearest, (innerWidth - 2 * RING_MARGIN - size.width) / 2);
+  const tallest = Math.max(nearest, (screenHeight() - 2 * RING_MARGIN - size.height) / 2);
   if (!angles && n >= 3) {
-    const tight = tightRing(n, size, centreClear, widest, tallest);
+    const tight = tightRing(n, size, least, nearest, widest, tallest);
     if (tight) return tight;
   }
   angles = angles || (n === 1 ? [-90] : n === 2 ? [-150, -30] : Array.from({ length: n }, (_, i) => -90 + (360 * i) / n));
-  for (let radius = Math.max(56, centreClear); ; radius += 4) {
+  for (let radius = nearest; ; radius += 4) {
     const rx = Math.min(radius, widest), ry = Math.min(radius, tallest);
     const boxes = angles.map((a) => {
       const r = (a * Math.PI) / 180;
       return { x: Math.cos(r) * rx - size.width / 2, y: Math.sin(r) * ry - size.height / 2, width: size.width, height: size.height };
     });
-    if (ringClear(boxes) || radius > 400) return boxes;
+    if (ringClear(boxes, least) || radius > 400) return boxes;
   }
 }
 
-/** Whether no box covers the ring's middle and none meets another. */
-function ringClear(boxes) {
+/** How far a box lies from a point (0 when it covers it). */
+function boxDistance(b, x, y) {
+  return Math.hypot(Math.max(b.x - x, 0, x - b.x - b.width), Math.max(b.y - y, 0, y - b.y - b.height));
+}
+
+/** Whether no box covers the ring's middle nor comes nearer it than least, and none meets another. */
+function ringClear(boxes, least = 0) {
   return boxes.every((b, i) => !(b.x < 0 && b.x + b.width > 0 && b.y < 0 && b.y + b.height > 0)
+    && boxDistance(b, 0, 0) >= least
     && boxes.every((other, j) => j <= i || !boxesMeet(b, other)));
 }
 
@@ -4489,32 +4499,33 @@ const tightRings = new Map();    // the tightest ellipses worked out, by what th
 const TIGHT_RING_TRIES = 600;    // the most ellipses tried for one layout: past that, the plain ring
 let tightRingsWorked = 0;        // how many layouts were worked out (the test API's)
 
-/** The tightest ellipse that holds n buttons spaced evenly along it, inside widest x tallest: the one whose farthest
- *  button is nearest its middle, and of those the smallest. Boxes relative to its middle, or null where none is
- *  found within TIGHT_RING_TRIES. Worked out once for each count, size and screen, in whole pixels (a ring that
- *  follows a walking target asks every frame). */
-function tightRing(n, size, least, widest, tallest) {
-  least = Math.ceil(least);
+/** The tightest ellipse that holds n buttons spaced evenly along it, inside widest x tallest, each the target's reach
+ *  (least) from its middle: the one whose farthest button is nearest its middle, and of those the smallest. Its
+ *  radii start at nearest. Boxes relative to its middle, or null where none is found within TIGHT_RING_TRIES. Worked
+ *  out once for each count, size, reach and screen, in whole pixels (a ring that follows a walking target asks
+ *  every frame). */
+function tightRing(n, size, least, nearest, widest, tallest) {
+  nearest = Math.ceil(nearest);
   widest = Math.floor(widest);
   tallest = Math.floor(tallest);
-  const key = [n, size.width, size.height, least, widest, tallest].join('|');
+  const key = [n, size.width, size.height, least, nearest, widest, tallest].join('|');
   if (tightRings.has(key)) return tightRings.get(key);
   tightRingsWorked++;
   let found = null;
   let tries = 0;
   const most = Math.min(400, Math.max(widest, tallest));
-  for (let r = Math.max(56, least); r <= most && !found && tries < TIGHT_RING_TRIES; r += 4) {
+  for (let r = nearest; r <= most && !found && tries < TIGHT_RING_TRIES; r += 4) {
     // Ellipses whose larger radius is r, in at most eight steps of the other, the rounder ones last.
     const pairs = [];
-    const step = Math.max(4, Math.ceil((r - least) / 8));
-    for (let other = least; other <= r; other += step) pairs.push([r, other], [other, r]);
+    const step = Math.max(4, Math.ceil((r - nearest) / 8));
+    for (let other = nearest; other <= r; other += step) pairs.push([r, other], [other, r]);
     for (const [rx, ry] of pairs) {
       if (rx > widest || ry > tallest) continue;
       for (const shift of [0, 0.5]) {
         tries++;
         const boxes = alongEllipse(n, rx, ry, shift).map(([x, y]) => ({ x: x - size.width / 2, y: y - size.height / 2,
           width: size.width, height: size.height }));
-        if (ringClear(boxes)) { found = boxes; break; }
+        if (ringClear(boxes, least)) { found = boxes; break; }
       }
       if (found) break;
     }
@@ -4551,6 +4562,8 @@ function insideScreen(boxes, at) {
 }
 
 /** The ring buttons around a screen point, inside the screen, none over the point: the whole ring where it fits;
+ *  where it does not, the whole ring slid inside the screen when it still keeps the target's reach (least) from the
+ *  point, the same shape a little off it (a target off the middle of the screen, a camera that lags behind a walk);
  *  near an edge, an arc on the side away from it (half a turn, then two thirds, then most of one); in a corner, a
  *  quarter or half a turn towards the middle of the screen, farther out; where none fits, the whole ring slid
  *  inside the screen as little as it must (a button may then lie over the point). Boxes in
@@ -4561,6 +4574,10 @@ function ringAround(at, n, size, least = 0, kept = null) {
   // The arc a ring of a walking target took while it still fits: neither worked out anew at every frame nor
   // swapped for another as the target moves a little.
   if (kept && insideScreen(kept, at)) return { boxes: kept.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: kept };
+  const slid = slideInside(whole, at);
+  if (ringClear(whole.map((b) => ({ ...b, x: b.x + slid.x - at.x, y: b.y + slid.y - at.y })), least)) {
+    return { boxes: whole.map((b) => ({ ...b, x: b.x + slid.x, y: b.y + slid.y })), centre: slid, layout: null };
+  }
   const found = (arc) => ({ boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: arc, searched: true });
   const away = (Math.atan2(screenHeight() / 2 - at.y, innerWidth / 2 - at.x) * 180) / Math.PI;
   const arcOf = (span, towards = away) => (n === 1 ? [towards]
@@ -4581,11 +4598,16 @@ function ringAround(at, n, size, least = 0, kept = null) {
       }
     }
   }
-  const left = Math.min(...whole.map((b) => b.x)), right = Math.max(...whole.map((b) => b.x + b.width));
-  const top = Math.min(...whole.map((b) => b.y)), bottom = Math.max(...whole.map((b) => b.y + b.height));
-  const x = Math.min(Math.max(at.x, RING_MARGIN - left), innerWidth - RING_MARGIN - right);
-  const y = Math.min(Math.max(at.y, RING_MARGIN - top), screenHeight() - RING_MARGIN - bottom);
+  const { x, y } = slid;
   return { boxes: whole.map((b) => ({ ...b, x: b.x + x, y: b.y + y })), centre: { x, y }, layout: null, searched: true };
+}
+
+/** Where a ring laid out around a point goes when slid inside the screen as little as it must: its new middle. */
+function slideInside(boxes, at) {
+  const left = Math.min(...boxes.map((b) => b.x)), right = Math.max(...boxes.map((b) => b.x + b.width));
+  const top = Math.min(...boxes.map((b) => b.y)), bottom = Math.max(...boxes.map((b) => b.y + b.height));
+  return { x: Math.min(Math.max(at.x, RING_MARGIN - left), innerWidth - RING_MARGIN - right),
+    y: Math.min(Math.max(at.y, RING_MARGIN - top), screenHeight() - RING_MARGIN - bottom) };
 }
 
 /** Where the action fan's buttons go: along arcs around the thumb button's middle, from the side away from the
@@ -4653,9 +4675,9 @@ function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false, 
   });
   ring.replaceChildren(...buttons);
   Object.assign(actionRing, { open: true, target, mode, openedAt: performance.now(), centre: null, buttons, anchor: centreAt,
-    tapPoint, windows: shownWindows(), placedAt: null, kept: null, searches: 0,
-    // How far the target is drawn around its middle, taken once: its frames and a zoom would lay the ring out anew.
-    least: byMouse ? 0 : Math.ceil(targetReach(target)),
+    tapPoint, windows: shownWindows(), placedAt: null, kept: null, searches: 0, byMouse,
+    // How far the target is drawn around its middle at the zoom shown (placeRing): none around a point clicked.
+    least: null,
     readyAtOpen: buttons.every((b) => [...b.querySelectorAll('img')].every((img) => img.complete && img.naturalWidth > 0)) });
   ring.hidden = false;
   placeRing(true);
@@ -4693,8 +4715,13 @@ function placeRing(fresh = false) {
   } else {
     const at = actionRing.anchor || ringCentre(target);
     if (!at) return;
-    if (!fresh && actionRing.centre && Math.abs(at.x - actionRing.centre.x) < 0.5 && Math.abs(at.y - actionRing.centre.y) < 0.5) return;
+    const least = actionRing.byMouse ? 0 : targetReach(target);
+    if (!fresh && actionRing.centre && Math.abs(at.x - actionRing.centre.x) < 0.5 && Math.abs(at.y - actionRing.centre.y) < 0.5
+      && least === actionRing.least) return;
     actionRing.centre = { x: at.x, y: at.y };
+    // A zoom that changes its reach lays it out anew, and so does the arc it kept.
+    if (least !== actionRing.least && actionRing.least !== null) actionRing.kept = null;
+    actionRing.least = least;
     const placed = ringAround(at, actionRing.buttons.length, size, actionRing.least, actionRing.kept);
     ({ boxes, centre } = placed);
     actionRing.kept = placed.layout;
