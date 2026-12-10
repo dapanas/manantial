@@ -10142,6 +10142,9 @@ def step_shop_answer_looks(session, args):
         notices_before = len(session.read("notices()"))
         session.tap_control("shopConfirm:0")
         flying = shop_pieces(session, "item")
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            session.screenshot(args.screenshots / "shop-answer-flight.png")
         start = session.read("shopLayer(0)")
         whole = [p for p in start if p["piece"] == "item"]
         if any(abs(p["width"] - 32) > 1 for p in whole):
@@ -10159,6 +10162,8 @@ def step_shop_answer_looks(session, args):
         if not paid_coins:
             raise Failure("a purchase flew no coin from the coins to the button")
         sparks = shop_pieces(session, "spark", timeout=1.5)
+        if args.screenshots:
+            session.screenshot(args.screenshots / "shop-answer-float.png")
         if len(sparks) < 10:
             raise Failure("a purchase burst %d sparks, not ten" % len(sparks))
         session.until("the purchase's answer", lambda: answer().get("kind") == "done", 6)
@@ -10249,7 +10254,7 @@ def step_shop_answer(session, args):
         kinds = {(e["kind"], e.get("to")) for e in effects}
         # The bag count counts only when it changes: a stack already carried takes no new slot.
         bag_counts = (("count", "bag"),) if len(session.read("inventory()")) != taken else ()
-        for wanted in (("flight", "bag"), ("bump", "bag"), ("count", "coins"), ("float", "coins"), ("sparks", "bag")) + bag_counts:
+        for wanted in (("flight", "bag"), ("bump", "bag"), ("count", "coins"), ("float", "coins"), ("sparks", "button")) + bag_counts:
             if wanted not in kinds:
                 raise Failure("a purchase showed %r, without the %s to the %s" % (sorted(kinds), wanted[0], wanted[1]))
         floated = next(e for e in effects if e["kind"] == "float")

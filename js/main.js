@@ -6675,7 +6675,14 @@ const shopSelection = { key: null, amount: 1, last: null };
 const MAX_BUY = 99;              // the most offered at once, whatever the coins (the Mana client has no limit)
 const SHOP_DONE_MS = 1100;       // how long the button shows a shop answer that went through
 const SHOP_REFUSED_MS = 2600;    // and one refused: long enough to read why
-const FLIGHT_MS = 520;
+const FLIGHT_MS = 560;           // one thing's flight; the last starts FLIGHT_STAGGER_MS after the one before
+const FLIGHT_STAGGER_MS = 70;
+const FLIGHT_ICONS_MOST = 5;     // the most icons of the item bought that fly, one per unit
+const COIN_FLIGHTS_MOST = 3;     // and of coins
+const FLIGHT_ARC = 60;           // CSS px the arc of a flight rises over the higher of its two ends
+const SPARKS = 10;
+const SPARK_REACH = 26;          // CSS px the sparks burst out to
+const FLOAT_RISE = 30;           // CSS px what the coins changed by rises
 const BUMP_MS = 240;
 const COUNT_MS = 600;
 const FLOAT_MS = 800;
@@ -7032,73 +7039,110 @@ function shopEffect(kind, to, text, duration) {
   if (shopEffects.length > SHOP_EFFECTS_KEPT) shopEffects.shift();
 }
 
-/** The flight of an answer that went through: from the button, the item's icon to the bag count (buying) or a coin
- *  to the coins (selling); there the target bumps and throws sparks, and beside the coins floats what they
- *  changed by. Nothing with reduced motion (the figures change at once). */
+/** The flight of an answer that went through. Buying: the item's icon flies whole from the button to the bag count,
+ *  in an arc, one per unit bought up to FLIGHT_ICONS_MOST, one after another, and the bag count bumps as the last
+ *  lands; coins fly from the coins to the button, which bump; sparks burst from the button; what was paid floats
+ *  up under the coins. Selling: coins fly from the button to the coins, which bump as the last lands, and what was
+ *  paid floats there; sparks burst from the button. All of it under a second; nothing with reduced motion (the
+ *  figures change at once). */
 function shopFlight(answer, before) {
   if (REDUCED_MOTION.matches) return;
   const button = $('shop-buttons').querySelector('button');
   const buying = answer.mode !== 'sell';
-  const target = $(buying ? 'shop-bag' : 'shop-coins');
+  const bag = $('shop-bag'), coinsChip = $('shop-coins');
   const layer = $('shop-effects');
-  if (!button || !target) return;
-  const from = centreOf(button);
-  const to = centreOf(target);
-  const flying = buying && answer.item !== null ? createIcon(answer.item) : hudIcon('coin');
+  if (!button || !bag || !coinsChip) return;
+  const units = Math.max(1, answer.amount || 1);
+  const changed = Math.abs(world.status.coins - (before.coins ?? world.status.coins)) || answer.total;
+  const floatIt = () => shopFloat(layer, coinsChip, `${buying ? '−' : '+'}${money(changed)}`, buying);
+  shopSparks(layer, centreIn(layer, button), 'button');
+  if (buying) {
+    const icons = Math.min(units, FLIGHT_ICONS_MOST);
+    for (let i = 0; i < icons; i++) {
+      const icon = answer.item !== null ? createIcon(answer.item) : hudIcon('coin');
+      shopFly(layer, icon, 'item', button, bag, i * FLIGHT_STAGGER_MS, i === icons - 1 ? () => shopBump(bag, 'bag') : null);
+    }
+    const paid = Math.min(units, COIN_FLIGHTS_MOST);
+    for (let i = 0; i < paid; i++) shopFly(layer, hudIcon('coin'), 'coin', coinsChip, button, i * FLIGHT_STAGGER_MS, null);
+    shopBump(coinsChip, 'coins');
+    floatIt();
+  } else {
+    const paid = Math.min(units, COIN_FLIGHTS_MOST);
+    for (let i = 0; i < paid; i++) {
+      shopFly(layer, hudIcon('coin'), 'coin', button, coinsChip, i * FLIGHT_STAGGER_MS,
+        i === paid - 1 ? () => { shopBump(coinsChip, 'coins'); floatIt(); } : null);
+    }
+  }
+}
+
+/** One thing flying, from the middle of one element to the middle of another, over an arc FLIGHT_ARC px above the
+ *  higher of the two: whole at the start, larger at the top of the arc, half its size as it lands; then landed(). */
+function shopFly(layer, flying, piece, fromElement, toElement, delay, landed) {
+  const from = centreIn(layer, fromElement), to = centreIn(layer, toElement);
   flying.classList.add('shop-flying');
+  flying.dataset.piece = piece;
+  flying.style.opacity = '0';                  // until its turn comes
   layer.append(flying);
-  shopEffect('flight', buying ? 'bag' : 'coins', '', FLIGHT_MS);
+  shopEffect('flight', piece === 'item' ? 'bag' : toElement === $('shop-coins') ? 'coins' : 'button', '', delay + FLIGHT_MS);
   const place = (p, scale) => `translate(${p.x - 16}px, ${p.y - 16}px) scale(${scale})`;
+  const top = { x: (from.x + to.x) / 2, y: Math.min(from.y, to.y) - FLIGHT_ARC };
   const flight = flying.animate([
     { transform: place(from, 1), opacity: 1 },
-    { transform: place({ x: (from.x + to.x) / 2, y: Math.min(from.y, to.y) - 40 }, 1.15), opacity: 1, offset: 0.45 },
-    { transform: place(to, 0.6), opacity: 0.9 },
-  ], { duration: FLIGHT_MS, easing: 'cubic-bezier(.4,0,.6,1)' });
+    { transform: place(top, 1.25), opacity: 1, offset: 0.5 },
+    { transform: place(to, 0.5), opacity: 1 },
+  ], { duration: FLIGHT_MS, delay, easing: 'cubic-bezier(.4,0,.6,1)' });
   flight.onfinish = () => {
     flying.remove();
-    target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }],
-      { duration: BUMP_MS, easing: 'ease-out' });
-    shopEffect('bump', buying ? 'bag' : 'coins', '', BUMP_MS);
-    shopSparks(layer, centreOf(target), buying ? 'bag' : 'coins');
+    if (landed) landed();
   };
-  // What the coins changed by floats up beside them: at once when buying, as the coin lands when selling.
-  const changed = Math.abs(world.status.coins - (before.coins ?? world.status.coins)) || answer.total;
-  const floatIt = () => shopFloat(layer, centreOf($('shop-coins')), `${buying ? '−' : '+'}${money(changed)}`, buying);
-  if (buying) floatIt();
-  else setTimeout(floatIt, FLIGHT_MS);
 }
 
-function centreOf(element) {
-  const r = element.getBoundingClientRect();
-  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+/** The bag count or the coins bump. */
+function shopBump(target, to) {
+  target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }],
+    { duration: BUMP_MS, easing: 'ease-out' });
+  shopEffect('bump', to, '', BUMP_MS);
 }
 
-function shopFloat(layer, at, text, minus) {
+/** The middle of an element, from the corner of the layer (CSS px). */
+function centreIn(layer, element) {
+  const r = element.getBoundingClientRect(), l = layer.getBoundingClientRect();
+  return { x: r.left - l.left + r.width / 2, y: r.top - l.top + r.height / 2 };
+}
+
+/** What the coins changed by, floating up under them. */
+function shopFloat(layer, coinsChip, text, minus) {
   const float = document.createElement('span');
   float.className = `shop-float ${minus ? 'minus' : 'plus'}`;
+  float.dataset.piece = 'float';
   float.textContent = text;
   layer.append(float);
-  const x = at.x - float.offsetWidth / 2;
-  const y = at.y + 10;
+  const chip = coinsChip.getBoundingClientRect(), l = layer.getBoundingClientRect();
+  const x = chip.left - l.left + chip.width / 2 - float.offsetWidth / 2;
+  const y = chip.bottom - l.top + FLOAT_RISE - 4;
+  float.style.transform = `translate(${x}px, ${y - FLOAT_RISE}px)`;   // where it ends, should a frame show it without its animation
+  float.style.opacity = '0';
   float.animate([
     { transform: `translate(${x}px, ${y}px)`, opacity: 0 },
     { transform: `translate(${x}px, ${y - 8}px)`, opacity: 1, offset: 0.2 },
-    { transform: `translate(${x}px, ${y - 30}px)`, opacity: 0 },
+    { transform: `translate(${x}px, ${y - 18}px)`, opacity: 1, offset: 0.7 },
+    { transform: `translate(${x}px, ${y - FLOAT_RISE}px)`, opacity: 0 },
   ], { duration: FLOAT_MS, easing: 'ease-out' }).onfinish = () => float.remove();
   shopEffect('float', 'coins', text, FLOAT_MS);
 }
 
+/** SPARKS squares bursting SPARK_REACH px from a point, one of each color in turn. */
 function shopSparks(layer, at, to) {
-  const count = 6;
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < SPARKS; i++) {
     const spark = document.createElement('span');
-    spark.className = 'shop-spark';
+    spark.className = i % 2 ? 'shop-spark light' : 'shop-spark';
+    spark.dataset.piece = 'spark';
     layer.append(spark);
-    const angle = (i / count) * Math.PI * 2 + Math.PI / count;
-    const distance = 22 + (i % 2) * 8;
+    const angle = (i / SPARKS) * Math.PI * 2 + Math.PI / SPARKS;
+    const reach = SPARK_REACH - (i % 2) * 6;
     spark.animate([
-      { transform: `translate(${at.x}px, ${at.y}px) scale(1)`, opacity: 1 },
-      { transform: `translate(${at.x + Math.cos(angle) * distance}px, ${at.y + Math.sin(angle) * distance}px) scale(0.3)`, opacity: 0 },
+      { transform: `translate(${at.x}px, ${at.y}px) scale(1.5)`, opacity: 1 },
+      { transform: `translate(${at.x + Math.cos(angle) * reach}px, ${at.y + Math.sin(angle) * reach}px) scale(0.5)`, opacity: 0 },
     ], { duration: SPARKS_MS, easing: 'ease-out' }).onfinish = () => spark.remove();
   }
   shopEffect('sparks', to, '', SPARKS_MS);

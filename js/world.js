@@ -1289,7 +1289,8 @@ export class World {
             isEquipment: positions !== 0 && positions !== AMMO_POSITION });
         }
         // What is retrieved shows in the storage window's two lists: no notice per move.
-        if (!arrival && !this.storage.open) this.events.notice(`+${amount} ${this.data.item(item).name}`);
+        // A purchase of the open shop is said by the shop's answer, not by a notice.
+        if (!arrival && !this.storage.open && !this._shopQuietItems) this.events.notice(`+${amount} ${this.data.item(item).name}`);
         this._inventoryChanged();
         break;
       }
@@ -2501,6 +2502,11 @@ export class World {
     const more = this._shopAsked.some((other) => other.shop === shop);
     if (!more && shop.pending === mode && !shop.answered) this._shopWait(mode, true, SHOP_SETTLE_MS);
     return asked;
+  }
+
+  /** A purchase of the open shop waits for its answer: the items it brings are said by the shop, not by a notice. */
+  get _shopQuietItems() {
+    return !!this.shop && this._shopAsked.some((asked) => asked.shop === this.shop && asked.mode === 'buy');
   }
 
   /** A sale of the open shop waits for its answer: the coins it brings are said by the shop, not by a notice. */
