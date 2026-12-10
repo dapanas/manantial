@@ -904,7 +904,8 @@ const creation = {
   figureBox: null,               // the box every hair style's figure fits in (map pixels from its feet), once known
   figureBoxes: new Map(),        // that box by the hair styles offered (their numbers joined), kept for the next time
   growingBox: null,              // the box of the samples measured so far, while the first ones are dressed
-  measured: new Set(),           // the hair styles whose samples were measured into it
+  measured: new Map(),           // the hair styles whose samples were measured into it, with each one's own box
+  batchesStarted: 0,             // batches of samples begun since the page loaded (for the test API)
   opening: 0,                    // counts the openings of the screen (and its closings): a pass of an earlier one stops
   dressing: null,                // the views being dressed in the look chosen (a promise)
   sampleLayout: '',              // the size the samples were laid out at when they were last drawn
@@ -1101,7 +1102,7 @@ async function openCreation(pending, user, fromSelection = false) {
   creation.samplesReady = false;
   creation.figureBox = null;
   creation.growingBox = null;
-  creation.measured = new Set();
+  creation.measured = new Map();
   endSamplePasses();
   creation.sampleLayout = '';
   creation.saidKind = 'info';
@@ -1246,7 +1247,8 @@ function changeLook(change, all = false) {
  *  keeps answering whatever the number of hair styles), the one chosen first, then those not measured yet. A new hair color starts them over;
  *  leaving the screen, or opening it again, stops them (a pass checks its opening and its ticket after every
  *  pause). The first time, the box every figure fits in is worked out from them as they come, each hair style
- *  measured once whatever the hair color it was dressed in (also by a pass cut short), and fixed as soon as every
+ *  measured once whatever the hair color it was dressed in (also by a pass cut short, but only once its dressing
+ *  really gave it its sprites), and fixed as soon as every
  *  one is: the views are drawn only then, so that they never change their enlargement whatever the hair style. It is
  *  kept for the next time the screen opens. Where the samples paint nothing (broken data), the box is the look
  *  chosen's own. */
@@ -1267,13 +1269,17 @@ async function dressSamples() {
     await creationPause(current);
     if (!current()) return;
     const batch = order.slice(i, i + SAMPLE_BATCH);
-    await Promise.all(batch.map(async (sample) => {
+    creation.batchesStarted++;
+    const dressed = await Promise.all(batch.map(async (sample) => {
       sample.being.hairColor = color;
-      await dressBeing(sample.being, data, resources);
+      const given = await dressBeing(sample.being, data, resources);
       sample.version++;
+      return given;
     }));
     if (opening !== creation.opening) return;
-    measureSamples(batch, styles);           // also for a pass a new hair color cut short: the hair styles are the same
+    // Measured: the samples this pass really dressed, also when a new hair color cut it short (the hair styles are
+    // the same); one whose dressing a later one took over is measured by that one.
+    measureSamples(batch.filter((_, index) => dressed[index]), styles);
     if (ticket !== creation.sampleTicket) return;
   }
   if (!creation.figureBox) {
@@ -1290,7 +1296,7 @@ function measureSamples(batch, styles) {
   if (creation.figureBox) return;
   for (const sample of batch) {
     if (creation.measured.has(sample.hairStyle)) continue;
-    creation.measured.add(sample.hairStyle);
+    creation.measured.set(sample.hairStyle, sample.being.sprite ? sample.being.paintedBox(CREATION_ACTIONS) : null);
     if (!creationPaintsNothing) creation.growingBox = figureBox([sample.being], creation.growingBox);
   }
   if (creation.growingBox && styles.every((id) => creation.measured.has(id))) {
@@ -10229,7 +10235,8 @@ const testStatusOriginals = new Map();
 function testGender(gender) { return gender === 0 ? 'F' : gender === 1 ? 'M' : Number.isInteger(gender) ? null : 'unset'; }
 // What the test API said the char server will say of the character at the next reconnection, or null.
 let testReconnectionLook = null;
-let testAmbientHidden = false;   // the test API turned the ambient layers off
+let testAmbientHidden = false;
+let testDressingDelay = 0;       // ms the test API adds to every dressing of a being   // the test API turned the ambient layers off
 
 /** The screen box a ring's target is drawn in (CSS px): a being from its drawing top to its feet, as wide as any of
  *  its frames reaches; a floor item's tile. */
@@ -11290,6 +11297,11 @@ window.webClient = {
       samplesReady: creation.samplesReady,
       measured: creation.choices ? creation.choices.hairStyles.filter((id) => creation.measured.has(id)) : [],
       boxKnown: !!creation.figureBox,
+      batchesStarted: creation.batchesStarted,
+      measuredBoxes: Object.fromEntries([...creation.measured].map(([style, box]) => [style, box])),
+      sampleBoxes: Object.fromEntries(creation.samples.map((sample) => [sample.hairStyle,
+        sample.being.sprite ? sample.being.paintedBox(CREATION_ACTIONS) : null])),
+      figureBox: creation.figureBox,
       swatches: listed('creationColor').map((button, index) => ({ hairColor: creation.choices.hairColors[index].id,
         name: button.title, label: button.getAttribute('aria-label'), role: button.getAttribute('role'),
         checked: button.getAttribute('aria-checked') === 'true', tones: button.children.length })),
@@ -11317,6 +11329,19 @@ window.webClient = {
   },
   /** Has the character creation's hair style samples count as painting nothing (broken data) from now on, or not. */
   paintNothingInSamples: (on) => { creationPaintsNothing = !!on; return creationPaintsNothing; },
+  /** Has every dressing of a being take that many ms longer from now on, the look's pieces coming late (0: as fast as
+   *  it can). */
+  slowDressing: (ms) => {
+    testDressingDelay = Math.max(0, Number(ms) || 0);
+    if (data && !data.testPieceSprite) {
+      data.testPieceSprite = data.pieceSprite;
+      data.pieceSprite = async (...args) => {
+        if (testDressingDelay) await new Promise((resolve) => setTimeout(resolve, testDressingDelay));
+        return data.testPieceSprite(...args);
+      };
+    }
+    return testDressingDelay;
+  },
   /** Scrolls the character creation screen to that many CSS px from its top (as far as it goes); returns where
    *  it is. */
   scrollCreation: (y) => {

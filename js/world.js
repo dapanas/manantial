@@ -478,7 +478,8 @@ function lookSignature(being, data) {
  * Gives a being its sprites. A player: the body, the head with its hair style and what it wears. An NPC or a
  * monster: every sprite its class has in the client data, in that order, each with its own dye and variant;
  * the first one is its body. Used for the beings of the map and for the preview of a look that no character
- * wears yet.
+ * wears yet. Returns whether it gave the being its sprites: false when there was nothing to draw it with, or when
+ * another dressing began while this one loaded (the being changed clothes again), which then gives them.
  */
 export async function dressBeing(being, data, resources) {
   let listed;      // [{reference, variant}…]: the body first
@@ -486,7 +487,7 @@ export async function dressBeing(being, data, resources) {
   else if (being.type === 'npc') listed = await data.npcSprites(being.species);
   else listed = (await data.monsterInfo(being.species))?.sprites || [];
   const reference = listed[0]?.reference;
-  if (!reference) return;
+  if (!reference) return false;
   const signature = lookSignature(being, data);
   being.dressedAs = signature;
   const load = async (ref, variant = 0) => {
@@ -510,7 +511,7 @@ export async function dressBeing(being, data, resources) {
   } else {
     extras = await Promise.all(listed.slice(1).map((sprite) => load(sprite.reference, sprite.variant)));
   }
-  if (being.dressedAs !== signature) return;   // while it loaded, the being changed clothes again
+  if (being.dressedAs !== signature) return false;   // while it loaded, the being changed clothes again
   being.sprite = body;
   being.bodyReference = reference;
   being.extras = extras.filter(Boolean);
@@ -521,6 +522,7 @@ export async function dressBeing(being, data, resources) {
   }
   // The new sprites join the body's current animation frame.
   if (body) for (const layer of being.extras) layer.syncWith(body);
+  return true;
 }
 
 /** An NPC's name as it is shown, as the Mana client shows it (being.cpp, Being::setName): up to its first #, the
