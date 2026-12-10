@@ -290,7 +290,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
     views are drawn once the samples have given that box (it is kept for the next time the screen opens), never
     at one size and then another. Each hair style is measured once, whatever hair color its sample was dressed in,
     so hair colors changed one after another while the samples are dressed still get the box; where the samples
-    paint nothing (broken data) the box is the look chosen's own.
+    paint nothing (broken data) the box is the look chosen's own. A sample counts as measured only once its
+    dressing really gave it its drawing: one a new hair color took over while it loaded is measured by that one.
     Tapping a direction view turns the big view that way. **Walk** plays the walk in place in all of them, and
     stands them again; it is on when the screen opens, off where the device asks for reduced motion. On a narrow
     phone the preview stays pinned at the top of the screen while the choices scroll under it ("Back" and "Create

@@ -147,8 +147,12 @@ as typing it would (the name hint follows), `scrollCreation(y)` scrolls the scre
 `holdCreationSamples(true)` holds the hair style samples undressed from then on (`false` lets them be dressed, a
 number lets that many more batches be dressed and then holds them), to try the screen before they are all drawn;
 `paintNothingInSamples(true)` has the samples count as painting nothing, as broken data would (`false` undoes it).
-`measured` lists the hair styles whose samples were measured for the box the views are drawn in, and `boxKnown`
-says whether that box is fixed. `preview.ready` is true once the views are dressed and the box of every
+`measured` lists the hair styles whose samples were measured for the box the views are drawn in, `measuredBoxes`
+the box each was measured with (`{left, top, right, bottom}` in map pixels from the feet, `null` for none),
+`sampleBoxes` the box each sample's drawing takes up now, `figureBox` the box the views are drawn in once it is
+fixed, `boxKnown` whether it is, and `batchesStarted` how many batches of samples began since the page loaded.
+`slowDressing(ms)` has every dressing of a being take that much longer (the look's pieces come late; `0` undoes
+it), so that a test can change the hair color while a batch is still being dressed. `preview.ready` is true once the views are dressed and the box of every
 hair style is known, the views being drawn only then. `player()` and,
 for players, `beings()` carry the look the server reports: `hairStyle`, `hairColor` and `gender` (`F`, `M`, or
 `null` for neutral, `unset` when the being was given none), and what is drawn for it: `body`, the sprite of the client data drawn as its body, and `pieces`, `{slot: sprite}` for the equipment slots that show something (`head` is the hair), each as the data writes it, with its dye; the cards of `characterSelection()` carry the same. `dataFile(path)` gives the text of a file of the client data, or `null`. `player()` and every entry of `beings()` say whether the being was `covered` in the last frame (behind what a
