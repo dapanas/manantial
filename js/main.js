@@ -4204,6 +4204,12 @@ function readHud(hud) {
     img.decode().catch(() => {});
     hudPictures[name] = img;
   }
+  drawSendButton();
+}
+
+/** The send button's paper plane: the game's picture, else the client's. Its word is its label and title only. */
+function drawSendButton() {
+  $('chat-send').replaceChildren(hudIcon('send'));
 }
 
 /** The picture of a HUD icon: the game's, else the client's. */
@@ -8421,6 +8427,7 @@ function onDialog(event) {
 }
 
 function setUpChat() {
+  drawSendButton();
   $('open-chat').addEventListener('click', () => openChat());
   $('close-chat').addEventListener('click', closeChat);
   $('chat-form').addEventListener('submit', (e) => {

@@ -1156,7 +1156,8 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
   background: var(--surface);
 }
 
-#chat-send { padding: 0 16px; }
+#chat-send { display: grid; place-items: center; min-width: 48px; padding: 0 10px; }
+#chat-send svg.hud-icon { width: 24px; height: 24px; }
 #close-chat { padding: 0 14px; background: var(--overlay-panel); }
 
 /* What the player opened is over the cards (the death card, the trade request, the party invitation: z-index

@@ -30,11 +30,13 @@ export function t(key, data = {}) {
   return text.replace(/\{(\w+)\}/g, (whole, name) => (name in data ? String(data[name]) : whole));
 }
 
-/** Puts the page's texts in place: data-t (content), data-t-aria (aria-label), data-t-placeholder. */
+/** Puts the page's texts in place: data-t (content), data-t-aria (aria-label), data-t-title (title),
+ *  data-t-placeholder. */
 export function applyTexts(root = IN_BROWSER ? document : null) {
   if (!root) return;
   for (const e of root.querySelectorAll('[data-t]')) e.textContent = t(e.dataset.t);
   for (const e of root.querySelectorAll('[data-t-aria]')) e.setAttribute('aria-label', t(e.dataset.tAria));
+  for (const e of root.querySelectorAll('[data-t-title]')) e.title = t(e.dataset.tTitle);
   for (const e of root.querySelectorAll('[data-t-placeholder]')) e.placeholder = t(e.dataset.tPlaceholder);
   document.documentElement.lang = language;
 }
