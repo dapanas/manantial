@@ -20,7 +20,7 @@ import { build, heldConnections, tellHeldConnections } from './net.js';
 import { Particles } from './particles.js';
 import { loadSprite, Sprite } from './sprites.js';
 import { ShortcutBar, SHORTCUTS, PHONE_SHORTCUTS, SHORTCUT_KEYS, isChatCommand } from './shortcuts.js';
-import { equipmentBoxes, fitting, wearable } from './equipment.js';
+import { COMPARED_FACTS, differences, equipmentBoxes, factNumber, fitting, takenOff, wearable } from './equipment.js';
 import { Outfits, OUTFITS, itemsToWear } from './outfits.js';
 import { IgnoreList } from './ignored.js';
 import { Sound } from './audio.js';
@@ -5674,7 +5674,7 @@ function drawBag() {
   // Equipped items first; then in the order the server keeps them.
   const entries = [...world.inventory].sort(([ia, a], [ib, b]) => (b.equipped ? 1 : 0) - (a.equipped ? 1 : 0) || ia - ib);
   $('open-bag').textContent = entries.length ? t('hud.bagCount', { n: entries.length }) : t('hud.bag');
-  if ($('bag').hidden) return;
+  if ($('bag').hidden) { hideItemTip(); return; }
   if (!world.inventory.has(selectedSlot)) selectedSlot = null;
   $('bag-empty').hidden = entries.length > 0;
   $('bag-slots').replaceChildren(...entries.map(([index, entry]) => {
@@ -5686,6 +5686,7 @@ function drawBag() {
     b.dataset.index = index;
     return b;
   }));
+  followItemTip();
   const entry = world.inventory.get(selectedSlot);
   $('bag-detail').hidden = !entry;
   if (!entry) return;
@@ -6222,14 +6223,18 @@ function setUpPlaceChoice() {
 
 // --- equipment window --------------------------------------------------------------------------------------
 // As the Mana client's (gui/equipmentwindow.cpp): the local player drawn among a box per equipment slot
-// (equipment.js). A filled box opens the item card with "Unequip", the ammunition's too; a two-handed weapon also
-// shows, faded, in the shield's box, and tapping that one is tapping the weapon. An empty box opens the
-// equipment choice: what the bag holds that goes there, equipped with a tap (the Mana client has no such list:
-// there one drags from the inventory, which a phone cannot). On a computer, an item dragged from the bag onto
-// the window is equipped, and one dragged out of a box is unequipped, as there. A narrow phone shows the boxes
-// in a compact grid beside a small figure; a wide screen, around it, as the Mana client places them.
+// (equipment.js); a two-handed weapon also shows, faded, in the shield's box, and tapping that one is tapping the
+// weapon. Any box opens its equipment choice (the Mana client has no such list: there one drags from the
+// inventory, which a phone cannot, and its item popup shows an item's facts without comparing them): what the box
+// holds first, marked equipped, with its facts; then what the bag holds that goes there, each with its
+// differences against everything equipping it would unequip (equipment.js, takenOff and differences). A row
+// tapped is selected and shows its button under it: Put on, or Take off for the one equipped. The client names
+// no best item. On a computer, an item dragged from the bag onto the window is equipped, and one dragged out of a
+// box is unequipped, as there. A narrow phone shows the boxes in a compact grid beside a small figure; a wide
+// screen, around it, as the Mana client places them.
 
 let equipmentChoice = null;        // the equipment slot whose choice shows, or null
+let equipmentSelected = null;      // the inventory slot of the row selected in the choice, or null
 let equipmentDrawn = '';           // what the boxes and the choice show: they are made anew only when it changes
 
 /** What the boxes show now: equipment.js's boxes, each with the item's id. */
@@ -6240,13 +6245,94 @@ function equipmentState() {
 
 function slotName(slot) { return t(`equipment.slot.${slot}`); }
 
+/** A fact's name with its value, as the item facts say it ("Defense +3", "Weight 40"). */
+function factText(fact, value) {
+  return fact === 'weight' ? t('item.weight', { value }) : t(`item.fact.${fact}`, { value });
+}
+
+/** An item as differences() takes it: its facts and weight from the client data. */
+function comparedItem(id) {
+  const item = data.item(id);
+  return { facts: item.facts, weight: item.weight };
+}
+
+/** What equipping the item of an inventory slot would change: its differences against everything it would
+ *  unequip, each with its text (▲ or ▼, the fact and the signed difference) and its words for a screen reader;
+ *  and the inventory slots it would unequip. */
+function equipDifferences(inventorySlot) {
+  const entry = world.inventory.get(inventorySlot);
+  const removed = takenOff(world.inventory, entry.positions).filter((s) => s !== inventorySlot);
+  const found = differences(comparedItem(entry.item), removed.map((s) => comparedItem(world.inventory.get(s).item)))
+    .map((d) => {
+      const plain = factText(d.fact, `${d.difference > 0 ? '+' : ''}${d.difference}`);
+      return { ...d, text: `${d.better ? '▲' : '▼'} ${plain}`,
+        words: t(d.better ? 'equipment.better' : 'equipment.worse', { difference: plain }) };
+    });
+  return { differences: found, removed };
+}
+
+/** The level the client data asks of an item, when the local player does not have it: its text, or ''. The
+ *  server also refuses an item of the other gender, which the client data does not say. */
+function unmetLevel(id) {
+  const raw = data.item(id).facts.find(([name]) => name === 'level')?.[1];
+  const level = factNumber(raw);
+  return level !== null && level > (world.status.level || 0) ? t('item.fact.level', { value: raw }) : '';
+}
+
+/** The rows of a slot's equipment choice: what the box holds first, then what fits it, in the inventory's
+ *  order. Each {inventorySlot, item, name, equipped, facts (of the one equipped), differences, also (the names
+ *  of what else equipping it unequips), reason (a level not reached), label (its accessible name)}. */
+function choiceRows(slot) {
+  const box = equipmentState().find((b) => b.slot === slot);
+  const rows = [];
+  if (box.entry) {
+    const name = data.item(box.item).name;
+    const facts = itemFacts(box.item).filter((f) => COMPARED_FACTS.includes(f.name)).map((f) => f.text);
+    rows.push({ inventorySlot: box.inventorySlot, item: box.item, amount: box.amount, name, equipped: true, facts,
+      differences: [], also: [], reason: '', label: [name, t('bag.equipped'), ...facts].join(', ') });
+  }
+  for (const inventorySlot of fitting(world.inventory, slot)) {
+    const entry = world.inventory.get(inventorySlot);
+    const name = data.item(entry.item).name;
+    const { differences: found, removed } = equipDifferences(inventorySlot);
+    const also = removed.filter((s) => s !== box.inventorySlot).map((s) => data.item(world.inventory.get(s).item).name);
+    const reason = unmetLevel(entry.item);
+    const said = found.length ? found.map((d) => d.words) : [t('equipment.noDifference')];
+    rows.push({ inventorySlot, item: entry.item, amount: entry.amount, name, equipped: false, facts: [],
+      differences: found, also, reason,
+      label: [name, reason, ...said, also.length ? t('equipment.also', { names: also.join(', ') }) : ''].filter(Boolean).join(', ') });
+  }
+  return rows;
+}
+
+/** A row's differences or facts, as chips. */
+function chipList(row) {
+  const list = document.createElement('span');
+  list.className = 'differences';
+  if (row.equipped) {
+    list.append(...row.facts.map((text) => Object.assign(document.createElement('span'), { className: 'difference', textContent: text })));
+  } else if (!row.differences.length) {
+    list.append(Object.assign(document.createElement('span'), { className: 'difference none', textContent: t('equipment.noDifference') }));
+  } else {
+    list.append(...row.differences.map((d) => {
+      const chip = document.createElement('span');
+      chip.className = `difference ${d.better ? 'better' : 'worse'}`;
+      chip.dataset.fact = d.fact;
+      chip.textContent = d.text;
+      return chip;
+    }));
+  }
+  return list;
+}
+
 function drawEquipment() {
   if ($('equipment').hidden || !world) return;
   const boxes = equipmentState();
-  const choice = equipmentChoice ? fitting(world.inventory, equipmentChoice) : null;
-  const drawn = JSON.stringify([boxes.map((b) => [b.slot, b.item, b.amount, b.blocked]), equipmentChoice,
-    choice && choice.map((slot) => [slot, world.inventory.get(slot).item, data.item(world.inventory.get(slot).item).name]),
-    currentLanguage(), world.localPlayer.dead]);
+  const rows = equipmentChoice ? choiceRows(equipmentChoice) : null;
+  if (rows && !rows.some((row) => row.inventorySlot === equipmentSelected)) equipmentSelected = null;
+  const dead = world.localPlayer.dead;
+  const drawn = JSON.stringify([boxes.map((b) => [b.slot, b.item, b.amount, b.blocked]), equipmentChoice, equipmentSelected,
+    rows, currentLanguage(), dead]);
   if (drawn === equipmentDrawn) return;
   equipmentDrawn = drawn;
   for (const element of [...$('equipment-boxes').querySelectorAll('.equipment-box')]) element.remove();
@@ -6274,55 +6360,91 @@ function drawEquipment() {
       b.append(label);
       b.setAttribute('aria-label', t('equipment.boxEmpty', { slot: slotName(box.slot) }));
     }
-    b.setAttribute('aria-expanded', String(!box.item && equipmentChoice === box.slot));
+    b.setAttribute('aria-expanded', String(equipmentChoice === box.slot));
+    b.setAttribute('aria-controls', 'equipment-choice');
     b.addEventListener('contextmenu', (e) => e.preventDefault());
     return b;
   }));
-  $('equipment-choice').hidden = !choice;
-  if (!choice) return;
+  $('equipment-choice').hidden = !rows;
+  if (!rows) return;
+  // A row that had the keyboard's focus keeps it when the rows are made anew.
+  const focused = document.activeElement?.closest?.('#equipment-choice-items .equipment-choice-item')?.dataset.index;
+  const candidates = rows.filter((row) => !row.equipped).length;
   $('equipment-choice-title').textContent = t('equipment.choice', { slot: slotName(equipmentChoice) });
-  $('equipment-choice-none').hidden = choice.length > 0;
-  $('equipment-choice-none').textContent = t('equipment.choiceNone');
-  $('equipment-choice-items').replaceChildren(...choice.map((slot) => {
-    const entry = world.inventory.get(slot);
-    const name = data.item(entry.item).name;
-    const b = createSlot(entry.item, entry.amount, () => chooseEquipment(slot), ' equipment-choice-item');
-    const label = document.createElement('span');
-    label.className = 'equipment-choice-name';
-    label.textContent = name;
-    b.append(label);
-    b.dataset.index = slot;
-    b.setAttribute('aria-label', name);
-    b.disabled = world.localPlayer.dead;
-    return b;
+  $('equipment-choice-none').hidden = candidates > 0;
+  $('equipment-choice-none').textContent = t(rows.length ? 'equipment.choiceNoneElse' : 'equipment.choiceNone');
+  $('equipment-choice-items').replaceChildren(...rows.map((row) => {
+    const selected = row.inventorySlot === equipmentSelected;
+    const holder = document.createElement('div');
+    holder.className = 'equipment-choice-row';
+    const b = createSlot(row.item, row.equipped && equipmentChoice === 'ammunition' ? row.amount : 0,
+      () => selectEquipmentRow(row.inventorySlot),
+      ` equipment-choice-item${row.equipped ? ' equipped' : ''}${row.reason ? ' unmet' : ''}${selected ? ' selected' : ''}`);
+    const text = document.createElement('span');
+    text.className = 'equipment-choice-text';
+    const name = document.createElement('span');
+    name.className = 'equipment-choice-name';
+    name.textContent = row.name;
+    text.append(name);
+    if (row.equipped) text.append(Object.assign(document.createElement('span'), { className: 'equipment-choice-mark', textContent: t('bag.equipped') }));
+    if (row.reason) text.append(Object.assign(document.createElement('span'), { className: 'equipment-choice-note', textContent: row.reason }));
+    if (row.also.length) {
+      text.append(Object.assign(document.createElement('span'), { className: 'equipment-choice-note',
+        textContent: t('equipment.also', { names: row.also.join(', ') }) }));
+    }
+    text.append(chipList(row));
+    b.append(text);
+    b.dataset.index = row.inventorySlot;
+    b.setAttribute('aria-label', row.label);
+    b.setAttribute('aria-expanded', String(selected));
+    holder.append(b);
+    if (selected) {
+      const action = createButton(t(row.equipped ? 'equipment.takeOff' : 'equipment.putOn', { name: row.name }),
+        () => equipmentRowAction(row.inventorySlot, row.equipped));
+      action.id = 'equipment-choice-action';
+      action.disabled = dead || !!row.reason;
+      b.setAttribute('aria-controls', action.id);
+      holder.append(action);
+    }
+    return holder;
   }));
+  if (focused !== undefined) $('equipment-choice-items').querySelector(`.equipment-choice-item[data-index="${focused}"]`)?.focus({ preventScroll: true });
 }
 
-/** A tap on a box: the item card of what it holds, with Unequip; for an empty one, its choice (or, tapped again,
- *  none). */
+/** A tap on a box: its equipment choice, or, tapped again, none. */
 function tapEquipmentBox(slot) {
-  const box = equipmentState().find((b) => b.slot === slot);
-  if (box.entry) {
-    equipmentChoice = null;
-    drawEquipment();
-    const inventorySlot = box.inventorySlot;
-    openLinkCard(String(box.item), [{ text: t('itemCard.unequip'), run: () => {
-      if (deadRefusal()) return;
-      world.unequipItem(inventorySlot);
-      closeLinkCard();
-    } }]);
-    return;
-  }
   equipmentChoice = equipmentChoice === slot ? null : slot;
+  equipmentSelected = null;
   drawEquipment();
   if (equipmentChoice) $('equipment-choice').scrollIntoView({ block: 'nearest' });
 }
 
-function chooseEquipment(inventorySlot) {
-  if (deadRefusal()) return;
-  world.equipItem(inventorySlot);
-  equipmentChoice = null;
+/** A row of the choice tapped: it is selected, its button shows under it (a second tap leaves it so). */
+function selectEquipmentRow(inventorySlot) {
+  equipmentSelected = inventorySlot;
   drawEquipment();
+  $('equipment-choice-action')?.scrollIntoView({ block: 'nearest' });
+}
+
+/** The selected row's button: Put on equips its item, Take off unequips the one equipped; the choice closes. */
+function equipmentRowAction(inventorySlot, equipped) {
+  if (deadRefusal()) return;
+  if (equipped) world.unequipItem(inventorySlot);
+  else world.equipItem(inventorySlot);
+  equipmentChoice = null;
+  equipmentSelected = null;
+  drawEquipment();
+}
+
+/** The arrow keys go from row to row of the choice (and walk no one). */
+function equipmentChoiceKeys(e) {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const rows = [...$('equipment-choice-items').querySelectorAll('.equipment-choice-item')];
+  const at = rows.indexOf(document.activeElement);
+  if (at < 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  rows[Math.min(rows.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)))].focus();
 }
 
 /** The local player in the window's figure, as it stands and faces now (the Mana client's PlayerBox). */
@@ -6335,10 +6457,11 @@ function setUpEquipment() {
   $('close-equipment').addEventListener('click', () => {
     $('equipment').hidden = true;
     equipmentChoice = null;
-    closeLinkCard();
+    equipmentSelected = null;
     updateButtons();
   });
   $('equipment-outfits').addEventListener('click', () => openWindow('outfits', drawOutfits));
+  $('equipment-choice-items').addEventListener('keydown', equipmentChoiceKeys);
   $('equipment-preview').width = $('equipment-preview').height = PREVIEW_SIZE;
   // A screen that becomes narrow (a phone turned upright): five places of the bar, and the bag no longer beside.
   // A screen that changes (a phone turned, a window resized) may no longer have room for the bag beside a window,
@@ -6356,6 +6479,7 @@ function setUpEquipment() {
 
 function openedEquipment() {
   equipmentChoice = null;
+  equipmentSelected = null;
   equipmentDrawn = '';
   drawEquipment();
 }
@@ -9045,6 +9169,88 @@ function setUpHudTips() {
   window.addEventListener('keydown', hideHudTip, { capture: true, passive: true });
 }
 
+// --- item tip ------------------------------------------------------------------------------------------------
+// On a computer, the pointer resting on an item of the bag shows its item tip beside it, above or below as the HUD
+// tips go, never over it: the item's name and, for an item that can be equipped and is not, its differences as the
+// equipment choice shows them; for any other item, its item facts (what the Mana client's item popup shows there).
+// A finger shows none.
+
+let itemTipSlot = null;          // the inventory slot of the item the tip is for, or null
+let itemTipTimer = 0;
+
+/** Whether the item tip of an inventory slot compares it: something that can be equipped, not equipped now. */
+function itemTipCompares(inventorySlot) {
+  const entry = world?.inventory.get(inventorySlot);
+  return !!entry && wearable(entry) && !entry.equipped;
+}
+
+function hideItemTip() {
+  clearTimeout(itemTipTimer);
+  document.querySelector('[aria-describedby="item-tip"]')?.removeAttribute('aria-describedby');
+  itemTipSlot = null;
+  $('item-tip').hidden = true;
+}
+
+/** Shows the item tip of an inventory slot beside its slot of the bag (drawn anew, it follows the new one). */
+function showItemTip(inventorySlot) {
+  const button = $('bag-slots').querySelector(`button[data-index="${inventorySlot}"]`);
+  const entry = world?.inventory.get(inventorySlot);
+  if (!button || !entry || $('bag').hidden || pointerMode !== 'mouse' || !testVisible(button)) { hideItemTip(); return; }
+  itemTipSlot = inventorySlot;
+  $('item-tip-name').textContent = data.item(entry.item).name;
+  const list = $('item-tip-list');
+  if (itemTipCompares(inventorySlot)) {
+    list.replaceChildren(...chipList({ equipped: false, differences: equipDifferences(inventorySlot).differences }).childNodes);
+  } else {
+    list.replaceChildren(...itemFacts(entry.item).map((fact) => Object.assign(document.createElement('span'),
+      { className: 'difference', textContent: fact.text })));
+  }
+  const tip = $('item-tip');
+  tip.hidden = false;
+  button.setAttribute('aria-describedby', 'item-tip');
+  const box = button.getBoundingClientRect();
+  const screen = $('game-screen').getBoundingClientRect();
+  const width = tip.offsetWidth, height = tip.offsetHeight;
+  const below = box.bottom + HUD_TIP_GAP + height <= innerHeight - HUD_TIP_MARGIN;
+  const above = !below && box.top - HUD_TIP_GAP - height >= HUD_TIP_MARGIN;
+  const top = below ? box.bottom + HUD_TIP_GAP : above ? box.top - height - HUD_TIP_GAP
+    : Math.min(Math.max(HUD_TIP_MARGIN, box.top), innerHeight - height - HUD_TIP_MARGIN);
+  // With no room above or below, beside it: on the side with more room.
+  let left = Math.min(Math.max(HUD_TIP_MARGIN, box.left + box.width / 2 - width / 2), innerWidth - width - HUD_TIP_MARGIN);
+  if (!below && !above) {
+    left = box.right + HUD_TIP_GAP + width <= innerWidth - HUD_TIP_MARGIN ? box.right + HUD_TIP_GAP
+      : Math.max(HUD_TIP_MARGIN, box.left - width - HUD_TIP_GAP);
+  }
+  tip.style.left = `${left - screen.left}px`;
+  tip.style.top = `${top - screen.top}px`;
+}
+
+/** The bag drawn anew under a resting pointer: the tip follows its item's new slot, or goes with it. */
+function followItemTip() {
+  if (itemTipSlot !== null && !$('item-tip').hidden) showItemTip(itemTipSlot);
+}
+
+function setUpItemTip() {
+  const slots = $('bag-slots');
+  slots.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse' || !(e.target instanceof Element)) return;
+    const button = e.target.closest('button[data-index]');
+    if (!button) return;
+    const inventorySlot = Number(button.dataset.index);
+    if (inventorySlot === itemTipSlot) return;
+    hideItemTip();
+    itemTipSlot = inventorySlot;
+    itemTipTimer = setTimeout(() => { if (itemTipSlot === inventorySlot) showItemTip(inventorySlot); }, HUD_TIP_MS);
+  });
+  slots.addEventListener('pointerout', (e) => {
+    if (e.relatedTarget instanceof Element && e.relatedTarget.closest('#bag-slots button[data-index]')
+      ?.dataset.index === String(itemTipSlot)) return;
+    hideItemTip();
+  });
+  window.addEventListener('pointerdown', hideItemTip, { capture: true, passive: true });
+  window.addEventListener('keydown', hideItemTip, { capture: true, passive: true });
+}
+
 /** The pointer mode: 'touch' (the touch HUD: the thumb button, taps and holds) or 'mouse' (the mouse HUD: no thumb
  *  button, the left click as the Mana client's, the right click's action ring). It follows the pointer used last,
  *  at once: a finger's or a pen's press gives the touch HUD, a mouse's press or a mouse that moves the mouse HUD. A
@@ -9347,6 +9553,7 @@ function init() {
   TOUCH_POINTER.addEventListener('change', markKeyboardFirst);
   setUpPointerMode();
   setUpHudTips();
+  setUpItemTip();
   setUpChat();
   setUpBag();
   setUpEquipment();
@@ -9441,7 +9648,7 @@ const TEST_CONTROLS = {
   storageAll: 'storage-all', storageMove: 'storage-move',
   skills: 'open-skills', closeSkills: 'close-skills', skillsWindow: 'skills', skillsRaise: 'skills-raise', skillsTabs: 'skills-tabs',
   skillsPoints: 'skills-points', spellLine: 'spell-line', spellAdd: 'spell-add',
-  equipment: 'open-equipment', closeEquipment: 'close-equipment', equipmentWindow: 'equipment',
+  equipment: 'open-equipment', closeEquipment: 'close-equipment', equipmentWindow: 'equipment', equipmentChoiceAction: 'equipment-choice-action', itemTip: 'item-tip',
   equipmentPreview: 'equipment-preview', equipmentOutfits: 'equipment-outfits', outfitsWindow: 'outfits',
   closeOutfits: 'close-outfits', outfitPrevious: 'outfit-previous', outfitNext: 'outfit-next',
   outfitUnequipFirst: 'outfit-unequip-first', outfitPutOn: 'outfit-put-on', outfitAdd: 'outfit-add',
@@ -9458,12 +9665,13 @@ const TEST_LISTS = {
   partyRow: '#party-rows .party-row', partyMember: '#party-members li', partyKick: '#party-members button.kick',
   skillTab: '#skills-tabs button', skillRow: '#skills-list .skill-pick', skillShortcut: '#skills-list button.skill-shortcut',
   spellShortcut: '#spell-shortcuts button',
-  equipmentBox: '#equipment-boxes .equipment-box', equipmentChoice: '#equipment-choice-items button',
+  equipmentBox: '#equipment-boxes .equipment-box', equipmentChoice: '#equipment-choice-items .equipment-choice-item',
   outfitItem: '#outfit-items button', outfitAddItem: '#outfit-adding-items button', itemCardAction: '#item-card-actions button',
 };
 const testErrors = [];
 let testLanguage = null;             // the language the page had before useLanguage changed it
 const testItemTexts = new Map();     // the data's names and descriptions of items the test API renamed
+const testItemFacts = new Map();     // the data's facts and weights of items the test API changed
 window.addEventListener('error', (e) => testErrors.push(String(e.message)));
 window.addEventListener('unhandledrejection', (e) => testErrors.push(String((e.reason && e.reason.message) || e.reason)));
 
@@ -10169,26 +10377,63 @@ window.webClient = {
   setVersionCheckEvery: (ms) => { if (versionCheck) versionCheck.setEvery(Math.max(100, Number(ms) || 0)); },
   /** The equipment window: whether it is open, its boxes in the order of equipmentBox:N (slot, the item's id or
    *  0, its name, the amount for the ammunition, and whether a two-handed weapon blocks it), the equipment choice
-   *  (open, the slot, its items in the order of equipmentChoice:N: inventory slot, item, name; and the line that
-   *  says nothing fits, or ''), whether the local player is drawn in it (preview: drawn, checksum) and whether
-   *  the bag shows beside it. */
+   *  (open, the slot, its rows in the order of equipmentChoice:N: inventory slot, item, name, whether it is the one
+   *  equipped (with its facts' texts), selected, dimmed with the reason (a level not reached), its differences
+   *  [{fact, difference, better, text}], what else it unequips (names) and its accessible name; the line that says
+   *  nothing (else) fits, or ''; and the selected row's button: open, row, text, disabled), whether the local
+   *  player is drawn in it (preview: drawn, checksum) and whether the bag shows beside it. */
   equipment: () => {
     const open = !$('equipment').hidden;
     const choiceOpen = open && !$('equipment-choice').hidden;
+    const rows = choiceOpen ? choiceRows(equipmentChoice) : [];
+    const shown = choiceOpen ? [...document.querySelectorAll(TEST_LISTS.equipmentChoice)] : [];
+    const action = choiceOpen ? $('equipment-choice-action') : null;
     return {
       open,
       boxes: world ? equipmentState().map((b) => ({ slot: b.slot, item: b.item, name: b.item ? data.item(b.item).name : null,
         amount: b.slot === 'ammunition' && b.item ? b.amount : null, blocked: b.blocked })) : [],
       choice: { open: choiceOpen, slot: choiceOpen ? equipmentChoice : null,
-        items: choiceOpen ? [...document.querySelectorAll(TEST_LISTS.equipmentChoice)].map((b) => {
-          const entry = world.inventory.get(Number(b.dataset.index));
-          return { inventorySlot: Number(b.dataset.index), item: entry?.item ?? null, name: entry ? data.item(entry.item).name : null };
-        }) : [],
-        none: choiceOpen && !$('equipment-choice-none').hidden ? $('equipment-choice-none').textContent : '' },
+        items: shown.map((b) => {
+          const row = rows.find((r) => r.inventorySlot === Number(b.dataset.index));
+          return { inventorySlot: Number(b.dataset.index), item: row?.item ?? null, name: row?.name ?? null,
+            equipped: !!row?.equipped, selected: b.classList.contains('selected'), dimmed: b.classList.contains('unmet'),
+            reason: row?.reason ?? '', facts: [...b.querySelectorAll('.difference:not(.better):not(.worse):not(.none)')].map((c) => c.textContent),
+            differences: (row?.differences ?? []).map((d, i) => ({ fact: d.fact, difference: d.difference, better: d.better,
+              text: b.querySelectorAll('.difference.better, .difference.worse')[i]?.textContent ?? null })),
+            also: row?.also ?? [], label: b.getAttribute('aria-label') };
+        }),
+        none: choiceOpen && !$('equipment-choice-none').hidden ? $('equipment-choice-none').textContent : '',
+        action: { open: !!action, row: action ? shown.indexOf(action.previousElementSibling) : null,
+          text: action ? action.textContent : null, disabled: !!action && action.disabled } },
       // Drawn: its pixels are not those of an empty canvas (whose checksum is 0).
       preview: { drawn: open && testCanvasChecksum($('equipment-preview')) !== 0, checksum: testCanvasChecksum($('equipment-preview')) },
       beside: $('game-screen').classList.contains('beside-bag'),
     };
+  },
+  /** The item tip: whether it shows, for which item (its id and name), the differences it shows ({fact,
+   *  difference, better, text}) and the facts it shows (their texts). */
+  itemTip: () => {
+    const open = !$('item-tip').hidden && itemTipSlot !== null;
+    const id = open ? world.inventory.get(itemTipSlot)?.item ?? null : null;
+    const found = open && id !== null && itemTipCompares(itemTipSlot) ? equipDifferences(itemTipSlot).differences : [];
+    return { open, item: id, name: open ? $('item-tip-name').textContent : null,
+      differences: found.map((d, i) => ({ fact: d.fact, difference: d.difference, better: d.better,
+        text: $('item-tip-list').querySelectorAll('.difference.better, .difference.worse')[i]?.textContent ?? null })),
+      facts: open && !found.length ? [...$('item-tip-list').children].filter((c) => !c.classList.contains('none')).map((c) => c.textContent) : [] };
+  },
+  /** Gives an item other item facts and weight for the client ({facts: [[attribute, value]…], weight}), as other
+   *  client data would; null puts the data's back. */
+  setItemFacts: (id, given) => {
+    const item = data.items.get(id);
+    if (!item) return;
+    if (given === null) {
+      if (testItemFacts.has(id)) data.setItem(id, { ...item, ...testItemFacts.get(id) });
+      testItemFacts.delete(id);
+    } else {
+      if (!testItemFacts.has(id)) testItemFacts.set(id, { facts: item.facts, weight: item.weight });
+      data.setItem(id, { ...item, facts: given.facts ?? item.facts, weight: given.weight ?? item.weight });
+    }
+    drawEquipment();
   },
   /** The outfits window and the outfits kept: whether it is open, the number shown, its items in the order of
    *  outfitItem:N (item, name, whether it is carried and worn), its unequipFirst, the list of what can be added

@@ -53,6 +53,12 @@
   --danger-on-overlay: #ff958a;
   --danger-on-overlay-soft: #ffcbc5;
   --price-unaffordable: var(--danger);
+  /* a difference of the equipment choice and the item tip: better (▲) and worse (▼), each on its own chip, mixed
+     with what is raised on a panel; 4.5:1 or more with it */
+  --difference-better: #17602a;
+  --difference-worse: #a61f15;
+  --difference-better-surface: color-mix(in srgb, var(--difference-better) 10%, var(--surface-raised));
+  --difference-worse-surface: color-mix(in srgb, var(--difference-worse) 10%, var(--surface-raised));
   --success: #2b7a3d;
   --success-border: #67a674;
   --success-surface: #ebf5ed;
@@ -705,6 +711,15 @@ button.danger:active { background: var(--danger-strong); }
   text-shadow: var(--text-shadow); font-size: 13px; pointer-events: none; white-space: nowrap;
 }
 #hud-tip strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; }
+/* The item tip: on a computer, an item of the bag under the resting pointer, beside it (placed by the code: main.js,
+   showItemTip): its name and its differences or facts, on a panel's surface, as the equipment choice shows them. */
+#item-tip {
+  position: absolute; z-index: 9; display: grid; gap: 5px; max-width: 300px; padding: 7px 10px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-small); background: var(--surface-raised);
+  color: var(--text); box-shadow: var(--shadow); font-size: 13px; pointer-events: none;
+}
+#item-tip strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+#item-tip .differences:empty { display: none; }
 #hud-tip kbd { padding: 0 4px; border: 1px solid var(--key-badge-border); border-radius: 4px;
   background: var(--key-badge-surface); color: var(--key-badge-text); font: 700 11px/16px var(--font-ui); text-shadow: none; }
 
@@ -2132,10 +2147,32 @@ button.link:active { background: var(--surface-pressed); }
 #equipment-choice { margin-top: 10px; padding-top: 8px; border-top: 2px solid var(--border); }
 #equipment-choice-title, #equipment-choice-none { margin: 0 0 6px; font-size: 14px; color: var(--text-secondary); }
 #equipment-choice-items { display: grid; gap: 6px; }
-.equipment-choice-item { display: flex; aspect-ratio: auto; justify-content: flex-start; gap: 10px; min-height: 52px;
-  padding: 4px 10px; text-align: left; }
-.equipment-choice-item canvas { flex: none; }
+/* A row: the item's icon, its name, what marks it and its differences (or, the one equipped, its facts), wrapping
+   inside the row; the selected one's button under it. */
+.equipment-choice-row { display: grid; gap: 6px; min-width: 0; }
+.equipment-choice-item { display: flex; aspect-ratio: auto; align-items: flex-start; justify-content: flex-start; gap: 10px;
+  min-width: 0; min-height: 52px; padding: 8px 10px; text-align: left; }
+.equipment-choice-item canvas { flex: none; margin-top: 2px; }
+.equipment-choice-item.equipped { background: var(--surface-tinted); border-color: var(--border-strong); }
+.equipment-choice-item.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.equipment-choice-item.unmet canvas, .equipment-choice-item.unmet .equipment-choice-name { opacity: 0.5; }
+.equipment-choice-item .amount { position: static; align-self: center; }
+.equipment-choice-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 3px; min-width: 0; }
 .equipment-choice-name { min-width: 0; overflow-wrap: anywhere; color: var(--text); font-size: 14px; font-weight: 600; }
+.equipment-choice-mark, .equipment-choice-note { min-width: 0; overflow-wrap: anywhere; color: var(--text-secondary);
+  font-size: 13px; font-weight: 400; }
+.equipment-choice-mark { font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; font-size: 11px; }
+#equipment-choice-action { min-height: 44px; }
+#equipment-choice-action:disabled { opacity: 0.55; }
+/* Differences: a chip each, its ▲ or ▼ and its sign in the text, its color besides. */
+.differences { display: flex; flex-wrap: wrap; gap: 4px 5px; min-width: 0; }
+.difference { max-width: 100%; padding: 1px 8px; border-radius: 999px; background: var(--surface-tinted); color: var(--text);
+  font-size: 13px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.difference.better { background: var(--difference-better-surface); color: var(--difference-better);
+  box-shadow: inset 0 0 0 1px var(--difference-better); }
+.difference.worse { background: var(--difference-worse-surface); color: var(--difference-worse);
+  box-shadow: inset 0 0 0 1px var(--difference-worse); }
+.difference.none { background: none; color: var(--text-secondary); font-weight: 400; }
 @media (min-width: 700px) {
   #equipment-boxes {
     grid-template-columns: 52px 64px 64px 52px;
