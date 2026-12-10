@@ -288,7 +288,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
     the screen's; the box they are drawn in holds every frame of standing and walking of every hair style offered
     (its painted pixels, a map pixel of room around), so the size holds while it walks, turns or changes hair: the
     views are drawn once the samples have given that box (it is kept for the next time the screen opens), never
-    at one size and then another.
+    at one size and then another. Each hair style is measured once, whatever hair color its sample was dressed in,
+    so hair colors changed one after another while the samples are dressed still get the box; where the samples
+    paint nothing (broken data) the box is the look chosen's own.
     Tapping a direction view turns the big view that way. **Walk** plays the walk in place in all of them, and
     stands them again; it is on when the screen opens, off where the device asks for reduced motion. On a narrow
     phone the preview stays pinned at the top of the screen while the choices scroll under it ("Back" and "Create
@@ -297,8 +299,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
     the right.
   - **Hair style samples**: each hair style drawn as the head and shoulders of the character in the hair color
     chosen, with its number; two rows that scroll sideways on a narrow phone, a grid on a wide screen. They are
-    dressed a few at a time (6) with a pause between, the one chosen first, so the screen answers meanwhile
-    whatever the number of hair styles. The one
+    dressed a few at a time (6) with a pause between, the one chosen first and then those not measured yet, so the
+    screen answers meanwhile whatever the number of hair styles; a new hair color starts them over, and leaving the
+    screen or opening it again stops them. The one
     chosen is marked, and its name and place ("Pompadour · 7 of 20") show beside the title; a screen reader hears
     the name and the place of each. **Hair color swatches**: each hair color as the tones of its palette, darkest
     at the bottom; the one chosen is marked and its name shows beside the title. The arrows go from one sample or
