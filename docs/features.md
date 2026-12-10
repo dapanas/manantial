@@ -559,7 +559,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - Walking by tapping the ground, or by holding the finger (or the mouse button) down on it: the character goes
   toward where the finger is and follows it.
 - Tap actions, on a touch screen (a finger or a pen), as the Mana client's click: one tap on a monster attacks it
-  (it becomes the target; a monster not yet the target is attacked too, as in the Mana client), on an NPC talks to
+  (it becomes the target; a monster not yet the target is attacked too, as in the Mana client, and one tapped while
+  attacking another takes the attack at once, the one under way never stopped in between), on an NPC talks to
   it, on a floor item picks it up (it becomes the target), and on the local player (its tile or the one above;
   anyone else under the finger wins) opens the me ring. Another player has no tap action: a first tap makes it the
   target (marked on the map, nothing sent). A tap on the target (that player, the monster being attacked, the floor
