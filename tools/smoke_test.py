@@ -9065,6 +9065,63 @@ def creation_preview_holds(other, label):
         ", pinned through %d px of scrolling" % scrolled if scrolled > 0 else "")
 
 
+def creation_left_mid_pass(other):
+    """Back while the samples wait between two batches: the pass left behind stops there, adds nothing to the box of
+    the next opening and ends in no error."""
+    other.until("a first batch of samples measured", lambda: creation(other)["measured"], 20)
+    measured = creation(other)["measured"]
+    if creation(other)["samplesReady"]:
+        raise Failure("the samples were all dressed while they were held after a batch")
+    other.tap_control("creationBack")
+    other.until("the login screen", lambda: not at_creation(other), 10)
+    other.read("holdCreationSamples(false)")
+    other.wait(1.5)
+    after = creation(other)
+    if after["measured"] != measured or after["samplesReady"]:
+        raise Failure("the pass of a screen left went on: it measured %r after %r (samples ready: %r)"
+                      % (after["measured"], measured, after["samplesReady"]))
+    errors = other.read("errors()")
+    if errors:
+        raise Failure("JavaScript errors after leaving the screen mid-pass: %s" % "; ".join(errors[:3]))
+    return "left mid-pass after %d samples measured, the pass stopped there with no error" % len(measured)
+
+
+def creation_without_sample_box(other):
+    """Samples that paint nothing (broken data): the big view is drawn all the same, by the look chosen."""
+    other.until("the samples dressed", lambda: creation(other)["samplesReady"], 20)
+    if creation(other)["measured"] != creation(other)["hairStyles"]:
+        raise Failure("this opening measured %r, not the hair styles it offers" % creation(other)["measured"])
+    other.until("the big view drawn though the samples paint nothing",
+                lambda: creation(other)["views"]["big"]["checksum"], 10)
+    errors = other.read("errors()")
+    if errors:
+        raise Failure("JavaScript errors: %s" % "; ".join(errors[:3]))
+    return "with samples that paint nothing the big view was drawn by the look chosen"
+
+
+def creation_cancelled_passes_measure(other):
+    """Hair colors changed one after another while the samples are dressed: each new color starts the samples over,
+    but the hair styles measured before count, and the views are drawn once every one has been measured, before a
+    pass ends."""
+    colors = creation(other)["hairColors"]
+    for attempt in range(12):
+        before = len(creation(other)["measured"])
+        state = creation(other)
+        other.read("holdCreationSamples(1)")
+        index = (colors.index(state["hairColor"]) + 1) % len(colors)
+        other.tap_control("creationColor:%d" % index)
+        other.until("a batch of samples dressed", lambda: len(creation(other)["measured"]) > before
+                    or creation(other)["boxKnown"], 5)
+        now = creation(other)
+        if now["boxKnown"]:
+            if now["samplesReady"]:
+                raise Failure("no pass was cut short: the test proves nothing")
+            other.until("the big view drawn", lambda: creation(other)["views"]["big"]["checksum"], 5)
+            return "after %d hair colors, each cutting the samples short, the big view was drawn" % (attempt + 1)
+    raise Failure("after 12 hair colors cutting the samples short the views were still not drawn: %d of %d measured"
+                  % (len(creation(other)["measured"]), len(colors)))
+
+
 def creation_while_samples_held(other):
     """With the hair style samples held undressed: the name, Walk and the samples take the player's hand at once;
     then, let go, the samples are dressed a few at a time, and the big view is drawn once, at the size it keeps
@@ -9088,6 +9145,7 @@ def creation_while_samples_held(other):
                 lambda: creation(other)["hairStyle"] == state["hairStyles"][index], 2)
     if creation(other)["samplesReady"]:
         raise Failure("the samples were all dressed while they were held")
+    cancelled = creation_cancelled_passes_measure(other)
     other.read("holdCreationSamples(false)")
     first = other.until("the big view drawn", lambda: (lambda v: v["checksum"] and v)(creation(other)["views"]["big"]), 20)
     partly = 0
@@ -9101,8 +9159,8 @@ def creation_while_samples_held(other):
     last = creation(other)["views"]["big"]
     if abs(last["scale"] - first["scale"]) > 0.01:
         raise Failure("the big view changed its size from %.0f to %.0f when the samples were all drawn" % (first["scale"], last["scale"]))
-    return ("while the samples were held the name, Walk and a sample answered; let go, the big view was drawn at %.0f "
-            "and kept it" % first["scale"])
+    return ("while the samples were held the name, Walk and a sample answered; %s; let go, the big view was drawn at "
+            "%.0f and kept it" % (cancelled, first["scale"]))
 
 
 def creation_checksums(other, seconds=1.0):
@@ -9305,17 +9363,35 @@ def create_a_character(session, other, args, user, password, name, existed):
     start = "login" if existed else "createAccount"
     # The screen opens under reduced motion: Walk starts off.
     other.cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
-    # The samples are held undressed: the screen must take the player's hand before they are all drawn.
+    # The first opening lets one batch of samples through and is left with the next one waiting.
+    other.read("holdCreationSamples(1)")
+
+    def open_creation(how):
+        submit_login(other, how, user, password)
+        other.until("the character creation screen",
+                    lambda: at_creation(other) or in_game(other) or login_refused(other), 60)
+        if in_game(other):
+            raise Failure("an account without a character entered the game as %r without seeing the character "
+                          "creation screen" % other.read("player()")["name"])
+        if not at_creation(other):
+            raise Failure("the login was refused: %r" % other.read("loginStatus()")["text"])
+
+    open_creation(start)
+    held = [creation_left_mid_pass(other)]
+    # Then data whose samples paint nothing: the big view is still drawn, by the look chosen.
+    other.read("paintNothingInSamples(true)")
+    other.read("holdCreationSamples(false)")
+    open_creation("login")
+    held.append(creation_without_sample_box(other))
+    other.read("paintNothingInSamples(false)")
+    # And the opening the rest of the step plays, with the samples held undressed: the screen must take the
+    # player's hand before they are all drawn.
+    other.tap_control("creationBack")
+    other.until("the login screen", lambda: not at_creation(other), 10)
     other.read("holdCreationSamples(true)")
-    submit_login(other, start, user, password)
-    other.until("the character creation screen",
-                lambda: at_creation(other) or in_game(other) or login_refused(other), 60)
-    if in_game(other):
-        raise Failure("an account without a character entered the game as %r without seeing the character "
-                      "creation screen" % other.read("player()")["name"])
-    if not at_creation(other):
-        raise Failure("the login was refused: %r" % other.read("loginStatus()")["text"])
-    held = creation_while_samples_held(other)
+    open_creation("login")
+    held.append(creation_while_samples_held(other))
+    held = "; ".join(held)
     other.until("the preview to be drawn", lambda: creation(other)["preview"]["ready"], 20)
     leftover = other.read("untranslated()")
     if leftover:
