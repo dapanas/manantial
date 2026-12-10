@@ -9835,6 +9835,8 @@ def step_shop_answer(session, args):
         if "tone:buy" not in tones:
             raise Failure("the purchase played no tone: %r" % tones)
         session.until("the button plain again by itself", lambda: not answer().get("kind"), 3)
+        if any((shop().get("announced") or {}).values()):
+            raise Failure("the screen reader's regions still hold the answer once it went: %r" % shop().get("announced"))
         if session.read("player()")["coins"] != coins - 3 * offer["price"] or owned(session, item) != start + 3:
             raise Failure("the purchase of 3 left %d coins and %d of the item" % (session.read("player()")["coins"], owned(session, item)))
         said.append("bought 3: %r in the success color, the icon flew to the bag count, %s floated, sparks and "
@@ -9874,6 +9876,8 @@ def step_shop_answer(session, args):
             if "tone:refused" not in tones_since(at):
                 raise Failure("the refusal %d played no tone" % code)
             session.until("the button plain after the refusal %d" % code, lambda: not answer().get("kind"), 5)
+            if any((shop().get("announced") or {}).values()):
+                raise Failure("the screen reader's regions still hold the refusal %d once it went: %r" % (code, shop().get("announced")))
             return got["text"]
 
         reasons = []
@@ -9987,7 +9991,7 @@ FAKE_SLOT = 400                      # the first inventory slot the shop's fed c
 
 def step_shop_most(session, args):
     """What holds Max, each with its figure known beforehand, the bag and the stacks told to the client (fed): with
-    the coins told plenty, a piece of equipment takes a slot each, so two free slots make the most 2; an item not
+    the coins and the weight left told plenty, a piece of equipment takes a slot each, so two free slots make the most 2; an item not
     carried needs one free slot, so a full bag makes it 0 and the button says there is no room; the server's code
     3 with the bag full says no room; a stack of 29997 lets 3 more be bought, and of 30000 none, the button then
     saying the stack is full, as the server's code 2 for it does. Nothing is bought: the requests never leave."""
@@ -10044,7 +10048,10 @@ def step_shop_most(session, args):
         session.until("the button plain after the refusal %d" % code, lambda: not answer().get("kind"), 5)
 
     said = []
+    # Plenty of coins and of weight left, so that only the cap under test holds the most.
     feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": 99999})
+    feed_weight(session, SP_MAX_WEIGHT, 100000)
+    feed_weight(session, SP_WEIGHT, 0)
     try:
         # Free slots: equipment takes one each.
         fill_to(2)
@@ -10079,6 +10086,8 @@ def step_shop_most(session, args):
         session.js("window.webClient.loseMapPackets()")
         empty_fakes()
         feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": me["coins"]})
+        feed_weight(session, SP_MAX_WEIGHT, me["maxWeight"])
+        feed_weight(session, SP_WEIGHT, me["weight"])
         shop_close(session)
     return "; ".join(said)
 
