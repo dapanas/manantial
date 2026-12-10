@@ -12002,8 +12002,8 @@ def step_equipment_differences(session, args):
         level = session.read("player()")["level"]
         session.read("setItemFacts(%d, %s)" % (bow, json.dumps(dict(DIFFERENCE_FACTS["twoHanded"],
             facts=DIFFERENCE_FACTS["twoHanded"]["facts"] + [["level", str(level + 1)]]))))
-        session.tap_control("equipmentBox:%d" % EQUIPMENT_BOXES.index("shield"))
-        session.until("the shield's choice closed", lambda: not equipment_of(session)["choice"]["open"], 3)
+        close_equipment(session)
+        open_equipment(session)
         choice = open_choice(session, "weapon")
         index, row = choice_row(choice, bow)
         reason = session.read("text('item.fact.level', %s)" % json.dumps({"value": str(level + 1)}))
