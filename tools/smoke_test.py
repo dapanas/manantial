@@ -12137,6 +12137,69 @@ def step_keep_fighting(session, args):
     return "; ".join(result)
 
 
+def step_keep_fighting_real(session, args):
+    """Keep fighting, played against the server: a monster hurt by the local player comes to hit it back; the
+    summoner (--summoner) puts another one next to the player, which the player attacks and kills while the
+    first one, next to it, still hits it; the attack goes on to the first one at once and hurts it. SKIP when
+    the first one is not next to the player as the second dies (a monster wanders, or gives up the chase), or
+    no monster comes near."""
+    if not args.summoner:
+        raise Skip("no NPC that puts a monster next to the player (--summoner)")
+    clear_windows(session)
+    close_chat(session)
+    session.js("window.webClient.setSetting('keepFighting', true)")
+    monsters = lambda: [b for b in session.read("beings()") if b["type"] == "monster" and not b["dead"]]
+    by_id = lambda block: next((b for b in monsters() if b["id"] == block), None)
+    apart = lambda b: (lambda x, y: max(abs(b["x"] - x), abs(b["y"] - y)))(*position(session))
+    npc = find_being(session, args.summoner)
+    if isinstance(args.fight, str):          # "x,y": where monsters live
+        x, y = (int(n) for n in args.fight.split(","))
+        walk_next_to(session, {"x": x, "y": y}, reach=4)
+    # The first one hurt, then left alone: it comes to hit the player back.
+    for _ in range(3):
+        first = session.until("a monster near", lambda: min((m for m in monsters() if apart(m) <= 12), key=apart,
+                                                            default=None), 20)
+        hp = first["hp"]
+        attack_by_thumb(session, first)
+        try:
+            session.until("the first monster hurt", lambda: (lambda b: not b or b["hp"] < hp)(by_id(first["id"])), 20)
+        except Failure:
+            press(session, "Shift")
+            continue
+        press(session, "Shift")
+        if by_id(first["id"]):
+            break
+    else:
+        raise Skip("no monster near was hurt and left alive by the first blows")
+    struck = session.read("player()")["hp"]
+    session.until("the first monster to hit the player back", lambda: session.read("player()")["hp"] < struck, 30)
+    # By the summoner, which puts the second one on the player's tile; the first one follows.
+    npc = find_being(session, args.summoner)
+    session.until("the first monster to follow the player", lambda: (lambda b: b and apart(b) <= 1)(by_id(first["id"])), 30)
+    tap_being(session, npc["id"], lambda: session.read("dialog()")["open"], "the dialog with %s" % npc["name"])
+    close_dialog(session)
+    second = session.until("the summoned monster", lambda: next((m for m in monsters() if m["id"] != first["id"]
+                                                                  and apart(m) <= 1), None), 5)
+    attack_by_thumb(session, second)
+    session.until("the attack on the summoned monster", lambda: session.read("player()")["attackingId"] == second["id"], 6)
+    near = []
+    def died():
+        b = by_id(first["id"])
+        near.append(bool(b) and apart(b) <= 1)
+        return not by_id(second["id"])
+    session.until("the summoned monster to die", died, 40, step=0.05)
+    if not near[-1]:
+        raise Skip("the first monster was not next to the player as the summoned one died")
+    session.until("the attack to go on to the monster still hitting the player", lambda: session.read(
+        "player()")["attackingId"] == first["id"], 3)
+    hp = by_id(first["id"])["hp"]
+    session.until("the first monster hurt by the attack that went on", lambda: (lambda b: not b or b["hp"] < hp)(
+        by_id(first["id"])), 20)
+    press(session, "Shift")
+    return ("monster %d killed while monster %d hit the player: the attack went on to %d by itself and hurt it"
+            % (second["id"], first["id"], first["id"]))
+
+
 def feed_for_notice(session, what, packet, fields, tail=None):
     """Feeds the client a packet of the map server and returns the notice it brought (a new one on screen)."""
     before = session.read("notices()")
@@ -21032,6 +21095,7 @@ STEPS = [
     Step("keys fight", step_keys_fight, "attacking keys", option="summoner"),
     Step("fight", step_fight, "attacking", option="fight", wants=("summoner",)),
     Step("keep fighting", step_keep_fighting, "attacking windows"),
+    Step("keep fighting for real", step_keep_fighting_real, "attacking", wants=("summoner",)),
     Step("sound unlock", step_sound_unlock, "sound"),
     Step("sound", step_sound, "sound", wants=("summoner",)),
     Step("sound fallback", step_sound_fallback, "sound"),
