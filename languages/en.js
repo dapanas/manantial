@@ -177,6 +177,8 @@ export default {
   'equipment.worse': 'worse: {difference}',
   'equipment.also': 'also takes off {names}',
   'equipment.noDifference': 'Changes nothing',
+  'equipment.changes': 'changes: {difference}',
+  'equipment.without': 'without {fact}',
   'itemCard.outfitRemove': 'Take out of the outfit',
   'outfits.title': 'Outfits',
   'outfits.close': 'Close the outfits',

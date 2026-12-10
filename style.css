@@ -2173,6 +2173,8 @@ button.link:active { background: var(--surface-pressed); }
 .difference.worse { background: var(--difference-worse-surface); color: var(--difference-worse);
   box-shadow: inset 0 0 0 1px var(--difference-worse); }
 .difference.none { background: none; color: var(--text-secondary); font-weight: 400; }
+/* A value that is no number, shown as it is: neither better nor worse. */
+.difference.unclear { background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-strong); }
 @media (min-width: 700px) {
   #equipment-boxes {
     grid-template-columns: 52px 64px 64px 52px;

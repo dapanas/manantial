@@ -178,6 +178,8 @@ export default {
   'equipment.worse': 'peor: {difference}',
   'equipment.also': 'también te quita {names}',
   'equipment.noDifference': 'No cambia nada',
+  'equipment.changes': 'cambia: {difference}',
+  'equipment.without': 'sin {fact}',
   'itemCard.outfitRemove': 'Sacar del conjunto',
   'outfits.title': 'Conjuntos',
   'outfits.close': 'Cerrar los conjuntos',

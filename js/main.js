@@ -20,7 +20,7 @@ import { build, heldConnections, tellHeldConnections } from './net.js';
 import { Particles } from './particles.js';
 import { loadSprite, Sprite } from './sprites.js';
 import { ShortcutBar, SHORTCUTS, PHONE_SHORTCUTS, SHORTCUT_KEYS, isChatCommand } from './shortcuts.js';
-import { COMPARED_FACTS, differences, equipmentBoxes, factNumber, fitting, takenOff, wearable } from './equipment.js';
+import { differences, equipmentBoxes, factNumber, fitting, takenOff, wearable } from './equipment.js';
 import { Outfits, OUTFITS, itemsToWear } from './outfits.js';
 import { IgnoreList } from './ignored.js';
 import { Sound } from './audio.js';
@@ -429,7 +429,8 @@ let gameThemeColor = '';         // the game file's themeColor, or ''
  *  leaves it, so they look part of the page; as #rrggbb, whatever the theme wrote (a var(), a color-mix()). */
 function placeThemeColor() {
   const probe = document.createElement('i');
-  probe.style.color = gameThemeColor || 'var(--page-background)';
+  // A game file's color that is no color would leave the probe the text's color: the page's background instead.
+  probe.style.color = gameThemeColor && CSS.supports('color', gameThemeColor) ? gameThemeColor : 'var(--page-background)';
   document.body.append(probe);
   const computed = getComputedStyle(probe).color;
   probe.remove();
@@ -6271,14 +6272,20 @@ function comparedItem(id) {
 }
 
 /** What equipping the item of an inventory slot would change: its differences against everything it would
- *  unequip, each with its text (▲ or ▼, the fact and the signed difference) and its words for a screen reader;
- *  and the inventory slots it would unequip. */
+ *  unequip, each with its text (▲ or ▼, the fact and the signed difference, with its % for a percent; a value that
+ *  is no number as written, or "without" it) and its words for a screen reader; and the inventory slots it would
+ *  unequip. */
 function equipDifferences(inventorySlot) {
   const entry = world.inventory.get(inventorySlot);
   const removed = takenOff(world.inventory, entry.positions).filter((s) => s !== inventorySlot);
   const found = differences(comparedItem(entry.item), removed.map((s) => comparedItem(world.inventory.get(s).item)))
     .map((d) => {
-      const plain = factText(d.fact, `${d.difference > 0 ? '+' : ''}${d.difference}`);
+      if (d.better === null) {
+        const shown = factText(d.fact, d.values.join(', '));
+        const text = d.without ? t('equipment.without', { fact: shown }) : shown;
+        return { ...d, text, words: t('equipment.changes', { difference: text }) };
+      }
+      const plain = factText(d.fact, `${d.difference > 0 ? '+' : ''}${d.difference}${d.unit}`);
       return { ...d, text: `${d.better ? '▲' : '▼'} ${plain}`,
         words: t(d.better ? 'equipment.better' : 'equipment.worse', { difference: plain }) };
     });
@@ -6300,10 +6307,12 @@ function choiceRows(slot) {
   const box = equipmentState().find((b) => b.slot === slot);
   const rows = [];
   if (box.entry) {
-    const name = data.item(box.item).name;
-    const facts = itemFacts(box.item).filter((f) => COMPARED_FACTS.includes(f.name)).map((f) => f.text);
+    // Everything its item card showed: its description and all its facts (what it needs, its effect, its weight).
+    const { name, description } = data.item(box.item);
+    const facts = itemFacts(box.item).map((f) => f.text);
     rows.push({ inventorySlot: box.inventorySlot, item: box.item, amount: box.amount, name, equipped: true, facts,
-      differences: [], also: [], reason: '', label: [name, t('bag.equipped'), ...facts].join(', ') });
+      description, differences: [], also: [], reason: '',
+      label: [name, t('bag.equipped'), description, ...facts].filter(Boolean).join(', ') });
   }
   for (const inventorySlot of fitting(world.inventory, slot)) {
     const entry = world.inventory.get(inventorySlot);
@@ -6313,7 +6322,7 @@ function choiceRows(slot) {
     const reason = unmetLevel(entry.item);
     const said = found.length ? found.map((d) => d.words) : [t('equipment.noDifference')];
     rows.push({ inventorySlot, item: entry.item, amount: entry.amount, name, equipped: false, facts: [],
-      differences: found, also, reason,
+      description: '', differences: found, also, reason,
       label: [name, reason, ...said, also.length ? t('equipment.also', { names: also.join(', ') }) : ''].filter(Boolean).join(', ') });
   }
   return rows;
@@ -6330,7 +6339,7 @@ function chipList(row) {
   } else {
     list.append(...row.differences.map((d) => {
       const chip = document.createElement('span');
-      chip.className = `difference ${d.better ? 'better' : 'worse'}`;
+      chip.className = `difference ${d.better === null ? 'unclear' : d.better ? 'better' : 'worse'}`;
       chip.dataset.fact = d.fact;
       chip.textContent = d.text;
       return chip;
@@ -6401,6 +6410,7 @@ function drawEquipment() {
     name.textContent = row.name;
     text.append(name);
     if (row.equipped) text.append(Object.assign(document.createElement('span'), { className: 'equipment-choice-mark', textContent: t('bag.equipped') }));
+    if (row.description) text.append(Object.assign(document.createElement('span'), { className: 'equipment-choice-note', textContent: row.description }));
     if (row.reason) text.append(Object.assign(document.createElement('span'), { className: 'equipment-choice-note', textContent: row.reason }));
     if (row.also.length) {
       text.append(Object.assign(document.createElement('span'), { className: 'equipment-choice-note',
@@ -9685,6 +9695,7 @@ const TEST_LISTS = {
 const testErrors = [];
 let testLanguage = null;             // the language the page had before useLanguage changed it
 const testItemTexts = new Map();     // the data's names and descriptions of items the test API renamed
+let testThemeColor = null;          // the game file's theme color while the test API gives another: {color}
 const testItemFacts = new Map();     // the data's facts and weights of items the test API changed
 window.addEventListener('error', (e) => testErrors.push(String(e.message)));
 window.addEventListener('unhandledrejection', (e) => testErrors.push(String((e.reason && e.reason.message) || e.reason)));
@@ -10411,9 +10422,10 @@ window.webClient = {
           const row = rows.find((r) => r.inventorySlot === Number(b.dataset.index));
           return { inventorySlot: Number(b.dataset.index), item: row?.item ?? null, name: row?.name ?? null,
             equipped: !!row?.equipped, selected: b.classList.contains('selected'), dimmed: b.classList.contains('unmet'),
-            reason: row?.reason ?? '', facts: [...b.querySelectorAll('.difference:not(.better):not(.worse):not(.none)')].map((c) => c.textContent),
-            differences: (row?.differences ?? []).map((d, i) => ({ fact: d.fact, difference: d.difference, better: d.better,
-              text: b.querySelectorAll('.difference.better, .difference.worse')[i]?.textContent ?? null })),
+            reason: row?.reason ?? '', description: b.querySelector('.equipment-choice-note')?.textContent && row?.equipped ? row.description : '',
+            facts: row?.equipped ? [...b.querySelectorAll('.difference')].map((c) => c.textContent) : [],
+            differences: (row?.differences ?? []).map((d, i) => ({ fact: d.fact, unit: d.unit, difference: d.difference, better: d.better,
+              text: b.querySelectorAll('.difference')[i]?.textContent ?? null })),
             also: row?.also ?? [], label: b.getAttribute('aria-label') };
         }),
         none: choiceOpen && !$('equipment-choice-none').hidden ? $('equipment-choice-none').textContent : '',
@@ -10431,8 +10443,8 @@ window.webClient = {
     const id = open ? world.inventory.get(itemTipSlot)?.item ?? null : null;
     const found = open && id !== null && itemTipCompares(itemTipSlot) ? equipDifferences(itemTipSlot).differences : [];
     return { open, item: id, name: open ? $('item-tip-name').textContent : null,
-      differences: found.map((d, i) => ({ fact: d.fact, difference: d.difference, better: d.better,
-        text: $('item-tip-list').querySelectorAll('.difference.better, .difference.worse')[i]?.textContent ?? null })),
+      differences: found.map((d, i) => ({ fact: d.fact, unit: d.unit, difference: d.difference, better: d.better,
+        text: $('item-tip-list').querySelectorAll('.difference')[i]?.textContent ?? null })),
       facts: open && !found.length ? [...$('item-tip-list').children].filter((c) => !c.classList.contains('none')).map((c) => c.textContent) : [] };
   },
   /** Gives an item other item facts and weight for the client ({facts: [[attribute, value]…], weight}), as other
@@ -11264,6 +11276,13 @@ window.webClient = {
   },
   /** Sets a theme variable on the page (setThemeVariable('--name-player', '#ff00ff')), or removes what this set
    *  with null, and has the drawing read the theme again, as when a game's style sheet loads. */
+  /** Gives the page another theme color, as a game file's themeColor would (any text); null: the game file's. */
+  useThemeColor: (value) => {
+    testThemeColor ??= { color: gameThemeColor };
+    gameThemeColor = value === null ? testThemeColor.color : String(value);
+    if (value === null) testThemeColor = null;
+    placeThemeColor();
+  },
   setThemeVariable: (name, value) => {
     if (value === null) document.documentElement.style.removeProperty(name);
     else document.documentElement.style.setProperty(name, value);

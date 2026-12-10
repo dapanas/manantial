@@ -87,37 +87,61 @@ export const COMPARED_FACTS = ['attack', 'mattack', 'criticalattack', 'hit', 'fl
 // as saying nothing.
 const BARE_RANGE = 1;
 
-/** A fact's value as a whole number ("+3", "-2", "15"), or null for one that is not ("5+", "10%"). */
+/** A fact's value as a whole number ("+3", "-2", "15"), or null for one that is not ("5+", "10%"): a level. */
 export function factNumber(raw) {
   const m = /^\s*([+-]?\d+)\s*$/.exec(String(raw ?? ''));
   return m ? Number(m[1]) : null;
 }
 
-/** What items worn together add, by fact: the sum of each, the longest attack range (a bare hand's at least). */
+/** A fact's value as a measure: {value, unit} for a whole number ("+3", "-2", "15": unit '') or a percent ("10%",
+ *  "-33%": unit '%'); null for anything else ("fast", "5+"). */
+export function factMeasure(raw) {
+  const m = /^\s*([+-]?\d+)\s*(%?)\s*$/.exec(String(raw ?? ''));
+  return m ? { value: Number(m[1]), unit: m[2] } : null;
+}
+
+/** What items worn together add, by fact and unit ("dex", "dex%"): the sum of each, the longest attack range (a
+ *  bare hand's at least); and, by fact, the values that are no measure, as written. */
 function together(items) {
   const sums = new Map([['attack-range', BARE_RANGE]]);
+  const unclear = new Map();
   for (const item of items) {
     for (const [name, raw] of item.facts || []) {
-      const value = factNumber(raw);
-      if (value === null || !COMPARED_FACTS.includes(name)) continue;
-      sums.set(name, name === 'attack-range' ? Math.max(sums.get(name), value) : (sums.get(name) || 0) + value);
+      if (!COMPARED_FACTS.includes(name)) continue;
+      const measure = factMeasure(raw);
+      if (!measure) {
+        unclear.set(name, [...(unclear.get(name) || []), String(raw).trim()]);
+        continue;
+      }
+      const key = name + measure.unit;
+      sums.set(key, key === 'attack-range' ? Math.max(sums.get(key), measure.value) : (sums.get(key) || 0) + measure.value);
     }
     if (item.weight) sums.set('weight', (sums.get('weight') || 0) + item.weight);
   }
-  return sums;
+  return { sums, unclear };
 }
 
 /**
  * The differences equipping an item would make against the items it would unequip (none: against nothing), each
- * item {facts: [[attribute, value]…], weight} as the client data gives it: [{fact, difference, better}] in the
- * order of COMPARED_FACTS, only the facts that change. More of a fact is better; more weight is worse.
+ * item {facts: [[attribute, value]…], weight} as the client data gives it, in the order of COMPARED_FACTS, only
+ * the facts that change: [{fact, unit, difference, better}], unit '' or '%' (a percent is compared only with
+ * percents). More of a fact is better; more weight is worse. A fact whose values are no measure ("fast") and are
+ * not those of what comes off is {fact, unit: '', difference: null, better: null, values, without}: the item's
+ * values as written, or, when it has none, those it would be without.
  */
 export function differences(candidate, removed) {
   const on = together([candidate]), off = together(removed);
   const found = [];
   for (const fact of COMPARED_FACTS) {
-    const difference = (on.get(fact) || 0) - (off.get(fact) || 0);
-    if (difference) found.push({ fact, difference, better: fact === 'weight' ? difference < 0 : difference > 0 });
+    for (const unit of ['', '%']) {
+      const key = fact + unit;
+      const difference = (on.sums.get(key) || 0) - (off.sums.get(key) || 0);
+      if (difference) found.push({ fact, unit, difference, better: fact === 'weight' ? difference < 0 : difference > 0 });
+    }
+    const mine = on.unclear.get(fact) || [], theirs = off.unclear.get(fact) || [];
+    if ([...mine].sort().join('\n') !== [...theirs].sort().join('\n')) {
+      found.push({ fact, unit: '', difference: null, better: null, values: mine.length ? mine : theirs, without: !mine.length });
+    }
   }
   return found;
 }
