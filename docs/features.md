@@ -1770,9 +1770,12 @@ file asks for them (`dayNight` and `weather`, see [the game file](game-file.md))
   clock and the weather for as long as the page lives; a value that is neither is ignored.
 - **Cost.** The sky (the night, the rain's darker light and the fog) is one copy of the screen's size a frame,
   plain source-over, never a multiply blend: without lights in view or fog, one rectangle of the color the rain's
-  light and the night make together; otherwise one layer of half the art's pixels holding the rain's light, the
-  fog's banks and the night, with the lights cut out of all of it (they cut through the fog too), stretched once
-  without smoothing. A player's light item is worked out again only when what it wears changes. The streaks are
+  light and the night make together; otherwise one layer of half the art's pixels: the night with the lights cut
+  out of it and their tint, then the rain's darker light and the fog's banks over it (a light takes the night
+  away, not the weather: the fog stays over a lamp and the rain dims it as everything else), stretched once
+  without smoothing. A layer step is two pixels of the art, so at any zoom it falls on the art's own pixels and
+  the fog's soft edges show no steps of their own (looked at at a zoom of 2 on a phone of 3 real pixels a
+  point). With a clear `--night` (a theme without night) no light is looked for and only the weather is drawn. A player's light item is worked out again only when what it wears changes. The streaks are
   a copy of a small picture each. Measured in the smoke test's headless Chromium on a Raspberry Pi 5 at a
   phone's size (1170 x 2532 real pixels), the page's work per frame on the test field, medians of three: the
   night 0.06 ms; the night with heavy rain 0.5 ms (the streaks); with fog too 2.4 ms (the fog painted at the
