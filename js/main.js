@@ -3140,6 +3140,7 @@ let keysWalk = null;             // the arrows' walk: {goal: the tile last asked
 let keysReleased = null;         // the arrows' last letting go, for the test API: {from, before, stop, lead, ahead}
 let keysNextTime = 0;
 let attackHeld = false;          // Left Ctrl is held down
+let macCtrlWaiting = false;      // on a Mac, Left Ctrl pressed and its attack still waiting for a click (a right click)
 let rightCtrlHeld = false;       // Right Ctrl is held down: the keys of OUTFIT_KEYS put outfits on
 // The keys that put on the outfits 1 to 15 with Right Ctrl (the Mana client's game.cpp), by code.
 const OUTFIT_KEYS = Object.fromEntries([...'1234567890'].map((d, i) => [`Digit${d}`, i + 1])
@@ -3383,7 +3384,7 @@ function storageKeys(e, key) {
 }
 
 function onKeyDown(e) {
-  if (!e.ctrlKey) attackHeld = false;       // a release that was missed (the page had lost the focus)
+  if (!e.ctrlKey) { attackHeld = false; macCtrlWaiting = false; }   // a release that was missed (the page had lost the focus)
   if (!e.ctrlKey) rightCtrlHeld = false;    // the same for Right Ctrl
   // The license notice, the news notice and the install steps take the keys (Tab, Escape) while they show.
   if ($('license').open || $('news').open || $('install-steps').open) return;
@@ -3443,6 +3444,7 @@ function onKeyDown(e) {
       // On a Mac it may be the Ctrl of a right click (Ctrl and a click): the attack waits a moment for the click,
       // which takes the key's attack away; held alone, it attacks then.
       attackNextTime = performance.now() + (MAC ? MAC_CTRL_CLICK_MS : ATTACK_HELD_MS);
+      macCtrlWaiting = MAC;
       if (!MAC && world.canAct() && !pressedKeys.size) world.attackNearest(true);
     }
     return;
@@ -3502,12 +3504,18 @@ function setUpKeyboard() {
   window.addEventListener('keydown', onKeyDown);
   const release = () => { releaseKeys(); };
   window.addEventListener('keyup', (e) => {
-    if (e.code === 'ControlLeft') attackHeld = false;
+    if (e.code === 'ControlLeft') {
+      attackHeld = false;
+      // On a Mac, a tap shorter than the wait for a click, with no click in it: the key's attack, now.
+      if (macCtrlWaiting && world && world.canAct() && !pressedKeys.size) world.attackNearest(true);
+      macCtrlWaiting = false;
+    }
     if (e.code === 'ControlRight') rightCtrlHeld = false;
     if (pressedKeys.delete(e.key.toLowerCase()) && !pressedKeys.size) release();
   });
   window.addEventListener('blur', () => {
     attackHeld = false;
+    macCtrlWaiting = false;
     rightCtrlHeld = false;
     if (pressedKeys.size) { pressedKeys.clear(); release(); }
   });
@@ -3521,6 +3529,7 @@ function followKeys(now) {
   if (attackHeld && !pressedKeys.size && now >= attackNextTime && world.canAct() && !world.attackUnderWay()
     && !world.attackRefused) {
     attackNextTime = now + ATTACK_HELD_MS;
+    macCtrlWaiting = false;
     world.attackNearest(true);
   }
   if (!pressedKeys.size || now < keysNextTime || !world.canAct()) return;
@@ -4029,7 +4038,7 @@ function setUpTouches() {
     // attacks nothing.
     const macRight = MAC && e.pointerType === 'mouse' && e.button === 0 && e.ctrlKey;
     if ((e.button === 2 && e.pointerType !== 'touch') || macRight) {
-      if (macRight) attackHeld = false;
+      if (macRight) { attackHeld = false; macCtrlWaiting = false; }
       ringByMouse(e.clientX, e.clientY);
       return;
     }
