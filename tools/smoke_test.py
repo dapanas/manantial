@@ -23911,6 +23911,8 @@ def step_night(session, args):
         session.wait(0.4)
         night = {"map": brightness(session, ground), "minimap": box_brightness(session, "minimap")}
         n = night_of(session)
+        if n["sky"] != "fill":
+            raise Failure("the night without lights in view was drawn as %r, not one fill" % n["sky"])
         sky_screenshots(session, args, "night")
         for where in ("map", "minimap"):
             if night[where] > day[where] * 0.85:
@@ -23948,7 +23950,18 @@ def step_night(session, args):
         view_map(session, None)
         if not inside["indoor"] or inside["darkens"] or inside["amount"] != 0:
             raise Failure("the indoor test room at night: %r" % {k: inside[k] for k in ("indoor", "darkens", "amount")})
-        result.append("the indoor test room stays lit; reduced motion keeps the night")
+        # A map without the property that the game file lists as indoor (The Mana World's maps have none).
+        listed = night_of(session)["indoorMaps"]
+        if "test-large" not in listed:
+            raise Failure("the game file's indoorMaps are %r, without test-large" % listed)
+        if view_map(session, "test-large", (100, 100)) != "test-large":
+            raise Failure("the client did not draw test-large")
+        session.frames(3)
+        large = night_of(session)
+        view_map(session, None)
+        if not large["indoor"] or large["darkens"] or large["amount"] != 0:
+            raise Failure("test-large, listed indoor, at night: %r" % {k: large[k] for k in ("indoor", "darkens", "amount")})
+        result.append("the indoor test room and test-large (listed in the game file) stay lit; reduced motion keeps the night")
         # The setting.
         switch_setting(session, "settingNight", "night", False)
         off = night_of(session)["amount"]
@@ -24004,6 +24017,8 @@ def step_map_lights(session, args):
         if set(lit) != set(wanted) - {middle(21, 18)}:
             raise Failure("at night the lights drawn are %r: all in view, not the far one" % sorted(lit))
         night = (brightness(session, lit_point), brightness(session, dark_point))
+        if night_of(session)["sky"] != "layer":
+            raise Failure("the night with lights was drawn as %r, not its one layer" % night_of(session)["sky"])
         sky_screenshots(session, args, "map-lights")
         if abs(day[0] - day[1]) > 0.05 * day[0] or night[0] < night[1] * 1.15:
             raise Failure("brightness at a light and away from it: %.0f and %.0f by day, %.0f and %.0f by night" % (
@@ -24037,6 +24052,16 @@ def step_map_lights(session, args):
             raise Failure("under reduced motion a light still flickers")
         result.append("the torch and the second lamp flicker, the others are steady, none under reduced motion; the "
                       "faint one at %.2f" % samples[0][middle(18, 12)]["power"])
+        # Fog and rain go into the same layer, and the lights cut through them too.
+        session.js("window.webClient.setWeather('rain,fog')")
+        session.until("rain and fog on the lamp field", lambda: (lambda w: w["rain"] == 0.5 and w["fog"] == 1)(weather_of(session)), 6)
+        session.frames(3)
+        foggy = (brightness(session, lit_point), brightness(session, dark_point))
+        sky = night_of(session)["sky"]
+        session.js("window.webClient.setWeather('none')")
+        if sky != "layer" or foggy[0] < foggy[1] * 1.1:
+            raise Failure("at night in rain and fog: drawn as %r; at a light %.0f, away from it %.0f" % (sky, *foggy))
+        result.append("in rain and fog one layer still, the lights cutting through it (%.0f/%.0f)" % foggy)
         # The switch itself is the night step's: on a map only drawn the HUD's me ring is not the player's.
         session.js("window.webClient.setSetting('night', false)")
         session.frames(3)
@@ -24154,6 +24179,9 @@ def step_weather(session, args):
                 raise Failure("%s: %d drops falling" % (label, w["drops"]))
             drops[label] = w["drops"]
             looks[label] = brightness(session, ground, 40)
+            sky = night_of(session)["sky"]
+            if sky != ("layer" if fog else "fill" if rain else "none"):
+                raise Failure("%s by day was drawn as %r" % (label, sky))
             if label in ("heavy rain", "fog"):
                 sky_screenshots(session, args, "weather-" + label.replace(" ", "-"))
         if not drops["heavy rain"] > drops["rain"] * 1.5:
@@ -24190,6 +24218,14 @@ def step_weather(session, args):
         view_map(session, None)
         if inside["wanted"] != {"rain": 0, "fog": 0}:
             raise Failure("the indoor test room has weather: %r" % inside["wanted"])
+        if view_map(session, "test-large", (100, 100)) != "test-large":
+            raise Failure("the client did not draw test-large")
+        mask(1 | bits["heavyRain"] | bits["fog"])
+        session.wait(0.5)
+        listed = weather_of(session)
+        view_map(session, None)
+        if listed["wanted"] != {"rain": 0, "fog": 0}:
+            raise Failure("test-large, listed indoor in the game file, has weather: %r" % listed["wanted"])
         # The setting.
         mask(1 | bits["rain"] | bits["fog"])
         session.until("rain and fog on the field", lambda: weather_of(session)["wanted"] == {"rain": 0.5, "fog": 1}, 3)
@@ -24215,6 +24251,26 @@ def step_sky_address(session, args):
         raise Skip("the game file gives no night or no weather")
     joined = lambda query: args.url + ("&" if "?" in args.url else "?") + query
     result = []
+    # What the console is told of a game file whose dusk is its dawn, and of a night color the canvas cannot read.
+    warned = session.js("import('./js/night.js').then((m) => { const said = [], warn = console.warn; console.warn = (t) => "
+                        "said.push(String(t)); try { m.readDayNight({dusk: '19:00', dawn: '19:00'}); } finally { console.warn = warn; } "
+                        "return said; })")
+    if not any("dusk" in w and "dawn" in w for w in warned):
+        raise Failure("a dusk equal to the dawn was not warned about: %r" % warned)
+    session.js("window.smokeWarned = []; window.smokeWarn = console.warn; console.warn = (t) => { window.smokeWarned.push(String(t)); "
+               "window.smokeWarn(t); }")
+    try:
+        session.js("window.webClient.setThemeVariable('--night', 'color(display-p3 0.1 0.1 0.3 / 0.4)')")
+        set_clock(session, "21:00")
+        session.frames(3)
+        said = session.js("window.smokeWarned")
+    finally:
+        session.js("console.warn = window.smokeWarn")
+        session.js("window.webClient.setThemeVariable('--night', null)")
+        set_clock(session, "12:00")
+    if not any("--night" in w for w in said):
+        raise Failure("a night color the canvas cannot read was not warned about: %r" % said[:3])
+    result.append("warned of a dusk that is the dawn and of a night color it cannot read")
     for query, minute, weather in (("time=19:30&weather=heavyRain,fog", 1170, {"rain": 1, "fog": 1}),
                                    ("time=06:05&weather=rain", 365, {"rain": 0.5, "fog": 0}),
                                    ("time=7:5&weather=none", None, {"rain": 0, "fog": 0}),
