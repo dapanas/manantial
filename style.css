@@ -196,8 +196,6 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
-  /* a screen's height: the page's, or the screen's where main.js makes it up (fitPageHeight). Part of the layout */
-  --page-height: 100%;
   /* how far the HUD keeps from the screen's edges: 8 px from a side, or the safe area's edge where it reaches farther;
      the bottom row just above the bottom safe area, clear of a home indicator's swipe, 10 px up where there is none */
   --hud-left: max(8px, var(--safe-left));
@@ -249,8 +247,9 @@ h3 { font-family: var(--font-title); font-weight: var(--font-weight-section); li
 }
 #settings h3 { margin: 14px 0 2px; font-size: var(--font-size-section); color: var(--accent-strong); }
 
-/* A screen fills the page, or the whole screen where the browser lays the page out shorter (--page-height). */
-.screen { position: fixed; inset: 0 0 auto; height: var(--page-height); }
+/* A screen is as tall as the layout viewport: the dynamic one where the browser knows it (an installed app, a phone's
+   bars coming and going), else the page's. */
+.screen { position: fixed; inset: 0 0 auto; height: 100%; height: 100dvh; }
 /* Until the game file is read (its language, its name), the login form is not shown: see init() in main.js. */
 body.loading #login-form { visibility: hidden; }
 

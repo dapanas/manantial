@@ -14,7 +14,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Web client">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<!-- "default", not "black-translucent": an iPhone's installed app (iOS 26) lays the page out a status bar short with
+     "black-translucent" and leaves the rest bare. With viewport-fit=cover the page still goes under the status bar,
+     which iOS blurs over it. -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>Web client</title>
 <link rel="stylesheet" href="style.css">
 </head>
