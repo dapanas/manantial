@@ -1534,6 +1534,7 @@ async function startGame(session, user, say) {
     mapChange: onMapChange,
     disconnected: onConnectionLost,
   } });
+  world.keepFighting = settings.get('keepFighting');
   restoreKeptWhispers();
   try { localStorage.setItem('user', user); } catch { /* storage blocked */ }
   $('password').value = '';
@@ -5096,7 +5097,7 @@ function setUpStatus() {
 
 const SETTING_INPUTS = { sound: 'setting-sound-input', music: 'setting-music-input', effects: 'setting-effects-input',
   names: 'setting-names-input', bubbles: 'setting-bubbles-input', smoothCamera: 'setting-camera-input',
-  keepWhispers: 'setting-keep-whispers-input' };
+  keepWhispers: 'setting-keep-whispers-input', keepFighting: 'setting-keep-fighting-input' };
 
 function drawSettings() {
   for (const [name, id] of Object.entries(SETTING_INPUTS)) {
@@ -5146,6 +5147,7 @@ function changeSetting(name, value) {
     if (settings.get('keepWhispers')) { saveKeptWhispers(); keptWhispers.flush(); } else keptWhispers.forget();
   }
   if (name === 'thumbSide' || name === 'actionPlacement') { closeRing(); updateButtons(); }
+  if (name === 'keepFighting' && world) world.keepFighting = settings.get('keepFighting');
   drawSettings();
 }
 
@@ -9016,6 +9018,7 @@ const TEST_CONTROLS = {
   newVersion: 'new-version', newVersionReload: 'new-version-reload', newVersionLater: 'new-version-later',
   thumb: 'thumb-button', actionRing: 'action-ring', settingPlacementRing: 'setting-placement-ring',
   settingPlacementFan: 'setting-placement-fan', settingThumbLeft: 'setting-thumb-left', settingThumbRight: 'setting-thumb-right',
+  settingKeepFighting: 'setting-keep-fighting',
   keysWindow: 'keys', deathCard: 'death-card', deathRespawn: 'death-respawn', deathConfirm: 'death-confirm',
   deathCancel: 'death-cancel', cards: 'cards', dialogWindow: 'dialog', shopWindow: 'shop', tradeWindow: 'trade',
   chatWindow: 'chat', bagWindow: 'bag', statusWindow: 'status', questsWindow: 'quests', settingsWindow: 'settings',

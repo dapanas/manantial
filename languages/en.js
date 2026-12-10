@@ -266,6 +266,7 @@ export default {
   'settings.thumbSide': 'Thumb button',
   'settings.thumbLeft': 'Left',
   'settings.thumbRight': 'Right',
+  'settings.keepFighting': 'Keep fighting whoever attacks you',
 
   'bag.title': 'Bag',
   'bag.close': 'Close the bag',

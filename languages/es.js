@@ -267,6 +267,7 @@ export default {
   'settings.thumbSide': 'Botón del pulgar',
   'settings.thumbLeft': 'Izquierda',
   'settings.thumbRight': 'Derecha',
+  'settings.keepFighting': 'Seguir peleando con quien te ataca',
 
   'bag.title': 'Bolsa',
   'bag.close': 'Cerrar la bolsa',

@@ -2,7 +2,8 @@
 // Copyright © 2026 Daniel Pérez and contributors
 // The settings of the client on this device (the settings window): sound, the volume of the music and of the
 // sound effects, whether names and speech bubbles show over the map, whether the camera is smooth, whether
-// whisper tabs are kept on the device, the zoom step, where the action ring opens and the thumb button's side. They
+// whisper tabs are kept on the device, the zoom step, where the action ring opens, the thumb button's side and
+// whether to keep fighting. They
 // belong to whoever uses the browser, not to an account, and are kept in its storage; where storage is blocked
 // they last for the page.
 
@@ -21,6 +22,7 @@ export const DEFAULT_SETTINGS = {
   zoomStep: 0,                     // whole steps of zoom over (in) or under (out) the automatic zoom
   actionPlacement: 'ring',         // a target's ring buttons: around it ('ring') or beside the thumb button ('fan')
   thumbSide: 'right',              // the bottom corner of the thumb button: 'right' or 'left'
+  keepFighting: true,              // the monster attacked dead, the nearest monster attacking the player is attacked
 };
 
 // The settings that take one of a few words: the words each takes. Until the person chooses, the game file's

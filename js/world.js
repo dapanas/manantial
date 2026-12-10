@@ -91,6 +91,9 @@ const ATTACK_STILL_MS = 350;
 const SIT = 2;                 // actions of CMSG_PLAYER_CHANGE_ACT and types of SMSG_BEING_ACTION
 const STAND = 3;
 const BUTTON_REACH = 12;       // tiles within which "attack the nearest" and "pick up what is near" look
+// How long a monster's blow on the local player makes it an attacker, one attacking it now: more than the slowest
+// monster of The Mana World waits between two blows (4 s), so that one between its blows still counts.
+const ATTACKER_MS = 5000;
 // Speech over a being's head: the Mana client keeps it 5 s (src/being.h, setSpeech) and never more than 10 s
 // (SPEECH_MAX_TIME). Here a long text earns extra time up to that maximum, and is cut with an ellipsis.
 const SPEECH_TIME = 5000;
@@ -584,6 +587,10 @@ export class World {
     this.targetForSpells = false;
     this.lastAttacker = null;      // {id, at}: who last hit the local player, and when (performance.now())
     this.attacking = false;        // the local player is attacking its target
+    // The attackers: monster id -> when its last blow (a hit or a miss) reached the local player (performance.now()).
+    this.attackers = new Map();
+    // Keep fighting (a setting): when the monster attacked dies, the nearest attacker is attacked at once.
+    this.keepFighting = true;
     this.activeNpc = null;         // id of the NPC whose dialog is open
     // Open shop: {npc, mode: 'choose' | 'buy' | 'sell', offer: [{item, price}],
     // prices: Map(inventory slot -> what the shopkeeper pays per unit), pending: 'buy' | 'sell' | null while a
@@ -755,6 +762,7 @@ export class World {
     this.awaitingArrival = false;
     this.attacking = false;
     this.target = null;
+    this.attackers.clear();
     this.trade.drop();
     this.party.drop();
     this.storage.drop();           // the server closes and saves it with the session (map_quit)
@@ -1114,6 +1122,7 @@ export class World {
             this.awaitingArrival = false;
             this.target = null;
             this.attacking = false;
+            this.attackers.clear();
             this.pendingAction = null;
             this.storage.died();
             // The dialog stays: the server holds the NPC through the death (pc_damage leaves npc_id alone)
@@ -1128,11 +1137,14 @@ export class World {
         if (!being) break;
         if (died) {
           // A dead monster is removed after a while; a dead player stays there until the server says otherwise.
+          const attacked = this.attacking && this.target === id;
           being.dead = true;
           being.removeAt = being.type === 'monster' ? this.clock + 1200 : 0;
+          this.attackers.delete(id);
           this.events.beingDied(being);
           being.path = [];
           being.step = null;
+          if (attacked && being.type === 'monster') this._keepFighting();
         }
         else {
           this.party.outOfSight(being, p.n('type'));
@@ -1750,6 +1762,7 @@ export class World {
     this._givenUp = null;
     this.target = null;
     this.attacking = false;
+    this.attackers.clear();
     this.pvpMap = false;
     this.pvpChannels.clear();     // the server tells the local player's channel again on entering (clif_spawnpc)
     this.pickUpsAsked = [];
@@ -2024,6 +2037,25 @@ export class World {
   _forget(id) {
     if (this.target === id) { this.target = null; this.attacking = false; }
     if (this.lastAttacker && this.lastAttacker.id === id) this.lastAttacker = null;
+    this.attackers.delete(id);
+  }
+
+  /** Keep fighting: the monster the local player attacked died; the nearest attacker, a monster whose blow reached
+   *  it in the last ATTACKER_MS, is attacked at once, as a tap on it would, where the setting is on and the player
+   *  can act (no dialog, shop, trade or storage open). Never another player. */
+  _keepFighting() {
+    if (!this.keepFighting || !this.canAct()) return;
+    const now = performance.now();
+    let nearest = null;
+    let distance = Infinity;
+    for (const [id, at] of this.attackers) {
+      const being = this.beings.get(id);
+      if (!being || being.dead || now - at > ATTACKER_MS) { this.attackers.delete(id); continue; }
+      const c = being.tile();
+      const d = Math.max(Math.abs(c.x - this.localPlayer.x), Math.abs(c.y - this.localPlayer.y));
+      if (d < distance) { nearest = being; distance = d; }
+    }
+    if (nearest) this.attackBeing(nearest);
   }
 
   /** A target dropped without stopping anything else: a floor item became the target instead. */
@@ -2123,6 +2155,7 @@ export class World {
       if (toMe && attacker && attacker.type === 'player' && attacker !== this.localPlayer) this._toldAttack(attacker);
       // Who hit the local player last: the thumb button answers it for a while.
       if (toMe && attacker && attacker !== this.localPlayer) this.lastAttacker = { id: attacker.id, at: performance.now() };
+      if (toMe && attacker && attacker.type === 'monster') this.attackers.set(attacker.id, performance.now());
       if (struck.sitting) {                                 // a hit gets whoever was sitting back up
         struck.sitting = false;
         if (toMe) this.events.change();
