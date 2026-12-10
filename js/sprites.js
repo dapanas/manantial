@@ -207,11 +207,37 @@ export class Sprite {
    *  One value for the whole sprite, so that what sits on it holds still while the being stands, walks, attacks
    *  or turns, as the Mana client keeps its sprite top still (spritedef.cpp, updateMinOffsetY, which looks at the
    *  stand action's offsets only). null when the sprite draws nothing now. */
+  /** How far sideways from the point of draw() any frame of any of its actions but dead reaches (map pixels): one
+   *  value for the whole sprite, as drawingTop. null when the sprite draws nothing now. */
+  drawingHalfWidth() {
+    if (!this.anim) return null;
+    if (this.def.drawingHalfWidth === undefined) this.def.drawingHalfWidth = definitionHalfWidth(this.def);
+    return this.def.drawingHalfWidth;
+  }
+
   drawingTop() {
     if (!this.anim) return null;
     if (this.def.drawingTop === undefined) this.def.drawingTop = definitionTop(this.def);
     return this.def.drawingTop;
   }
+}
+
+/** How far from the point of draw() a sprite definition's frames reach sideways, at most, in any frame of any of its
+ *  actions but dead (map pixels): one value for the whole sprite, as definitionTop. A tile's half without frames. */
+function definitionHalfWidth(def) {
+  let half = null;
+  for (const [action, byDirection] of def.actions) {
+    if (action === 'dead') continue;
+    for (const a of byDirection.values()) {
+      for (const f of a.frames) {
+        const set = def.imagesets.get(f.imageset);
+        if (!set) continue;
+        const left = -set.width / 2 + f.dx + set.dx;
+        half = Math.max(half ?? 0, -left, left + set.width);
+      }
+    }
+  }
+  return half ?? TILE / 2;
 }
 
 /** The highest painted pixel of a sprite definition's frames, as Sprite.drawingTop says it. One none of whose

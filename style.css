@@ -491,7 +491,7 @@ button:disabled { opacity: 0.6; }
 
 .character-card:active { background: var(--surface-pressed); }
 .character-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); background: var(--surface-selected); }
-.character-card canvas { width: 96px; height: 96px; border-radius: 8px; background: var(--preview-background); image-rendering: pixelated; }
+.character-card canvas { width: 128px; height: 128px; border-radius: 8px; background: var(--preview-background); image-rendering: pixelated; }
 .character-card strong { max-width: 100%; overflow-wrap: anywhere; font-size: 15px; }
 .character-card small { color: var(--text-muted); font-size: 13px; }
 #selection-empty, #selection-places { margin: 0; color: var(--text-muted); font-size: 14px; text-align: center; }

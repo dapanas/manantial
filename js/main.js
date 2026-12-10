@@ -849,7 +849,7 @@ function setUpGameWorldChoice() {
 // a preview that is a being like those of the map, dressed and drawn by the same code. No gender is asked:
 // the server creates every character neutral, and the preview has the neutral body the game will draw for it.
 
-const PREVIEW_SIZE = 64;           // a preview's canvas: 64 x 64 map pixels, more where a being is drawn taller
+const PREVIEW_SIZE = 64;           // what a preview holds: 64 x 64 map pixels, more where a being is drawn taller
 const PREVIEW_FOOT_ROOM = 6;       // map pixels under a previewed being's feet
 const PREVIEW_TOP_ROOM = 2;        // and over the highest pixel it paints
 const PREVIEW_CONTEXT = { willReadFrequently: true };   // a small canvas kept in memory: reading it back is cheap
@@ -1120,25 +1120,30 @@ function drawPreview(now) {
   drawPreviewOf(being, $('creation-preview'));
 }
 
-/** Draws a being standing in a preview's canvas, whole: a square of PREVIEW_SIZE map pixels, larger where the being
- *  is drawn taller (a tall hat, tall hair) or wider, so that the page scales it down into the same place; the feet
- *  PREVIEW_FOOT_ROOM over its bottom, in the middle. The being's drawing top is the highest any frame of it paints,
- *  so the canvas keeps one size while it moves. */
+/** Draws a being standing in a preview's canvas, whole and sharp: the canvas has a pixel for each of the screen's,
+ *  and the being is drawn enlarged by the most whole pixels that fit a square of PREVIEW_SIZE map pixels into it,
+ *  larger where the being is drawn taller (a tall hat, tall hair) or wider; the feet PREVIEW_FOOT_ROOM over the
+ *  square's bottom, in the middle. Its drawing top and width are the farthest any frame of it reaches, so the
+ *  enlargement stays while it moves. */
 function drawPreviewOf(being, preview) {
+  const dpr = window.devicePixelRatio || 1;
+  const pixels = Math.max(1, Math.round((preview.clientWidth || PREVIEW_SIZE) * dpr));
   let side = PREVIEW_SIZE;
   if (being.sprite) {
-    const box = being.boundsInto({});
     const tall = -Math.min(being.drawingTop(), 0) + PREVIEW_FOOT_ROOM + PREVIEW_TOP_ROOM;
-    const wide = 2 * Math.max(-box.x, box.x + box.width);
-    side = Math.max(PREVIEW_SIZE, Math.ceil(tall), Math.ceil(wide));
+    side = Math.max(PREVIEW_SIZE, Math.ceil(tall), Math.ceil(2 * being.drawingHalfWidth()));
   }
-  if (preview.width !== side) preview.width = preview.height = side;
+  const scale = Math.max(1, Math.floor(pixels / side));
+  if (preview.width !== pixels) preview.width = preview.height = pixels;
+  preview.dataset.drawnScale = String(scale);
   const c = preview.getContext('2d', PREVIEW_CONTEXT);
   c.setTransform(1, 0, 0, 1, 0, 0);
-  c.clearRect(0, 0, side, side);
+  c.clearRect(0, 0, pixels, pixels);
   if (!being.sprite) return;
   c.imageSmoothingEnabled = false;
-  c.setTransform(1, 0, 0, 1, Math.round(side / 2) - being.px, side - PREVIEW_FOOT_ROOM - being.py);
+  const corner = Math.floor((pixels - side * scale) / 2);
+  const feetX = corner + Math.round(side / 2) * scale, feetY = corner + (side - PREVIEW_FOOT_ROOM) * scale;
+  c.setTransform(scale, 0, 0, scale, feetX - Math.round(being.px) * scale, feetY - Math.round(being.py) * scale);
   being.draw(c);
   c.setTransform(1, 0, 0, 1, 0, 0);
 }

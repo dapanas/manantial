@@ -398,6 +398,17 @@ export class Being {
     }
     return top ?? -TILE;
   }
+
+  /** How far sideways from px any of its sprites reaches in any frame of their actions but dead (map pixels); half
+   *  a tile when it draws nothing. */
+  drawingHalfWidth() {
+    let half = null;
+    for (const sprite of [this.sprite, ...this.extras]) {
+      const h = sprite ? sprite.drawingHalfWidth() : null;
+      if (h !== null && (half === null || h > half)) half = h;
+    }
+    return half ?? TILE / 2;
+  }
 }
 
 /**
