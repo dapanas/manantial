@@ -485,6 +485,16 @@ What an item does, as the client data says it: the attack, defence and stats a p
 needs, what a usable item heals, the free text of its effect, and its weight.
 _Avoid_: stats (those are the character's), effect (that is a visual), bonuses, attributes
 
+**Difference**:
+What equipping an item would change of one of the item facts that are numbers (attack, magic attack, critical
+chance, accuracy, evasion, attack speed, attack range, defence, magic defence, critical defence, HP, maximum HP,
+mana, maximum mana, the six stats, and weight), against everything equipping it would unequip, as the server
+decides it: the item in that equipment slot, a weapon and a shield both for a two-handed weapon, nothing when
+nothing is there (an attack range of 1, a bare hand's). Shown as the fact's name and its signed difference after
+▲ when it is **better** or ▼ when it is **worse**: more of a fact is better, more weight is worse. A fact that
+would not change has no difference. The client never says which item is best.
+_Avoid_: delta, comparison, upgrade, downgrade, stat change (stats are the character's), best
+
 ### Talking, trading and quests
 
 **Dialog**:
@@ -530,8 +540,8 @@ _Avoid_: monster tag, mob link
 
 **Item card**:
 The small window that shows one item: the item's icon, name, description and item facts, the same as the bag
-shows for it. Opened by an item link, it is to read only; opened by an equipment box, it offers "Unequip"; by an
-item of the outfits window, "Take out of the outfit".
+shows for it. Opened by an item link, it is to read only; by an item of the outfits window, it offers "Take out
+of the outfit".
 _Avoid_: item popup (the Mana client's), tooltip, item window, item details
 
 **Monster card**:
@@ -1235,10 +1245,9 @@ The window that shows the inventory.
 
 **Equipment window**:
 The window of the local player's equipment, as the Mana client's: the local player drawn in the middle and an
-equipment box per equipment slot around it. `F4` and the HUD's button open it. A filled box tapped opens the
-item card with "Unequip"; an empty one, the equipment choice. On a wide screen with room for both (not a phone
-held sideways, unless it has a mouse) the bag can stay open beside it, and an item dragged from the bag onto it
-is equipped.
+equipment box per equipment slot around it. `F4` and the HUD's button open it. A box tapped, filled or empty,
+opens its equipment choice. On a wide screen with room for both (not a phone held sideways, unless it has a
+mouse) the bag can stay open beside it, and an item dragged from the bag onto it is equipped.
 _Avoid_: character window, paper doll, gear window, inventory (that is the items carried)
 
 **Equipment box**:
@@ -1247,9 +1256,20 @@ ammunition, and when it is empty a short name of its place on the body, which a 
 _Avoid_: slot (that is the inventory's), cell, socket
 
 **Equipment choice**:
-The list an empty equipment box opens under the boxes: the items of the inventory that go in that equipment
-slot, each equipped with a tap, or a line that says there are none.
-_Avoid_: picker, dropdown, selector
+The list an equipment box opens under the boxes (beside them on a phone held sideways), on every screen: first
+the item in that equipment slot, marked equipped, with its item facts that are numbers; then every item of the
+inventory that goes in that slot, each with its icon, its name and its differences, and what else equipping it
+would unequip; or a line that says nothing carried goes there. An item whose client data asks a level above the
+local player's is listed dimmed, with that level. A row tapped is selected (the selection, as in the bag), and
+under it shows its button: "Put on" and the item's name equips it (unavailable for a dimmed item); for the item
+equipped, "Take off" and its name unequips it. The arrow keys go from row to row.
+_Avoid_: picker, dropdown, selector, comparison window, best (the client names none)
+
+**Item tip**:
+The small card that shows, on a computer, beside an item of the bag under the resting pointer: the item's name
+and, for an item that can be equipped and is not, its differences, as the equipment choice shows them; for any
+other item, its item facts. A phone has none: the equipment choice shows the differences.
+_Avoid_: tooltip, item popup (the Mana client's), hover card (that is a being's or a floor item's)
 
 **Dragging**:
 Taking an item with the mouse's button held, or with a finger after a hold, and letting it go elsewhere, as in
