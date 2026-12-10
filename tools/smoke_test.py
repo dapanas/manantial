@@ -18090,22 +18090,23 @@ RING_KEEP_SLACK = 8       # CSS px a slid ring may come nearer its target than i
 
 
 def ring_keeps_clear(session, what, slack=0):
-    """Every ring button keeps the target's reach from the target's point (less `slack`, a slid ring staying so), and
-    none covers the box the target is drawn in. Returns the nearest a button came to the point."""
+    """Every ring button keeps the target's reach from the point the ring goes around (less `slack` where the last
+    frame kept a slid ring slid, never on entering it), and none covers the box the target is drawn in, as the last
+    frame placed them. Returns the nearest a button came to the point."""
     r = ring(session)
-    point, reach, drawn = r.get("targetPoint"), r.get("reach"), r.get("targetBox")
-    if reach is None:
-        raise Failure("the test API's ring() does not say the ring's reach")
-    nearest = ring_hole(session, point)
-    if nearest is not None and nearest < reach - slack - 0.5:
+    if r.get("reach") is None or "clearance" not in r:
+        raise Failure("the test API's ring() does not say the ring's reach and clearance")
+    clear = r["clearance"]
+    if not clear:
+        return None
+    if not (r.get("placement") == "slid" and clear.get("kept")):
+        slack = 0
+    if clear["nearest"] < r["reach"] - slack - 0.5:
         raise Failure("%s: a ring button came %.1f px from its target's middle, nearer than its reach %d (%s)" % (
-            what, nearest, reach, r.get("placement")))
-    if drawn:
-        for i in range(len(r["buttons"])):
-            box = session.read("controlBox('ringButton:%d')" % i)
-            if box and boxes_touch(box, drawn):
-                raise Failure("%s: ring button %d %r covers its target drawn at %r (%s)" % (what, i, box, drawn, r.get("placement")))
-    return nearest
+            what, clear["nearest"], r["reach"], r.get("placement")))
+    if clear["covers"]:
+        raise Failure("%s: a ring button covers its target drawn at %r (%s)" % (what, r.get("targetBox"), r.get("placement")))
+    return clear["nearest"]
 
 
 def me_ring_by_thumb(session):
@@ -18245,8 +18246,7 @@ def step_ring_at_the_slide_edge(session, args):
                 now = ring(session)["placement"]
                 placements.add(now)
                 # Slid on entering keeps the whole reach; one slid already may come a little nearer.
-                ring_keeps_clear(session, "walking near tile %d (%s after %s)" % (edge, now, before),
-                                 RING_KEEP_SLACK if now == "slid" and before == "slid" else 0)
+                ring_keeps_clear(session, "walking near tile %d (%s after %s)" % (edge, now, before), RING_KEEP_SLACK)
                 before = now
         # Once, from the whole ring to the arc, at most: never back and forth as the target crosses again.
         if len(sequence) > 2:

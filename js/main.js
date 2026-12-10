@@ -4739,6 +4739,7 @@ function placeRing(fresh = false) {
     if (!fresh && actionRing.centre && Math.abs(at.x - actionRing.centre.x) < 0.5 && Math.abs(at.y - actionRing.centre.y) < 0.5
       && least === actionRing.least) return;
     actionRing.centre = { x: at.x, y: at.y };
+    actionRing.laidAround = { x: at.x, y: at.y };      // the test API's: what the buttons keep their reach from
     // A zoom that changes its reach lays it out anew, and so does the arc it kept.
     if (least !== actionRing.least && actionRing.least !== null) actionRing.kept = null;
     actionRing.least = least;
@@ -4747,6 +4748,7 @@ function placeRing(fresh = false) {
     ({ boxes, centre } = placed);
     actionRing.kept = placed.layout;
     if (placed.searched) actionRing.searches++;
+    actionRing.placementKept = actionRing.placement === placed.placement;   // the test API's: kept, not entered
     actionRing.placement = placed.placement;
   }
   actionRing.placedAt = centre;
@@ -11070,6 +11072,21 @@ window.webClient = {
       // (the farthest any frame reaches up and sideways, down to its feet), or null.
       reach: actionRing.open ? actionRing.least : null,
       targetBox: actionRing.open ? testTargetBox(actionRing.target) : null,
+      // Read in one go, as the last frame placed them: the nearest a button is to the point the ring was laid out
+      // around (CSS px), and whether any covers the target's box.
+      clearance: actionRing.open && actionRing.mode === 'ring' && actionRing.laidAround ? (() => {
+        const at = actionRing.laidAround, drawn = testTargetBox(actionRing.target);
+        let nearest = Infinity, covers = false;
+        for (const button of actionRing.buttons) {
+          if (button.hidden) continue;
+          const box = { x: parseFloat(button.style.left), y: parseFloat(button.style.top), width: button.offsetWidth,
+            height: button.offsetHeight };
+          nearest = Math.min(nearest, boxDistance(box, at.x, at.y));
+          if (drawn && box.x < drawn.x + drawn.width && drawn.x < box.x + box.width && box.y < drawn.y + drawn.height
+            && drawn.y < box.y + box.height) covers = true;
+        }
+        return { nearest, covers, kept: !!actionRing.placementKept };
+      })() : null,
       // Where each button is placed, relative to the point they go around, as one frame placed them.
       shape: actionRing.open && actionRing.placedAt ? buttons.map((b) => [Math.round(parseFloat(b.style.left) - actionRing.placedAt.x),
         Math.round(parseFloat(b.style.top) - actionRing.placedAt.y)]) : null,
