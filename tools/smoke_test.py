@@ -17277,6 +17277,10 @@ def step_right_click(session, args):
     return "; ".join(result)
 
 
+WORDS_AND_LINES = """(() => { const b = document.getElementById(%s); const r = document.createRange(); r.selectNodeContents(b);
+  const tops = new Set([...r.getClientRects()].map((x) => Math.round(x.top)));
+  return { text: b.textContent, lines: tops.size, words: b.textContent.trim().split(/\\s+/).length,
+           over: b.scrollWidth > b.clientWidth + 1 }; })()"""
 KEYED_HUD = {"status": "F2", "minimap": "F6", "chat": "keys.enter"}
 KEYED_ME_RING = {"sit": "S", "stand": "S", "bag": "F3", "equipment": "F4", "skills": "F5", "status": "F2",
                  "party": "F11", "settings": "F9", "keys": "F1"}
@@ -17352,7 +17356,8 @@ def step_key_badges(session, args):
     whatever lies under it, without moving anything. The setting "Keys over the icons": on mouse hover (the default),
     in the mouse HUD they show while the keys window is open (the HUD stays beside it), on the button under the
     pointer and on one reached with Tab; never, none; always, all of them, the touch HUD's too. In the touch HUD only
-    with always. The settings window offers the three on a phone too, in Spanish as well, within its width."""
+    with always. The settings window offers the three on a phone too, in Spanish as well, within its width and no
+    word cut in two."""
     hud_free(session)
     into_the_open(session)
     if session.js("typeof window.webClient.keyBadges !== 'function'"):
@@ -17373,6 +17378,10 @@ def step_key_badges(session, args):
                 box = session.read("controlBox('settingKeyBadges%s')" % choice)
                 if not box or box["x"] < window["x"] or box["x"] + box["width"] > window["x"] + window["width"] + 0.5:
                     raise Failure("%s: the settings window's choice %s %r is not inside it %r" % (language, choice, box, window))
+                # No word cut in two: as many lines at most as words, nothing past the button's edge.
+                lines = session.js(WORDS_AND_LINES % json.dumps("setting-key-badges-" + choice.lower()))
+                if lines["lines"] > lines["words"] or lines["over"]:
+                    raise Failure("%s: the choice %s cuts a word: %r" % (language, choice, lines))
             if args.screenshots:
                 args.screenshots.mkdir(parents=True, exist_ok=True)
                 session.screenshot(args.screenshots / ("key-badges-setting-phone-%s.png" % language))
@@ -17465,6 +17474,7 @@ def step_key_badges(session, args):
         wanted = dict(KEYED_HUD, thumb="S")
         session.until("the thumb button's badge", lambda: "thumb" in shown_badges(session), 2)
         badges_fit(session, wanted, "always, the thumb button standing up", PHONE)
+        session.wait(1.0)          # the server ignores a second sit/stand request that comes too soon
         press(session, "s")
         session.until("the player to stand", lambda: not session.read("player()")["sitting"], 4)
         result.append("always: all of them, the me ring's and the touch HUD's too (the thumb button's S while sitting), "
