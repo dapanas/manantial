@@ -286,20 +286,24 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   - **The preview**: the big view, the character large, and under it the four direction views (front, left,
     back, right), each whole and enlarged by the most whole pixels of the screen that fit, a canvas pixel to each of
     the screen's; the box they are drawn in holds every frame of standing and walking of every hair style offered
-    (its painted pixels, a map pixel of room around), so the size holds while it walks, turns or changes hair.
+    (its painted pixels, a map pixel of room around), so the size holds while it walks, turns or changes hair: the
+    views are drawn once the samples have given that box (it is kept for the next time the screen opens), never
+    at one size and then another.
     Tapping a direction view turns the big view that way. **Walk** plays the walk in place in all of them, and
     stands them again; it is on when the screen opens, off where the device asks for reduced motion. On a narrow
     phone the preview stays pinned at the top of the screen while the choices scroll under it ("Back" and "Create
-    and enter" stay at its foot), and lets go while the name is typed, so that the field stays clear of it over
-    the keyboard; on a wide screen (a phone held sideways too) it stands on the left, pinned, and the choices on
+    and enter" stay at its foot), and both let go while the name is typed, so that the field stays clear of them
+    over the keyboard; on a wide screen (a phone held sideways too) it stands on the left, pinned, and the choices on
     the right.
   - **Hair style samples**: each hair style drawn as the head and shoulders of the character in the hair color
-    chosen, with its number; two rows that scroll sideways on a narrow phone, a grid on a wide screen. The one
+    chosen, with its number; two rows that scroll sideways on a narrow phone, a grid on a wide screen. They are
+    dressed a few at a time (6) with a pause between, the one chosen first, so the screen answers meanwhile
+    whatever the number of hair styles. The one
     chosen is marked, and its name and place ("Pompadour · 7 of 20") show beside the title; a screen reader hears
     the name and the place of each. **Hair color swatches**: each hair color as the tones of its palette, darkest
     at the bottom; the one chosen is marked and its name shows beside the title. The arrows go from one sample or
     swatch to the next that way on the screen (left and right on to the next row at its end; Home and End to the
-    first and the last) without choosing it; Enter or Space chooses; Tab reaches each group at the one chosen.
+    first and the last) and choose it as they go, as radio buttons do; Tab reaches each group at the one chosen.
   - **Names**: a hair style is named as its item of `items/hairsprite` is, a hair color as `itemcolors.xml` names
     it; the language files carry them translated under `hairStyleName.<words>` and `hairColorName.<words>` (the
     name's words in camel case: `hairStyleName.longAndCurly`), and a name they lack shows as the data writes it.
@@ -309,7 +313,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   - **The name hint**, under the field, while it is typed: how long a name is (4 to 23), how many letters are
     missing, the first letter the server refuses (an accented one with the plain letter to write instead: "é" for
     "e", "ñ" for "n"), that a name has 23 at most, or that it can be used; a name too short is told as wrong only
-    once the field was left with it. The name is read as it is sent, trimmed and with its spaces joined, against
+    once the field was left with it. A screen reader is told the hint when its kind changes, or after a pause in
+    the typing (0.9 s), never at every key. The name is read as it is sent, trimmed and with its spaces joined, against
     tmwAthena's rule (`char_name_letters`, `min_name_length`). "Create and enter" takes a tap only for a name the
     server can take; a name already taken is still told by the server on the status line.
 
@@ -697,7 +702,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   no code makes a height up. The status bar style is `default`, not `black-translucent`: with that one an iPhone's
   installed app (iOS 26) lays the page out a status bar short and leaves the bottom of the screen bare, and draws
   nothing past it. An app installed with the old style keeps it until it is removed from the home screen and added
-  again. The theme color (the browser's bars) is the game file's `themeColor` (when it is a color; a `var()` is not taken, since one the page lacks would give the text's color), or else the
+  again. The theme color (the browser's bars) is the game file's `themeColor` (when it is a color; a `var()`, `currentcolor` or a CSS-wide keyword such as `inherit` is not taken, since it would give the text's color), or else the
   page's background as the theme leaves it, as the color it comes to (`#rrggbb`), whatever the theme wrote (a `var()`, a `color-mix()`). What the me ring offers (sit, bag, equipment, quests,
   settings, skills, the party window) is not a button of the HUD, on a touch screen and on a computer alike: the
   thumb button and its me ring reach it by finger, a right click on the local player with a mouse, and the keys
