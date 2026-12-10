@@ -8,7 +8,7 @@ data, and its monsters and items are rows of The Mana World's server data.
 |---|---|
 | `world.json` | The only place where the world is described: maps, starting tile, NPCs, monsters, portals, what every character is given, the test accounts |
 | `generate.py` | Writes `client/` and `server/` from `world.json`; `--check` fails if they are stale |
-| `client/maps/` | The two maps as the client draws them (`.tmx`), and `test-large.tmx`, as large as a whole town (880 x 810 tiles, six layers in base64 and zlib, one tile with an absurd gid), which the server does not have: the smoke test only draws it; `generate.py --check` compares its layers by the tiles they hold |
+| `client/maps/` | The two maps as the client draws them (`.tmx`; the test room has the property `indoor`), `test-lights.tmx`, the lamp field, only drawn (lamp posts of a tileset the map embeds whose lamps carry a light's tile properties, and objects of the type `light`), and `test-large.tmx`, as large as a whole town (880 x 810 tiles, six layers in base64 and zlib, one tile with an absurd gid), which the server does not have: the smoke test only draws it; `generate.py --check` compares its layers by the tiles they hold |
 | `client/catalogs/`, `client/catalogs-plain/` | Two tiny sets of client data (monsters, NPCs, an effect and four items, no art) whose files include one another every way the client must follow, with the item index `tools/serve.py` builds of the first; only the steps `catalog includes` and `genders in view` read them |
 | `server/world/map/` | The same maps as the server reads them (`.wlk`), the list of scripts and the NPC scripts |
 | `game/` | An example of a game folder for `serve.py --game`: `game.json` and a theme sheet in light wood with its pictures (`wood*.png`, textures and border pictures, which `generate.py` draws), and three HUD icons of its own (`hud-attack.png`, `hud-talk.png`, `hud-coin.png`, also drawn there) for the client's to give way to |
@@ -22,7 +22,7 @@ data, and its monsters and items are rows of The Mana World's server data.
 the test room (24 x 24), joined by a portal each way. Two tiles of the field's collision layer, (6, 44) and
 (7, 44), hold the first gid of another tileset: free to the server, as tmwAthena's `tmx_converter.py` makes its
 `.wlk` (`generate.py` makes them the same way), and so to the client (`collisionFirstGids` in `world.json`). The
-game file (`game/game.json`) names landmarks on the field and on the large field, three close together there, one
+game file (`game/game.json`) gives a night (`dayNight`, in Asia/Tokyo time, with two of the outfitter's weapons as light items) and weather by the default bits, and names landmarks on the field and on the large field, three close together there, one
 with an icon (`game/landmark.png`, made for this world) and some bad entries the client leaves out. It also names two fonts of `game/fonts/` (Pixelify Sans and Nunito, SIL Open Font License 1.1, their texts beside them) as Test Title and Test Body, which the theme gives to the font roles, and two bad ones (a file that is not there, a path out of the folder). On
 the field (and a tile walled in on its eight sides, `pocket` in `world.json`, which no path reaches):
 

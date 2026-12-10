@@ -108,6 +108,7 @@ test-world/smoke.sh --group map --log /tmp/map.log
 | `mouse` | The mouse HUD: the pointer mode, the left and the right click, key badges and HUD tips | A click on the map, the pointer mode, the key badges' setting and style, the HUD tips, the keys window |
 | `news` | The news notice at a login (new, read already, changed), the link question, reading it again from the settings and the character selection, news files that fail (not there, without end, another kind of file, never coming, markup), the update host's `news.txt` from another origin, a reconnection, the three screens | `js/news.js`, the news notice, the login's steps in `js/session.js`, links in `js/text-codes.js`, `serve.py`'s headers |
 | `servers` | One server, the server list and its server checks, the pass-through, the game world choice | `/config.json`'s reading, the server choice, `serve.py`'s server list, the login's choice of a game world |
+| `night` | The night by the game clock (its time zone, dusk, dawn and twilights; the minimap and the enlarged minimap; an indoor map; its setting), map lights and their flicker on the lamp field, light items on both players, the weather by the map's weather bits (fed, as a server script sets them), `?time=` and `?weather=`, and what they cost a phone's frame | `night.js`, `weather.js`, the map's lights and `indoor`, the minimap's drawing, `dayNight` and `weather` in the game file |
 
   A change to the file server, to the packet table or to something every screen uses asks for the whole test.
 

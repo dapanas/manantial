@@ -161,6 +161,7 @@ How to read it:
 | Music | Each map names its music; on a map change it does a 1 s fade. | `game.cpp` `changeMap`; `sound.cpp` `fadeOutAndPlayMusic` | Done | Paused while the page is hidden. | — |
 | Ambient sound | None found apart from the music (unconfirmed). | `sound.cpp` | — | None found in the Mana client apart from the music (unconfirmed). | — |
 | Layers by mask | The server turns on or off layers marked with `Mask`. | `playerhandler.cpp` (`SMSG_MAP_MASK`); `map.cpp` `setMask` | Done |  | `SMSG_MAP_MASK` |
+| Night, lights and weather | None: a map's ambient layers may show rain or darkness (by mask), nothing follows a clock. | — | — | The night by the game clock in the game's time zone, map lights (a tile property or objects of the type `light`) and light items; rain, heavy rain and fog by bits of the map's mask the game file names (features.md, "Night, lights and weather"). | `SMSG_MAP_MASK` |
 | Map change | Clears beings and particles, loads the new map, changes the music and notifies the server. | `playerhandler.cpp` (`SMSG_PLAYER_WARP`); `game.cpp` `changeMap` | Done |  | `SMSG_PLAYER_WARP`, `CMSG_MAP_LOADED` |
 
 ## Login
@@ -206,6 +207,8 @@ How to read it:
   three dialogs. Its answer shows where the player looks: on the button (done or refused, and why), with the
   item's icon flying to the bag count and the coins counting, and a short tone of the client's own.
 - **What an NPC gives, inside the dialog.** What an NPC hands over is listed in the same window where it speaks.
+- **Night, lights and weather.** The map darkens by the game's clock, lamps, windows, fires and lanterns light it,
+  and rain and fog follow a server script through the map's mask; the Mana client has none of it.
 - **Minimap without prepared art.** It draws it from the map itself; the Mana client needs an image per map.
 - **The whole party on the minimap.** Also the members out of sight, from the places the server sends and the
   Mana client reads and draws nowhere.

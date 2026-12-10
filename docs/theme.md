@@ -203,6 +203,11 @@ step measures them); a theme that changes the surface should look at these too.
 | `--walk-marker` | The mark where a tap sends the player | `#ffffff` |
 | `--walk-marker-refused` | The walk marker crossed out, where no path leads | `#ff6b5e` |
 | `--floor-item` | A floor item that has no icon | `#e8c36a` |
+| `--night` | The night over the map and the minimap at full night: a translucent color, its opacity how dark (see [features](features.md#night-lights-and-weather)) | `rgb(10 10 60 / 0.41)` |
+| `--night-light` | The faint tint at the middle of a light at night, at this opacity; a light may bring its own color, drawn at this opacity | `rgb(255 176 96 / 0.22)` |
+| `--rain` | The rain's streaks and splashes | `rgb(214 226 242 / 0.6)` |
+| `--rain-shade` | The darker light of heavy rain, at this opacity (rain: half of it) | `rgb(16 26 44 / 0.18)` |
+| `--fog` | The fog's banks | `#e2e8ee` |
 | `--being-placeholder` | A being whose sprite has not loaded | `#4d7fd1` |
 | `--being-placeholder-monster` | A monster whose sprite has not loaded | `#c25a4a` |
 | `--minimap-npc` | An NPC on the minimap | `#ffd34d` |

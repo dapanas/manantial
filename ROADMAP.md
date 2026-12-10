@@ -97,11 +97,9 @@ Without these a game built on the base data cannot be played whole.
 - **Chat history kept between visits.** Only the whisper tabs come back (the kept whispers); the general and
   party tabs are lost with the page.
 - **Ambient sound per map**, if a game wants it: neither client has it.
-- **Night, light and fog.** Neither client nor tmwAthena has a time of day. A prototype is on the branch
-  `night-preview`: the map (never the interface) darkens by the game's clock (`dayNight` in the game file, a
-  `--night` theme colour, an `indoor` map property, a player setting), for one `fillRect` per frame. Still to come
-  before it joins `work`: trying it on real phones, lights (lamps and glowing particles cutting the darkness) and,
-  later, fog where a map asks for it.
+- **Night, lights and weather, what is left.** Done (features.md, "Night, lights and weather"); still to come:
+  trying them on real phones; lights for a map's fire effects and glowing particles; weather that does more than
+  show (sound of rain, a script or NPC that reacts); snow and wind.
 
 ## 4. The repository itself
 

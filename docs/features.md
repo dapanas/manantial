@@ -1718,6 +1718,63 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   sight. While they show, or while the browser's install prompt is out, the page does not reload by itself for
   a new version.
 
+## Night, lights and weather
+
+Neither tmwAthena nor the Mana client has a time of day or weather: the client draws them alone, where the game
+file asks for them (`dayNight` and `weather`, see [the game file](game-file.md)). Nothing of it reaches the server.
+
+- **The night.** Every outdoor map darkens by the game clock, the device's clock read in the game's time zone, so
+  every player of a game has the same night wherever they are. Day until the dusk; the night eases in over the
+  twilight after it (a smooth curve, 20 minutes by default); full night; it eases out over the twilight before
+  the dawn. With the defaults: day until 18:00, half dark at 18:10, full night from 18:20 to 05:40, half dark at
+  05:50, day from 06:00. Two states and the twilights between them, no hour by hour sky. It is one layer in the
+  theme's `--night` (a translucent color) over the map, its beings, particles, weather and ambient layers, under
+  the names, bars, speech bubbles and the HUD; the minimap and the enlarged minimap darken as much, never their
+  signs and dots. A map whose property `indoor` is `true` (a house, a cave) never darkens and never has weather.
+  Reduced motion changes nothing of it (it does not move). A setting, "Night", shown only where the game has one.
+- **Map lights.** A light takes the night away in a soft circle, with a faint tint at its middle (`--night-light`,
+  or the light's own color), only at night. A map declares them in either of two ways, both read by Tiled and
+  left alone by the server (tmwAthena's `tmx_converter.py` only warns of an object type it does not know):
+  - **A tile property**, in the tileset (its `.tsx` file, or a tileset embedded in the map): `light`, the radius
+    in tiles (more than 0; at most 8), and with it, optional, `lightColor` (`#rrggbb`) and `lightFlicker`
+    (`true`: a fire's). Every tile of that kind on the map lights from its middle: a lamp, a lit window, a torch
+    marked once in its tileset lights wherever it is placed. A tile on a layer the map's mask hides gives none.
+  - **An object** of the type `light` (Tiled 1.9 writes the attribute `class`: both are read) in any object
+    layer, lighting from its middle, with the properties `radius` (tiles, 3 without one; at most 8), `color`
+    (`#rrggbb`), `flicker` (`true`) and `strength` (0 to 1, how much of the night it takes away; 1 without one).
+    For a light where no tile says it (a window drawn in a house's tiles, a campfire made of several tiles).
+  Fires flicker: a little weaker and smaller now and then, slowly, never off; none under reduced motion.
+- **Light items.** The items `dayNight.lightItems` names (by item id, with a radius and a color) light around
+  every player that wears one, the local player and any other in sight, as soon as the server shows the item on
+  them (any equipment slot: a lantern held as a weapon, an amulet); the largest if several.
+- **The weather.** Rain, heavy rain and fog, by the **weather bits** of the map's mask: the game file names
+  three bits (by default 4096 rain, 8192 heavy rain, 16384 fog, clear of the 1 to 512 that The Mana World's maps
+  give their layers), and a server script sets them with the rest of the mask (`mapmask`). Rain: thin streaks
+  falling across the screen with a tiny splash where each lands, and the light a little darker (`--rain`,
+  `--rain-shade`); heavy rain has twice the streaks and twice the darker light. Fog: a few banks of pale haze
+  (`--fog`) drifting slowly over parts of the map, clear ground between them. Both ease in and out over 2.5 s
+  as the mask changes; another map has its own at once. Under reduced motion no rain falls and the fog does
+  not drift: the darker light and the still banks stay. A setting, "Rain and fog", shown only where the game
+  has weather.
+- **What a server script must know of the mask** (`tmwa-fork/src/map/script-fun.cpp`, `builtin_mapmask`, and
+  `clif.cpp`): `mapmask N` sends N to the player the script runs for, only; `mapmask N, 1` also keeps it as the
+  map's, which the server sends to whoever enters the map afterwards (when it is more than 0), but not to the
+  players already on it. A script that changes the weather of a map tells each player on it (`foreach` or
+  `areatimer` over the map, running `mapmask` for each). Keep bit 1 and the layers' bits in every mask: a mask
+  without bit 1 hides every layer that has no `Mask` of its own. Run by an NPC with no player attached,
+  `mapmask N, 1` keeps N as the map of that NPC's and sends it to no one (a script of no map was not tried).
+- **For testing.** `?time=HH:MM` and `?weather=rain,fog` (or `heavyRain`, `none`) in the address force the game
+  clock and the weather for as long as the page lives; a value that is neither is ignored.
+- **Cost.** Plain source-over copies, never a multiply blend. The night is one rectangle without lights in view;
+  with lights, a layer of half the art's pixels with the lights cut out, stretched once. The weather is one layer
+  of the screen's size (a plain fill for rain alone, else the fog drawn eight times smaller and stretched), plus
+  a copy of a small picture per streak. Measured in the smoke test's headless Chromium on a Raspberry Pi 5 at a
+  phone's size (1170 x 2532 real pixels), page's work per frame, medians of three: the night 0.06 ms, with five
+  lights in view 0.85 ms; heavy rain and fog 1.5 ms. The painting of each layer over the whole screen is what
+  costs there, as for an ambient layer: a frame of the small test field went from 0.8 ms to about 10 ms with
+  the night or the weather, and 11 to 12 ms with both (that Chromium paints without a GPU; a phone's GPU draws
+  each as one picture). Not yet measured on a phone.
+
 ## Keys
 
 As in the Mana client, with its factory keys. No key plays while a text field has the focus (there, Escape only
