@@ -17277,6 +17277,218 @@ def step_right_click(session, args):
     return "; ".join(result)
 
 
+KEYED_HUD = {"status": "F2", "minimap": "F6", "chat": "keys.enter"}
+KEYED_ME_RING = {"sit": "S", "stand": "S", "bag": "F3", "equipment": "F4", "skills": "F5", "status": "F2",
+                 "party": "F11", "settings": "F9", "keys": "F1"}
+
+
+def css_rgba(text):
+    """A color as the browser computes it (rgb(), rgba() or color(srgb …)): (r, g, b, alpha), 0 to 255 and 0 to 1."""
+    m = re.match(r"color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: / ([\d.]+))?\)", text)
+    if m:
+        return tuple(float(m.group(i)) * 255 for i in (1, 2, 3)) + (1.0 if m.group(4) is None else float(m.group(4)),)
+    m = re.match(r"rgba?\(([\d.]+),? ([\d.]+),? ([\d.]+)(?:[,/] ?([\d.]+))?\)", text)
+    if m:
+        return tuple(float(m.group(i)) for i in (1, 2, 3)) + (1.0 if m.group(4) is None else float(m.group(4)),)
+    raise Failure("a color the test cannot read: %r" % text)
+
+
+def worst_contrast(text, background):
+    """The contrast of a text over a background that may be translucent, whatever lies under it (black or white)."""
+    def lum(c):
+        def channel(v):
+            v /= 255
+            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+        return 0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2])
+
+    def over(top, below):
+        return tuple(top[i] * top[3] + below[i] * (1 - top[3]) for i in range(3)) + (1.0,)
+    worst = None
+    for under in ((0, 0, 0, 1.0), (255, 255, 255, 1.0)):
+        behind = over(background, under)
+        front = over(text, behind)
+        hi, lo = sorted((lum(front), lum(behind)), reverse=True)
+        ratio = (hi + 0.05) / (lo + 0.05)
+        worst = ratio if worst is None else min(worst, ratio)
+    return worst
+
+
+def badges(session):
+    return session.read("keyBadges()")
+
+
+def shown_badges(session):
+    return {name: b for name, b in badges(session).items() if b["shown"]}
+
+
+def key_text(session, key):
+    return session.read("text(%s)" % json.dumps(key)) if key.startswith("keys.") else key
+
+
+def badges_fit(session, wanted, what, screen):
+    """The key badges of `wanted` ({control: key}) show with their keys, over their controls, inside the screen,
+    readable whatever lies under them; no other shows."""
+    seen = shown_badges(session)
+    if set(seen) != set(wanted):
+        raise Failure("%s: key badges on %r, not on %r" % (what, sorted(seen), sorted(wanted)))
+    for name, key in wanted.items():
+        badge = seen[name]
+        if badge["key"] != key_text(session, key):
+            raise Failure("%s: the badge of %s says %r, not %r" % (what, name, badge["key"], key_text(session, key)))
+        box, control = badge["box"], session.read("controlBox(%s)" % json.dumps(name))
+        if not control or not boxes_touch(box, control):
+            raise Failure("%s: the badge of %s %r is not over it %r" % (what, name, box, control))
+        if box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > screen["width"] + 0.5 \
+                or box["y"] + box["height"] > screen["height"] + 0.5:
+            raise Failure("%s: the badge of %s is outside the screen: %r" % (what, name, box))
+        ratio = worst_contrast(css_rgba(badge["color"]), css_rgba(badge["background"]))
+        if ratio < 4.5:
+            raise Failure("%s: the badge of %s reads at %.2f:1 at worst (%s on %s)" % (what, name, ratio, badge["color"], badge["background"]))
+
+
+def step_key_badges(session, args):
+    """Key badges: the key of a HUD button (the player card's F2, the minimap's F6, the chat button's Enter) and of a
+    me ring's ring button (S, F3, F4, F5, F2, F11, F9, F1) shown over it, as the keys window lists them, readable
+    whatever lies under it, without moving anything. The setting "Keys over the icons": on mouse hover (the default),
+    in the mouse HUD they show while the keys window is open (the HUD stays beside it), on the button under the
+    pointer and on one reached with Tab; never, none; always, all of them, the touch HUD's too. In the touch HUD only
+    with always. The settings window offers the three on a phone too, in Spanish as well, within its width."""
+    hud_free(session)
+    into_the_open(session)
+    if session.js("typeof window.webClient.keyBadges !== 'function'"):
+        raise Failure("the test API has no key badges (keyBadges())")
+    if session.read("settings()").get("keyBadges") != "hover":
+        raise Failure("the setting of the key badges is %r, not on mouse hover" % session.read("settings()").get("keyBadges"))
+    result = []
+    me = session.read("player()")
+    try:
+        # The settings window: the three choices, within its width, in English and in Spanish.
+        for language in ("en", "es"):
+            session.read("useLanguage(%s)" % json.dumps(language))
+            press(session, "F9")
+            session.until("the settings window", lambda: window_open(session, "settings"), 3)
+            session.read("scrollToControl('settingKeyBadges')")
+            window = session.read("controlBox('settingsWindow')")
+            for choice in ("Never", "Hover", "Always"):
+                box = session.read("controlBox('settingKeyBadges%s')" % choice)
+                if not box or box["x"] < window["x"] or box["x"] + box["width"] > window["x"] + window["width"] + 0.5:
+                    raise Failure("%s: the settings window's choice %s %r is not inside it %r" % (language, choice, box, window))
+            if args.screenshots:
+                args.screenshots.mkdir(parents=True, exist_ok=True)
+                session.screenshot(args.screenshots / ("key-badges-setting-phone-%s.png" % language))
+            press(session, "Escape")
+        session.read("useLanguage(null)")
+        result.append("the setting's three choices inside the settings window on a phone, in English and Spanish")
+
+        session.desktop(True)
+        bare = map_points(session, 1)[0]
+        hover(session, bare)
+        session.frames(2)
+        boxes_before = {name: session.read("controlBox(%s)" % json.dumps(name)) for name in KEYED_HUD}
+        if shown_badges(session):
+            raise Failure("on mouse hover, with nothing under the pointer, key badges show: %r" % sorted(shown_badges(session)))
+        press(session, "?")
+        session.until("the keys window", lambda: window_open(session, "keys"), 3)
+        session.frames(2)
+        badges_fit(session, KEYED_HUD, "the keys window open", DESKTOP)
+        moved = {name: box for name, box in boxes_before.items() if session.read("controlBox(%s)" % json.dumps(name)) != box}
+        if moved:
+            raise Failure("the badges moved %r" % sorted(moved))
+        if args.screenshots:
+            session.screenshot(args.screenshots / "key-badges-keys-window-computer.png")
+        press(session, "Escape")
+        session.until("the keys window to close", lambda: not window_open(session, "keys"), 3)
+        session.frames(2)
+        if shown_badges(session):
+            raise Failure("the keys window closed, key badges still show: %r" % sorted(shown_badges(session)))
+        hover(session, session.read("controlPoint('status')"))
+        session.frames(2)
+        badges_fit(session, {"status": "F2"}, "the pointer on the player card", DESKTOP)
+        hover(session, bare)
+        session.frames(2)
+        if shown_badges(session):
+            raise Failure("the pointer gone, key badges still show: %r" % sorted(shown_badges(session)))
+        for _ in range(80):
+            press(session, "Tab")
+            if session.read("focused()") == "minimap":
+                break
+        else:
+            raise Failure("Tab never reached the minimap")
+        session.frames(2)
+        badges_fit(session, {"minimap": "F6"}, "the minimap reached with Tab", DESKTOP)
+        session.js("document.activeElement && document.activeElement.blur()")
+        opened, _ = ring_by_mouse(session, "me", lambda: session.read("beingPoint(%d)" % me["id"]), "the local player")
+        bag = ring_button(session, "bag")
+        hover(session, session.read("controlPoint('ringButton:%d')" % bag))
+        session.frames(2)
+        badges_fit(session, {"ringButton:%d" % bag: "F3"}, "the pointer on the me ring's bag", DESKTOP)
+        press(session, "Escape")
+        result.append("on mouse hover: with the keys window open (the HUD beside it), on the button under the pointer "
+                      "(the me ring's too) and on the one reached with Tab, readable; nothing moved")
+
+        session.js("window.webClient.setSetting('keyBadges', 'never')")
+        press(session, "?")
+        session.until("the keys window", lambda: window_open(session, "keys"), 3)
+        hover(session, session.read("controlPoint('status')"))
+        session.frames(2)
+        if shown_badges(session):
+            raise Failure("never: key badges show: %r" % sorted(shown_badges(session)))
+        press(session, "Escape")
+        result.append("never: none")
+
+        session.js("window.webClient.setSetting('keyBadges', 'always')")
+        hover(session, bare)
+        session.frames(2)
+        badges_fit(session, KEYED_HUD, "always, a computer", DESKTOP)
+        opened, _ = ring_by_mouse(session, "me", lambda: session.read("beingPoint(%d)" % me["id"]), "the local player")
+        session.frames(2)
+        wanted = dict(KEYED_HUD)
+        wanted.update({"ringButton:%d" % i: KEYED_ME_RING[b["does"]] for i, b in enumerate(opened["buttons"]) if b["does"] in KEYED_ME_RING})
+        badges_fit(session, wanted, "always, the me ring", DESKTOP)
+        if args.screenshots:
+            session.screenshot(args.screenshots / "key-badges-always-computer.png")
+        press(session, "Escape")
+        session.desktop(False)
+        touch_again(session)
+        for name, metrics in (("phone", PHONE), ("sideways", SIDEWAYS)):
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
+            session.wait(0.6)
+            to_quiet_spot(session)
+            session.until("the thumb button to open the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
+            badges_fit(session, KEYED_HUD, "always, the touch HUD " + name, metrics)
+            if args.screenshots:
+                session.screenshot(args.screenshots / ("key-badges-always-%s.png" % name))
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.wait(0.4)
+        press(session, "s")
+        session.until("the thumb button to stand up", lambda: session.read("thumb()")["does"] == "stand", 4)
+        wanted = dict(KEYED_HUD, thumb="S")
+        session.until("the thumb button's badge", lambda: "thumb" in shown_badges(session), 2)
+        badges_fit(session, wanted, "always, the thumb button standing up", PHONE)
+        press(session, "s")
+        session.until("the player to stand", lambda: not session.read("player()")["sitting"], 4)
+        result.append("always: all of them, the me ring's and the touch HUD's too (the thumb button's S while sitting), "
+                      "on a computer, a phone and sideways")
+
+        session.js("window.webClient.setSetting('keyBadges', 'hover')")
+        session.frames(2)
+        if shown_badges(session):
+            raise Failure("the touch HUD on mouse hover: key badges show: %r" % sorted(shown_badges(session)))
+        result.append("the touch HUD on mouse hover: none")
+    finally:
+        session.read("useLanguage(null)")
+        session.js("window.webClient.setSetting('keyBadges', 'hover')")
+        close_ring(session)
+        press(session, "h")
+        session.desktop(False)
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        if session.js("typeof window.webClient.pointerMode === 'function'") and session.read("pointerMode()") != "touch":
+            touch_again(session)
+        if session.read("player()")["sitting"]:
+            press(session, "s")
+    return "; ".join(result)
+
+
 def step_replacements(session, args):
     """A worn piece can hide or change another (<replace> in the item's XML; the Mana client's
     updatePlayerSprites): a hat over a hair style that changes it, and differently by the direction faced. A
@@ -21626,6 +21838,7 @@ STEPS = [
     Step("pointer mode", step_pointer_mode, "hud mouse keys"),
     Step("left click", step_left_click, "hud mouse beings items"),
     Step("right click", step_right_click, "hud mouse beings items windows"),
+    Step("key badges", step_key_badges, "hud mouse windows keys"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
