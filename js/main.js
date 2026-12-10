@@ -4587,15 +4587,15 @@ function insideScreen(boxes, at) {
  *  screen px, and the middle they go around. */
 function ringAround(at, n, size, least = 0, kept = null) {
   const whole = ringLayout(n, size, undefined, least);
-  if (insideScreen(whole, at)) return { boxes: whole.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: null };
+  if (insideScreen(whole, at)) return { boxes: whole.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: null, placement: 'whole' };
   // The arc a ring of a walking target took while it still fits: neither worked out anew at every frame nor
   // swapped for another as the target moves a little.
-  if (kept && insideScreen(kept, at)) return { boxes: kept.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: kept };
+  if (kept && insideScreen(kept, at)) return { boxes: kept.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: kept, placement: 'arc' };
   const slid = slideInside(whole, at);
   if (ringClear(whole.map((b) => ({ ...b, x: b.x + slid.x - at.x, y: b.y + slid.y - at.y })), least)) {
-    return { boxes: whole.map((b) => ({ ...b, x: b.x + slid.x, y: b.y + slid.y })), centre: slid, layout: null };
+    return { boxes: whole.map((b) => ({ ...b, x: b.x + slid.x, y: b.y + slid.y })), centre: slid, layout: null, placement: 'slid' };
   }
-  const found = (arc) => ({ boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: arc, searched: true });
+  const found = (arc) => ({ boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: arc, searched: true, placement: 'arc' });
   const away = (Math.atan2(screenHeight() / 2 - at.y, innerWidth / 2 - at.x) * 180) / Math.PI;
   const arcOf = (span, towards = away) => (n === 1 ? [towards]
     : Array.from({ length: n }, (_, i) => towards - span / 2 + (span * i) / (n - 1)));
@@ -4616,7 +4616,7 @@ function ringAround(at, n, size, least = 0, kept = null) {
     }
   }
   const { x, y } = slid;
-  return { boxes: whole.map((b) => ({ ...b, x: b.x + x, y: b.y + y })), centre: { x, y }, layout: null, searched: true };
+  return { boxes: whole.map((b) => ({ ...b, x: b.x + x, y: b.y + y })), centre: { x, y }, layout: null, searched: true, placement: 'pushed' };
 }
 
 /** Where a ring laid out around a point goes when slid inside the screen as little as it must: its new middle. */
@@ -4743,6 +4743,7 @@ function placeRing(fresh = false) {
     ({ boxes, centre } = placed);
     actionRing.kept = placed.layout;
     if (placed.searched) actionRing.searches++;
+    actionRing.placement = placed.placement;
   }
   actionRing.placedAt = centre;
   actionRing.buttons.forEach((button, i) => {
@@ -11041,6 +11042,8 @@ window.webClient = {
       targetPoint: actionRing.open ? actionRing.anchor || ringCentre(actionRing.target) : null,
       readyAtOpen: actionRing.open ? actionRing.readyAtOpen : null, opening: first ? testOpening(first) : null,
       searches: actionRing.open ? actionRing.searches : 0,
+      // How it was laid out last: whole around its target, slid inside the screen, on an arc, or pushed over it.
+      placement: actionRing.open && actionRing.mode === 'ring' ? actionRing.placement ?? null : null,
       // Where each button is placed, relative to the point they go around, as one frame placed them.
       shape: actionRing.open && actionRing.placedAt ? buttons.map((b) => [Math.round(parseFloat(b.style.left) - actionRing.placedAt.x),
         Math.round(parseFloat(b.style.top) - actionRing.placedAt.y)]) : null,

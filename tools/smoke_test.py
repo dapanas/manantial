@@ -18157,6 +18157,77 @@ def step_ring_while_walking(session, args):
     return "the me ring kept its standing shape while walking diagonally: " + "; ".join(result)
 
 
+def step_ring_at_the_slide_edge(session, args):
+    """A whole ring keeps its shape, slid inside the screen, while its target walks back and forth between a tile where
+    it fits whole and the next, where a ring opened anew takes an arc: the walk crosses where the slid ring comes
+    nearer its target than its reach, and the ring neither flips to the arc nor back, frame to frame. Another
+    player's ring (five buttons, wide enough to slide), by finger, along a row towards the screen's right edge."""
+    hud_free(session)
+    into_the_open(session)
+    session.read("setSetting('zoomStep', 0)")
+    camera_at_rest(session)
+    me = session.read("player()")
+    width = session.js("innerWidth")
+    row = me["y"] - 4                    # clear of the local player, which a tap near it may reach first
+    look = {"species": 0, "speed": 150, "sex": 1, "hair style": 1, "hair color": 1}
+    point_of = lambda: session.read("beingPoint(%d)" % FAKE_PLAYER)
+    def open_on_player():
+        # A first tap makes the player the target, a second opens its ring, as a finger does.
+        camera_at_rest(session)
+        open_ring_on(session, "player", FAKE_PLAYER, point_of)
+
+    in_view_at = lambda x: session.until("the fake player in view", lambda: any(
+        b["id"] == FAKE_PLAYER and b["x"] == x for b in session.read("beings()")), 3)
+    seen, edge = [], None
+    try:
+        for dx in range(0, 30):
+            x = me["x"] + dx
+            point = session.read("tilePoint(%d, %d)" % (x, row))
+            if not point or point["x"] > width - 8:
+                break
+            if not session.read("walkable(%d, %d)" % (x, row)):
+                continue
+            add_fake_player(session, x, row, "Edge test")
+            in_view_at(x)
+            open_on_player()
+            session.wait(0.15)
+            placement = ring(session).get("placement")
+            close_ring(session)
+            session.read("pickTouchTarget(null)")
+            remove_fakes(session)
+            seen.append((x, placement))
+            if len(seen) > 1 and seen[-2][1] in ("whole", "slid") and placement == "arc" and seen[-2][0] == x - 1:
+                edge = x - 1
+                break
+        if edge is None:
+            raise Skip("no tile where a whole ring gives way to an arc: %r" % seen)
+        add_fake_player(session, edge, row, "Edge test")
+        in_view_at(edge)
+        open_on_player()
+        session.wait(0.2)
+        shapes, placements = {ring_shape(session, None)}, {ring(session)["placement"]}
+        for step in range(4):
+            here, there = ((edge, row), (edge + 1, row)) if step % 2 == 0 else ((edge + 1, row), (edge, row))
+            feed(session, "SMSG_PLAYER_MOVE", dict(look, **{"block id": FAKE_PLAYER, "pos2": pos2(here[0], here[1], there[0], there[1])}))
+            for _ in range(10):
+                session.wait(0.05)
+                if not ring(session)["open"]:
+                    raise Failure("the ring closed while its target walked")
+                shape = ring_shape(session, None)
+                if shape:
+                    shapes.add(shape)
+                placements.add(ring(session)["placement"])
+        if len(shapes) > 1:
+            raise Failure("walking between tiles %d and %d, where a whole ring gives way to an arc, the ring took %d shapes (%s)" % (
+                edge, edge + 1, len(shapes), ", ".join(sorted(p or "none" for p in placements))))
+        return "%s at %d, %s at %d opened anew; walking across, one shape (%s)" % (
+            seen[-2][1], edge, seen[-1][1], edge + 1, ", ".join(sorted(p or "none" for p in placements)))
+    finally:
+        close_ring(session)
+        session.read("pickTouchTarget(null)")
+        remove_fakes(session)
+
+
 def step_ring_and_zoom(session, args):
     """How far a ring keeps from its target follows the zoom: a monster's ring is nearer the monster at the farthest
     zoom than at the closest, also when the zoom changes while it is open (as one opened there), never over the
@@ -22754,6 +22825,7 @@ STEPS = [
     Step("ring in a corner", step_ring_in_a_corner, "hud beings"),
     Step("ring while walking", step_ring_while_walking, "hud walking"),
     Step("ring and zoom", step_ring_and_zoom, "hud beings map"),
+    Step("ring at the slide edge", step_ring_at_the_slide_edge, "hud beings"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
