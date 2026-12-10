@@ -555,10 +555,24 @@ ME_RING_CONTROLS = {"bag": ("bag",), "sit": ("sit", "stand"), "quests": ("quests
                     "equipment": ("equipment",), "skills": ("skills",), "party": ("party",)}
 
 
+def mouse_hud(session):
+    """Whether the page shows the mouse HUD (no thumb button: a computer's step reaches the me ring by a right click)."""
+    return session.js("typeof window.webClient.pointerMode === 'function'") and session.read("pointerMode()") == "mouse"
+
+
 def open_me_ring(session):
     """Opens the me ring as a finger does: the thumb button when it offers it, else two taps on the local player.
-    Returns the ring."""
+    In the mouse HUD, as a mouse does: a right click on the local player. Returns the ring."""
     close_ring(session)
+    me = session.read("player()")
+    if mouse_hud(session):
+        press(session, "h")
+        right_click(session, session.read("beingPoint(%d)" % me["id"]))
+        try:
+            return session.until("the me ring from a right click", lambda: (lambda r: r["open"] and r["target"]["kind"] == "me" and r)(ring(session)), 2)
+        except Failure:      # someone else under the pointer: where the right click would open it
+            close_ring(session)
+            return session.read("openRingAt(%s, true)" % json.dumps(session.read("beingPoint(%d)" % me["id"])))
     if not session.read("controlPoint('thumb')"):
         hud_free(session)       # a window left open (a failed step's) covers the thumb button on a phone
     session.until("the thumb button", lambda: session.read("controlPoint('thumb')"), 5)
@@ -568,7 +582,6 @@ def open_me_ring(session):
     # The thumb button busy with something else (a floor item, an NPC near): the ring is opened where a finger on the
     # local player would open it, through the test API (two taps on the local player are the action ring step's,
     # and anyone else under the finger would take them).
-    me = session.read("player()")
     return session.read("openRingAt(%s, true)" % json.dumps(session.read("beingPoint(%d)" % me["id"])))
 
 
@@ -588,7 +601,10 @@ def tap_in_me_ring(session, name):
     if does is None:
         close_ring(session)
         raise Failure("the me ring offers %r, nothing for %s" % (offered, name))
-    session.tap_control("ringButton:%d" % offered.index(does))
+    if mouse_hud(session):
+        session.click(session.read("controlPoint('ringButton:%d')" % offered.index(does)))
+    else:
+        session.tap_control("ringButton:%d" % offered.index(does))
 
 
 def open_window_by_thumb(session, does, window):
@@ -6017,7 +6033,8 @@ def step_chat(session, args):
     open_chat(session)
     look = json.loads(session.js(
         "JSON.stringify((() => { const b = document.getElementById('chat-send'), r = b.getBoundingClientRect(), "
-        "p = b.querySelector('img, svg'); return {text: b.textContent.trim(), label: b.getAttribute('aria-label'), "
+        "p = b.querySelector('img, svg'), shown = [...b.childNodes].filter((n) => !(n.classList && n.classList.contains('key-badge'))); "
+        "return {text: shown.map((n) => n.textContent).join('').trim(), label: b.getAttribute('aria-label'), "
         "title: b.title, picture: p ? (p.tagName === 'IMG' ? p.src : 'client') : null, width: r.width, height: r.height}; })())"))
     send_word = session.read("text('hud.chatSend')")
     game = json.loads(fetch(session.url, "game.json") or b"{}").get("hud", {}).get("icons", {})
@@ -16047,7 +16064,11 @@ def hud_free(session):
     close_ring(session)
     close_item_card(session)
     press(session, "h")
-    session.until("the HUD free of windows", lambda: session.read("controlBox('thumb')"), 3)
+    # A click of an earlier step left the mouse HUD, which has no thumb button: a finger brings the touch HUD back.
+    if session.js("typeof window.webClient.pointerMode === 'function'") and session.read("pointerMode()") == "mouse" \
+            and not session.js("document.body.classList.contains('keyboard-first')"):
+        touch_again(session)
+    session.until("the HUD free of windows", lambda: session.read("controlBox(%s)" % ("'chat'" if mouse_hud(session) else "'thumb'")), 3)
 
 
 def into_the_open(session):
@@ -17528,7 +17549,8 @@ def tip_fits(session, name, text, key, what, screen, away):
 def step_hud_tips(session, args):
     """HUD tips: in the mouse HUD, resting the pointer on a button of the HUD shows its name and its key beside it,
     above or below, never over the button nor under the pointer, inside the screen: the player card, the minimap,
-    the chat button, the party list, the send button, a shortcut (its item and its place's key). It goes when the
+    the chat button, the party list, a shortcut (its item and its place's key); the send button keeps its browser
+    title, with no tip over it. It goes when the
     pointer leaves, and none shows by finger. The keys window tells the mouse's two clicks."""
     hud_free(session)
     into_the_open(session)
@@ -17571,7 +17593,11 @@ def step_hud_tips(session, args):
         # The send button, in the chat.
         press(session, "Enter")
         session.until("the chat", lambda: session.read("controlBox('chatSend')"), 3)
-        tip_fits(session, "chatSend", session.read("text('hud.chatSend')"), "keys.enter", "the send button", DESKTOP, bare)
+        hover(session, session.read("controlPoint('chatSend')"))
+        session.wait(0.6)
+        if hud_tip(session)["open"]:
+            raise Failure("the send button, which has its browser title, shows a HUD tip too: %r" % hud_tip(session))
+        hover(session, bare)
         session.js("window.webClient.setSetting('keyBadges', 'always')")
         session.frames(2)
         if shown_badges(session).get("chatSend", {}).get("key") != key_text(session, "keys.enter"):
@@ -17592,8 +17618,8 @@ def step_hud_tips(session, args):
                 tip_fits(session, "shortcut:2", name, "3", "a shortcut", DESKTOP, bare)
             finally:
                 session.read("putShortcut(%s, 2)" % json.dumps(kept[2]["item"] if kept[2] else None))
-            result.append("tips on the player card, the minimap, the chat button, the party list, the send button and a "
-                          "shortcut, beside each, inside the screen; the keys window tells the two clicks")
+            result.append("tips on the player card, the minimap, the chat button, the party list and a shortcut, beside "
+                          "each, inside the screen (the send button keeps its browser title alone); the keys window tells the two clicks")
         else:
             raise Failure("no item to put on the shortcut bar, or no putShortcut() in the test API")
     finally:
