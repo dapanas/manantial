@@ -17598,8 +17598,12 @@ EDGE_PAGE = r"""(async () => {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const rule = (plain.match(/(^|\n)\.screen\s*\{([^}]*)\}/) || [])[2] || '';
   const manifest = await (await fetch(document.querySelector('link[rel="manifest"]').href, { cache: 'no-store' })).json();
+  // A color as the screen shows it, #rrggbb: whatever form the page computes it in (rgb(), color(srgb …)).
   const color = (value) => { const probe = document.createElement('i'); probe.style.color = value; document.body.append(probe);
-    const c = getComputedStyle(probe).color; probe.remove(); return c; };
+    const c = getComputedStyle(probe).color; probe.remove();
+    const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    g.fillStyle = c; g.fillRect(0, 0, 1, 1);
+    return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, '0')).join(''); };
   return { statusBar: meta('apple-mobile-web-app-status-bar-style'), themeColor: meta('theme-color'),
     themeColorComputed: meta('theme-color') ? color(meta('theme-color')) : null,
     pageBackground: color(getComputedStyle(document.documentElement).getPropertyValue('--page-background').trim()),
@@ -17638,6 +17642,18 @@ def step_screen_edges(session, args):
     if problems:
         raise Failure("; ".join(problems))
     result.append("status bar 'default', theme color %s, screens 100dvh, nothing made up" % page["themeColor"])
+    # A theme's background written as a mix: the theme color is the color it comes to, never the expression.
+    try:
+        session.js("window.webClient.setThemeVariable('--page-background', 'color-mix(in srgb, #203040 50%, #406080)'), true")
+        mixed = session.js(EDGE_PAGE)
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", mixed["themeColor"] or "") \
+                or mixed["themeColorComputed"] != mixed["pageBackground"]:
+            raise Failure("with --page-background a color-mix() the theme color is %r, not the color %r"
+                          % (mixed["themeColor"], mixed["pageBackground"]))
+    finally:
+        session.js("window.webClient.setThemeVariable('--page-background', null), true")
+    if session.js(EDGE_PAGE)["themeColorComputed"] != page["themeColorComputed"]:
+        raise Failure("the theme color did not come back with the theme's background")
     upright = {"top": 47, "bottom": 34}
     sideways = {"left": 47, "right": 47, "bottom": 21}
     try:
