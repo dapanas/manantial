@@ -12019,6 +12019,7 @@ def step_keep_fighting(session, args):
     them is the real packet."""
     clear_windows(session)
     close_chat(session)
+    to_quiet_spot(session)                   # where the thumb button opens the me ring, which offers the settings
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
     me = session.read("player()")
     near = [(me["x"] + dx, me["y"] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1))
@@ -12113,6 +12114,7 @@ def step_keep_fighting(session, args):
         gone()
 
         # Off: nothing. The switch is in the settings window, on by default.
+        session.read("forgetAttacker()")
         session.tap_control("settings")
         session.until("the settings window", lambda: window_open(session, "settings"), 4)
         if not settings(session).get("keepFighting") or not session.read("controlBox('settingKeepFighting')"):
