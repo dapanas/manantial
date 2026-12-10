@@ -62,9 +62,9 @@ export function weatherOfMask(config, mask) {
 }
 
 // The rain falls in screen space (a drop never needs to know the map); each streak and splash is a copy of a
-// small picture made once. The fog is a soft noise of a few banks on a square that repeats, drawn into a canvas
-// eight times smaller than the screen in two layers that drift apart, and stretched once over the screen with
-// the rain's darker light: one copy of the screen's size a frame, however much weather.
+// small picture made once. The rain's darker light and the fog are not drawn here: night.js draws them into the
+// sky's one layer with the night (drawSky), the fog as a soft noise of a few banks on a square that repeats, in
+// two layers that drift apart (paintFog).
 
 const RAIN_AREA_PER_DROP = 2600;   // pixels of the art per drop at full rain
 const RAIN_MOST = 360;            // at most, on the widest screens
@@ -72,7 +72,6 @@ const SPLASH_MOST = 48;
 const SPLASH_MS = 200;
 const EASE_PER_MS = 1 / 2500;      // how fast the weather comes and goes: from nothing to full in 2.5 s
 const FOG_SIZE = 96;               // the fog's noise, a square that repeats
-const FOG_DOWNSCALE = 8;           // how much smaller than the screen the fog is drawn before it is stretched over it
 
 export class Weather {
   constructor() {
@@ -84,8 +83,8 @@ export class Weather {
     this.splashes = [];            // {x, y, age}
     this.fogCanvas = null;
     this.fogColor = null;
-    this.fogPatterns = null;
-    this.fogSmall = null;
+    this.fogPatterns = null;       // the fog's two patterns, made for one context (fogPatternsFor)
+    this.fogPatternsFor = null;
     this.spritesFor = null;
     this.drift = 0;                // ms the fog has drifted
     this.width = 0;
@@ -137,36 +136,27 @@ export class Weather {
     d.y[i] = anywhere ? Math.random() * d.land[i] : -d.length[i] - Math.random() * 40;
   }
 
-  /** The darker light, the fog and the rain over the whole canvas: colors {rain, shade, fog} from the theme;
-   *  camera: the view's top left corner in map pixels. Leaves the context as it was. */
-  draw(ctx, zoom, camera, colors) {
-    if (this.rain <= 0.001 && this.fog <= 0.001) return;
+  /** The falling streaks and the splashes, in the theme's rain color, over the whole canvas (real pixels).
+   *  Leaves the context as it was. */
+  drawDrops(ctx, zoom, color) {
+    if (!this.count && !this.splashes.length) return;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    // One layer of the screen's size, whatever the weather: a plain fill for rain alone, the fog's canvas otherwise.
-    if (this.fog > 0.001) this._drawFog(ctx, zoom, camera, colors.fog, colors.shade);
-    else {
-      ctx.globalAlpha = this.rain;
-      ctx.fillStyle = colors.shade;
-      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    const sprites = this._sprites(color, zoom);
+    const d = this.drops;
+    ctx.globalAlpha = Math.min(1, 0.55 + this.rain * 0.45);
+    const streak = sprites.streak;
+    for (let i = 0; i < this.count; i++) {
+      // The picture's bottom end at the drop, whose length is between 8 and 13 pixels of the art.
+      const scale = d.length[i] / 13;
+      const w = streak.width * scale, h = streak.height * scale;
+      ctx.drawImage(streak, d.x[i] * zoom - w + sprites.foot * scale, d.y[i] * zoom - h, w, h);
     }
-    if (this.count || this.splashes.length) {
-      const sprites = this._sprites(colors.rain, zoom);
-      const d = this.drops;
-      ctx.globalAlpha = Math.min(1, 0.55 + this.rain * 0.45);
-      const streak = sprites.streak;
-      for (let i = 0; i < this.count; i++) {
-        // The picture's bottom end at the drop, whose length is between 8 and 13 pixels of the art.
-        const scale = d.length[i] / 13;
-        const w = streak.width * scale, h = streak.height * scale;
-        ctx.drawImage(streak, d.x[i] * zoom - w + sprites.foot * scale, d.y[i] * zoom - h, w, h);
-      }
-      for (const sp of this.splashes) {
-        const f = sp.age / SPLASH_MS;
-        const frame = sprites.splash[Math.min(sprites.splash.length - 1, Math.floor(f * sprites.splash.length))];
-        ctx.globalAlpha = (1 - f) * 0.75;
-        ctx.drawImage(frame, sp.x * zoom - frame.width / 2, sp.y * zoom - frame.height);
-      }
+    for (const sp of this.splashes) {
+      const f = sp.age / SPLASH_MS;
+      const frame = sprites.splash[Math.min(sprites.splash.length - 1, Math.floor(f * sprites.splash.length))];
+      ctx.globalAlpha = (1 - f) * 0.75;
+      ctx.drawImage(frame, sp.x * zoom - frame.width / 2, sp.y * zoom - frame.height);
     }
     ctx.restore();
   }
@@ -244,31 +234,18 @@ export class Weather {
     return canvas;
   }
 
-  /** The fog with the rain's darker light under it, drawn small and stretched smoothly over the whole canvas. */
-  _drawFog(ctx, zoom, camera, color, shade) {
+  /** The fog's banks, as much as there is fog now, painted on a context `width` x `height` of `z` of its pixels
+   *  per pixel of the art (night.js's sky layer); camera: the view's top left corner in map pixels. */
+  paintFog(g, z, camera, color, width, height) {
     if (this.fogColor !== color) {
       this.fogColor = color;
       this.fogCanvas = this._makeFog(color);
-      this.fogPatterns = null;
+      this.fogPatternsFor = null;
     }
-    const width = Math.ceil(ctx.canvas.width / FOG_DOWNSCALE) + 1, height = Math.ceil(ctx.canvas.height / FOG_DOWNSCALE) + 1;
-    if (!this.fogSmall) this.fogSmall = document.createElement('canvas');
-    const small = this.fogSmall;
-    if (small.width !== width || small.height !== height) { small.width = width; small.height = height; }
-    const g = small.getContext('2d');
-    if (!this.fogPatterns) this.fogPatterns = [g.createPattern(this.fogCanvas, 'repeat'), g.createPattern(this.fogCanvas, 'repeat')];
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, width, height);
-    g.imageSmoothingEnabled = true;
-    // The layer is copied at the opacity `total`: each part is drawn here at its own share of it.
-    const total = Math.min(1, this.fog + this.rain);
-    if (this.rain > 0.001) {
-      g.globalAlpha = Math.min(1, this.rain / total);
-      g.fillStyle = shade;
-      g.fillRect(0, 0, width, height);
+    if (this.fogPatternsFor !== g) {
+      this.fogPatterns = [g.createPattern(this.fogCanvas, 'repeat'), g.createPattern(this.fogCanvas, 'repeat')];
+      this.fogPatternsFor = g;
     }
-    const share = Math.min(1, this.fog / total);
-    const z = zoom / FOG_DOWNSCALE;          // pixels of the small canvas per pixel of the art
     // Banks of three to seven tiles across, on squares of 27 and 18 tiles that repeat, drifting at different
     // speeds, so they pass over each other and the clear ground between them changes.
     const layers = [[9, 0.009, 0.0025, 0.9], [6, 0.005, -0.002, 0.6]];
@@ -277,13 +254,10 @@ export class Weather {
       const x = (-camera.x * z + this.drift * vx * z) % (FOG_SIZE * k);
       const y = (-camera.y * z + this.drift * vy * z) % (FOG_SIZE * k);
       this.fogPatterns[i].setTransform(new DOMMatrix([k, 0, 0, k, x, y]));
-      g.globalAlpha = alpha * share;
+      g.globalAlpha = Math.min(1, alpha * this.fog);
       g.fillStyle = this.fogPatterns[i];
       g.fillRect(0, 0, width, height);
     });
-    ctx.imageSmoothingEnabled = true;
-    ctx.globalAlpha = total;
-    ctx.drawImage(small, 0, 0, width * FOG_DOWNSCALE, height * FOG_DOWNSCALE);
   }
 
   state() {

@@ -30,7 +30,7 @@ import { ringButtons, thumbChoice } from './hud-actions.js';
 import { plainIcon, HUD_ICON_NAMES } from './hud-icons.js';
 import { MinimapView, layOutNames } from './minimap-view.js';
 import { VersionCheck, pageVersion } from './version.js';
-import { DayNight, readDayNight, clockFromAddress, minuteOf } from './night.js';
+import { DayNight, readDayNight, readIndoorMaps, isIndoor, clockFromAddress, minuteOf } from './night.js';
 import { Weather, readWeather, weatherFromAddress, weatherOfMask, weatherOfWords } from './weather.js';
 import { installSteps, isInstalledApp, installedModeQueries, InstallNotNow, installPrompt } from './install.js';
 
@@ -3235,15 +3235,15 @@ function draw(ms) {
   if (particles) particles.draw(ctx);       // for now always above the beings
   particleWork += performance.now() - particlesDrawn;
   if (!testAmbientHidden) map.drawAmbient(ctx, 'overlay', viewWidth, viewHeight, zoom);
-  // The weather and then the night over all of that, under the names, bars and texts: the night darkens the rain
-  // and the fog too.
+  // The rain's streaks, then the sky over all of that and under the names, bars and texts: the weather's darker
+  // light and fog and the night with its lights, in one copy of the screen's size (night.js, drawSky).
   const weatherDrawn = performance.now();
-  weather.draw(ctx, zoom, camera, { rain: theme.rain, shade: theme.rainShade, fog: theme.fog });
+  weather.drawDrops(ctx, zoom, theme.rain);
   const nightDrawn = performance.now();
   weatherWork += nightDrawn - weatherDrawn;
   nightAmount = dayNight.amount(map, nightDrawn, settings.get('night'));
-  dayNight.drawLit(ctx, nightAmount, theme.night, theme.nightLight,
-    { map, camera, zoom, beings: world.beings.values(), now: nightDrawn });
+  dayNight.drawSky(ctx, { amount: nightAmount, night: theme.night, warm: theme.nightLight, shade: theme.rainShade,
+    fog: theme.fog, weather, map, camera, zoom, beings: world.beings.values(), now: nightDrawn });
   nightWork += performance.now() - nightDrawn;
 
   // Texts: in real pixels, so the lettering stays sharp at any zoom.
@@ -7229,6 +7229,7 @@ function setUpDragging() {
 
 let dayNight = new DayNight(null);   // none until the game file is read
 let weatherConfig = null;        // the game file's weather (readWeather), or null: none
+let gameIndoorMaps = [];         // the game file's indoorMaps as written, for the test API
 const weather = new Weather();
 let weatherForced = null;        // {rain, fog} in place of the mask's, or null
 let weatherForcedBy = null;      // 'address' or 'test', with weatherForced
@@ -7243,6 +7244,8 @@ const HELD_SKY_KEY = 'heldSky';  // the tab's storage: {clock, weather} the test
 /** The game file's night and weather, and what the address or the tab force of them. */
 function readSky(game) {
   dayNight = new DayNight(readDayNight(game.dayNight));
+  dayNight.indoorMaps = readIndoorMaps(game.indoorMaps);
+  gameIndoorMaps = Array.isArray(game.indoorMaps) ? game.indoorMaps.filter((n) => typeof n === 'string') : [];
   weatherConfig = readWeather(game.weather);
   let held = null;
   try { held = JSON.parse(sessionStorage.getItem(HELD_SKY_KEY) || 'null'); } catch { /* storage blocked or damaged */ }
@@ -7267,7 +7270,7 @@ function weatherWordsOf(w) {
 
 /** The weather a map should have now, {rain, fog}: none indoors, with the setting off or without the game's. */
 function wantedWeather(map) {
-  if (!weatherConfig || !settings.get('weather') || !map || map.indoor) return { rain: 0, fog: 0 };
+  if (!weatherConfig || !settings.get('weather') || !map || isIndoor(map, dayNight.indoorMaps)) return { rain: 0, fog: 0 };
   return weatherForced || weatherOfMask(weatherConfig, map.mask);
 }
 
@@ -10550,11 +10553,12 @@ window.webClient = {
       dusk: c ? c.dusk : null, dawn: c ? c.dawn : null, twilight: c ? c.twilight : null,
       lightItems: c ? Object.fromEntries(c.lightItems) : {},
       minute: c ? dayNight.minuteOfDay(performance.now()) : null, forced: dayNight.forced, forcedBy: dayNight.forcedBy,
-      darkens: !!map && dayNight.darkens(map), indoor: !!map && map.indoor, setting: settings.get('night'),
+      darkens: !!map && dayNight.darkens(map), indoor: isIndoor(map, dayNight.indoorMaps), setting: settings.get('night'),
+      indoorMaps: gameIndoorMaps,
       amount: nightAmount, minimapAmount: minimapNightAmount, largeMinimapAmount: largeMinimapNightAmount,
       lights: c && map ? dayNight.lightsOf(map).lights.map((l) => ({ x: l.x, y: l.y, radius: l.radius, color: l.color,
         flicker: l.flicker, strength: l.strength, kind: l.kind })) : [],
-      lit: dayNight.lastLit,
+      lit: dayNight.lit(), sky: dayNight.drawn,
       ms: frameCosts.length ? frameCosts.reduce((sum, f) => sum + f.night, 0) / frameCosts.length : 0 };
   },
   /** Puts the game clock at a time of day ("HH:MM") for this tab, kept through reloads unless the address forces
