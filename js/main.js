@@ -2566,6 +2566,7 @@ function frame(now) {
     placeRing();
     drawDeathCard();
     drawPartyList(now);
+    placeAnnouncements();
     updateHoverCard(now);
     frameCount++;
     // What this frame cost the page, and its particles' part (updating them here, drawing them in draw()).
@@ -7774,13 +7775,17 @@ function showNotice(text, action = null) {
 }
 
 // --- announcements ---------------------------------------------------------------------------------------
-// What the server tells every player shows apart from chat: a band at the top for a few seconds, whether the
-// chat is open or not, besides its line in the chat history. Not in the chat log over the map.
+// What the server tells every player shows apart from chat for a few seconds, whether the chat is open or not,
+// besides its line in the chat history: small lines low on the screen, over the chat log (over the chat window
+// while it is open), the newest lowest, never over the local player and the fight around it. Not in the chat
+// log itself.
 
 const ANNOUNCEMENT_MS = 6000;           // on screen; a long one stays longer, up to ANNOUNCEMENT_MAX_MS
 const ANNOUNCEMENT_MAX_MS = 12000;
 const ANNOUNCEMENT_MS_PER_LETTER = 60;  // beyond the first 40 letters
-const ANNOUNCEMENTS_SHOWN = 2;          // at most on screen at once; a new one pushes out the oldest
+const ANNOUNCEMENTS_SHOWN = 3;          // at most on screen at once; a new one pushes out the oldest
+const ANNOUNCEMENT_GAP = 6;             // CSS pixels between them and what they stand on, or the local player
+const ANNOUNCEMENT_LEAST_WIDTH = 200;   // narrower than this beside the local player, they make way instead
 
 function announcedBy(line) { return line.speaker ? t('announcement.from', { name: line.speaker }) : t('announcement.title'); }
 
@@ -7795,12 +7800,64 @@ function showAnnouncement(line) {
   const text = document.createElement('span');
   text.className = 'announcement-text';
   text.textContent = line.text;
-  div.append(label, text);
+  div.append(label, ' ', text);
   box.append(div);
   const ms = Math.min(ANNOUNCEMENT_MAX_MS,
     ANNOUNCEMENT_MS + Math.max(0, Array.from(line.text).length - 40) * ANNOUNCEMENT_MS_PER_LETTER);
   div.style.animationDuration = `${ms}ms`;
   setTimeout(() => div.remove(), ms);
+  placeAnnouncements();
+}
+
+/** The box (CSS pixels) of the local player on screen: what its sprites take now and its name under its feet. */
+/** A point of the map (map pixels) on screen (CSS pixels). */
+function mapToScreen(px, py) {
+  const box = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  return { x: box.left + ((px - camera.x) * zoom) / dpr, y: box.top + ((py - camera.y) * zoom) / dpr };
+}
+
+function localPlayerOnScreen() {
+  const me = world && world.localPlayer;
+  if (!me || !me.sprite) return null;
+  const c = me.boundsInto({});
+  const from = mapToScreen(me.px + c.x, me.py + c.y), to = mapToScreen(me.px + c.x + c.width, me.py + c.y + c.height);
+  return { left: from.x, top: from.y, right: to.x, bottom: to.y + 18 };   // the name: a small line under the feet
+}
+
+/** Puts the announcements over the highest of what lies at the bottom of the screen (the chat log with its lines,
+ *  the chat window, the shortcut bar, the chat button), and keeps them off the local player, beside it where
+ *  there is room (a phone held sideways), and under the HUD at the top: where they do not fit, the oldest make
+ *  way for the newest. Every frame while one shows: what lies under them comes and goes. */
+function placeAnnouncements() {
+  const box = $('announcements');
+  if (!box.firstChild || $('game-screen').hidden) return;
+  let floor = innerHeight;
+  for (const id of ['chat-log', 'chat', 'shortcut-bar', 'open-chat']) {
+    const element = $(id);
+    if (element.hidden) continue;
+    const r = element.getBoundingClientRect();
+    if (r.height > 0) floor = Math.min(floor, r.top);
+  }
+  box.style.bottom = `${Math.max(0, innerHeight - floor + ANNOUNCEMENT_GAP)}px`;
+  box.style.right = '';
+  let ceiling = 0;
+  for (const id of ['player-card', 'coins', 'party-list', 'minimap']) {
+    const element = $(id);
+    if (!element.hidden) ceiling = Math.max(ceiling, element.getBoundingClientRect().bottom + ANNOUNCEMENT_GAP);
+  }
+  const me = localPlayerOnScreen();
+  const overPlayer = (r) => me && r.top < me.bottom + ANNOUNCEMENT_GAP && r.bottom > me.top - ANNOUNCEMENT_GAP
+    && r.left < me.right + ANNOUNCEMENT_GAP && r.right > me.left - ANNOUNCEMENT_GAP;
+  let r = box.getBoundingClientRect();
+  if (overPlayer(r) && me.left - ANNOUNCEMENT_GAP - r.left >= ANNOUNCEMENT_LEAST_WIDTH) {
+    box.style.right = `${innerWidth - (me.left - ANNOUNCEMENT_GAP)}px`;
+    r = box.getBoundingClientRect();
+  }
+  while ((overPlayer(r) || r.top < ceiling) && box.children.length > 1) {
+    box.firstChild.remove();
+    r = box.getBoundingClientRect();
+  }
 }
 
 // --- chat ------------------------------------------------------------------------------------------------
@@ -8904,7 +8961,7 @@ init();
 
 const TEST_TYPES = { player: 'player', npc: 'npc', monster: 'monster' };
 const TEST_CONTROLS = {
-  bag: 'open-bag', closeBag: 'close-bag', status: 'player-card', hpBar: 'hp-bar', mpBar: 'mp-bar', experienceBar: 'experience-bar', closeStatus: 'close-status', statusIcons: 'status-icons',
+  announcements: 'announcements', chatLog: 'chat-log', bag: 'open-bag', closeBag: 'close-bag', status: 'player-card', hpBar: 'hp-bar', mpBar: 'mp-bar', experienceBar: 'experience-bar', closeStatus: 'close-status', statusIcons: 'status-icons',
   quests: 'open-quests', closeQuests: 'close-quests', chat: 'open-chat', sit: 'action-sit',
   minimap: 'minimap', minimapWindow: 'minimap-window', minimapMap: 'minimap-map',
   closeMinimap: 'close-minimap', minimapZoomIn: 'minimap-zoom-in', minimapZoomOut: 'minimap-zoom-out',
@@ -9151,11 +9208,7 @@ function testBeingDrawing(being, every = false) {
   return { x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y };
 }
 
-function testScreenPoint(px, py) {
-  const box = canvas.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  return { x: box.left + ((px - camera.x) * zoom) / dpr, y: box.top + ((py - camera.y) * zoom) / dpr };
-}
+function testScreenPoint(px, py) { return mapToScreen(px, py); }
 
 window.webClient = {
   /** True once the player is inside the game world. */
@@ -10227,9 +10280,13 @@ window.webClient = {
    *  variable-length packet): lets a test show what only the server or an administrator can cause. */
   receivePacket: (name, values = {}, tail = null) => world.connection.receive(build(name, values, tail)),
   /** The announcements on screen right now, oldest first: their text and who announced them (null when
-   *  the server does not say). The newest is the control announcement. */
-  announcements: () => [...document.querySelectorAll('#announcements .announcement')].map((e) => ({
-    text: e.querySelector('.announcement-text').textContent, from: e.dataset.from || null })),
+   *  the server does not say), and the box each takes on screen (CSS pixels). The newest is the control
+   *  announcement; the box of them all is the control announcements. */
+  announcements: () => [...document.querySelectorAll('#announcements .announcement')].map((e) => {
+    const r = e.getBoundingClientRect();
+    return { text: e.querySelector('.announcement-text').textContent, from: e.dataset.from || null,
+      box: { x: r.left, y: r.top, width: r.width, height: r.height } };
+  }),
   /** How the map is drawn: the real pixels of the drawing (width, height), the screen density it was made
    *  for, and the zoom. */
   view: () => ({ width: canvas.width, height: canvas.height, density: window.devicePixelRatio || 1, zoom }),

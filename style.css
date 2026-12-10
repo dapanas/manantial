@@ -708,52 +708,43 @@ button.danger:active { background: var(--danger-strong); }
   100% { opacity: 0; transform: translateY(-8px); }
 }
 
-/* --- announcements: what the server tells every player, apart from chat. On a phone, under the minimap; on a
-   wide screen, at the top between the player card and the minimap. --- */
+/* --- announcements: what the server tells every player, apart from chat: small lines low on the screen, the
+   newest lowest. main.js (placeAnnouncements) stands them over the highest of what lies at the bottom (the chat
+   log, the chat window, the shortcut bar, the chat button) and keeps them off the local player. --- */
 #announcements {
   position: absolute;
-  top: calc(128px + var(--safe-top));       /* under the minimap */
-  left: 8px;
-  right: 8px;
+  left: max(8px, var(--safe-left));
+  right: max(8px, var(--safe-right));
+  bottom: calc(68px + var(--safe-bottom));   /* until main.js places them */
+  max-width: 560px;
   display: grid;
-  justify-items: center;
-  gap: 6px;
+  justify-items: start;
+  gap: 4px;
   pointer-events: none;
   z-index: 4;
 }
 
 .announcement {
-  max-width: min(100%, 520px);
-  padding: 8px 14px 9px;
-  border: 2px solid var(--highlight);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--callout) 90%, transparent);
+  max-width: 100%;
+  padding: 4px 10px 4px 8px;
+  border-left: 3px solid var(--chat-announcement);
+  border-radius: var(--radius-small);
+  background: var(--overlay-hud);
   color: var(--text-on-overlay);
+  font-size: 13px;
   font-weight: 600;
-  text-align: center;
+  line-height: 1.35;
   overflow-wrap: anywhere;
   text-shadow: var(--text-shadow);
-  box-shadow: var(--shadow);
   animation: announcement 6s forwards;
 }
 
-.announcement b { display: block; color: var(--highlight); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
+.announcement b { color: var(--chat-announcement); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; }
 
 @keyframes announcement {
-  0% { opacity: 0; transform: translateY(-8px); }
+  0% { opacity: 0; transform: translateY(6px); }
   5%, 92% { opacity: 1; transform: none; }
   100% { opacity: 0; }
-}
-
-/* While an announcement shows on a phone, a notice with a button goes under it. */
-#announcements:not(:empty) ~ #notices:has(.notice.action) { top: max(calc(250px + var(--safe-top)), var(--cards-top)); }
-
-/* On a phone, beside the party list while it shows (under the minimap, it would cover the list's rows). */
-#game-screen.in-party #announcements { left: calc(max(8px, var(--safe-left)) + 136px); }
-
-@media (min-width: 700px) {
-  #announcements, #game-screen.in-party #announcements { top: calc(8px + var(--safe-top)); left: 220px; right: 220px; }
-  #announcements:not(:empty) ~ #notices:has(.notice.action) { top: var(--cards-top); }
 }
 
 #chat-log {
