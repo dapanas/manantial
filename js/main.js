@@ -2293,7 +2293,35 @@ async function onMapChange(name, x, y) {
   }
 }
 
+// The most an installed app's page may lack of the screen's height for fitPageHeight to make it up: a status bar's.
+const PAGE_SHORT_MOST = 100;
+let madeUpHeight = 0;            // the screen's height that fitPageHeight gives the screens, or 0: the page's own
+
+/** Where the browser lays the page out shorter than the screen it fills, the screens take the screen's height
+ *  (style.css, --page-height); everywhere else the page's own. An iPhone's installed app (iOS 26) gives the page the
+ *  screen's height less the status bar's and leaves the rest bare under it: Safari's sign of the installed app
+ *  (navigator.standalone), a window as wide as the screen held that way, and a page short by at most a status bar. */
+function fitPageHeight() {
+  const portrait = innerHeight >= innerWidth;
+  const long = Math.max(screen.width, screen.height), short = Math.min(screen.width, screen.height);
+  const width = portrait ? short : long, height = portrait ? long : short;
+  const missing = height - innerHeight;
+  const madeUp = navigator.standalone === true && Math.abs(innerWidth - width) < 1 && missing >= 1
+    && missing <= PAGE_SHORT_MOST ? height : 0;
+  if (madeUp === madeUpHeight) return;
+  madeUpHeight = madeUp;
+  if (madeUp) {
+    document.documentElement.style.setProperty('--page-height', `${madeUp}px`);
+    log(`page: laid out ${missing} px shorter than the screen (${width}x${height}): the screens take its height`);
+  } else document.documentElement.style.removeProperty('--page-height');
+}
+
+/** The height of the screens (CSS px): the page's, or the screen's where fitPageHeight makes it up. Read without
+ *  laying the page out. */
+function screenHeight() { return madeUpHeight || innerHeight; }
+
 function resizeCanvas() {
+  fitPageHeight();
   if (!canvas) return;
   const dpr = window.devicePixelRatio || 1;
   const width = Math.round(canvas.clientWidth * dpr);
@@ -4435,7 +4463,7 @@ function ringLayout(n, size, angles = null, least = 0) {
   const centreClear = Math.max(Math.hypot(size.width / 2, size.height / 2) + 6, least + Math.min(size.width, size.height) / 2);
   // As wide and as tall as the screen allows.
   const widest = Math.max(centreClear, (innerWidth - 2 * RING_MARGIN - size.width) / 2);
-  const tallest = Math.max(centreClear, (innerHeight - 2 * RING_MARGIN - size.height) / 2);
+  const tallest = Math.max(centreClear, (screenHeight() - 2 * RING_MARGIN - size.height) / 2);
   if (!angles && n >= 3) {
     const tight = tightRing(n, size, centreClear, widest, tallest);
     if (tight) return tight;
@@ -4519,7 +4547,7 @@ function alongEllipse(n, rx, ry, shift = 0) {
 /** Whether boxes around a point lie inside the screen. */
 function insideScreen(boxes, at) {
   return boxes.every((b) => b.x + at.x >= RING_MARGIN && b.y + at.y >= RING_MARGIN
-    && b.x + at.x + b.width <= innerWidth - RING_MARGIN && b.y + at.y + b.height <= innerHeight - RING_MARGIN);
+    && b.x + at.x + b.width <= innerWidth - RING_MARGIN && b.y + at.y + b.height <= screenHeight() - RING_MARGIN);
 }
 
 /** The ring buttons around a screen point, inside the screen, none over the point: the whole ring where it fits;
@@ -4534,7 +4562,7 @@ function ringAround(at, n, size, least = 0, kept = null) {
   // swapped for another as the target moves a little.
   if (kept && insideScreen(kept, at)) return { boxes: kept.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: kept };
   const found = (arc) => ({ boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: arc, searched: true });
-  const away = (Math.atan2(innerHeight / 2 - at.y, innerWidth / 2 - at.x) * 180) / Math.PI;
+  const away = (Math.atan2(screenHeight() / 2 - at.y, innerWidth / 2 - at.x) * 180) / Math.PI;
   const arcOf = (span, towards = away) => (n === 1 ? [towards]
     : Array.from({ length: n }, (_, i) => towards - span / 2 + (span * i) / (n - 1)));
   if (n > 1) {
@@ -4556,7 +4584,7 @@ function ringAround(at, n, size, least = 0, kept = null) {
   const left = Math.min(...whole.map((b) => b.x)), right = Math.max(...whole.map((b) => b.x + b.width));
   const top = Math.min(...whole.map((b) => b.y)), bottom = Math.max(...whole.map((b) => b.y + b.height));
   const x = Math.min(Math.max(at.x, RING_MARGIN - left), innerWidth - RING_MARGIN - right);
-  const y = Math.min(Math.max(at.y, RING_MARGIN - top), innerHeight - RING_MARGIN - bottom);
+  const y = Math.min(Math.max(at.y, RING_MARGIN - top), screenHeight() - RING_MARGIN - bottom);
   return { boxes: whole.map((b) => ({ ...b, x: b.x + x, y: b.y + y })), centre: { x, y }, layout: null, searched: true };
 }
 
@@ -4573,7 +4601,7 @@ function fanLayout(n, size, thumb, left) {
       const box = { x: middle.x + Math.cos(angle) * radius - size.width / 2, y: middle.y + Math.sin(angle) * radius - size.height / 2,
         width: size.width, height: size.height };
       if (box.x < RING_MARGIN || box.y < RING_MARGIN || box.x + box.width > innerWidth - RING_MARGIN
-        || box.y + box.height > innerHeight - RING_MARGIN) continue;
+        || box.y + box.height > screenHeight() - RING_MARGIN) continue;
       if (boxesMeet(box, thumbBox) || placed.some((other) => boxesMeet(box, other))) continue;
       placed.push(box);
     }
@@ -5055,11 +5083,11 @@ function updateButtons() {
   bar.style.bottom = '';
   if (placeChoice?.dragging) {
     const top = Math.min(...WINDOWS.filter((id) => !$(id).hidden).map((id) => $(id).getBoundingClientRect().top));
-    if (Number.isFinite(top) && bar.getBoundingClientRect().bottom > top) bar.style.bottom = `${Math.max(0, innerHeight - top + 8)}px`;
+    if (Number.isFinite(top) && bar.getBoundingClientRect().bottom > top) bar.style.bottom = `${Math.max(0, screenHeight() - top + 8)}px`;
   }
   // The place choice's line goes over the bar, however many rows it has.
   if (placeChoice && !placeChoice.dragging) {
-    $('place-choice-card').style.bottom = `${Math.max(0, innerHeight - $('shortcut-bar').getBoundingClientRect().top + 8)}px`;
+    $('place-choice-card').style.bottom = `${Math.max(0, screenHeight() - $('shortcut-bar').getBoundingClientRect().top + 8)}px`;
   }
   // The chat log goes over the bar: style.css puts it over one row; a second row (a wide screen too narrow for
   // twelve in one) lifts it by that much more.
@@ -7938,7 +7966,7 @@ function announcementsBaseNow() {
   const dpr = window.devicePixelRatio || 1;
   const at = me ? [Math.round(((me.px - camera.x) * zoom) / dpr / 8), Math.round(((me.py - camera.y) * zoom) / dpr / 8)] : [];
   const cards = [...$('cards').children].filter((card) => !card.hidden).length;
-  return [innerWidth, innerHeight, $('chat').hidden, $('emote-picker').hidden, $('chat').offsetHeight,
+  return [innerWidth, screenHeight(), $('chat').hidden, $('emote-picker').hidden, $('chat').offsetHeight,
     $('chat-log').childElementCount, $('chat-history').childElementCount, $('shortcut-bar').hidden,
     $('shortcut-bar').offsetHeight, $('announcements').childElementCount, $('notices').childElementCount, cards,
     $('party-list').hidden, $('party-rows').childElementCount, zoom, me ? me.sitting : false, ...at].join();
@@ -7962,7 +7990,7 @@ function placeAnnouncements() {
   box.style.right = '';
   for (const item of items) item.classList.remove('out-of-room');
   // Readings.
-  let floor = innerHeight;
+  let floor = screenHeight();
   for (const id of ['chat-log', 'chat', 'shortcut-bar', 'open-chat']) {
     const element = $(id);
     if (element.hidden) continue;
@@ -8007,7 +8035,7 @@ function placeAnnouncements() {
   }
   // Writes.
   box.style.right = right;
-  box.style.bottom = `${Math.max(0, innerHeight - floor + ANNOUNCEMENT_GAP)}px`;
+  box.style.bottom = `${Math.max(0, screenHeight() - floor + ANNOUNCEMENT_GAP)}px`;
   items.forEach((item, i) => item.classList.toggle('out-of-room', i < items.length - shown));
 }
 
@@ -9272,6 +9300,7 @@ function init() {
   setUpSkills();
   setUpQuests();
   setUpVersion();
+  fitPageHeight();
   window.addEventListener('resize', resizeCanvas);
   window.addEventListener('orientationchange', resizeCanvas);
   document.addEventListener('visibilitychange', onBackToPage);

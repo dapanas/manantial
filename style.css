@@ -194,6 +194,13 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+  /* a screen's height: the page's, or the screen's where main.js makes it up (fitPageHeight). Part of the layout */
+  --page-height: 100%;
+  /* how far the HUD keeps from the screen's edges: 8 px from a side, or the safe area's edge where it reaches farther;
+     the bottom row just above the bottom safe area, clear of a home indicator's swipe, 10 px up where there is none */
+  --hud-left: max(8px, var(--safe-left));
+  --hud-right: max(8px, var(--safe-right));
+  --hud-bottom: max(10px, calc(var(--safe-bottom) + 4px));
   /* where the trade request and the party invitation go: under the party's place of the HUD. The code sets it
      as that place moves (main.js, placeCards): part of the layout, not of a theme */
   --cards-top: calc(212px + var(--safe-top));
@@ -240,7 +247,8 @@ h3 { font-family: var(--font-title); font-weight: var(--font-weight-section); li
 }
 #settings h3 { margin: 14px 0 2px; font-size: var(--font-size-section); color: var(--accent-strong); }
 
-.screen { position: fixed; inset: 0; }
+/* A screen fills the page, or the whole screen where the browser lays the page out shorter (--page-height). */
+.screen { position: fixed; inset: 0 0 auto; height: var(--page-height); }
 /* Until the game file is read (its language, its name), the login form is not shown: see init() in main.js. */
 body.loading #login-form { visibility: hidden; }
 
@@ -523,7 +531,7 @@ button.danger:active { background: var(--danger-strong); }
 #hud {
   position: absolute;
   top: calc(8px + var(--safe-top));
-  left: max(8px, var(--safe-left));    /* clear of a notch on the left of a phone held sideways */
+  left: var(--hud-left);    /* clear of a notch on the left of a phone held sideways */
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -584,7 +592,7 @@ button.danger:active { background: var(--danger-strong); }
 #minimap {
   position: absolute;
   top: calc(8px + var(--safe-top));    /* level with the player card */
-  right: max(8px, var(--safe-right)); /* as far from the edge as the player card, clear of a notch on the right */
+  right: var(--hud-right); /* as far from the edge as the player card, clear of a notch on the right */
   width: 112px;
   height: 112px;
   min-height: 0;
@@ -732,9 +740,9 @@ button.danger:active { background: var(--danger-strong); }
    log, the chat window, the shortcut bar, the chat button) and keeps them off the local player. --- */
 #announcements {
   position: absolute;
-  left: max(8px, var(--safe-left));
-  right: max(8px, var(--safe-right));
-  bottom: calc(68px + var(--safe-bottom));   /* until main.js places them */
+  left: var(--hud-left);
+  right: var(--hud-right);
+  bottom: calc(58px + var(--hud-bottom));   /* until main.js places them */
   max-width: 560px;
   display: grid;
   justify-items: start;
@@ -772,9 +780,9 @@ button.danger:active { background: var(--danger-strong); }
 
 #chat-log {
   position: absolute;
-  left: 8px;
-  bottom: calc(68px + var(--safe-bottom));
-  right: 112px;                  /* clear of the action buttons on the right */
+  left: var(--hud-left);
+  bottom: calc(58px + var(--hud-bottom));
+  right: calc(104px + var(--hud-right));   /* clear of the action buttons on the right */
   max-width: 420px;
   margin: 0;
   padding: 0;
@@ -789,11 +797,11 @@ button.danger:active { background: var(--danger-strong); }
    until the interface design is chosen. The chat log moves up while the bar shows. --- */
 #shortcut-bar {
   position: absolute;
-  left: 8px;
-  bottom: calc(66px + var(--safe-bottom));
+  left: var(--hud-left);
+  bottom: calc(56px + var(--hud-bottom));
   display: flex;
   flex-wrap: wrap-reverse;       /* a wide screen too narrow for twelve in a row: a second row, over the first */
-  max-width: calc(100% - 124px); /* clear of the action buttons on the right (92 px and the margins) */
+  max-width: calc(100% - 108px - var(--hud-left) - var(--hud-right)); /* clear of the action buttons on the right (92 px and the margins) */
   gap: 5px;
 }
 
@@ -803,9 +811,9 @@ button.danger:active { background: var(--danger-strong); }
 #place-choice { position: absolute; inset: 0; z-index: 7; background: color-mix(in srgb, var(--overlay) 35%, transparent); }
 #place-choice-card {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: calc(124px + var(--safe-bottom));   /* main.js puts it over the bar's top row */
+  left: var(--hud-left);
+  right: var(--hud-right);
+  bottom: calc(114px + var(--hud-bottom));   /* main.js puts it over the bar's top row */
   max-width: 420px;
   display: flex;
   align-items: center;
@@ -827,7 +835,7 @@ button.danger:active { background: var(--danger-strong); }
   pointer-events: none; }
 
 /* Over the bar's first row; main.js lifts it by any other row the bar has. */
-#shortcut-bar:not([hidden]) ~ #chat-log { bottom: calc(120px + var(--safe-bottom)); }
+#shortcut-bar:not([hidden]) ~ #chat-log { bottom: calc(110px + var(--hud-bottom)); }
 
 .shortcut {
   position: relative;
@@ -899,21 +907,21 @@ button.danger:active { background: var(--danger-strong); }
 
 #open-chat, #bottom-right {
   position: absolute;
-  bottom: calc(10px + var(--safe-bottom));
+  bottom: var(--hud-bottom);
 }
 
 #open-chat, #open-bag, #action-sit { background: var(--overlay-hud); }
-#bottom-right { right: calc(16px + var(--thumb-size)); display: flex; gap: 8px; }
+#bottom-right { right: calc(8px + var(--hud-right) + var(--thumb-size)); display: flex; gap: 8px; }
 
 /* Action buttons: provisional until the interface design is chosen. */
 #action-sit { padding: 0 14px; }
 /* The quests and, beside them, the equipment window's button. */
-#quests-row { position: absolute; top: calc(80px + var(--safe-top)); left: 8px; display: flex; gap: 8px; pointer-events: none; }
+#quests-row { position: absolute; top: calc(80px + var(--safe-top)); left: var(--hud-left); display: flex; gap: 8px; pointer-events: none; }
 #open-quests, #open-equipment {
   min-height: 36px; padding: 0 12px; background: var(--overlay-hud); font-size: 14px; pointer-events: auto;
 }
 /* The settings and, when the client data describes skills, the skills window's button beside it. */
-#settings-row { position: absolute; top: calc(124px + var(--safe-top)); left: 8px; display: flex; gap: 8px; pointer-events: none; }
+#settings-row { position: absolute; top: calc(124px + var(--safe-top)); left: var(--hud-left); display: flex; gap: 8px; pointer-events: none; }
 #open-settings, #open-skills {
   min-height: 36px; padding: 0 12px; background: var(--overlay-hud); font-size: 14px; pointer-events: auto;
 }
@@ -921,11 +929,11 @@ button.danger:active { background: var(--danger-strong); }
    list: the other party members, each with its name and, when the server tells it, its HP. A few rows, narrow,
    clear of the notices in the middle and of the minimap on the right. --- */
 #open-party {
-  position: absolute; top: calc(122px + var(--safe-top)); left: max(8px, var(--safe-left)); min-height: 36px; padding: 0 12px;
+  position: absolute; top: calc(122px + var(--safe-top)); left: var(--hud-left); min-height: 36px; padding: 0 12px;
   background: var(--overlay-hud); font-size: 14px;
 }
 #party-list {
-  position: absolute; top: calc(122px + var(--safe-top)); left: max(8px, var(--safe-left)); display: grid; gap: 5px; width: 128px; min-height: 0;
+  position: absolute; top: calc(122px + var(--safe-top)); left: var(--hud-left); display: grid; gap: 5px; width: 128px; min-height: 0;
   padding: max(6px, var(--hud-border-width)) max(8px, var(--hud-border-width)) max(7px, var(--hud-border-width)); border-radius: var(--radius-small); background: var(--overlay-hud); text-align: left;
   font-weight: 400; text-shadow: var(--text-shadow);
 }
@@ -950,7 +958,7 @@ button.danger:active { background: var(--danger-strong); }
    the left for the left-handed (the setting thumbSide), where the chat button, the shortcut bar and the chat log
    make room for it --- */
 #thumb-button {
-  position: absolute; right: 8px; bottom: calc(10px + var(--safe-bottom)); z-index: 2;
+  position: absolute; right: var(--hud-right); bottom: var(--hud-bottom); z-index: 2;
   display: grid; place-items: center; align-content: center; gap: 1px;
   width: var(--thumb-size); height: var(--thumb-size); min-height: 0; padding: 0;
   border: 3px solid var(--hud-disc-border); border-radius: 50%;
@@ -962,11 +970,12 @@ button.danger:active { background: var(--danger-strong); }
 #thumb-button:active { background: var(--hud-surface-pressed); }
 #thumb-label { max-width: calc(var(--thumb-size) - 10px); overflow: hidden; font-size: 10px; font-weight: 700; line-height: 1.1;
   text-overflow: ellipsis; white-space: nowrap; }
-#game-screen.thumb-left #thumb-button { right: auto; left: 8px; }
-#game-screen.thumb-left #open-chat { left: calc(16px + var(--thumb-size)); }
-#game-screen.thumb-left #bottom-right { right: 8px; }
-#game-screen.thumb-left #shortcut-bar { left: calc(16px + var(--thumb-size)); max-width: calc(100% - 24px - var(--thumb-size)); }
-#game-screen.thumb-left #chat-log { left: calc(16px + var(--thumb-size)); right: 8px; }
+#game-screen.thumb-left #thumb-button { right: auto; left: var(--hud-left); }
+#game-screen.thumb-left #open-chat { left: calc(8px + var(--hud-left) + var(--thumb-size)); }
+#game-screen.thumb-left #bottom-right { right: var(--hud-right); }
+#game-screen.thumb-left #shortcut-bar { left: calc(8px + var(--hud-left) + var(--thumb-size));
+  max-width: calc(100% - 8px - var(--hud-left) - var(--hud-right) - var(--thumb-size)); }
+#game-screen.thumb-left #chat-log { left: calc(8px + var(--hud-left) + var(--thumb-size)); right: var(--hud-right); }
 .hud-icon-place { display: grid; place-items: center; width: 32px; height: 32px; }
 .hud-icon { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
   stroke-linejoin: round; }
@@ -1021,13 +1030,13 @@ body[data-pointer="mouse"][data-key-badges="hover"] #game-screen.keys-open .key-
   .ring-button { animation: none; }
 }
 
-#open-chat { left: 8px; }
+#open-chat { left: var(--hud-left); }
 
 /* --- open chat: the history, who the next line goes to, and the field --- */
 #chat {
   position: absolute;
-  left: 8px;
-  right: 8px;
+  left: var(--hud-left);
+  right: var(--hud-right);
   bottom: calc(10px + var(--safe-bottom));
   max-width: 560px;
   margin: 0 auto;
@@ -1201,8 +1210,8 @@ body[data-pointer="mouse"][data-key-badges="hover"] #game-screen.keys-open .key-
 #dialog, #bag, #shop, #trade, #storage, .window, #chat { z-index: 6; }
 #dialog, #bag, #shop, #trade, #storage, .window {
   position: absolute;
-  left: 8px;
-  right: 8px;
+  left: var(--hud-left);
+  right: var(--hud-right);
   bottom: calc(10px + var(--safe-bottom));
   max-width: 560px;
   margin: 0 auto;
@@ -1488,8 +1497,8 @@ body[data-pointer="mouse"][data-key-badges="hover"] #game-screen.keys-open .key-
 #cards {
   position: absolute;
   top: var(--cards-top);
-  left: 8px;
-  right: 8px;
+  left: var(--hud-left);
+  right: var(--hud-right);
   display: grid;
   gap: 8px;
   max-width: 420px;
@@ -1715,8 +1724,8 @@ body[data-pointer="mouse"][data-key-badges="hover"] #game-screen.keys-open .key-
   position: absolute;
   z-index: 8;
   top: calc(12px + var(--safe-top));
-  left: 8px;
-  right: 8px;
+  left: var(--hud-left);
+  right: var(--hud-right);
   max-width: 420px;
   max-height: calc(100% - 24px - var(--safe-top) - var(--safe-bottom));
   margin: 0 auto;
