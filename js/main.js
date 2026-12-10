@@ -3131,6 +3131,8 @@ function keysAhead() {
   const step = world.localPlayer.speed || 150;
   return Math.min(KEYS_AHEAD_MOST, 1 + Math.floor(world.typicalRoundTrip() / step));
 }
+const MAC = /mac/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+const MAC_CTRL_CLICK_MS = 250;   // on a Mac, how long Left Ctrl waits for a click (a right click) before it attacks
 const ATTACK_HELD_MS = 400;      // how often Left Ctrl held asks to attack again when no attack is under way
 const pressedKeys = new Set();   // arrows held down
 let keysRequested = null;        // last tile requested with the keyboard, "x,y"
@@ -3437,9 +3439,11 @@ function onKeyDown(e) {
   if (e.code === 'ControlLeft') {
     if (!e.repeat) {
       attackHeld = true;
-      attackNextTime = performance.now() + ATTACK_HELD_MS;
       world.attackRefused = false;   // pressed anew: one more try, even after "equip arrows first"
-      if (world.canAct() && !pressedKeys.size) world.attackNearest(true);
+      // On a Mac it may be the Ctrl of a right click (Ctrl and a click): the attack waits a moment for the click,
+      // which takes the key's attack away; held alone, it attacks then.
+      attackNextTime = performance.now() + (MAC ? MAC_CTRL_CLICK_MS : ATTACK_HELD_MS);
+      if (!MAC && world.canAct() && !pressedKeys.size) world.attackNearest(true);
     }
     return;
   }
@@ -4020,8 +4024,15 @@ function setUpTouches() {
       if (mapTouches.size >= 2) { startTouchPinch(); return; }
       if (pinchLeftover) return;
     }
-    // A mouse's right button: the action ring of what lies under the pointer (a pen's too, where it has one).
-    if (e.button === 2 && e.pointerType !== 'touch') { ringByMouse(e.clientX, e.clientY); return; }
+    // A mouse's right button: the action ring of what lies under the pointer (a pen's too, where it has one). On a
+    // Mac, Ctrl and a click is the right click (the system's own menu comes with it): the Ctrl pressed for it
+    // attacks nothing.
+    const macRight = MAC && e.pointerType === 'mouse' && e.button === 0 && e.ctrlKey;
+    if ((e.button === 2 && e.pointerType !== 'touch') || macRight) {
+      if (macRight) attackHeld = false;
+      ringByMouse(e.clientX, e.clientY);
+      return;
+    }
     if (finger || (e.pointerType === 'mouse' && e.button !== 0)) return;
     // A mouse's press on something acts at once, as the Mana client's (Viewport::mousePressed): however long the
     // button stays down, it never becomes a hold that guides. On the ground it guides while held, as there.
@@ -4236,6 +4247,7 @@ function readHud(hud) {
 /** The send button's paper plane: the game's picture, else the client's. Its word is its label and title only. */
 function drawSendButton() {
   $('chat-send').replaceChildren(hudIcon('send'));
+  setKeyBadge($('chat-send'), 'keys.enter');   // its key badge, which the picture's change took away
 }
 
 /** The picture of a HUD icon: the game's, else the client's. */
@@ -4506,16 +4518,20 @@ function insideScreen(boxes, at) {
  *  quarter or half a turn towards the middle of the screen, farther out; where none fits, the whole ring slid
  *  inside the screen as little as it must (a button may then lie over the point). Boxes in
  *  screen px, and the middle they go around. */
-function ringAround(at, n, size, least = 0) {
+function ringAround(at, n, size, least = 0, kept = null) {
   const whole = ringLayout(n, size, undefined, least);
-  if (insideScreen(whole, at)) return { boxes: whole.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at };
+  if (insideScreen(whole, at)) return { boxes: whole.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: null };
+  // The arc a ring of a walking target took while it still fits: neither worked out anew at every frame nor
+  // swapped for another as the target moves a little.
+  if (kept && insideScreen(kept, at)) return { boxes: kept.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: kept };
+  const found = (arc) => ({ boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: arc, searched: true });
   const away = (Math.atan2(innerHeight / 2 - at.y, innerWidth / 2 - at.x) * 180) / Math.PI;
   const arcOf = (span, towards = away) => (n === 1 ? [towards]
     : Array.from({ length: n }, (_, i) => towards - span / 2 + (span * i) / (n - 1)));
   if (n > 1) {
     for (const span of [180, 240, 300]) {
       const arc = ringLayout(n, size, arcOf(span), least);
-      if (insideScreen(arc, at)) return { boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at };
+      if (insideScreen(arc, at)) return found(arc);
     }
   }
   // Nearer a corner than those arcs allow (a right click there): a quarter turn or half of one towards the middle of
@@ -4524,7 +4540,7 @@ function ringAround(at, n, size, least = 0) {
     for (const span of [90, 180]) {
       for (const turn of [0, -15, 15, -30, 30, -45, 45]) {
         const arc = ringLayout(n, size, arcOf(span, away + turn), least + farther);
-        if (ringClear(arc) && insideScreen(arc, at)) return { boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at };
+        if (ringClear(arc) && insideScreen(arc, at)) return found(arc);
       }
     }
   }
@@ -4532,7 +4548,7 @@ function ringAround(at, n, size, least = 0) {
   const top = Math.min(...whole.map((b) => b.y)), bottom = Math.max(...whole.map((b) => b.y + b.height));
   const x = Math.min(Math.max(at.x, RING_MARGIN - left), innerWidth - RING_MARGIN - right);
   const y = Math.min(Math.max(at.y, RING_MARGIN - top), innerHeight - RING_MARGIN - bottom);
-  return { boxes: whole.map((b) => ({ ...b, x: b.x + x, y: b.y + y })), centre: { x, y } };
+  return { boxes: whole.map((b) => ({ ...b, x: b.x + x, y: b.y + y })), centre: { x, y }, layout: null, searched: true };
 }
 
 /** Where the action fan's buttons go: along arcs around the thumb button's middle, from the side away from the
@@ -4579,11 +4595,11 @@ function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false, 
     const disc = document.createElement('span');
     disc.className = 'ring-disc';
     disc.append(hudIcon(what));
-    if (target.kind === 'me') setKeyBadge(disc, ME_RING_KEYS[what] || null);
     const label = document.createElement('span');
     label.className = 'ring-label';
     label.textContent = t(`ring.${what}`);
     button.append(disc, label);
+    if (target.kind === 'me') setKeyBadge(disc, ME_RING_KEYS[what] || null);
     // A click counts only after a press on this button, or from the keyboard (detail 0): the click a browser makes
     // of the tap that opened the ring, wherever it lands, presses nothing.
     button.addEventListener('pointerdown', (e) => { if (e.button === 0) button.dataset.pressed = '1'; });
@@ -4600,7 +4616,7 @@ function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false, 
   });
   ring.replaceChildren(...buttons);
   Object.assign(actionRing, { open: true, target, mode, openedAt: performance.now(), centre: null, buttons, anchor: centreAt,
-    tapPoint, windows: shownWindows(), placedAt: null,
+    tapPoint, windows: shownWindows(), placedAt: null, kept: null, searches: 0,
     // How far the target is drawn around its middle, taken once: its frames and a zoom would lay the ring out anew.
     least: byMouse ? 0 : Math.ceil(targetReach(target)),
     readyAtOpen: buttons.every((b) => [...b.querySelectorAll('img')].every((img) => img.complete && img.naturalWidth > 0)) });
@@ -4642,7 +4658,10 @@ function placeRing(fresh = false) {
     if (!at) return;
     if (!fresh && actionRing.centre && Math.abs(at.x - actionRing.centre.x) < 0.5 && Math.abs(at.y - actionRing.centre.y) < 0.5) return;
     actionRing.centre = { x: at.x, y: at.y };
-    ({ boxes, centre } = ringAround(at, actionRing.buttons.length, size, actionRing.least));
+    const placed = ringAround(at, actionRing.buttons.length, size, actionRing.least, actionRing.kept);
+    ({ boxes, centre } = placed);
+    actionRing.kept = placed.layout;
+    if (placed.searched) actionRing.searches++;
   }
   actionRing.placedAt = centre;
   actionRing.buttons.forEach((button, i) => {
@@ -5995,6 +6014,7 @@ function drawShortcuts() {
         b.setAttribute('aria-label', choosing ? t('shortcuts.replace', { n: place + 1, name: state.name })
           : t('shortcuts.spell', { n: place + 1, line: state.name }));
         b.dataset.tip = state.name;
+        b.setAttribute('aria-keyshortcuts', SHORTCUT_KEYS[place]);
         b.addEventListener('contextmenu', (e) => e.preventDefault());
         return b;
       }
@@ -6010,6 +6030,7 @@ function drawShortcuts() {
       }
       if (state.equipped) b.dataset.label = t('bag.equipped');
       b.dataset.tip = state.name;
+      b.setAttribute('aria-keyshortcuts', SHORTCUT_KEYS[place]);
       b.dataset.place = place;
       b.dataset.key = SHORTCUT_KEYS[place];
       b.setAttribute('aria-label', choosing ? t('shortcuts.replace', { n: place + 1, name: state.name })
@@ -8809,9 +8830,18 @@ const THUMB_KEYS = { attack: 'X', talk: 'T', pickUp: 'Z', stand: 'S' };
 
 function keyName(key) { return key.startsWith('keys.') ? t(key) : key; }
 
-/** Puts a key badge on an element (a button, or a ring button's disc), or takes it away (key null). */
+/** The key as aria-keyshortcuts writes it (Enter, F2, S), whatever the page's language. */
+function ariaKey(key) { return key === 'keys.enter' ? 'Enter' : key; }
+
+/** Puts a key badge on an element (a button, or a ring button's disc), or takes it away (key null); the button
+ *  says its key to a screen reader (aria-keyshortcuts), since the badge is hidden from it. */
 function setKeyBadge(element, key) {
   let badge = element.querySelector(':scope > .key-badge');
+  const button = element.closest('button');
+  if (button) {
+    if (key) button.setAttribute('aria-keyshortcuts', ariaKey(key));
+    else button.removeAttribute('aria-keyshortcuts');
+  }
   if (!key) { badge?.remove(); return; }
   if (!badge) {
     badge = document.createElement('span');
@@ -8865,6 +8895,7 @@ function followHudTip() {
 
 function hideHudTip() {
   clearTimeout(hudTipTimer);
+  if (hudTipFor) hudTipFor.removeAttribute('aria-describedby');
   hudTipFor = null;
   $('hud-tip').hidden = true;
 }
@@ -8877,6 +8908,8 @@ function showHudTip(button) {
   $('hud-tip-key').textContent = said.key || '';
   $('hud-tip-key').hidden = !said.key;
   tip.hidden = false;
+  for (const other of document.querySelectorAll('[aria-describedby="hud-tip"]')) if (other !== button) other.removeAttribute('aria-describedby');
+  button.setAttribute('aria-describedby', 'hud-tip');
   const box = button.getBoundingClientRect();
   const screen = $('game-screen').getBoundingClientRect();
   const width = tip.offsetWidth, height = tip.offsetHeight;
@@ -8925,6 +8958,8 @@ function usePointer(mode) {
   if (mode === pointerMode) return;
   pointerMode = mode;
   document.body.dataset.pointer = mode;
+  // A fan goes by the thumb button, which the mouse HUD hides: it goes too.
+  if (mode === 'mouse' && actionRing.open && actionRing.mode === 'fan') closeRing();
   thumbNextTime = 0;
   if (world) updateButtons();
 }
@@ -10818,6 +10853,10 @@ window.webClient = {
       centre: actionRing.open ? actionRing.placedAt : null,
       targetPoint: actionRing.open ? actionRing.anchor || ringCentre(actionRing.target) : null,
       readyAtOpen: actionRing.open ? actionRing.readyAtOpen : null, opening: first ? testOpening(first) : null,
+      searches: actionRing.open ? actionRing.searches : 0,
+      // Where each button is placed, relative to the point they go around, as one frame placed them.
+      shape: actionRing.open && actionRing.placedAt ? buttons.map((b) => [Math.round(parseFloat(b.style.left) - actionRing.placedAt.x),
+        Math.round(parseFloat(b.style.top) - actionRing.placedAt.y)]) : null,
       layoutsWorked: tightRingsWorked };
   },
   /** Closes the action ring, as Escape would. */
