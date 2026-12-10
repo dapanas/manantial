@@ -4023,6 +4023,13 @@ function setUpTouches() {
     // A mouse's right button: the action ring of what lies under the pointer (a pen's too, where it has one).
     if (e.button === 2 && e.pointerType !== 'touch') { ringByMouse(e.clientX, e.clientY); return; }
     if (finger || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    // A mouse's press on something acts at once, as the Mana client's (Viewport::mousePressed): however long the
+    // button stays down, it never becomes a hold that guides. On the ground it guides while held, as there.
+    if (e.pointerType === 'mouse' && world && !ringShown()
+      && thingAt(e.clientX, e.clientY, (MIN_TOUCH_SIZE * (window.devicePixelRatio || 1)) / zoom)) {
+      onTap(e.clientX, e.clientY, 'mouse');
+      return;
+    }
     // What a finger (not a mouse) went down on, for a hold: the being or floor item under it, unless a ring shows.
     const under = e.pointerType !== 'mouse' && world && !ringShown()
       ? thingAt(e.clientX, e.clientY, (MIN_TOUCH_SIZE * (window.devicePixelRatio || 1)) / zoom, true) : null;
@@ -8833,8 +8840,8 @@ const HUD_TIP_MS = 350;          // how long the pointer rests on a button befor
 const HUD_TIP_GAP = 10;          // CSS px between a button and its tip, clear of its key badge
 const HUD_TIP_MARGIN = 4;        // CSS px a tip keeps from the screen's edges
 // The HUD's buttons that have a tip: the id and the name's text key (their keys are HUD_KEYS').
-const HUD_TIPS = { 'player-card': 'ring.status', minimap: 'hud.minimapTip', 'open-chat': 'hud.chat', 'party-list': 'ring.party',
-  'chat-send': 'hud.chatSend' };
+// The send button has none: its title, "Send", is the browser's own tip.
+const HUD_TIPS = { 'player-card': 'ring.status', minimap: 'hud.minimapTip', 'open-chat': 'hud.chat', 'party-list': 'ring.party' };
 let hudTipFor = null;            // the button the pointer rests on, or null
 let hudTipTimer = 0;
 let hudTipPoint = null;          // where the mouse's pointer was last seen over the game screen: {x, y}
