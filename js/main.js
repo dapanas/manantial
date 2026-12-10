@@ -4293,8 +4293,8 @@ function tapAction(target, at) {
   touchMe = false;
   if (target.kind === 'me') { openRing(target, null, at); return; }
   if (target.kind === 'floorItem') { world.tapFloorItem(target.id); pickTouchTarget(target); return; }
-  if (target.kind === 'monster') world.selectTarget(target.being);
-  world.tapBeing(target.being);
+  if (target.kind === 'monster') world.attackBeing(target.being);
+  else world.tapBeing(target.being);
 }
 
 /** A hold on a being or a floor item: its action ring, the target and whatever is under way left as they are (a
@@ -4632,7 +4632,7 @@ function pressRing(what) {
   if (!being || being.dead || being !== target.being) { showNotice(t('trade.notNear', { name: target.being.name || '' })); return; }
   if (what === 'attack') {
     if (being.type === 'player') { if (!world.attackPlayer(being)) showNotice(t('playerMenu.cannotAttack', { name: being.name })); }
-    else { world.selectTarget(being); world.tapBeing(being); }
+    else world.attackBeing(being);
   } else if (what === 'talk') world.tapBeing(being);
   else if (what === 'look') {
     if (being.type === 'player') openPlayerMenu(being);
@@ -8831,6 +8831,7 @@ window.webClient = {
       jobLevel: s.jobLevel, jobExperience: s.jobExperience, nextJobExperience: s.nextJobExperience,
       skillPoints: world.skills.points, attackRange: world.attackRange,
       pendingAction: world.pendingAction ? world.pendingAction.type : null,
+      attackingId: world.attacking ? world.target : null,
       statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0, equipmentGlows: testEquipmentGlows(me),
       weight: s.weight, maxWeight: s.maxWeight,
       stats: Object.fromEntries(Object.entries(s.stats).map(([name, stat]) => [name, stat.base])) };

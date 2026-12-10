@@ -1985,6 +1985,17 @@ export class World {
 
   /** A being tapped once on a touch screen becomes the target, without acting on it: an attack under way on
    *  another stops. A player is a target for spells only, as one picked by its player menu. */
+  /** Attacks a monster as the Mana client's click does (LocalPlayer::attack): it becomes the target at once, and an
+   *  attack under way on another is not stopped first; the new one's request replaces it (on arrival, at once when
+   *  in reach). */
+  attackBeing(being) {
+    if (!this.canAct() || !being || being === this.localPlayer || being.dead || being.type !== 'monster') return;
+    if (this.pendingAction && this.pendingAction.id !== being.id) this.pendingAction = null;
+    this.target = being.id;
+    this.targetForSpells = false;
+    this.tapBeing(being);
+  }
+
   selectTarget(being) {
     if (!being || being === this.localPlayer || being.dead) return;
     if (being.id !== this.target) this._stopAttack();
