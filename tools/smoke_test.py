@@ -16871,6 +16871,111 @@ def hair_shown(replacements, hair_style, facing):
     return shown
 
 
+# --- the mouse HUD ------------------------------------------------------------------------------------------
+# The pointer mode follows the pointer used last: a finger or a pen gives the touch HUD (the thumb button, taps,
+# holds), a mouse the mouse HUD (no thumb button, the left click as the Mana client's, the right click's action
+# ring). The keyboard never changes it.
+
+
+def pointer_mode(session):
+    return session.read("pointerMode()")
+
+
+def mode_now(session, wanted, what):
+    """The pointer mode is `wanted` by the next frame drawn: it changes at once."""
+    session.frames(1)
+    got = pointer_mode(session)
+    if got != wanted:
+        raise Failure("%s: the pointer mode is %r, not %r" % (what, got, wanted))
+    thumb = session.read("controlPoint('thumb')")
+    if (wanted == "touch") != bool(thumb):
+        raise Failure("%s: the %s HUD %s the thumb button" % (what, wanted, "shows" if thumb else "does not show"))
+
+
+def map_points(session, count):
+    """`count` points of the map, away from the HUD and from every being: what the pointer rests on or presses
+    there does nothing of its own."""
+    width, height = session.js("innerWidth"), session.js("innerHeight")
+    beings = [session.read("beingPoint(%d)" % b["id"]) for b in session.read("beings()")]
+    found = []
+    for fx, fy in ((0.3, 0.3), (0.7, 0.3), (0.3, 0.6), (0.7, 0.6), (0.5, 0.25), (0.25, 0.45), (0.75, 0.45)):
+        point = {"x": round(width * fx), "y": round(height * fy)}
+        if not session.js("document.elementFromPoint(%d, %d) === document.getElementById('game-canvas')" % (point["x"], point["y"])):
+            continue
+        if any(b and abs(b["x"] - point["x"]) < 48 and abs(b["y"] - point["y"]) < 64 for b in beings):
+            continue
+        found.append(point)
+        if len(found) == count:
+            return found
+    raise Failure("no %d points of the bare map on screen: %r" % (count, found))
+
+
+def touch_again(session):
+    """Back to the touch HUD as a finger would: a tap on the coins, which do nothing of their own."""
+    session.tap(session.read("controlPoint('coins')"))
+    session.until("the touch HUD again", lambda: pointer_mode(session) == "touch", 2)
+
+
+def step_pointer_mode(session, args):
+    """The pointer mode follows the pointer used last. A phone starts with the touch HUD (the thumb button), a
+    computer with the mouse HUD: no thumb button, and the chat button, the shortcut bar and the chat log keep the
+    left corner whatever side the thumb button would take. On a computer with a touch screen it changes at once,
+    both ways, never fighting: a mouse that moves gives the mouse HUD, a tap the touch HUD again, the mouse's pointer
+    told again where it already was (as a browser does when what lies under a still pointer changes) changes
+    nothing, a mouse's press gives the mouse HUD even where it did not move, and the keyboard changes nothing."""
+    hud_free(session)
+    if session.js("typeof window.webClient.pointerMode !== 'function'"):
+        raise Failure("the test API has no pointer mode (pointerMode())")
+    result = []
+    side = session.read("settings()")["thumbSide"]
+    try:
+        mode_now(session, "touch", "a phone")
+        session.desktop(True)
+        mode_now(session, "mouse", "a computer")
+        for thumb_side in ("left", "right"):
+            session.js("window.webClient.setSetting('thumbSide', %s)" % json.dumps(thumb_side))
+            session.frames(2)
+            chat = session.read("controlBox('chat')")
+            if not chat or chat["x"] > 8.5:
+                raise Failure("a computer, the thumb button set on the %s: the chat button %r is not in the left corner"
+                              % (thumb_side, chat))
+        result.append("a phone starts with the touch HUD, a computer with the mouse HUD (no thumb button, the chat "
+                      "button in its corner whatever the thumb side)")
+        session.desktop(False)
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **TOUCH_COMPUTER)
+        session.wait(0.6)
+        mode_now(session, "touch", "a computer with a touch screen, before any pointer")
+        a, b, c = map_points(session, 3)
+        hover(session, a)
+        mode_now(session, "mouse", "the mouse moved")
+        touch_again(session)
+        mode_now(session, "touch", "a tap after the mouse")
+        hover(session, a)                        # where the mouse already was: the browser telling it again
+        session.wait(0.2)
+        mode_now(session, "touch", "the mouse's pointer told again where it rests, after a tap")
+        hover(session, b)
+        mode_now(session, "mouse", "the mouse moved after a tap")
+        for key in ("h", "Escape"):
+            press(session, key)
+        mode_now(session, "mouse", "keys pressed in the mouse HUD")
+        touch_again(session)
+        for key in ("h", "Escape"):
+            press(session, key)
+        mode_now(session, "touch", "keys pressed in the touch HUD")
+        session.click(session.read("controlPoint('coins')"))
+        mode_now(session, "mouse", "a click")
+        result.append("on a computer with a touch screen: the mouse HUD when the mouse moves or clicks, the touch HUD "
+                      "at a tap, both at once; the pointer told again where it rests after a tap and the keys change nothing")
+    finally:
+        session.js("window.webClient.setSetting('thumbSide', %s)" % json.dumps(side))
+        session.desktop(False)
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.wait(0.3)
+        if pointer_mode(session) != "touch":
+            touch_again(session)
+    return "; ".join(result)
+
+
 def step_replacements(session, args):
     """A worn piece can hide or change another (<replace> in the item's XML; the Mana client's
     updatePlayerSprites): a hat over a hair style that changes it, and differently by the direction faced. A
@@ -21138,7 +21243,8 @@ GROUPS = {
     "core": "the page, the login and the last look at the session: always run, whatever is chosen",
     "walking": "walking by touch and by key, sitting, turning, a stall while walking, the smooth camera, a pinch",
     "keys": "everything played with the keys of a computer",
-    "hud": "the touch screen's action ring, action fan and thumb button",
+    "hud": "the touch HUD's action ring, action fan and thumb button; the pointer mode",
+    "mouse": "the mouse HUD: the pointer mode, the left and right clicks, key badges and HUD tips",
     "windows": "the windows and the screen: bag, status, quests, settings, license notice, install card, hover card, screen changes, the death card, the HUD's bars",
     "notices": "what the client tells the player: notices of refusals, announcements, the message of the day",
     "effects": "particles: effects, status effects, floating text, missiles",
@@ -21216,6 +21322,7 @@ STEPS = [
     Step("thumb button", step_thumb_button, "hud beings items"),
     Step("action fan", step_action_fan, "hud beings"),
     Step("clean HUD", step_clean_hud, "hud windows"),
+    Step("pointer mode", step_pointer_mode, "hud mouse keys"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
