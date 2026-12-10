@@ -20566,8 +20566,9 @@ FAKE_BROWSER = """(() => {
 
 
 def fetched(session, ending):
-    """The requests of the page whose address ends with `ending`: [{status, type}] (resource timing)."""
-    return session.js("performance.getEntriesByType('resource').filter((e) => e.name.endsWith(%s))"
+    """The requests of the page whose address, without its query (a data file's ?v=), ends with `ending`:
+    [{status, type}] (resource timing)."""
+    return session.js("performance.getEntriesByType('resource').filter((e) => e.name.split('?')[0].endsWith(%s))"
                       ".map((e) => ({status: e.responseStatus, type: e.contentType || ''}))" % json.dumps(ending))
 
 
@@ -21654,17 +21655,22 @@ def step_server_list(session, args):
                 playing["chosen"], playing["shown"], playing["canChange"]))
         folder = listed[live].get("data", "data/")
         asked = json.loads(other.js("JSON.stringify(performance.getEntriesByType('resource').map((e) => e.name))"))
-        maps = [name for name in asked if name.endswith(".tmx")]
-        if not maps or any(urllib.parse.urljoin(page, folder) not in name for name in maps):
+        # Data files are asked for with the data's version (?v=): the path says what file it is.
+        maps = [name for name in asked if urllib.parse.urlsplit(name).path.endswith(".tmx")]
+        if not maps or any(not name.startswith(urllib.parse.urljoin(page, folder)) for name in maps):
             raise Failure("the maps were not asked for in the chosen server's data folder (%s): %r" % (folder, maps[:3]))
+        version = listed[live].get("dataVersion")
+        if version and any(urllib.parse.parse_qs(urllib.parse.urlsplit(name).query).get("v") != [version] for name in maps):
+            raise Failure("the maps were not asked for with the chosen server's data version (%s): %r" % (version, maps[:3]))
         other.js("window.webClient.dropConnection()")
         other.until("the lost connection to be noticed", lambda: connection(other)["status"] != "connected", 5, step=0.1)
         back_in_game(other, "a reconnection on the chosen server")
         count = expect_on_live("the reconnection", count)
         if server_choice(other)["chosen"] != args.server:
             raise Failure("after the reconnection the server is %r" % server_choice(other)["chosen"])
-        result.append("a login on %s fails with %r; on %s it enters, with its data folder (%s) and every "
-                      "connection, a reconnection's too, through its bridge" % (args.silent_server, said, args.server, folder))
+        result.append("a login on %s fails with %r; on %s it enters, with its data folder (%s, version %s) and every "
+                      "connection, a reconnection's too, through its bridge" % (args.silent_server, said, args.server,
+                                                                               folder, version or "none"))
 
         # 6. Back on the login screen the choice is there again, with a server check each.
         other.js("document.getElementById('log-out').click()")
