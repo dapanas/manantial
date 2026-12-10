@@ -17883,6 +17883,166 @@ def ring_shape(session, opened):
     return tuple(tuple(b) for b in shape) if shape else None
 
 
+def ring_hole(session, point):
+    """How far the ring's nearest button lies from a screen point (CSS px): 0 when one covers it."""
+    nearest = None
+    for i in range(len(ring(session)["buttons"])):
+        box = session.read("controlBox('ringButton:%d')" % i)
+        if not box:
+            continue
+        dx = max(box["x"] - point["x"], 0, point["x"] - box["x"] - box["width"])
+        dy = max(box["y"] - point["y"], 0, point["y"] - box["y"] - box["height"])
+        far = math.hypot(dx, dy)
+        nearest = far if nearest is None else min(nearest, far)
+    return nearest
+
+
+def me_ring_by_thumb(session):
+    """Opens the me ring from the thumb button, around the local player wherever it walks. Returns the ring."""
+    session.until("the thumb button to offer the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
+    session.tap_control("thumb")
+    return session.until("the me ring", lambda: (lambda r: r["open"] and r["target"]["kind"] == "me" and r)(ring(session)), 3)
+
+
+def diagonal_goal(session, me, dx, dy):
+    """A tile dx, dy away whose diagonal from the player is walkable all along, or None."""
+    steps = max(abs(dx), abs(dy))
+    for n in range(1, steps + 1):
+        if not session.read("walkable(%d, %d)" % (me["x"] + dx * n // steps, me["y"] + dy * n // steps)):
+            return None
+    return me["x"] + dx, me["y"] + dy
+
+
+def step_ring_while_walking(session, args):
+    """The me ring opened while the local player walks diagonally keeps the shape it has around the player standing,
+    in every frame, and follows it without covering it: neither another arc nor a stretched ellipse when the player
+    is off the middle of the screen."""
+    hud_free(session)
+    into_the_open(session)
+    to_quiet_spot(session)
+    if session.read("player()")["sitting"]:
+        press(session, "s")
+        session.until("the player to stand", lambda: not session.read("player()")["sitting"], 4)
+    session.read("setSetting('zoomStep', 0)")
+    camera_at_rest(session)
+    standing = ring_shape(session, me_ring_by_thumb(session))
+    close_ring(session)
+    result = []
+    try:
+        for dx, dy in ((4, 4), (-4, -4), (4, -4), (-4, 4)):
+            me = session.read("player()")
+            goal = diagonal_goal(session, me, dx, dy)
+            if not goal:
+                continue
+            session.read("goTo(%d, %d)" % goal)
+            session.until("the player to walk", lambda: session.read("player()")["moving"], 3)
+            session.wait(0.25)
+            me_ring_by_thumb(session)
+            shapes, covered, frames = set(), 0, 0
+            while session.read("player()")["moving"] and frames < 40:
+                session.wait(0.05)
+                if not ring(session)["open"]:
+                    raise Failure("walking %+d, %+d: the me ring closed" % (dx, dy))
+                shape = ring_shape(session, None)
+                if shape:
+                    shapes.add(shape)
+                hole = ring_hole(session, session.read("beingPoint(%d)" % me["id"]))
+                covered += hole == 0
+                frames += 1
+            close_ring(session)
+            if shapes - {standing}:
+                odd = sorted(shapes - {standing})[0]
+                raise Failure("walking %+d, %+d the me ring took %d shape(s) other than its standing one, as %r against %r"
+                              % (dx, dy, len(shapes - {standing}), odd, standing))
+            if covered:
+                raise Failure("walking %+d, %+d a me ring button covered the player in %d of %d looks" % (dx, dy, covered, frames))
+            result.append("%+d, %+d: one shape in %d looks" % (dx, dy, frames))
+            session.until("the player to stop", lambda: not session.read("player()")["moving"], 8)
+            session.read("forgetAttacker()")
+    finally:
+        close_ring(session)
+    if not result:
+        raise Skip("no free diagonal around the player")
+    return "the me ring kept its standing shape while walking diagonally: " + "; ".join(result)
+
+
+def step_ring_and_zoom(session, args):
+    """How far a ring keeps from its target follows the zoom: a monster's ring is nearer the monster at the farthest
+    zoom than at the closest, also when the zoom changes while it is open (as one opened there), never over the
+    monster; the me ring is no farther from the local player at the farthest zoom than at the closest."""
+    hud_free(session)
+    into_the_open(session)
+    to_quiet_spot(session)
+    zoom = session.read("zoom()")
+    least, most = zoom["least"] - zoom["automatic"], zoom["most"] - zoom["automatic"]
+    if least == most:
+        raise Skip("this screen has one zoom only")
+    result = []
+    me = session.read("player()")
+    spot = free_ground_near(session, me, (3, 2, 4))
+    if not spot:
+        raise Skip("no free ground near the player for a monster")
+
+    def at_zoom(step):
+        session.read("setSetting('zoomStep', %d)" % step)
+        session.until("the zoom to settle", lambda: (lambda z: z["shown"] == z["goal"] and not z["gliding"])(session.read("zoom()")), 3)
+        camera_at_rest(session)
+        session.frames(2)
+
+    def monster_hole():
+        point = session.read("ring()")["targetPoint"]
+        return ring_hole(session, point)
+
+    def opened_monster_ring():
+        opened = open_ring_on(session, "monster", FAKE_MONSTER, lambda: session.read("beingPoint(%d)" % FAKE_MONSTER))
+        session.wait(0.2)
+        return opened
+
+    try:
+        fake_monster_at(session, *spot)
+        session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        holes = {}
+        for step in (most, least):
+            at_zoom(step)
+            opened_monster_ring()
+            holes[step] = monster_hole()
+            close_ring(session)
+        if not holes[least] or not holes[most] or holes[least] >= holes[most]:
+            raise Failure("a monster's ring keeps %r px from it at the farthest zoom and %r px at the closest" % (
+                holes[least], holes[most]))
+        result.append("a monster's ring %.0f px from it at the closest zoom, %.0f px at the farthest" % (holes[most], holes[least]))
+        # Opened at the closest zoom, then the zoom goes to the farthest while it is open.
+        at_zoom(most)
+        opened_monster_ring()
+        at_zoom(least)
+        session.wait(0.2)
+        if not ring(session)["open"]:
+            raise Failure("the monster's ring closed as the zoom changed")
+        now = monster_hole()
+        if now is None or abs(now - holes[least]) > 2:
+            raise Failure("a monster's ring opened at the closest zoom keeps %r px from it at the farthest, where one opened "
+                          "there keeps %.0f" % (now, holes[least]))
+        close_ring(session)
+        result.append("and one opened at the closest, %.0f px once the zoom went to the farthest" % now)
+        remove_fakes(session)
+        me_holes = {}
+        for step in (most, least):
+            at_zoom(step)
+            me_ring_by_thumb(session)
+            session.wait(0.2)
+            me_holes[step] = ring_hole(session, session.read("beingPoint(%d)" % me["id"]))
+            close_ring(session)
+        if not me_holes[least] or me_holes[least] > me_holes[most] + 0.5:
+            raise Failure("the me ring keeps %r px from the player at the farthest zoom and %r px at the closest" % (
+                me_holes[least], me_holes[most]))
+        result.append("the me ring %.0f px from the player at the closest, %.0f px at the farthest" % (me_holes[most], me_holes[least]))
+    finally:
+        close_ring(session)
+        remove_fakes(session)
+        session.read("setSetting('zoomStep', 0)")
+    return "; ".join(result)
+
+
 def step_ring_in_a_corner(session, args):
     """A ring near a corner of the screen keeps the layout it opened with while its target walks a step one way and
     back (no other arc, no jump), worked out once rather than at every frame, its buttons inside the screen. On a
@@ -22400,6 +22560,8 @@ STEPS = [
     Step("right click refused", step_right_click_refused, "hud mouse beings dialog items trade", wants=("npc", "shopkeeper")),
     Step("Mac Ctrl click", step_mac_ctrl_click, "hud mouse beings keys"),
     Step("ring in a corner", step_ring_in_a_corner, "hud beings"),
+    Step("ring while walking", step_ring_while_walking, "hud walking"),
+    Step("ring and zoom", step_ring_and_zoom, "hud beings map"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
