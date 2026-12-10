@@ -10023,8 +10023,10 @@ def step_shop_most(session, args):
 
     def most_of(item, wanted, what):
         shop_select(session, index[item])
-        got = session.until("the most of %s: %d" % (what, wanted), lambda: (lambda m: m if m == wanted else None)(shop().get("most")), 3)
-        return got
+        try:
+            session.until("the most of %s: %d" % (what, wanted), lambda: shop().get("most") == wanted, 3)
+        except Failure:
+            raise Failure("the most of %s is %r, not %d" % (what, shop().get("most"), wanted))
 
     def refused(code, reason, before_answer=None):
         session.js("window.webClient.loseMapPackets(['CMSG_NPC_BUY_REQUEST'], [])")
