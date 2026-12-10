@@ -4579,20 +4579,23 @@ function insideScreen(boxes, at) {
 }
 
 /** The ring buttons around a screen point, inside the screen, none over the point: the whole ring where it fits;
- *  where it does not, the whole ring slid inside the screen when it still keeps the target's reach (least) from the
- *  point, the same shape a little off it (a target off the middle of the screen, a camera that lags behind a walk);
+ *  where it does not, the whole ring slid inside the screen when it still keeps half the target's reach (least) from
+ *  the point (one slid already: while no button comes over it), the same shape a little off it (a target off the middle of the screen, a camera that lags behind a walk);
  *  near an edge, an arc on the side away from it (half a turn, then two thirds, then most of one); in a corner, a
- *  quarter or half a turn towards the middle of the screen, farther out; where none fits, the whole ring slid
+ *  quarter or half a turn towards the middle of the screen, farther out (an arc taken stays while it fits); where
+ *  none fits, the whole ring slid
  *  inside the screen as little as it must (a button may then lie over the point). Boxes in
  *  screen px, and the middle they go around. */
-function ringAround(at, n, size, least = 0, kept = null) {
+function ringAround(at, n, size, least = 0, kept = null, wasSlid = false) {
+  // The arc a ring of a walking target took, while it still fits: neither worked out anew at every frame nor swapped
+  // for another as the target moves a little, nor for the whole ring as it walks back (never back and forth).
+  if (kept && insideScreen(kept, at)) return { boxes: kept.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: kept, placement: 'arc' };
   const whole = ringLayout(n, size, undefined, least);
   if (insideScreen(whole, at)) return { boxes: whole.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: null, placement: 'whole' };
-  // The arc a ring of a walking target took while it still fits: neither worked out anew at every frame nor
-  // swapped for another as the target moves a little.
-  if (kept && insideScreen(kept, at)) return { boxes: kept.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: kept, placement: 'arc' };
+  // Slid, it may come as near its target as half the reach; a ring slid already stays so until a button would come
+  // over the target: never back and forth between this and an arc as a target walks along where they meet.
   const slid = slideInside(whole, at);
-  if (ringClear(whole.map((b) => ({ ...b, x: b.x + slid.x - at.x, y: b.y + slid.y - at.y })), least)) {
+  if (ringClear(whole.map((b) => ({ ...b, x: b.x + slid.x - at.x, y: b.y + slid.y - at.y })), wasSlid ? 1 : least / 2)) {
     return { boxes: whole.map((b) => ({ ...b, x: b.x + slid.x, y: b.y + slid.y })), centre: slid, layout: null, placement: 'slid' };
   }
   const found = (arc) => ({ boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at, layout: arc, searched: true, placement: 'arc' });
@@ -4692,7 +4695,7 @@ function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false, 
   });
   ring.replaceChildren(...buttons);
   Object.assign(actionRing, { open: true, target, mode, openedAt: performance.now(), centre: null, buttons, anchor: centreAt,
-    tapPoint, windows: shownWindows(), placedAt: null, kept: null, searches: 0, byMouse,
+    tapPoint, windows: shownWindows(), placedAt: null, kept: null, searches: 0, byMouse, placement: null,
     // How far the target is drawn around its middle at the zoom shown (placeRing): none around a point clicked.
     least: null,
     readyAtOpen: buttons.every((b) => [...b.querySelectorAll('img')].every((img) => img.complete && img.naturalWidth > 0)) });
@@ -4739,7 +4742,8 @@ function placeRing(fresh = false) {
     // A zoom that changes its reach lays it out anew, and so does the arc it kept.
     if (least !== actionRing.least && actionRing.least !== null) actionRing.kept = null;
     actionRing.least = least;
-    const placed = ringAround(at, actionRing.buttons.length, size, actionRing.least, actionRing.kept);
+    const placed = ringAround(at, actionRing.buttons.length, size, actionRing.least, actionRing.kept,
+      actionRing.placement === 'slid' || actionRing.placement === 'whole');
     ({ boxes, centre } = placed);
     actionRing.kept = placed.layout;
     if (placed.searched) actionRing.searches++;
