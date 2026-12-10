@@ -566,6 +566,15 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   target (marked on the map, nothing sent). A tap on the target (that player, the monster being attacked, the floor
   item asked for) opens its action ring: the way to "Look" and the rest that needs no hold, and so no timing. While
   an item or monster card shows, a finger's tap on the map only closes it.
+- Keep fighting whoever attacks you (a setting, on unless turned off): when the monster the local player was
+  attacking dies while other monsters are attacking it, the local player attacks the nearest of them at once, as
+  a tap on it would (walking up to it where it is out of reach), and so on while there are any. An attacker is a
+  monster whose blow, a hit or a miss, reached the local player in the last 5 seconds (the slowest monster of The
+  Mana World waits 4 between two): the server never says which monster chases whom, so one that comes and has not
+  struck yet is not counted. Never another player, even one that hits. Only from an attack: a player standing idle
+  and hit starts nothing by itself; walking, choosing another target or a dialog (also a shop, a trade, the
+  storage) ends it as it ends any attack. Played against the server in the smoke test's `keep fighting for real`
+  step (a monster hurt follows the player and hits it while the player kills another).
 - The action ring, on a touch screen: a hold (the finger kept still half a second, 14 px of slack) on a monster, a
   floor item or another player opens its action ring around it, sends nothing, walks nowhere, and leaves the target
   and an attack under way as they were (a ring button that acts changes them); the finger lifted then does nothing
@@ -1518,7 +1527,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - Settings window (`F9`, the Mana client's key, or the "Settings" button under "Quests"): sound on or off, the
   volume of the music and of the sound effects, whether names and speech bubbles show over the map (with
   names off, only the target's shows; with bubbles off, the chat keeps the lines), the smooth camera, the zoom
-  (see "Zoom"), and "Keep whispers on this device" (see "Kept whispers"). It
+  (see "Zoom"), where the action ring opens and the thumb button's side, "Keep fighting whoever attacks you" (see
+  "Keep fighting", on by default), and "Keep whispers on this device" (see "Kept whispers"). It
   takes effect at once and is kept in the browser's storage (`js/settings.js`), for whoever uses that browser;
   where storage is blocked it lasts for the page. The smooth camera, while the person has not touched its
   switch, follows the device: off where it asks for reduced motion (`prefers-reduced-motion: reduce`).

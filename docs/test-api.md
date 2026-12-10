@@ -40,11 +40,11 @@ be had (`musicError`), the sounds `playing` and the last ones `played` (`file`, 
 settings' volumes, `at` the page's clock in ms); `playMusic(file)` plays a file of the music folder as entering a
 map that names it would, `playSound(file)` plays a file of the sfx folder at full volume (on the login screen
 too, once the page was touched), and `state()` carries the map's `music`. For the settings: `settings()` gives `sound`,
-`music`, `effects`, `names`, `bubbles`, `smoothCamera`, `keepWhispers` and `zoomStep`; `setSetting(name, value)`
+`music`, `effects`, `names`, `bubbles`, `smoothCamera`, `keepWhispers`, `keepFighting` and `zoomStep`; `setSetting(name, value)`
 moves a control as a person would (the zoom step as its buttons would, gliding, but to any step, kept as it is
 also where the screen allows less); `forgetSetting('smoothCamera')` forgets that the person chose, so the setting
 follows the device again; the controls are `settings` (the button), `settingsWindow` (the window), `closeSettings`,
-`settingSound`, `settingMusic`, `settingEffects`, `settingNames`, `settingBubbles`, `settingCamera`,
+`settingSound`, `settingMusic`, `settingEffects`, `settingNames`, `settingBubbles`, `settingCamera`, `settingKeepFighting`,
 `settingZoomOut`, `settingZoomIn`, `settingZoomReset` and `settingZoomValue` (the step shown), and `windows()` says
 whether `settings` is open. `controlDisabled(name)` says whether a control takes no tap (`null`: no such control).
 For the zoom: `zoom()` gives the zoom of the last frame drawn: the one `shown` (between two whole ones while a
