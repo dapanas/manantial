@@ -11380,18 +11380,20 @@ def step_touch_dragging(session, args):
         touch_drag(session, bag_point(session, SHIRT), session.read("controlPoint('equipmentPreview')"))
         session.until("the shirt dragged onto the window by finger to be equipped", worn, 5)
         # A slow tap (the finger still a little longer than a hold, then lifted where it was) is a tap: on an item of
-        # the bag it selects it, on a filled box it opens the item card.
+        # the bag it selects it, on a filled box it opens its equipment choice.
         other = next(e for e in session.read("bag()")["items"] if e["item"] != SHIRT)
         session.tap(bag_point(session, other["item"]), hold_ms=420)
         session.until("a slow tap to select an item of the bag", lambda: (session.read("bag()")["selected"] or {}).get("item")
                       == other["item"], 3)
         session.tap(torso(), hold_ms=420)
-        session.until("a slow tap on the shirt's box to open its item card", lambda: item_card(session)["open"], 3)
+        session.until("a slow tap on the shirt's box to open its equipment choice",
+                      lambda: equipment_of(session)["choice"]["slot"] == "torso", 3)
         if drag_ghost(session):
             raise Failure("a slow tap left an item lifted")
-        close_item_card(session)
+        session.tap(torso())
+        session.until("a tap on the shirt's box to close its choice", lambda: not equipment_of(session)["choice"]["open"], 3)
         results.append("on a tablet the bag opened beside the equipment window from its button; slow taps selected an "
-                       "item and opened the shirt's card; after a hold the shirt "
+                       "item and opened the shirt's equipment choice; after a hold the shirt "
                        "was dragged out of its box, unequipped, and back from the bag, equipped; a finger that moved "
                        "at once did neither")
         shown = []
