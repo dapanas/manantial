@@ -7838,13 +7838,40 @@ function localPlayerOnScreen() {
   return { left: from.x, top: from.y, right: to.x, bottom: to.y + 18 };   // the name: a small line under the feet
 }
 
+let announcementsBase = '';        // what the announcements' place was last worked out for
+let announcementPlacements = 0;      // how many times it was worked out (the test API counts them)
+
+/** What the announcements' place depends on, read without laying the page out: the screen, the chat window and
+ *  the chat log, the shortcut bar, the announcements and notices and cards shown, the party list, and where the
+ *  local player is on screen (to 8 CSS pixels). */
+function announcementsBaseNow() {
+  const me = world && world.localPlayer;
+  const dpr = window.devicePixelRatio || 1;
+  const at = me ? [Math.round(((me.px - camera.x) * zoom) / dpr / 8), Math.round(((me.py - camera.y) * zoom) / dpr / 8)] : [];
+  const cards = [...$('cards').children].filter((card) => !card.hidden).length;
+  return [innerWidth, innerHeight, $('chat').hidden, $('chat-log').childElementCount,
+    $('chat-history').childElementCount, $('shortcut-bar').hidden, $('announcements').childElementCount,
+    $('notices').childElementCount, cards, $('party-list').hidden, $('party-rows').childElementCount, zoom, ...at].join();
+}
+
 /** Puts the announcements over the highest of what lies at the bottom of the screen (the chat log with its lines,
- *  the chat window, the shortcut bar, the chat button), and keeps them off the local player, beside it where
- *  there is room (a phone held sideways), and under the HUD at the top: where they do not fit, the oldest make
- *  way for the newest. Every frame while one shows: what lies under them comes and goes. */
+ *  the chat window, the shortcut bar, the chat button), under the HUD and the notices and cards at the top, and
+ *  never over the local player: at full width where they clear it, else beside it where that leaves room (a phone
+ *  held sideways). The oldest that do not fit go out of sight, and so does the newest when even it does not fit:
+ *  they stay in the chat history, and a screen reader still reads them. Worked out again only when what it
+ *  depends on changes (announcementsBaseNow): first the one write that puts them back at full width, then every
+ *  reading, then the writes. */
 function placeAnnouncements() {
   const box = $('announcements');
-  if (!box.firstChild || $('game-screen').hidden) return;
+  if (!box.firstChild || $('game-screen').hidden) { announcementsBase = ''; return; }
+  const base = announcementsBaseNow();
+  if (base === announcementsBase) return;
+  announcementsBase = base;
+  announcementPlacements++;
+  const items = [...box.children];
+  box.style.right = '';
+  for (const item of items) item.classList.remove('out-of-room');
+  // Readings.
   let floor = innerHeight;
   for (const id of ['chat-log', 'chat', 'shortcut-bar', 'open-chat']) {
     const element = $(id);
@@ -7852,25 +7879,44 @@ function placeAnnouncements() {
     const r = element.getBoundingClientRect();
     if (r.height > 0) floor = Math.min(floor, r.top);
   }
-  box.style.bottom = `${Math.max(0, innerHeight - floor + ANNOUNCEMENT_GAP)}px`;
-  box.style.right = '';
   let ceiling = 0;
-  for (const id of ['player-card', 'coins', 'party-list', 'minimap']) {
-    const element = $(id);
-    if (!element.hidden) ceiling = Math.max(ceiling, element.getBoundingClientRect().bottom + ANNOUNCEMENT_GAP);
+  const above = ['player-card', 'coins', 'party-list', 'minimap'].map($)
+    .concat([...$('notices').children], [...$('cards').children]);
+  for (const element of above) {
+    if (element.hidden) continue;
+    const r = element.getBoundingClientRect();
+    if (r.height > 0) ceiling = Math.max(ceiling, r.bottom + ANNOUNCEMENT_GAP);
   }
   const me = localPlayerOnScreen();
-  const overPlayer = (r) => me && r.top < me.bottom + ANNOUNCEMENT_GAP && r.bottom > me.top - ANNOUNCEMENT_GAP
-    && r.left < me.right + ANNOUNCEMENT_GAP && r.right > me.left - ANNOUNCEMENT_GAP;
-  let r = box.getBoundingClientRect();
-  if (overPlayer(r) && me.left - ANNOUNCEMENT_GAP - r.left >= ANNOUNCEMENT_LEAST_WIDTH) {
-    box.style.right = `${innerWidth - (me.left - ANNOUNCEMENT_GAP)}px`;
-    r = box.getBoundingClientRect();
+  const gap = parseFloat(getComputedStyle(box).rowGap) || 0;
+  const whole = box.getBoundingClientRect();
+  const bottom = floor - ANNOUNCEMENT_GAP;
+  // How many of the newest fit between the ceiling and the floor, clear of the local player, from left to right.
+  const fitting = (heights, left, right) => {
+    let top = bottom;
+    let count = 0;
+    for (let i = heights.length - 1; i >= 0; i--) {
+      const next = top - heights[i] - (count ? gap : 0);
+      const overPlayer = me && next < me.bottom + ANNOUNCEMENT_GAP && bottom > me.top - ANNOUNCEMENT_GAP
+        && left < me.right + ANNOUNCEMENT_GAP && right > me.left - ANNOUNCEMENT_GAP;
+      if (next < ceiling || overPlayer) break;
+      top = next;
+      count++;
+    }
+    return count;
+  };
+  let shown = fitting(items.map((item) => item.getBoundingClientRect().height), whole.left, whole.right);
+  let right = '';
+  const besideRight = me ? me.left - ANNOUNCEMENT_GAP : 0;
+  if (shown < items.length && me && besideRight - whole.left >= ANNOUNCEMENT_LEAST_WIDTH) {
+    box.style.right = `${innerWidth - besideRight}px`;
+    const beside = fitting(items.map((item) => item.getBoundingClientRect().height), whole.left, besideRight);
+    if (beside > shown) { shown = beside; right = box.style.right; }
   }
-  while ((overPlayer(r) || r.top < ceiling) && box.children.length > 1) {
-    box.firstChild.remove();
-    r = box.getBoundingClientRect();
-  }
+  // Writes.
+  box.style.right = right;
+  box.style.bottom = `${Math.max(0, innerHeight - floor + ANNOUNCEMENT_GAP)}px`;
+  items.forEach((item, i) => item.classList.toggle('out-of-room', i < items.length - shown));
 }
 
 // --- chat ------------------------------------------------------------------------------------------------
@@ -10320,13 +10366,16 @@ window.webClient = {
    *  variable-length packet): lets a test show what only the server or an administrator can cause. */
   receivePacket: (name, values = {}, tail = null) => world.connection.receive(build(name, values, tail)),
   /** The announcements on screen right now, oldest first: their text and who announced them (null when
-   *  the server does not say), and the box each takes on screen (CSS pixels). The newest is the control
+   *  the server does not say), whether it shows (shown: false when there is no room for it; a screen reader still
+   *  reads it) and the box each takes on screen (CSS pixels). The newest is the control
    *  announcement; the box of them all is the control announcements. */
   announcements: () => [...document.querySelectorAll('#announcements .announcement')].map((e) => {
     const r = e.getBoundingClientRect();
     return { text: e.querySelector('.announcement-text').textContent, from: e.dataset.from || null,
-      box: { x: r.left, y: r.top, width: r.width, height: r.height } };
+      shown: !e.classList.contains('out-of-room'), box: { x: r.left, y: r.top, width: r.width, height: r.height } };
   }),
+  /** How many times the announcements' place was worked out since the page loaded. */
+  announcementPlacements: () => announcementPlacements,
   /** How the map is drawn: the real pixels of the drawing (width, height), the screen density it was made
    *  for, and the zoom. */
   view: () => ({ width: canvas.width, height: canvas.height, density: window.devicePixelRatio || 1, zoom }),
