@@ -9930,6 +9930,36 @@ window.webClient = {
    *  ('flight', 'bump', 'count', 'float', 'sparks', 'shake'), to ('bag', 'coins', 'button'), text (what floated),
    *  duration (ms), at (performance.now()), blocks (whether the layer they show in takes taps)}. */
   shopEffects: () => shopEffects.map((e) => ({ ...e })),
+  /** What the shop's answer shows over the screen now, each piece as it is drawn at `at` of its animation (0 its first
+   *  frame, 1 its last, 'now' as it is): {piece: item | coin | spark | float, x, y (its middle, CSS px), width,
+   *  height, onTop: whether nothing covers it there}. The animations are put back where they were. */
+  shopLayer: (at = 'now') => {
+    const layer = $('shop-effects');
+    const kind = (e) => e.dataset.piece || (e.classList.contains('shop-float') ? 'float'
+      : e.classList.contains('shop-spark') ? 'spark' : e.tagName === 'CANVAS' ? 'item' : 'coin');
+    const pieces = [];
+    const blocking = layer.style.pointerEvents;
+    layer.style.pointerEvents = 'auto';
+    for (const element of layer.children) {
+      const animation = element.getAnimations()[0];
+      const was = animation ? animation.currentTime : null;
+      if (animation && at !== 'now') {
+        const timing = animation.effect.getComputedTiming();
+        animation.currentTime = (timing.delay || 0) + Math.max(0, Math.min(timing.duration - 1, at * timing.duration));
+      }
+      const box = element.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      const held = element.style.pointerEvents;
+      element.style.pointerEvents = 'auto';
+      const top = document.elementFromPoint(x, y);
+      element.style.pointerEvents = held;
+      pieces.push({ piece: kind(element), x, y, width: box.width, height: box.height,
+        onTop: !!top && (top === element || element.contains(top)) });
+      if (animation && at !== 'now') animation.currentTime = was;
+    }
+    layer.style.pointerEvents = blocking;
+    return pieces;
+  },
   /** The chat: whether its window is open, who the next line goes to (null: everyone nearby; toParty: the party),
    *  the history of every tab (oldest first) and, while the window lists who is online, that list (in the order
    *  of onlinePlayer:N). kind: local, player, npc, whisper, whisperSent, party, announcement, messageOfTheDay,

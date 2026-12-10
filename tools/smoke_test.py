@@ -10103,6 +10103,90 @@ def step_shop_rows(session, args):
     return "; ".join(said)
 
 
+SHOP_LANDING_PX = 4      # how far from its goal's middle a flight of the shop's answer may end
+
+
+def shop_pieces(session, piece, at="now", timeout=2.0):
+    """The pieces of one kind the shop's answer shows (shopLayer), once there are some."""
+    return session.until("the shop's answer to show its %s" % piece, lambda: [
+        p for p in session.read("shopLayer(%s)" % json.dumps(at)) if p["piece"] == piece], timeout, step=0.02)
+
+
+def landed(session, pieces, goal, what):
+    """Each piece's last frame on the middle of `goal` (a controlBox), nothing over it there."""
+    middle = (goal["x"] + goal["width"] / 2, goal["y"] + goal["height"] / 2)
+    for p in pieces:
+        off = math.hypot(p["x"] - middle[0], p["y"] - middle[1])
+        if off > SHOP_LANDING_PX:
+            raise Failure("%s ends at (%.0f, %.0f), %.0f px from the middle of its goal (%.0f, %.0f)" % (
+                what, p["x"], p["y"], off, middle[0], middle[1]))
+        if not p["onTop"]:
+            raise Failure("%s ends under something at (%.0f, %.0f)" % (what, p["x"], p["y"]))
+
+
+def step_shop_answer_looks(session, args):
+    """The shop's answer as the eye sees it, the shop window opened as a player opens it: a purchase flies the
+    item's icon, whole (32 px), to the bag count and ends on its middle, over everything; coins fly from the coins to
+    the button; ten sparks burst; what was paid floats under the coins and shows, nothing over it; no notice of the
+    item gained repeats it. A sale flies a coin from the button to the coins, ending on their middle."""
+    keeper = find_being(session, args.shopkeeper)
+    items = shop_open(session, keeper)
+    shop = lambda: session.read("shop()") or {}
+    answer = lambda: shop().get("answer") or {}
+    usable = [i for i in range(len(items)) if items[i]["usable"]] or list(range(len(items)))
+    cheapest = min(usable, key=lambda i: items[i]["price"])
+    item = items[cheapest]
+    said = []
+    try:
+        shop_select(session, cheapest)
+        notices_before = len(session.read("notices()"))
+        session.tap_control("shopConfirm:0")
+        flying = shop_pieces(session, "item")
+        start = session.read("shopLayer(0)")
+        whole = [p for p in start if p["piece"] == "item"]
+        if any(abs(p["width"] - 32) > 1 for p in whole):
+            raise Failure("the bought item's icon starts %r px wide, not whole (32)" % [p["width"] for p in whole])
+        ends = [p for p in session.read("shopLayer(1)") if p["piece"] == "item"]
+        landed(session, ends, session.read("controlBox('shopBag')"), "the bought item's flight")
+        floats = shop_pieces(session, "float", timeout=1.0)
+        coins = session.read("controlBox('shopCoins')")
+        for f in floats:
+            if not f["onTop"]:
+                raise Failure("what was paid floats at (%.0f, %.0f) under something" % (f["x"], f["y"]))
+            if f["y"] < coins["y"] + coins["height"] / 2:
+                raise Failure("what was paid floats at %.0f, over the coins (%r), not under them" % (f["y"], coins))
+        paid_coins = [p for p in session.read("shopLayer('now')") if p["piece"] == "coin"]
+        if not paid_coins:
+            raise Failure("a purchase flew no coin from the coins to the button")
+        sparks = shop_pieces(session, "spark", timeout=1.5)
+        if len(sparks) < 10:
+            raise Failure("a purchase burst %d sparks, not ten" % len(sparks))
+        session.until("the purchase's answer", lambda: answer().get("kind") == "done", 6)
+        session.wait(1.0)
+        gained = [n for n in session.read("notices()")[notices_before:] if item["name"] in n]
+        if gained:
+            raise Failure("a purchase in the shop also said %r in a notice" % gained)
+        said.append("bought 1: %d icon(s) 32 px flew onto the bag count, %d coin(s) to the button, %d sparks, the price "
+                    "floated under the coins and showed, no notice" % (len(flying), len(paid_coins), len(sparks)))
+        session.until("the button plain again", lambda: not answer().get("kind"), 4)
+        # A sale: a coin from the button onto the coins.
+        session.tap_control("shopSellTab")
+        offers = session.until("the sell list", lambda: shop().get("mode") == "sell" and shop().get("items"), 6)
+        mine = next((i for i, o in enumerate(offers) if o["item"] == item["item"]), None)
+        if mine is None:
+            raise Failure("the sell list does not offer to buy back %s" % item["name"])
+        shop_select(session, mine, "sell")
+        session.tap_control("shopConfirm:0")
+        shop_pieces(session, "coin", timeout=3.0)
+        ends = [p for p in session.read("shopLayer(1)") if p["piece"] == "coin"]
+        landed(session, ends, session.read("controlBox('shopCoins')"), "the sale's coin")
+        session.until("the sale's answer", lambda: answer().get("kind") == "done", 6)
+        said.append("sold 1: %d coin(s) flew onto the coins" % len(ends))
+    finally:
+        shop_close(session)
+    return "; ".join(said)
+
+
 def step_shop_answer(session, args):
     """The shop answer, where the player looks: a purchase that went through turns the button green with what was
     bought, flies the item's icon to the bag count, which bumps and counts, floats the coins paid beside the
@@ -22626,6 +22710,7 @@ STEPS = [
     Step("shop", step_shop, "items", option="shopkeeper"),
     Step("shop rows", step_shop_rows, "items", option="shopkeeper"),
     Step("shop answer", step_shop_answer, "items sound", option="shopkeeper"),
+    Step("shop answer looks", step_shop_answer_looks, "items", option="shopkeeper"),
     Step("shop most", step_shop_most, "items", option="shopkeeper"),
     Step("item facts", step_item_facts, "items", option="shopkeeper"),
     Step("shortcut bar", step_shortcuts, "items keys", wants=("shopkeeper",)),
