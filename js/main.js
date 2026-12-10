@@ -2448,6 +2448,8 @@ function startTouchPinch() {
   // A finger that was guiding the character already asked for a walk: the character stops where its step ends.
   if (finger && finger.guiding && world) world.stop();
   finger = null;
+  // A ring open goes: laid out for the zoom it opened at, it would be worked out anew at every step of the pinch.
+  closeRing();
   hideHoverCard();
   startPinch('touch');
 }
@@ -4072,9 +4074,9 @@ function followFinger(now) {
     // Kept still on a being or a floor item: a hold, which opens its action ring when it is long enough.
     if (!far && finger.thing) {
       if (now - finger.t0 < HOLD_ON_MAP_MS) return;
-      finger.held = true;
-      holdOn(finger.thing, { x: finger.x0, y: finger.y0 });
-      return;
+      // Refused (a death, a dialog, its being gone): the finger is a plain one again, which guides or taps.
+      if (holdOn(finger.thing, { x: finger.x0, y: finger.y0 })) { finger.held = true; return; }
+      finger.thing = null;
     }
     if (!far && now - finger.t0 < HOLD_MS) return;
     finger.guiding = true;
@@ -4140,6 +4142,8 @@ function onTap(clientX, clientY, pointerType = 'touch') {
   }
   if (world && deadRefusal()) return;
   if (!world || !world.canAct()) return;
+  // A finger's tap on the map while an item or monster card shows only closes it, as a tap outside a ring does.
+  if (pointerType !== 'mouse' && closeLinkCard()) return;
   if (pointerType !== 'mouse') { pickByTouch(clientX, clientY); return; }
   const dpr = window.devicePixelRatio || 1;
   const minimum = (MIN_TOUCH_SIZE * dpr) / zoom;  // minimum side of anything tappable, in map pixels
@@ -4275,34 +4279,34 @@ function pickByTouch(clientX, clientY) {
   }
   const target = targetOfThing(thing);
   const at = { x: clientX, y: clientY };
-  if (target.kind === 'player') {
-    if (sameTarget(target, touchTarget())) openRing(target, null, at);
-    else pickTouchTarget(target);
-    return;
-  }
+  // A tap on the target (a player tapped before, a monster attacked, a floor item asked for) opens its ring: what a
+  // hold opens, without its wait.
+  if (target.kind !== 'me' && target.kind !== 'npc' && sameTarget(target, touchTarget())) { openRing(target, null, at); return; }
+  if (target.kind === 'player') { pickTouchTarget(target); return; }
   tapAction(target, at);
 }
 
-/** What one tap does to something of the map, as the Mana client's click: a monster is attacked (and becomes the
- *  target), an NPC talked to, a floor item picked up; the local player opens the me ring. */
+/** What one tap does to something of the map, as the Mana client's click: a monster is attacked, an NPC talked to,
+ *  a floor item picked up (the monster and the floor item become the target); the local player opens the me ring. */
 function tapAction(target, at) {
   touchMe = false;
   if (target.kind === 'me') { openRing(target, null, at); return; }
-  if (target.kind === 'floorItem') { touchItem = null; world.tapFloorItem(target.id); return; }
+  if (target.kind === 'floorItem') { world.tapFloorItem(target.id); pickTouchTarget(target); return; }
   if (target.kind === 'monster') world.selectTarget(target.being);
   world.tapBeing(target.being);
 }
 
-/** A hold on a being or a floor item: its action ring, the target now; what has a single thing to do (an NPC) does
- *  it, as a tap would. */
+/** A hold on a being or a floor item: its action ring, the target and whatever is under way left as they are (a
+ *  ring button acting on it changes them); what has a single thing to do (an NPC) does it, as a tap would. Whether
+ *  it opened the ring or acted. */
 function holdOn(target, at) {
-  if (!world || ringShown()) return;
-  if (deadRefusal() || !world.canAct()) return;
+  if (!world || ringShown()) return false;
+  if (deadRefusal() || !world.canAct()) return false;
   if (target.kind === 'floorItem' ? !world.floorItems.has(target.id)
-    : target.kind !== 'me' && (world.beings.get(target.id) !== target.being || target.being.dead)) return;
-  if (target.kind === 'npc') { tapAction(target, at); return; }
-  if (target.kind !== 'me') pickTouchTarget(target);
+    : target.kind !== 'me' && (world.beings.get(target.id) !== target.being || target.being.dead)) return false;
+  if (target.kind === 'npc') { tapAction(target, at); return true; }
   openRing(target, null, at);
+  return ringShown();
 }
 
 /** Makes something the target, as a first tap does. */
@@ -4393,21 +4397,32 @@ function ringClear(boxes) {
 }
 
 const tightRings = new Map();    // the tightest ellipses worked out, by what they were worked out for
+const TIGHT_RING_TRIES = 600;    // the most ellipses tried for one layout: past that, the plain ring
+let tightRingsWorked = 0;        // how many layouts were worked out (the test API's)
 
 /** The tightest ellipse that holds n buttons spaced evenly along it, inside widest x tallest: the one whose farthest
- *  button is nearest its middle, and of those the smallest. Boxes relative to its middle, or null. Worked out once
- *  for each count, size and screen (a ring that follows a walking target asks every frame). */
+ *  button is nearest its middle, and of those the smallest. Boxes relative to its middle, or null where none is
+ *  found within TIGHT_RING_TRIES. Worked out once for each count, size and screen, in whole pixels (a ring that
+ *  follows a walking target asks every frame). */
 function tightRing(n, size, least, widest, tallest) {
+  least = Math.ceil(least);
+  widest = Math.floor(widest);
+  tallest = Math.floor(tallest);
   const key = [n, size.width, size.height, least, widest, tallest].join('|');
   if (tightRings.has(key)) return tightRings.get(key);
+  tightRingsWorked++;
   let found = null;
-  for (let r = Math.max(56, least); r <= 400 && !found; r += 4) {
-    // Every ellipse whose larger radius is r, the rounder ones last.
+  let tries = 0;
+  const most = Math.min(400, Math.max(widest, tallest));
+  for (let r = Math.max(56, least); r <= most && !found && tries < TIGHT_RING_TRIES; r += 4) {
+    // Ellipses whose larger radius is r, in at most eight steps of the other, the rounder ones last.
     const pairs = [];
-    for (let other = least; other <= r; other += 4) pairs.push([r, other], [other, r]);
+    const step = Math.max(4, Math.ceil((r - least) / 8));
+    for (let other = least; other <= r; other += step) pairs.push([r, other], [other, r]);
     for (const [rx, ry] of pairs) {
-      if (rx > widest + 0.01 || ry > tallest + 0.01) continue;
+      if (rx > widest || ry > tallest) continue;
       for (const shift of [0, 0.5]) {
+        tries++;
         const boxes = alongEllipse(n, rx, ry, shift).map(([x, y]) => ({ x: x - size.width / 2, y: y - size.height / 2,
           width: size.width, height: size.height }));
         if (ringClear(boxes)) { found = boxes; break; }
@@ -4532,6 +4547,8 @@ function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false) 
   ring.replaceChildren(...buttons);
   Object.assign(actionRing, { open: true, target, mode, openedAt: performance.now(), centre: null, buttons, anchor: centreAt,
     tapPoint, windows: shownWindows(), placedAt: null,
+    // How far the target is drawn around its middle, taken once: its frames and a zoom would lay the ring out anew.
+    least: Math.ceil(targetReach(target)),
     readyAtOpen: buttons.every((b) => [...b.querySelectorAll('img')].every((img) => img.complete && img.naturalWidth > 0)) });
   ring.hidden = false;
   placeRing(true);
@@ -4571,7 +4588,7 @@ function placeRing(fresh = false) {
     if (!at) return;
     if (!fresh && actionRing.centre && Math.abs(at.x - actionRing.centre.x) < 0.5 && Math.abs(at.y - actionRing.centre.y) < 0.5) return;
     actionRing.centre = { x: at.x, y: at.y };
-    ({ boxes, centre } = ringAround(at, actionRing.buttons.length, size, targetReach(target)));
+    ({ boxes, centre } = ringAround(at, actionRing.buttons.length, size, actionRing.least));
   }
   actionRing.placedAt = centre;
   actionRing.buttons.forEach((button, i) => {
@@ -4604,7 +4621,7 @@ function pressRing(what) {
   if (target.kind === 'floorItem') {
     const item = world.floorItems.get(target.id);
     if (!item) return;
-    if (what === 'pickUp') world.tapFloorItem(target.id);
+    if (what === 'pickUp') { world.tapFloorItem(target.id); pickTouchTarget(target); }
     else if (what === 'look') openLinkCard(String(item.item));
     return;
   }
@@ -4613,7 +4630,7 @@ function pressRing(what) {
   if (!being || being.dead || being !== target.being) { showNotice(t('trade.notNear', { name: target.being.name || '' })); return; }
   if (what === 'attack') {
     if (being.type === 'player') { if (!world.attackPlayer(being)) showNotice(t('playerMenu.cannotAttack', { name: being.name })); }
-    else world.tapBeing(being);
+    else { world.selectTarget(being); world.tapBeing(being); }
   } else if (what === 'talk') world.tapBeing(being);
   else if (what === 'look') {
     if (being.type === 'player') openPlayerMenu(being);
@@ -10018,7 +10035,8 @@ window.webClient = {
       animated: !!first && getComputedStyle(first).animationName !== 'none',
       centre: actionRing.open ? actionRing.placedAt : null,
       targetPoint: actionRing.open ? actionRing.anchor || ringCentre(actionRing.target) : null,
-      readyAtOpen: actionRing.open ? actionRing.readyAtOpen : null, opening: first ? testOpening(first) : null };
+      readyAtOpen: actionRing.open ? actionRing.readyAtOpen : null, opening: first ? testOpening(first) : null,
+      layoutsWorked: tightRingsWorked };
   },
   /** Closes the action ring, as Escape would. */
   closeRing: () => closeRing(),
