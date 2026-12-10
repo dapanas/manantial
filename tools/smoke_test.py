@@ -23843,6 +23843,25 @@ def switch_setting(session, control, name, on):
     session.frames(3)
 
 
+def sky_screenshots(session, args, name):
+    """With --screenshots: the screen now on a phone, a phone held sideways and a computer, as NAME-*.png."""
+    if not args.screenshots:
+        return
+    args.screenshots.mkdir(parents=True, exist_ok=True)
+    session.screenshot(args.screenshots / ("%s-phone.png" % name))
+    try:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **SIDEWAYS)
+        session.until("the screen sideways", lambda: session.js("innerWidth") == SIDEWAYS["width"], 3)
+        session.frames(5)
+        session.screenshot(args.screenshots / ("%s-sideways.png" % name))
+        session.desktop(True)
+        session.frames(5)
+        session.screenshot(args.screenshots / ("%s-computer.png" % name))
+    finally:
+        session.desktop(False)
+        session.frames(5)
+
+
 def step_night(session, args):
     """The night: the map darkens by the game clock read in the game's time zone, day before the dusk, easing
     into full night over the twilight and out of it before the dawn; the minimap and the enlarged minimap darken
@@ -23892,13 +23911,14 @@ def step_night(session, args):
         session.wait(0.4)
         night = {"map": brightness(session, ground), "minimap": box_brightness(session, "minimap")}
         n = night_of(session)
+        sky_screenshots(session, args, "night")
         for where in ("map", "minimap"):
             if night[where] > day[where] * 0.85:
                 raise Failure("the %s is not darker at night: %.0f by day, %.0f by night" % (where, day[where], night[where]))
         if abs(n["minimapAmount"] - n["amount"]) > 1e-6:
             raise Failure("the minimap drew the night at %.3f, the map at %.3f" % (n["minimapAmount"], n["amount"]))
         session.tap_control("minimap")
-        session.until("the enlarged minimap", lambda: window_open(session, "minimap"), 4)
+        session.until("the enlarged minimap", lambda: session.read("minimap()")["large"], 3)
         session.wait(0.4)
         if abs(night_of(session)["largeMinimapAmount"] - n["amount"]) > 1e-6:
             raise Failure("the enlarged minimap drew the night at %r" % night_of(session)["largeMinimapAmount"])
@@ -23907,7 +23927,7 @@ def step_night(session, args):
         session.wait(0.4)
         large_day = box_brightness(session, "minimapMap", 0.2, 0.2)
         session.tap_control("closeMinimap")
-        session.until("the enlarged minimap to close", lambda: not window_open(session, "minimap"), 3)
+        session.until("the enlarged minimap to close", lambda: not session.read("minimap()")["large"], 3)
         if large_night > large_day * 0.85:
             raise Failure("the enlarged minimap is not darker at night: %.0f by day, %.0f by night" % (large_day, large_night))
         result.append("brightness by day and night: map %.0f/%.0f, minimap %.0f/%.0f, enlarged minimap %.0f/%.0f" % (
@@ -23939,6 +23959,8 @@ def step_night(session, args):
     finally:
         reduced_motion(session, False)
         set_clock(session, "12:00")
+        if session.read("minimap()")["large"]:
+            session.tap_control("closeMinimap")
     if session.read("errors()"):
         raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
     return "; ".join(result)
@@ -23982,6 +24004,7 @@ def step_map_lights(session, args):
         if set(lit) != set(wanted) - {middle(21, 18)}:
             raise Failure("at night the lights drawn are %r: all in view, not the far one" % sorted(lit))
         night = (brightness(session, lit_point), brightness(session, dark_point))
+        sky_screenshots(session, args, "map-lights")
         if abs(day[0] - day[1]) > 0.05 * day[0] or night[0] < night[1] * 1.15:
             raise Failure("brightness at a light and away from it: %.0f and %.0f by day, %.0f and %.0f by night" % (
                 day[0], day[1], night[0], night[1]))
@@ -24014,9 +24037,11 @@ def step_map_lights(session, args):
             raise Failure("under reduced motion a light still flickers")
         result.append("the torch and the second lamp flicker, the others are steady, none under reduced motion; the "
                       "faint one at %.2f" % samples[0][middle(18, 12)]["power"])
-        switch_setting(session, "settingNight", "night", False)
+        # The switch itself is the night step's: on a map only drawn the HUD's me ring is not the player's.
+        session.js("window.webClient.setSetting('night', false)")
+        session.frames(3)
         off = night_of(session)
-        switch_setting(session, "settingNight", "night", True)
+        session.js("window.webClient.setSetting('night', true)")
         if off["lit"] or off["amount"]:
             raise Failure("with the night off, %d lights were drawn" % len(off["lit"]))
     finally:
@@ -24129,6 +24154,8 @@ def step_weather(session, args):
                 raise Failure("%s: %d drops falling" % (label, w["drops"]))
             drops[label] = w["drops"]
             looks[label] = brightness(session, ground, 40)
+            if label in ("heavy rain", "fog"):
+                sky_screenshots(session, args, "weather-" + label.replace(" ", "-"))
         if not drops["heavy rain"] > drops["rain"] * 1.5:
             raise Failure("heavy rain falls with %d drops, rain with %d" % (drops["heavy rain"], drops["rain"]))
         if not looks["heavy rain"] < looks["rain"] < clear:
@@ -24217,29 +24244,37 @@ def step_night_cost(session, args):
     bits = w["bits"]
     mask = lambda value: feed(session, "SMSG_MAP_MASK", {"mask": value, "unused": 0})
     costs = {}
+    heavy = 1 | bits["heavyRain"] | bits["fog"]
+
+    def measure(label, time_of_day, value):
+        set_clock(session, time_of_day)
+        mask(value)
+        session.wait(3.0)                # the weather eases in over 2.5 s
+        runs = []
+        for _ in range(3):
+            frame = frame_cost(session, 1.2)[0]
+            runs.append((frame, night_of(session)["ms"], weather_of(session)["ms"], len(night_of(session)["lit"])))
+        costs[label] = sorted(runs)[1]
+
     try:
+        session.js("window.webClient.setWeather(null)")
+        played = session.read("state()")["map"]
+        for label, time_of_day, value in (("day", "12:00", 1), ("night", "19:00", 1), ("night, heavy rain and fog", "19:00", heavy),
+                                          ("day, heavy rain and fog", "12:00", heavy)):
+            measure("%s: %s" % (played, label), time_of_day, value)
+        mask(1)
         if view_map(session, LIGHTS_MAP, LIGHTS_AT) != LIGHTS_MAP:
             raise Failure("the client did not draw %s" % LIGHTS_MAP)
-        session.js("window.webClient.setWeather(null)")
-        for label, time_of_day, value in (("day", "12:00", 1), ("night", "19:00", 1),
-                                          ("night, heavy rain and fog", "19:00", 1 | bits["heavyRain"] | bits["fog"]),
-                                          ("day, heavy rain and fog", "12:00", 1 | bits["heavyRain"] | bits["fog"])):
-            set_clock(session, time_of_day)
-            mask(value)
-            session.wait(3.0)                # the weather eases in over 2.5 s
-            runs = []
-            for _ in range(3):
-                frame = frame_cost(session, 1.2)[0]
-                runs.append((frame, night_of(session)["ms"], weather_of(session)["ms"]))
-            runs.sort()
-            costs[label] = runs[1]
+        for label, time_of_day, value in (("day", "12:00", 1), ("night", "19:00", 1), ("night, heavy rain and fog", "19:00", heavy)):
+            measure("%s: %s" % (LIGHTS_MAP, label), time_of_day, value)
     finally:
         mask(1)
         session.js("window.webClient.setWeather('none')")
         set_clock(session, "12:00")
         view_map(session, None)
-    report = "; ".join("%s %.2f ms (night %.2f, weather %.2f)" % (label, *c) for label, c in costs.items())
-    added = costs["night, heavy rain and fog"][1] + costs["night, heavy rain and fog"][2]
+    report = "; ".join("%s %.2f ms (night %.2f with %d lights, weather %.2f)" % (label, c[0], c[1], c[3], c[2])
+                       for label, c in costs.items())
+    added = max(c[1] + c[2] for c in costs.values())
     if added > NIGHT_BUDGET_MS:
         raise Failure("the night and the weather take %.2f ms a frame, over the budget of %.1f: %s" % (added, NIGHT_BUDGET_MS, report))
     return "a phone's screen: " + report
