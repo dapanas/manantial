@@ -6594,7 +6594,6 @@ function drawShop(change = null) {
   if (!shop) {
     if (!box.hidden) { box.hidden = true; updateButtons(); }
     endShopAnswer();
-    $('shop-said').textContent = $('shop-said-now').textContent = '';
     shopRows = { signature: null, rows: new Map() };
     $('shop-effects').replaceChildren();
     return;
@@ -6846,14 +6845,19 @@ function showShopAnswer(answer) {
   // A screen reader is told: politely when it went through, at once when refused.
   $('shop-said').textContent = shopAnswer.kind === 'done' ? shopAnswer.text : '';
   $('shop-said-now').textContent = shopAnswer.kind === 'refused' ? shopAnswer.text : '';
-  shopAnswerTimer = setTimeout(() => { shopAnswer = null; if (world?.shop) drawShop(); },
-    answer.done ? SHOP_DONE_MS : SHOP_REFUSED_MS);
+  shopAnswerTimer = setTimeout(() => {
+    endShopAnswer();
+    if (world?.shop) drawShop();
+  }, answer.done ? SHOP_DONE_MS : SHOP_REFUSED_MS);
 }
 
+/** The shop answer goes: the button plain again, no shake owed, and the screen reader's regions emptied, so that
+ *  the next answer (run in another task: a press, the server's answer) is a new text there, the same words too. */
 function endShopAnswer() {
   clearTimeout(shopAnswerTimer);
   shopAnswer = null;
   shopShake = false;
+  $('shop-said').textContent = $('shop-said-now').textContent = '';
 }
 
 /** Shakes the button once (a refusal), recording what it says meanwhile for the test API. */
