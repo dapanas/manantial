@@ -11663,11 +11663,22 @@ def step_equipment_window(session, args):
 
 # --- differences: the equipment choice and the item tip --------------------------------------------------------
 
+DIFFERENCE_DESCRIPTION = "A dagger fed a description of its own."
 DIFFERENCE_SHIELD = 602      # the base data's Wooden Shield: fed to the inventory, worn, the shield no world lends
 DIFFERENCE_SLOT = 470        # the inventory slot it is fed in (beyond the real ones and the shop's fed cases)
+# Items fed for the necklace's box, with facts of their own: a necklace worn (Cotton Shorts' id, worn at the
+# necklace's position), a candidate for the necklace or the second ring at once (0x88, Yeti Mask's id) with values
+# in percent and one that is no number, another candidate that differs only by that one, and a second ring worn
+# (Boots' id). (slot, item, positions, worn, facts, weight)
+ACCESSORY_FED = {
+    "necklace": (471, 586, 0x08, True, [["defense", "3"], ["dex", "+2"]], 5),
+    "either": (472, 4027, 0x88, False, [["maxhp", "50"], ["atkspeed", "10%"], ["dex", "-33%"]], 10),
+    "unclear": (473, 735, 0x08, False, [["defense", "3"], ["dex", "+2"], ["flee", "fast"]], 5),
+    "ring2": (474, 528, 0x80, True, [], 0),
+}
 # The item facts and weights the step gives the lent weapons and the fed shield, so that every difference is known.
 DIFFERENCE_FACTS = {
-    "oneHanded": {"facts": [["attack", "15"], ["dex", "+2"]], "weight": 40},
+    "oneHanded": {"facts": [["attack", "15"], ["dex", "+2"], ["level", "1"], ["req-str", "3"]], "weight": 40},
     "twoHanded": {"facts": [["attack", "20"], ["mattack", "-2"], ["attack-range", "5"]], "weight": 20},
     "shield": {"facts": [["defense", "7"], ["agi", "-1"]], "weight": 60},
 }
@@ -11708,13 +11719,22 @@ DIFFERENCE_CONTRAST = r"""(() => {
 
 def expected_differences(session, pairs):
     """The differences the client must show for [(fact, signed difference)], in that order: each with whether it
-    is better (more of a fact, less weight) and its text, ▲ or ▼ before the fact's own text with its sign."""
+    is better (more of a fact, less weight) and its text, ▲ or ▼ before the fact's own text with its sign; a fact
+    ending in % is a difference in percent, its own unit; (fact, "raw") a value that is no number, shown as it is,
+    neither better nor worse."""
     shown = []
     for fact, difference in pairs:
-        better = difference < 0 if fact == "weight" else difference > 0
-        key = "item.weight" if fact == "weight" else "item.fact." + fact
-        text = session.read("text(%s, %s)" % (json.dumps(key), json.dumps({"value": "%+d" % difference})))
-        shown.append({"fact": fact, "difference": difference, "better": better, "text": ("▲ " if better else "▼ ") + text})
+        unit = "%" if fact.endswith("%") else ""
+        name = fact.rstrip("%")
+        key = "item.weight" if name == "weight" else "item.fact." + name
+        if isinstance(difference, str):
+            text = session.read("text(%s, %s)" % (json.dumps(key), json.dumps({"value": difference})))
+            shown.append({"fact": name, "unit": "", "difference": None, "better": None, "text": text})
+            continue
+        better = difference < 0 if name == "weight" else difference > 0
+        text = session.read("text(%s, %s)" % (json.dumps(key), json.dumps({"value": "%+d%s" % (difference, unit)})))
+        shown.append({"fact": name, "unit": unit, "difference": difference, "better": better,
+                      "text": ("▲ " if better else "▼ ") + text})
     return shown
 
 
@@ -11727,18 +11747,20 @@ def choice_row(choice, item):
 
 
 def differences_of(row):
-    return [{key: d[key] for key in ("fact", "difference", "better", "text")} for d in row["differences"]]
+    return [{key: d.get(key) for key in ("fact", "unit", "difference", "better", "text")} for d in row["differences"]]
 
 
 def says_differences(session, row, what):
     """The row's accessible name holds its name and each difference in words (better or worse), and each
     difference's text its ▲ or ▼ and its sign: none of it is told by color alone."""
     for d in row["differences"]:
-        if not d["text"].startswith("▲ " if d["better"] else "▼ ") or ("%+d" % d["difference"]) not in d["text"]:
-            raise Failure("%s: the difference %r does not say ▲ or ▼ and its sign" % (what, d))
-        plain = d["text"][2:]
-        said = session.read("text(%s, %s)" % (json.dumps("equipment.better" if d["better"] else "equipment.worse"),
-                                              json.dumps({"difference": plain})))
+        if d["better"] is None:
+            plain, key = d["text"], "equipment.changes"
+        else:
+            if not d["text"].startswith("▲ " if d["better"] else "▼ ") or ("%+d" % d["difference"]) not in d["text"]:
+                raise Failure("%s: the difference %r does not say ▲ or ▼ and its sign" % (what, d))
+            plain, key = d["text"][2:], "equipment.better" if d["better"] else "equipment.worse"
+        said = session.read("text(%s, %s)" % (json.dumps(key), json.dumps({"difference": plain})))
         if said not in row["label"]:
             raise Failure("%s: the row's accessible name %r does not say %r" % (what, row["label"], said))
     if row["name"] not in row["label"]:
@@ -11783,6 +11805,39 @@ def choice_fits(session, what):
     equipment_fits(session, what)
 
 
+def fed_accessory(session, key):
+    """Feeds an item of ACCESSORY_FED to the inventory with its facts, worn if it is."""
+    slot, item, positions, worn, facts, weight = ACCESSORY_FED[key]
+    session.read("setItemFacts(%d, %s)" % (item, json.dumps({"facts": facts, "weight": weight})))
+    feed(session, "SMSG_PLAYER_INVENTORY_ADD", {"ioff2": slot, "name id": item, "amount": 1, "epos": positions, "identify": 1})
+    session.until("item %d fed" % item, lambda: any(e["slot"] == slot for e in session.read("inventory()")), 3)
+    if worn:
+        feed(session, "SMSG_PLAYER_EQUIP", {"ioff2": slot, "epos": positions, "ok": 1})
+        session.until("item %d worn" % item, lambda: any(e["slot"] == slot and e["equipped"] for e in session.read("inventory()")), 3)
+
+
+def unfeed_accessories(session):
+    """Takes the items of ACCESSORY_FED out of the inventory, and their facts back to the data's."""
+    held = {e["slot"] for e in session.read("inventory()")}
+    for slot, item, _, _, _, _ in ACCESSORY_FED.values():
+        if slot in held:
+            feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": slot, "amount": 1})
+        session.read("setItemFacts(%d, null)" % item)
+
+
+def accessory_row(session, key):
+    """The row of an item of ACCESSORY_FED in the necklace's choice, opened anew."""
+    if equipment_of(session)["choice"]["open"]:
+        session.tap_control("equipmentBox:%d" % EQUIPMENT_BOXES.index(equipment_of(session)["choice"]["slot"]))
+        session.until("the choice closed", lambda: not equipment_of(session)["choice"]["open"], 3)
+    choice = open_choice(session, "necklace")
+    slot = ACCESSORY_FED[key][0]
+    row = next((r for r in choice["items"] if r["inventorySlot"] == slot), None)
+    if row is None:
+        raise Failure("the necklace's choice does not list the fed item at slot %d: %r" % (slot, choice["items"]))
+    return row
+
+
 def item_tip(session):
     return session.read("itemTip()")
 
@@ -11810,6 +11865,7 @@ def step_equipment_differences(session, args):
     try:
         for item, given in fed.items():
             session.read("setItemFacts(%d, %s)" % (item, json.dumps(given)))
+        session.js("window.webClient.setItemText(%d, {description: %s})" % (dagger, json.dumps(DIFFERENCE_DESCRIPTION)))
         open_equipment(session)
 
         # Nothing worn: each weapon against nothing, in the inventory's order.
@@ -11884,10 +11940,14 @@ def step_equipment_differences(session, args):
         shield_name = box(session, "shield")["name"]
         choice = open_choice(session, "weapon")
         first = choice["items"][0]
-        own = [session.read("text('item.fact.attack', {value: '+15'})"), session.read("text('item.fact.dex', {value: '+2'})"),
-               session.read("text('item.weight', {value: 40})")]
-        if not first["equipped"] or first["item"] != dagger or first["facts"] != own or first["differences"]:
-            raise Failure("the weapon's choice lists first %r, not the dagger equipped with %r" % (first, own))
+        # Everything its item card showed: its description and all its facts (what it needs, its effect, its weight).
+        own = session.read("itemFacts(%d)" % dagger)
+        if not first["equipped"] or first["item"] != dagger or first["facts"] != own or first["differences"] \
+                or first["description"] != DIFFERENCE_DESCRIPTION:
+            raise Failure("the weapon's choice lists first %r, not the dagger equipped with %r and its description" % (first, own))
+        for needs in (session.read("text('item.fact.level', {value: '1'})"), session.read("text('item.fact.req-str', {value: '3'})")):
+            if needs not in own:
+                raise Failure("the dagger's facts %r do not say %r" % (own, needs))
         if session.read("text('bag.equipped')") not in first["label"]:
             raise Failure("the equipped row's accessible name %r does not say it is equipped" % first["label"])
         index, row = choice_row(choice, bow)
@@ -11905,6 +11965,38 @@ def step_equipment_differences(session, args):
         choice = open_choice(session, "shield")
         if [(r["item"], r["equipped"]) for r in choice["items"]] != [(DIFFERENCE_SHIELD, True)] or not choice["none"]:
             raise Failure("the shield's choice is %r, not the shield worn and a line that nothing else goes there" % choice)
+        session.tap_control("equipmentBox:%d" % EQUIPMENT_BOXES.index("shield"))
+        session.until("the shield's choice closed", lambda: not equipment_of(session)["choice"]["open"], 3)
+
+        # The necklace or the second ring at once (0x88), as the server places it: with only the necklace worn it
+        # goes in the second ring's place and takes nothing off; with a second ring worn too, in the necklace's,
+        # and takes the necklace off. Percent values compared as their own unit; a value that is no number shown
+        # as it is, and a row that differs only by one never says it changes nothing.
+        for key in ("necklace", "either", "unclear"):
+            fed_accessory(session, key)
+        row = accessory_row(session, "either")
+        pairs = [("atkspeed%", 10), ("maxhp", 50), ("dex%", -33), ("weight", 10)]
+        if differences_of(row) != expected_differences(session, pairs) or row["also"]:
+            raise Failure("for the necklace or the second ring, with only a necklace worn, %r, not %r against nothing"
+                          % (differences_of(row), expected_differences(session, pairs)))
+        says_differences(session, row, "the necklace or the second ring")
+        unclear = accessory_row(session, "unclear")
+        pairs = [("flee", "fast")]
+        if differences_of(unclear) != expected_differences(session, pairs) \
+                or session.read("text('equipment.noDifference')") in unclear["label"]:
+            raise Failure("a necklace that differs by a value that is no number shows %r (%r), not %r"
+                          % (differences_of(unclear), unclear["label"], expected_differences(session, pairs)))
+        says_differences(session, unclear, "a value that is no number")
+        fed_accessory(session, "ring2")
+        row = accessory_row(session, "either")
+        pairs = [("atkspeed%", 10), ("defense", -3), ("maxhp", 50), ("dex", -2), ("dex%", -33), ("weight", 5)]
+        if differences_of(row) != expected_differences(session, pairs) or row["also"]:
+            raise Failure("for the necklace or the second ring, with a second ring worn too, %r, not %r against the necklace"
+                          % (differences_of(row), expected_differences(session, pairs)))
+        unfeed_accessories(session)
+        results.append("for the necklace or the second ring: against nothing with only a necklace worn, against the "
+                       "necklace with a second ring too; percent apart (%s); a value that is no number shown as %r"
+                       % (", ".join(d["text"] for d in differences_of(row) if d["unit"]), unclear["differences"][0]["text"]))
 
         # A level the character does not have: dimmed, with it, and no Put on.
         level = session.read("player()")["level"]
@@ -12011,8 +12103,10 @@ def step_equipment_differences(session, args):
     finally:
         if shield_fed:
             feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": DIFFERENCE_SLOT, "amount": 1})
+        unfeed_accessories(session)
         for item in fed:
             session.read("setItemFacts(%d, null)" % item)
+        session.js("window.webClient.setItemText(%d, null)" % dagger)
         close_bag(session)
         close_equipment(session)
     undress(session, args, items)
@@ -17654,6 +17748,15 @@ def step_screen_edges(session, args):
         session.js("window.webClient.setThemeVariable('--page-background', null), true")
     if session.js(EDGE_PAGE)["themeColorComputed"] != page["themeColorComputed"]:
         raise Failure("the theme color did not come back with the theme's background")
+    # A game file's themeColor that is no color: the page's background, never the text's color a probe inherits.
+    try:
+        for given, wanted in (("not a colour", page["pageBackground"]), ("#123456", "#123456")):
+            session.js("window.webClient.useThemeColor(%s), true" % json.dumps(given))
+            got = session.js(EDGE_PAGE)["themeColor"]
+            if got != wanted:
+                raise Failure("with a game's themeColor %r the theme color is %r, not %r" % (given, got, wanted))
+    finally:
+        session.js("window.webClient.useThemeColor(null), true")
     upright = {"top": 47, "bottom": 34}
     sideways = {"left": 47, "right": 47, "bottom": 21}
     try:
