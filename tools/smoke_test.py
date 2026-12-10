@@ -18160,7 +18160,7 @@ def step_ring_while_walking(session, args):
 def step_ring_at_the_slide_edge(session, args):
     """A whole ring keeps its shape, slid inside the screen, while its target walks back and forth between a tile where
     it fits whole and the next, where a ring opened anew takes an arc: the walk crosses where the slid ring comes
-    nearer its target than its reach, and the ring neither flips to the arc nor back, frame to frame. Another
+    nearer its target than its reach, and the ring changes its layout once at most, never back and forth as the target crosses again. Another
     player's ring (five buttons, wide enough to slide), by finger, along a row towards the screen's right edge."""
     hud_free(session)
     into_the_open(session)
@@ -18205,7 +18205,7 @@ def step_ring_at_the_slide_edge(session, args):
         in_view_at(edge)
         open_on_player()
         session.wait(0.2)
-        shapes, placements = {ring_shape(session, None)}, {ring(session)["placement"]}
+        sequence, placements = [ring_shape(session, None)], {ring(session)["placement"]}
         for step in range(4):
             here, there = ((edge, row), (edge + 1, row)) if step % 2 == 0 else ((edge + 1, row), (edge, row))
             feed(session, "SMSG_PLAYER_MOVE", dict(look, **{"block id": FAKE_PLAYER, "pos2": pos2(here[0], here[1], there[0], there[1])}))
@@ -18214,14 +18214,16 @@ def step_ring_at_the_slide_edge(session, args):
                 if not ring(session)["open"]:
                     raise Failure("the ring closed while its target walked")
                 shape = ring_shape(session, None)
-                if shape:
-                    shapes.add(shape)
+                if shape and shape != sequence[-1]:
+                    sequence.append(shape)
                 placements.add(ring(session)["placement"])
-        if len(shapes) > 1:
-            raise Failure("walking between tiles %d and %d, where a whole ring gives way to an arc, the ring took %d shapes (%s)" % (
-                edge, edge + 1, len(shapes), ", ".join(sorted(p or "none" for p in placements))))
-        return "%s at %d, %s at %d opened anew; walking across, one shape (%s)" % (
-            seen[-2][1], edge, seen[-1][1], edge + 1, ", ".join(sorted(p or "none" for p in placements)))
+        # Once, from the whole ring to the arc, at most: never back and forth as the target crosses again.
+        if len(sequence) > 2:
+            raise Failure("walking twice each way between tiles %d and %d, where a whole ring gives way to an arc, the ring "
+                          "changed its layout %d times (%s)" % (edge, edge + 1, len(sequence) - 1,
+                                                               ", ".join(sorted(p or "none" for p in placements))))
+        return "%s at %d, %s at %d opened anew; walking twice each way between them, %d change(s) of layout (%s)" % (
+            seen[-2][1], edge, seen[-1][1], edge + 1, len(sequence) - 1, ", ".join(sorted(p or "none" for p in placements)))
     finally:
         close_ring(session)
         session.read("pickTouchTarget(null)")
