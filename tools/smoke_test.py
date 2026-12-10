@@ -8966,8 +8966,12 @@ def delete_characters_now(url, user, password, only=None):
 
 
 def step_character_creation(session, args):
-    """An account without a character gets the character creation screen: the look follows the controls, a
-    name that is taken is refused on the screen, and the character enters the game looking as chosen."""
+    """An account without a character gets the character creation screen: its preview (a big view and four
+    direction views, whole and at whole pixels, pinned on a phone and beside the choices on a wide screen; a
+    direction view tapped turns the big view; Walk plays the walk in place, off under reduced motion), its hair
+    style samples and hair color swatches (named, one chosen, by finger and by keyboard), Surprise me and the name
+    hint, with "Create and enter" only for a name the server can take. The look follows the controls, a name
+    that is taken is refused on the screen, and the character enters the game looking as chosen."""
     if not args.creation_user:
         raise Skip("no account without a character given (--creation-user)")
     if "SMOKE_CREATION_PASSWORD" not in os.environ:
@@ -8994,12 +8998,254 @@ def step_character_creation(session, args):
     return result + "; the account is left without a character"
 
 
+def creation_box_inside(inner, outer):
+    return (inner["x"] >= outer["x"] - 0.5 and inner["y"] >= outer["y"] - 0.5
+            and inner["x"] + inner["width"] <= outer["x"] + outer["width"] + 0.5
+            and inner["y"] + inner["height"] <= outer["y"] + outer["height"] + 0.5)
+
+
+def creation_views_drawn(other, label):
+    """The big view and the four direction views: each drawn, whole, inside the preview and at a whole number of
+    the screen's pixels per pixel of the sprite; the big one larger. Returns the scales."""
+    views = other.until("%s: every view of the preview drawn" % label, lambda: (lambda v: v["big"]["checksum"] and len(
+        v["directions"]) == 4 and all(d["checksum"] for d in v["directions"]) and v)(creation(other)["views"]), 10)
+    if [d["direction"] for d in views["directions"]] != ["down", "left", "up", "right"]:
+        raise Failure("%s: the direction views face %r" % (label, [d["direction"] for d in views["directions"]]))
+    for what, view in [("the big view", views["big"])] + [("the %s view" % d["direction"], d) for d in views["directions"]]:
+        if view.get("clipped") is None:
+            raise Failure("the test API's characterCreation() does not say whether %s is clipped" % what)
+        if view["clipped"]:
+            raise Failure("%s: %s is cut at its edges (its drawing from row %r of %r)" % (label, what, view["top"], view["height"]))
+        if not view["inCard"]:
+            raise Failure("%s: %s goes past the preview" % (label, what))
+        if abs(view["scale"] - round(view["scale"])) > 0.01 or round(view["scale"]) < 1:
+            raise Failure("%s: %s takes %.2f of the screen's pixels per pixel of the sprite, not a whole number"
+                          % (label, what, view["scale"]))
+    small = max(d["scale"] for d in views["directions"])
+    if views["big"]["scale"] <= small:
+        raise Failure("%s: the big view (%.0f) is not larger than the direction views (%.0f)" % (label, views["big"]["scale"], small))
+    return views["big"]["scale"], small
+
+
+def creation_preview_holds(other, label):
+    """The views whole; on a narrow phone the preview pinned at the top while the choices scroll under it, on a
+    wide screen the preview on the left and the choices on the right, the preview staying in view."""
+    big, small = creation_views_drawn(other, label)
+    state = creation(other)
+    layout = state["layout"]
+    screen = {"x": 0, "y": 0, "width": other.js("innerWidth"), "height": other.js("innerHeight")}
+    if layout["wide"] != (label != "phone"):
+        raise Failure("%s: the screen has the %s layout" % (label, "wide" if layout["wide"] else "narrow"))
+    for part in ("stage", "choices", "actions"):
+        box = layout[part]
+        if box["x"] < -0.5 or box["x"] + box["width"] > screen["width"] + 0.5:
+            raise Failure("%s: the %s goes past the screen's sides: %r" % (label, part, box))
+    if layout["wide"] and layout["stage"]["x"] + layout["stage"]["width"] > layout["choices"]["x"] + 0.5:
+        raise Failure("%s: the preview is not on the left of the choices: %r and %r" % (label, layout["stage"], layout["choices"]))
+    if not layout["wide"] and layout["stage"]["y"] + layout["stage"]["height"] > layout["choices"]["y"] + 0.5:
+        raise Failure("%s: the preview is not over the choices: %r and %r" % (label, layout["stage"], layout["choices"]))
+    if not creation_box_inside(layout["stage"], screen):
+        raise Failure("%s: the preview does not fit the screen: %r" % (label, layout["stage"]))
+    # Scrolled to the end: the preview stays in view, the choices moved under it, Create in view.
+    scrolled = other.read("scrollCreation(100000)")
+    other.frames(2)
+    after = creation(other)["layout"]
+    try:
+        if scrolled > 0:
+            if not creation_box_inside(after["stage"], screen):
+                raise Failure("%s: scrolled by %d px, the preview left the screen: %r" % (label, scrolled, after["stage"]))
+            if after["choices"]["y"] >= layout["choices"]["y"] - 0.5:
+                raise Failure("%s: scrolled by %d px, the choices did not move" % (label, scrolled))
+        if not creation_box_inside(other.read("controlBox('creationCreate')") or {"x": -1, "y": -1, "width": 0, "height": 0}, screen):
+            raise Failure("%s: \"Create and enter\" is not on the screen once scrolled down" % label)
+    finally:
+        other.read("scrollCreation(0)")
+    return "%s: views whole at %.0f and %.0f screen pixels per sprite pixel, %s%s" % (
+        label, big, small, "preview beside the choices" if layout["wide"] else "preview over the choices",
+        ", pinned through %d px of scrolling" % scrolled if scrolled > 0 else "")
+
+
+def creation_checksums(other, seconds=1.0):
+    """The big view's checksums over a while."""
+    seen = set()
+    for _ in range(int(seconds * 10)):
+        seen.add(creation(other)["views"]["big"]["checksum"])
+        other.wait(0.1)
+    return seen
+
+
+def creation_walk_holds(other):
+    """Under reduced motion Walk starts off and the views stand still; Walk on plays the walk in place."""
+    state = creation(other)
+    if state["walking"]:
+        raise Failure("under reduced motion Walk starts on")
+    if len(creation_checksums(other)) > 1:
+        raise Failure("with Walk off the big view still moves")
+    other.cdp.call("Emulation.setEmulatedMedia", features=[])
+    other.tap_control("creationWalk")
+    other.until("Walk on", lambda: creation(other)["walking"], 3)
+    if creation(other)["walkPressed"] is not True:
+        raise Failure("Walk is on but its button does not say it is pressed")
+    if len(creation_checksums(other)) < 3:
+        raise Failure("with Walk on the big view does not move")
+    return "Walk off under reduced motion, on it walks in place"
+
+
+def creation_directions_hold(other):
+    """A direction view tapped turns the big view that way, and says so."""
+    turned = []
+    for index, direction in ((2, "up"), (1, "left"), (0, "down")):
+        before = creation(other)["views"]["big"]
+        other.tap_control("creationDirection:%d" % index)
+        views = other.until("the big view to face %s" % direction,
+                            lambda: (lambda v: v["big"]["direction"] == direction and v)(creation(other)["views"]), 3)
+        pressed = [d["direction"] for d in views["directions"] if d["pressed"]]
+        if pressed != [direction]:
+            raise Failure("after tapping the %s view the pressed ones are %r" % (direction, pressed))
+        if before["direction"] != direction and views["big"]["checksum"] == before["checksum"]:
+            raise Failure("the big view did not change when it turned %s" % direction)
+        turned.append(direction)
+    labels = [d["label"] for d in creation(other)["views"]["directions"]]
+    if len(set(labels)) != 4 or not all(label.strip() for label in labels):
+        raise Failure("the direction views are named %r" % labels)
+    return "the big view turned %s by tapping the direction views (%s)" % (", ".join(turned), ", ".join(labels))
+
+
+def creation_samples_hold(other, change):
+    """A sample for every hair style, drawn in the hair color chosen, named with its place; one swatch for every
+    hair color, with its tones and its name; tapping one chooses it."""
+    state = other.until("every hair style sample drawn", lambda: (lambda c: c["samplesReady"] and all(
+        s["checksum"] for s in c["samples"]) and c)(creation(other)), 15)
+    styles, colors = state["hairStyles"], state["hairColors"]
+    samples, swatches = state["samples"], state["swatches"]
+    if [s["hairStyle"] for s in samples] != styles:
+        raise Failure("the hair style samples are %r, not one for each of %r" % ([s["hairStyle"] for s in samples], styles))
+    if [s["hairColor"] for s in swatches] != colors:
+        raise Failure("the hair color swatches are %r, not one for each of %r" % ([s["hairColor"] for s in swatches], colors))
+    total = len(styles)
+    for n, sample in enumerate(samples, 1):
+        wanted = page_text(other, "creation.styleLabel", {"name": sample["name"], "n": n, "total": total})
+        if not sample["name"].strip() or sample["label"] != wanted or sample["role"] != "radio":
+            raise Failure("the hair style sample %d is %r (wanted the label %r)" % (n, sample, wanted))
+    for swatch in swatches:
+        if not swatch["name"].strip() or swatch["label"] != swatch["name"] or swatch["role"] != "radio" or swatch["tones"] < 2:
+            raise Failure("the hair color swatch %r has no name, tones or role" % swatch)
+    if len({s["name"] for s in samples}) != total:
+        raise Failure("two hair styles have the same name: %r" % [s["name"] for s in samples])
+    for what, items, key in (("hair style samples", samples, "hairStyle"), ("hair color swatches", swatches, "hairColor")):
+        checked = [s[key] for s in items if s["checked"]]
+        if checked != [state[key]]:
+            raise Failure("the %s chosen are %r, not %r" % (what, checked, state[key]))
+    if not state["groups"]["styles"].strip() or not state["groups"]["colors"].strip():
+        raise Failure("the samples and swatches are not named as groups: %r" % state["groups"])
+    # Tapping a sample: the look, the preview, the sample checked and its name beside the title.
+    index = (styles.index(state["hairStyle"]) + 3) % total
+    state = change("hair style", "creationStyle:%d" % index, "hairStyle")
+    sample = state["samples"][index]
+    if state["hairStyle"] != styles[index] or not sample["checked"]:
+        raise Failure("tapping the hair style sample %d chose %r" % (index, state["hairStyle"]))
+    if sample["name"] not in state["styleShown"] or page_text(other, "creation.styleCount", {"n": index + 1, "total": total}) not in state["styleShown"]:
+        raise Failure("beside the title the hair style reads %r, not %r and its place" % (state["styleShown"], sample["name"]))
+    # Tapping a swatch: the samples are drawn again in that color.
+    before = [s["checksum"] for s in state["samples"]]
+    color_index = (colors.index(state["hairColor"]) + 1) % len(colors)
+    state = change("hair color", "creationColor:%d" % color_index, "hairColor")
+    state = other.until("the samples drawn in the new color", lambda: (lambda c: c["samplesReady"] and sum(
+        a != b["checksum"] for a, b in zip(before, c["samples"])) > total // 2 and c)(creation(other)), 10)
+    if state["swatches"][color_index]["name"] not in state["colorShown"]:
+        raise Failure("beside the title the hair color reads %r, not %r" % (state["colorShown"], state["swatches"][color_index]["name"]))
+    return "%d hair style samples (%s…) and %d hair color swatches (%s…), named and chosen by tapping" % (
+        total, ", ".join(s["name"] for s in samples[:3]), len(colors), ", ".join(s["name"] for s in swatches[:3]))
+
+
+def creation_surprise_holds(other):
+    """Surprise me picks another hair style and another hair color."""
+    for _ in range(3):
+        before = creation(other)
+        other.tap_control("creationSurprise")
+        after = other.until("Surprise me to change the look", lambda: (lambda c: (
+            c["hairStyle"] != before["hairStyle"] or c["hairColor"] != before["hairColor"]) and c)(creation(other)), 3)
+        if after["hairStyle"] == before["hairStyle"] or after["hairColor"] == before["hairColor"]:
+            raise Failure("Surprise me changed only part of the look: %r to %r" % (
+                (before["hairStyle"], before["hairColor"]), (after["hairStyle"], after["hairColor"])))
+    return "Surprise me changed hair style and hair color three times"
+
+
+def creation_name_hints_hold(other):
+    """The name hint for each case, and "Create and enter" only for a name the server can take."""
+    cases = (("", "info", "creation.nameRule", {"min": 4, "max": 23}, False),
+             ("abc", None, "creation.nameShort", {"n": 1, "min": 4}, False),
+             ("  ab  ", None, "creation.nameShort", {"n": 2, "min": 4}, False),
+             ("Andrés", "bad", "creation.nameAccent", {"letter": "é", "plain": "e"}, False),
+             ("Peña Uno", "bad", "creation.nameAccent", {"letter": "ñ", "plain": "n"}, False),
+             ("Pe\u2603ro", "bad", "creation.nameLetter", {"letter": "\u2603"}, False),
+             ("x" * 24, "bad", "creation.nameLong", {"max": 23}, False),
+             ("Good  Name ", "good", "creation.nameGood", {}, True))
+    for typed, kind, key, values, can in cases:
+        other.js("window.webClient.setCreationName(%s)" % json.dumps(typed))
+        state = creation(other)
+        hint = state["nameHint"]
+        wanted = page_text(other, key, values)
+        if hint["text"] != wanted or (kind and hint["kind"] != kind):
+            raise Failure("for the name %r the hint reads %r (%s), not %r (%s)" % (typed, hint["text"], hint["kind"], wanted, kind))
+        if state["canCreate"] != can:
+            raise Failure("for the name %r \"Create and enter\" is %s" % (typed, "on" if state["canCreate"] else "off"))
+    # Typed as a keyboard does: the hint follows.
+    other.js("window.webClient.setCreationName('')")
+    other.tap_control("creationName")
+    other.type("Ana")
+    other.until("the hint for a name typed", lambda: creation(other)["nameHint"]["text"] == page_text(
+        other, "creation.nameShort", {"n": 1, "min": 4}), 3)
+    other.type("s")
+    other.until("Create on for a name typed", lambda: creation(other)["canCreate"], 3)
+    other.js("window.webClient.setCreationName('')")
+    other.js("document.activeElement && document.activeElement.blur()")
+    return "the name hint said each case, Create only for a name that can be taken"
+
+
+def creation_keyboard_holds(other):
+    """With a keyboard: Tab from the name reaches the hair style chosen, the arrows move along the samples without
+    choosing, Enter and Space choose; then the same with the hair color swatches."""
+    state = creation(other)
+    other.click(other.read("controlPoint('creationName')"))
+    press(other, "Tab")
+    at = other.until("the focus on the hair style chosen", lambda: creation(other)["focused"], 2)
+    chosen = state["hairStyles"].index(state["hairStyle"])
+    if at != "creationStyle:%d" % chosen:
+        raise Failure("Tab from the name went to %r, not to the hair style chosen (creationStyle:%d)" % (at, chosen))
+    done = []
+    for key in ("Enter", " "):
+        press(other, "ArrowRight" if chosen + 1 < len(state["hairStyles"]) else "ArrowLeft")
+        moved = other.until("the arrow to move along the samples", lambda: (lambda f: f != at and f)(creation(other)["focused"]), 2)
+        if not moved.startswith("creationStyle:") or creation(other)["hairStyle"] != state["hairStyle"]:
+            raise Failure("an arrow went to %r and chose %r" % (moved, creation(other)["hairStyle"]))
+        press(other, key)
+        index = int(moved.split(":")[1])
+        other.until("%r to choose the hair style sample" % key, lambda: creation(other)["hairStyle"] == state["hairStyles"][index], 2)
+        at, chosen, state = moved, index, creation(other)
+        done.append(key.strip() or "Space")
+    press(other, "Tab")
+    colors = state["hairColors"]
+    chosen = colors.index(state["hairColor"])
+    at = other.until("the focus on the hair color chosen", lambda: (lambda f: f and f.startswith("creationColor") and f)(creation(other)["focused"]), 2)
+    if at != "creationColor:%d" % chosen:
+        raise Failure("Tab from the samples went to %r, not to the hair color chosen (creationColor:%d)" % (at, chosen))
+    press(other, "ArrowRight" if chosen + 1 < len(colors) else "ArrowLeft")
+    moved = other.until("the arrow to move along the swatches", lambda: (lambda f: f != at and f)(creation(other)["focused"]), 2)
+    press(other, "Enter")
+    index = int(moved.split(":")[1])
+    other.until("Enter to choose the hair color swatch", lambda: creation(other)["hairColor"] == colors[index], 2)
+    return "keyboard: Tab to the samples and the swatches, the arrows along them, %s choose" % " and ".join(done)
+
+
 def create_a_character(session, other, args, user, password, name, existed):
     step_page(other, args)
     login_slot(session)
     main = session.read("player()")
     other.cdp.call("Page.bringToFront")      # a tab left behind does not load the images of the preview
     start = "login" if existed else "createAccount"
+    # The screen opens under reduced motion: Walk starts off.
+    other.cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
     submit_login(other, start, user, password)
     other.until("the character creation screen",
                 lambda: at_creation(other) or in_game(other) or login_refused(other), 60)
@@ -9012,10 +9258,14 @@ def create_a_character(session, other, args, user, password, name, existed):
     leftover = other.read("untranslated()")
     if leftover:
         raise Failure("untranslated text on the character creation screen: %s" % ", ".join(leftover[:5]))
-    for control in ("creationName", "creationPreviousStyle", "creationNextStyle", "creationColor:0", "creationCreate"):
+    for control in ("creationName", "creationWalk", "creationSurprise", "creationBigView", "creationDirection:0",
+                    "creationDirection:3", "creationCreate", "creationBack", "creationStyle:0", "creationColor:0"):
+        if control.startswith(("creationStyle", "creationColor")):
+            other.read("scrollToControl(%s)" % json.dumps(control))      # under the preview, as a finger scrolls
         point = other.read("controlPoint(%s)" % json.dumps(control))
         if not point or not (0 < point["x"] < PHONE["width"] and 0 < point["y"] < PHONE["height"]):
             raise Failure("the control %s is not on a phone's screen: %r" % (control, point))
+    other.read("scrollCreation(0)")
     # The server gives every new character the same body, so the screen offers no gender to choose and the
     # preview shows the body the game will draw.
     offered = [control for control in ("creationFemale", "creationMale")
@@ -9042,17 +9292,35 @@ def create_a_character(session, other, args, user, password, name, existed):
                     and now["preview"]["checksum"] != before["preview"]["checksum"] and now)
         return other.until("the preview to change with the %s" % what, changed, 10)
 
-    # The first hair style of the data may have no hair to dye: the color is tried on another one.
-    state = change("hair style", "creationNextStyle", "hairStyle")
-    if state["hairStyle"] == state["hairStyles"][0]:
-        state = change("hair style", "creationNextStyle", "hairStyle")
+    state = creation(other)
     if len(state["hairStyles"]) < 2 or len(state["hairColors"]) < 2:
         raise Failure("the screen offers %d hair styles and %d hair colors" % (len(state["hairStyles"]), len(state["hairColors"])))
+    seen = [creation_preview_holds(other, "phone")]
+    seen.append(creation_walk_holds(other))
+    seen.append(creation_directions_hold(other))
+    seen.append(creation_samples_hold(other, change))
+    seen.append(creation_surprise_holds(other))
+    seen.append(creation_name_hints_hold(other))
+    # The first hair style of the data may have no hair to dye: the color is tried on another one.
+    state = creation(other)
+    if state["hairStyle"] == state["hairStyles"][0]:
+        state = change("hair style", "creationStyle:1", "hairStyle")
     index = (state["hairColors"].index(state["hairColor"]) + 1) % len(state["hairColors"])
     state = change("hair color", "creationColor:%d" % index, "hairColor")
     if state["hairColor"] != state["hairColors"][index]:
         raise Failure("tapping the hair color %d of the list chose %r" % (index, state["hairColor"]))
-    looks = "hair style and hair color"
+    for label, metrics in (("sideways", SIDEWAYS), ("computer", DESKTOP)):
+        if label == "computer":
+            other.desktop(True)
+        else:
+            other.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
+            other.wait(0.5)
+        seen.append(creation_preview_holds(other, label))
+    seen.append(creation_keyboard_holds(other))
+    other.desktop(False)
+    other.wait(0.5)
+    state = creation(other)
+    looks = "hair style and hair color; " + "; ".join(seen)
     chosen = {key: state[key] for key in ("hairStyle", "hairColor")}
 
     # A name that is taken: the screen says so and stays, with the look as it was.
@@ -9074,6 +9342,8 @@ def create_a_character(session, other, args, user, password, name, existed):
 
     # A free name, without logging in again: straight into the game, looking as chosen.
     other.js("window.webClient.setCreationName(%s)" % json.dumps(name))
+    if not creation(other)["canCreate"]:
+        raise Failure("%r leaves \"Create and enter\" off: %r" % (name, creation(other)["nameHint"]))
     other.tap_control("creationCreate")
     other.until("the new character to enter the game", lambda: in_game(other) or creation_refused(other), 90)
     if not in_game(other):
@@ -9118,6 +9388,8 @@ def create_here(session, name):
     """On the character creation screen: writes the name and creates; waits to be in the game with it."""
     session.until("the character creation screen", lambda: at_creation(session), 20)
     session.until("the preview to be drawn", lambda: creation(session)["preview"]["ready"], 20)
+    if not creation(session)["walking"]:
+        raise Failure("the character creation screen opened with Walk off, without reduced motion")
     session.js("window.webClient.setCreationName(%s)" % json.dumps(name))
     session.tap_control("creationCreate")
     session.until("%r to enter the game" % name, lambda: (in_game(session) and not at_creation(session)
