@@ -4132,7 +4132,7 @@ function thingAt(clientX, clientY, minimum, self = false) {
  * A tap on the map. A finger (or a pen): the tap action of what it lands on (pickByTouch), a first tap on another
  * player makes it the target and a second opens its action ring; elsewhere, a walk there. While a ring shows, a tap
  * anywhere on the map only closes it (a tap on its target right after it opened, the other half of a double tap,
- * leaves it). A mouse acts at once, as the Mana client's click.
+ * leaves it). A mouse acts at once, as the Mana client's click (another player clicked becomes the target).
  */
 function onTap(clientX, clientY, pointerType = 'touch') {
   if (ringShown()) {
@@ -4150,14 +4150,17 @@ function onTap(clientX, clientY, pointerType = 'touch') {
   const dpr = window.devicePixelRatio || 1;
   const minimum = (MIN_TOUCH_SIZE * dpr) / zoom;  // minimum side of anything tappable, in map pixels
   const thing = thingAt(clientX, clientY, minimum);
-  // A click on someone: another player opens the player menu (what can be done with it); an NPC talks, a monster
-  // is attacked. A floor item is picked up. Otherwise, walk there.
-  if (thing && thing.being) {
-    if (thing.being.type === 'player') openPlayerMenu(thing.being);
-    else world.tapBeing(thing.being);
+  // A click on something does its tap action, as the Mana client's click: a monster is attacked, an NPC talked to,
+  // a floor item picked up. Another player becomes the target, and nothing opens (its right click has its ring).
+  // Otherwise, the local player included, walk there.
+  if (thing) {
+    touchMe = false;
+    const target = targetOfThing(thing);
+    if (target.kind === 'player') pickTouchTarget(target);
+    else tapAction(target, { x: clientX, y: clientY });
     return;
   }
-  if (thing) { world.tapFloorItem(thing.floorItem); return; }
+  touchMe = false;
   const { x, y } = toMap(clientX, clientY);
   const destination = world.goTo(Math.floor(x / TILE), Math.floor(y / TILE));
   if (destination) walkMarker = { x: destination.x, y: destination.y, age: 0 };
