@@ -663,8 +663,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   no code makes a height up. The status bar style is `default`, not `black-translucent`: with that one an iPhone's
   installed app (iOS 26) lays the page out a status bar short and leaves the bottom of the screen bare, and draws
   nothing past it. An app installed with the old style keeps it until it is removed from the home screen and added
-  again. The theme color (the browser's bars) is the game file's `themeColor`, or else the page's background as the
-  theme leaves it, as the color it comes to (`#rrggbb`), whatever the theme wrote (a `var()`, a `color-mix()`). What the me ring offers (sit, bag, equipment, quests,
+  again. The theme color (the browser's bars) is the game file's `themeColor` (when it is a color), or else the
+  page's background as the theme leaves it, as the color it comes to (`#rrggbb`), whatever the theme wrote (a `var()`, a `color-mix()`). What the me ring offers (sit, bag, equipment, quests,
   settings, skills, the party window) is not a button of the HUD, on a touch screen and on a computer alike: the
   thumb button and its me ring reach it by finger, a right click on the local player with a mouse, and the keys
   open each window. In the mouse HUD the me ring also offers the keys window. The face on the thumb
@@ -1194,7 +1194,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   which a game's texts may change for its language; the full name is what a screen reader hears). A two-handed weapon also shows, faded, in
   the shield's box, as there. Tapping any box, filled (the faded one too) or empty, opens its equipment choice
   under the boxes (beside them, held sideways), on every screen; tapping the box again closes it. First what the
-  box holds, marked equipped, with its item facts that are numbers; then every item carried and not worn that goes
+  box holds, marked equipped, with its description and all its item facts (what it needs, its effect, its weight),
+  all its item card showed; then every item carried and not worn that goes
   there, in the inventory's order, with its icon, its name and its **differences**: for each item fact that is a
   number (attack, magic attack, critical chance, accuracy, evasion, attack speed, attack range, defence, magic
   defence, critical defence, HP, maximum HP, mana, maximum mana, the six stats, and weight) and would change, a
@@ -1204,8 +1205,11 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   The differences are against everything equipping the item would unequip, as tmwAthena's `pc_equipitem` decides
   it (`js/equipment.js`, `takenOff`): the item in that slot; both a weapon and a shield for a two-handed weapon (the
   row says what else comes off: "also takes off Wooden Shield"); nothing when nothing is there (an attack range
-  of 1, a bare hand's). An attack range counts the longest of what is worn, the others their sum; a value that is
-  not a whole number ("5+") is not compared. An item whose client data asks a level (`level`) above the local
+  of 1, a bare hand's). An attack range counts the longest of what is worn, the others their sum. A value in
+  percent ("10%", as The Mana World's data gives some attack speeds and stats) is compared only with percents, a
+  difference of its own ("▲ Attack speed +10%"); a value that is no number ("fast", "5+") is shown as it is, on a
+  plain chip, when it is not what comes off ("without" it when the item has none), so a row never says it changes
+  nothing while one differs. An item whose client data asks a level (`level`) above the local
   player's is dimmed, with "Needs level N", and its button is unavailable; the server's other refusal, the
   other gender's item, the client data does not tell, so that item is listed as any other and the server's
   refusal names it. A row tapped is selected and shows its button under it: "Put on" and the item's name, or for
