@@ -5549,38 +5549,51 @@ def step_announcement_place(session, args):
 
     def check(where, chat_open=False):
         width, height = session.js("innerWidth"), session.js("innerHeight")
-        if not chat_open:
+        if not chat_open and not session.read("chat()")["log"]:
             for n in range(2):
                 session.js("window.webClient.receivePacket('SMSG_BEING_CHAT', {'block id': %d}, %s)"
                            % (me["id"], json.dumps("%s : a line of the chat log %d" % (me["name"], n))))
         session.frames(3)
         shown = announce(["Short call", LONG_ANNOUNCEMENT, "Last call"])
         session.frames(3)
+        # Low on the screen: the newest right over what it stands on, the chat log (or the chat window).
+        floor = session.read("controlBox('chatWindow')") if chat_open else session.read("controlBox('chatLog')")
+        if not floor:
+            raise Failure("%s: no %s to stand over" % (where, "chat window" if chat_open else "chat log with lines"))
         newest = session.read("controlBox('announcement')")
-        if not newest or newest["y"] + newest["height"] <= height / 2:
-            raise Failure("%s: the newest announcement is not low on the screen: %r (screen %dx%d)" % (
-                where, newest, width, height))
-        if len(shown) != 3:
-            raise Failure("%s: of three announcements at once, %d show" % (where, len(shown)))
+        if not newest or not floor["y"] - 12 <= newest["y"] + newest["height"] <= floor["y"] + 0.5:
+            raise Failure("%s: the newest announcement is not low on the screen, right over the %s at %.0f: %r "
+                          "(screen %dx%d)" % (where, "chat window" if chat_open else "chat log", floor["y"], newest,
+                                              width, height))
         boxes = [a.get("box") for a in shown]
         if not all(boxes):
             raise Failure("%s: announcements() gives no box for %r" % (where, [a["text"][:20] for a in shown]))
+        # All three where there is room; where the chat log is full there is little over it, under the local
+        # player and the HUD: the oldest make way (they stay in the chat history), never the newest, and only for
+        # want of room for another line.
+        if not shown or not shown[-1]["text"].startswith("Last call"):
+            raise Failure("%s: of three announcements at once, %r show" % (where, [a["text"][:16] for a in shown]))
+        if len(shown) < 3:
+            drawn = session.read("beingDrawing(%d)" % me["id"])
+            limits = [drawn["y"] + drawn["height"] + 18] if drawn else []
+            limits += [b["y"] + b["height"] for b in (session.read("controlBox(%s)" % json.dumps(c))
+                                                     for c in ("status", "coins", "partyList")) if b]
+            if boxes[0]["y"] - 36 >= max(limits):
+                raise Failure("%s: of three announcements at once only %r show, with room for more over them "
+                              "(down to %.0f)" % (where, [a["text"][:16] for a in shown], max(limits)))
         for box in boxes:
             if box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > width + 0.5 or box["y"] + box["height"] > height + 0.5:
                 raise Failure("%s: an announcement is not wholly on screen: %r" % (where, box))
         for older, newer in zip(boxes, boxes[1:]):
             if newer["y"] < older["y"] + older["height"] - 0.5:
                 raise Failure("%s: the announcements are not stacked, the newest lowest: %r" % (where, boxes))
-        floor = session.read("controlBox('chatWindow')") if chat_open else session.read("controlBox('chatLog')")
-        if not floor:
-            raise Failure("%s: no %s to stand over" % (where, "chat window" if chat_open else "chat log with lines"))
         under = [floor] + [b for b in (session.read("controlBox(%s)" % json.dumps(c)) for c in ("chat", "shortcut:0")) if b]
         lowest = boxes[-1]["y"] + boxes[-1]["height"]
         if lowest > min(b["y"] for b in under) + 0.5:
             raise Failure("%s: the announcements (down to %.0f) are not over the %s and the chat button: %r" % (
                 where, lowest, "chat window" if chat_open else "chat log", under))
-        if boxes[0]["height"] > 36:
-            raise Failure("%s: a short announcement is not one small line: %r" % (where, boxes[0]))
+        if not chat_open and boxes[-1]["height"] > 36:
+            raise Failure("%s: a short announcement is not one small line: %r" % (where, boxes[-1]))
         drawn = session.read("beingDrawing(%d)" % me["id"])
         named = session.read("player()").get("nameBox")
         for box in boxes:
@@ -5601,8 +5614,8 @@ def step_announcement_place(session, args):
             session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
             session.until("the screen of %s" % where, lambda: session.js("innerWidth") == metrics["width"], 3)
             boxes = check(where)
-            result.append("%s: three over the chat log, down to %.0f of %d" % (
-                where, boxes[-1]["y"] + boxes[-1]["height"], metrics["height"]))
+            result.append("%s: %d of three over the chat log, down to %.0f of %d" % (
+                where, len(boxes), boxes[-1]["y"] + boxes[-1]["height"], metrics["height"]))
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         session.until("the phone's screen again", lambda: session.js("innerWidth") == PHONE["width"], 3)
         open_chat(session)
