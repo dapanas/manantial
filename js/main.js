@@ -4177,6 +4177,7 @@ const THUMB_EVERY_MS = 250;      // how often the thumb button looks again at wh
 const FACE_SIZE = 32;            // map pixels of the local player's drawing the face shows, square
 
 let touchItem = null;            // the floor item that is the target (its id), or null: the server knows nothing of it
+let touchItemEntry = null;       // that floor item as it was picked: a block id told again later is another item
 let touchMe = false;             // the local player was tapped once: a second tap opens the me ring
 let hudIcons = {};               // the game's HUD icons: {name: address}
 let hudPictures = {};            // the game's HUD icons read ahead and decoded: {name: img}, so a ring shows them drawn
@@ -4234,7 +4235,7 @@ function touchTarget() {
   if (!world) return null;
   if (touchMe) return { kind: 'me' };
   if (touchItem !== null) {
-    if (world.floorItems.has(touchItem)) return { kind: 'floorItem', id: touchItem };
+    if (world.floorItems.get(touchItem) === touchItemEntry) return { kind: 'floorItem', id: touchItem };
     touchItem = null;
   }
   const being = world.beings.get(world.target);
@@ -4316,6 +4317,7 @@ function pickTouchTarget(target) {
   if (target.kind === 'floorItem') {
     world.dropTarget();
     touchItem = target.id;
+    touchItemEntry = world.floorItems.get(target.id) || null;
     return;
   }
   touchItem = null;
