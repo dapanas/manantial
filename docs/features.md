@@ -753,8 +753,11 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   or the cards at the top. Where they would reach the local player they go beside it when that shows more of them
   (a phone held sideways); those with no room, the oldest first and the newest too when even it does not fit (a
   phone with the chat open), go out of sight, still read by a screen reader; the chat history keeps them all.
-  Their place is worked out again only when what it depends on changes (the screen, the chat, the chat log, the
-  shortcut bar, the notices and cards, the party list, where the local player is on screen), not every frame. They sit away from the middle of the
+  Each counts with its own width (its lines start at the left), so a short one that ends short of the local
+  player stays beside it; the player counts as its tile's width (or its name's) from its drawing top to its name.
+  Their place is worked out again only when what it depends on changes (the screen, the chat window and its emote
+  picker and height, the chat log, the shortcut bar and its height, the notices and cards, the party list, where
+  the local player is on screen and whether it sits), not every frame. They sit away from the middle of the
   screen, where the fight is, and a screen reader reads each politely. With who announced it when the server says
   ("name : text", as an administrator's comes; the packet does not tell an administrator's from a script's,
   so the part before " : " counts as a name only if it can be a character's name, 4 to 23 of the letters the
