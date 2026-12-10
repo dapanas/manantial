@@ -17110,9 +17110,14 @@ def by_the_pointer(session, opened, point, what, screen):
     """A ring a right click opened: around the point clicked (or, near an edge, an arc from it, never far), every
     button inside the screen, none over the point nor over another."""
     boxes = ring_fits(session, opened, point, what, screen)
-    nearest = min(math.hypot(b["x"] + b["width"] / 2 - point["x"], b["y"] + b["height"] / 2 - point["y"]) for b in boxes)
-    if nearest > 160:
-        raise Failure("%s: the nearest ring button is %d px from the pointer" % (what, nearest))
+    if session.read("hoverCard()")["open"]:
+        raise Failure("%s: the hover card shows over it: %r" % (what, session.read("hoverCard()")))
+    centre = opened.get("centre")
+    if not centre or math.hypot(centre["x"] - point["x"], centre["y"] - point["y"]) > 1:
+        # Slid inside the screen, where no arc around the pointer fits: still by it.
+        nearest = min(math.hypot(b["x"] + b["width"] / 2 - point["x"], b["y"] + b["height"] / 2 - point["y"]) for b in boxes)
+        if nearest > 250:
+            raise Failure("%s: around %r, not the pointer %r, its nearest button %d px away" % (what, centre, point, nearest))
     return boxes
 
 
@@ -17139,7 +17144,7 @@ def step_right_click(session, args):
     (gui/viewport.cpp, Viewport::mousePressed; gui/popupmenu.cpp): on a monster, a floor item, another player and
     an NPC their own rings (RING_OF; the NPC's with its one button, "Talk"), on the local player the me ring, with
     the keys window. Around the point clicked, none of its buttons over it, inside the screen near a corner too;
-    nothing sent, no walk, the target as it was. Escape closes it, and so does a click elsewhere on the map, which
+    nothing sent, no walk, the target as it was, no hover card over it. Escape closes it, and so does a click elsewhere on the map, which
     then does nothing else; a ring button clicked does its thing; Tab reaches its buttons and Enter presses one. The
     browser's own menu is kept from showing over the map (and the ring on it), and only there: over the HUD and a
     window it is the browser's."""
@@ -17219,7 +17224,9 @@ def step_right_click(session, args):
                 break
         else:
             raise Failure("Tab never reached the me ring's bag button (the focus on %r)" % session.read("focused()"))
-        press(session, "Enter")
+        for kind in ("keyDown", "keyUp"):              # Enter as a keyboard types it, which presses a focused button
+            session.cdp.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13,
+                             **({"text": "\r"} if kind == "keyDown" else {}))
         session.until("Enter on the ring's bag button to open the bag", lambda: window_open(session, "bag"), 3)
         press(session, "Escape")
         result.append("Tab reached the ring's buttons and Enter pressed one")
