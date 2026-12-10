@@ -143,6 +143,10 @@ Where the client's map and the server's may still part (the client walks beings 
 - The collision layer is the one named exactly `Collision` (any case); `tmx_converter.py` takes any layer whose
   name starts with it, and compares gids with their flip flags.
 
+The character creation's name hint knows tmwAthena's default rule (`char_name_letters`, `min_name_length` of 4,
+23 letters): a server that changes them in its `char_athena.conf` is not told to the client, which then hints by
+the default and still shows the server's refusal.
+
 Not checked: the attack animations specific to each weapon (bow, spear) on a player (a monster drawn with a
 player's sprites plays its `attack_bow`) and the pieces of the `misc1` and `misc2` equipment positions. The equipment
 choice's differences are checked against facts fed to the client, not against what the server adds (its tables, not
@@ -157,4 +161,6 @@ safe areas on a real iPhone, in Safari and in the installed app: that the map re
 home indicator, and that with the status bar style `default` the installed app (iOS 26) fills the screen to its
 bottom and takes taps there (simulated only: the safe areas and Safari's sign of the installed app; an app installed
 with the old style must be removed from the home screen and added again). The blur iOS 26 lays under its status bar
-over a page is the system's, out of the page's reach.
+over a page is the system's, out of the page's reach. The character creation screen on a real phone: the preview
+pinned while the choices scroll, and the name field over the on-screen keyboard (where the preview lets go); the
+walk in place on a slow phone; a screen reader on the hair style samples and hair color swatches.

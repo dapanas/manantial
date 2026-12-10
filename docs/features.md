@@ -22,6 +22,9 @@ narrow phone does without:
 
 What is basic stays on the phone, laid out to fit: the equipment window is a compact grid beside a small figure
 there, smaller still on the narrowest phones (under 360 px: boxes of 44 px and a 72 px figure, so it fits 320 px).
+The character creation screen keeps its preview pinned at the top while the choices scroll under it, and its hair
+style samples in two rows that scroll sideways; a wide screen puts the preview beside the choices and the samples
+in a grid.
 Whatever changes the screen (a phone turned, a window resized) decides again what shows: the bar's places, the
 bag beside a window.
 
@@ -277,9 +280,40 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   the one that entered or came back. After "not known" it says so whichever of the two works. An answer that
   belongs to another tab's change is a known limit (see [Known limits](deploying.md#known-limits)).
 - Character creation: an account that has no character (a new one, or one whose character was never created)
-  gets the character creation screen after the login: name, hair style (previous and next, going round) and
-  hair color (one swatch each, in the hair's own tone), with a preview that is a being like those of the map,
-  dressed and drawn by the same code, with the neutral body the game will draw, updated on every change. The hair styles and hair colors
+  gets the character creation screen after the login: a name, a hair style and a hair color, with a preview made
+  of beings like those of the map, dressed and drawn by the same code, with the neutral body the game will draw,
+  updated on every change.
+  - **The preview**: the big view, the character large, and under it the four direction views (front, left,
+    back, right), each whole and enlarged by the most whole pixels of the screen that fit, a canvas pixel to each of
+    the screen's; the box they are drawn in holds every frame of standing and walking of every hair style offered
+    (its painted pixels, a map pixel of room around), so the size holds while it walks, turns or changes hair.
+    Tapping a direction view turns the big view that way. **Walk** plays the walk in place in all of them, and
+    stands them again; it is on when the screen opens, off where the device asks for reduced motion. On a narrow
+    phone the preview stays pinned at the top of the screen while the choices scroll under it ("Back" and "Create
+    and enter" stay at its foot), and lets go while the name is typed, so that the field stays clear of it over
+    the keyboard; on a wide screen (a phone held sideways too) it stands on the left, pinned, and the choices on
+    the right.
+  - **Hair style samples**: each hair style drawn as the head and shoulders of the character in the hair color
+    chosen, with its number; two rows that scroll sideways on a narrow phone, a grid on a wide screen. The one
+    chosen is marked, and its name and place ("Pompadour · 7 of 20") show beside the title; a screen reader hears
+    the name and the place of each. **Hair color swatches**: each hair color as the tones of its palette, darkest
+    at the bottom; the one chosen is marked and its name shows beside the title. The arrows go from one sample or
+    swatch to the next that way on the screen (left and right on to the next row at its end; Home and End to the
+    first and the last) without choosing it; Enter or Space chooses; Tab reaches each group at the one chosen.
+  - **Names**: a hair style is named as its item of `items/hairsprite` is, a hair color as `itemcolors.xml` names
+    it; the language files carry them translated under `hairStyleName.<words>` and `hairColorName.<words>` (the
+    name's words in camel case: `hairStyleName.longAndCurly`), and a name they lack shows as the data writes it.
+    A hair color named as a placeholder (a name in parentheses: The Mana World's `(free slot)`, 13, the same
+    palettes as 0) takes the name of the first color with its palettes.
+  - **Surprise me** picks another hair style and another hair color at random.
+  - **The name hint**, under the field, while it is typed: how long a name is (4 to 23), how many letters are
+    missing, the first letter the server refuses (an accented one with the plain letter to write instead: "é" for
+    "e", "ñ" for "n"), that a name has 23 at most, or that it can be used; a name too short is told as wrong only
+    once the field was left with it. The name is read as it is sent, trimmed and with its spaces joined, against
+    tmwAthena's rule (`char_name_letters`, `min_name_length`). "Create and enter" takes a tap only for a name the
+    server can take; a name already taken is still told by the server on the status line.
+
+  The hair styles and hair colors
   offered are the ones `charcreation.xml` allows (`<hairstyle>` and `<haircolor>`, `min` and `max`) among those
   the client data has; without that file, every hair style of `items/hairsprite` and the hair colors of
   `itemcolors.xml` that belong to the first race. The screen opens on a hair style and a hair color picked at

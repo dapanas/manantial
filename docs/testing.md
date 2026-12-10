@@ -96,7 +96,7 @@ test-world/smoke.sh --group map --log /tmp/map.log
 | `chat` | Chat, whispers, chat tabs and kept whispers, the online list, commands, typed lines, completion, ignored players, emotes, item links | The chat window, its tabs, its commands, emotes, item links and the item card |
 | `trade` | Trades between the two players | The trade window, `trade.js`, trade packets |
 | `party` | Parties: between the two players, and fed; party members on the minimap; the respawn's question and the dead member's mark | `party.js`, the party list and window, the party invitation, party chat, party packets, the minimap's dots |
-| `characters` | Character creation and several characters on an account | The character selection and creation screens, the char server's part of the session |
+| `characters` | Character creation and several characters on an account | The character selection and creation screens (the preview's views, Walk, the hair style samples and hair color swatches by finger and by keyboard, Surprise me, the name hint, the layouts), the char server's part of the session |
 | `account` | Logging in and out, a new account's password, the password change, the install card | The login screen, `session.js`, passwords, `install.js` |
 | `dialog` | Dialogs with NPCs: lines, text codes, prompts, choices, by touch and by key | Dialogs, prompts, choices, `js/text-codes.js` |
 | `items` | Shops (their rows, amount buttons, shop answers and flights), item facts, the shortcut bar, refused pick-ups, the storage | The bag, shops, the shortcut bar, the item index, the HUD's coins |

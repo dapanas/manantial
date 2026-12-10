@@ -125,11 +125,24 @@ Controls: `newsNotice`, `newsBody`, `newsContinue`, `newsLink:N`,
 `newsOpen`, `newsCancel`, `newsAddress`, `selectionNews`, `settingsNews`; `windows().news` says whether the
 notice shows.
 `characterCreation()` describes the character creation screen: `open`, the `name` typed, the look chosen
-(`hairStyle`, `hairColor`), what there is to choose from (`hairStyles`, `hairColors`, as the numbers of the
-client data), its `status` line (`text`, `error`, `busy`) and the `preview` (`ready` once it shows the look
-chosen, a `checksum` of its pixels, which changes when the drawing does, the `gender` of the body it
-draws, as `player()` gives it, and that `body`). Its controls are `creationName`, `creationPreviousStyle`, `creationNextStyle`,
-`creationColor:N`, `creationCreate` and `creationBack`; `setCreationName(name)` writes the name. `player()` and,
+(`hairStyle`, `hairColor`), what there is to choose from (`hairStyles` in the order of `creationStyle:N`,
+`hairColors` in the order of `creationColor:N`, as the numbers of the client data), its `status` line (`text`,
+`error`, `busy`) and the `preview` (`ready` once the views show the look chosen, a `checksum` of the big view's
+pixels, which changes when the drawing does, the `gender` of the body it draws, as `player()` gives it, and that
+`body`). `views` holds the `big` view (`direction` it faces, `checksum`, and how it fits, as a card's preview of
+`characterSelection()`: `clipped`, `top`, `height`, `inCard` inside the preview, `scale` in screen pixels per sprite
+pixel) and the four `directions` (each with its `direction`, its `label`, whether it is `pressed`, its `checksum`
+and how it fits in its button). `walking` and `walkPressed` say whether Walk is on and its button says so.
+`samples` are the hair style samples (`hairStyle`, `name`, `label` as a screen reader hears it, `role`, `checked`,
+`checksum`), `samplesReady` once they are all drawn in the hair color chosen, and `swatches` the hair color
+swatches (`hairColor`, `name`, `label`, `role`, `checked`, `tones`: how many bands); `styleShown` and `colorShown`
+are what shows beside their titles, and `groups` the names of their groups (`styles`, `colors`, `directions`).
+`nameHint` is the name hint (`text`, `kind`: `info`, `bad` or `good`), `canCreate` whether "Create and enter"
+takes a tap, `focused` the control with the focus as `controlPoint` names it (`creationStyle:3`), and `layout`
+whether it is `wide` and where the preview (`stage`), the `choices` and the buttons (`actions`) are, in CSS px.
+Its controls are `creationName`, `creationWalk`, `creationSurprise`, `creationBigView`, `creationDirection:N`,
+`creationStyle:N`, `creationColor:N`, `creationCreate` and `creationBack`; `setCreationName(name)` writes the name
+as typing it would (the name hint follows), and `scrollCreation(y)` scrolls the screen and says where it is. `player()` and,
 for players, `beings()` carry the look the server reports: `hairStyle`, `hairColor` and `gender` (`F`, `M`, or
 `null` for neutral, `unset` when the being was given none), and what is drawn for it: `body`, the sprite of the client data drawn as its body, and `pieces`, `{slot: sprite}` for the equipment slots that show something (`head` is the hair), each as the data writes it, with its dye; the cards of `characterSelection()` carry the same. `dataFile(path)` gives the text of a file of the client data, or `null`. `player()` and every entry of `beings()` say whether the being was `covered` in the last frame (behind what a
 layer over the beings draws, and so drawn again over it). Every entry of `beings()` has `nameColor` (the color its name was last drawn in, or `null`), players

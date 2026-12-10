@@ -39,7 +39,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--surface-pressed` | A card or slot while pressed | `#e3e7ed` |
 | `--surface-selected` | The character card selected | `#e8f0fa` |
 | `--surface-tinted` | Labels of what an item does or a dialog changed, the trade summary, an equipped item's slot, a filled equipment box, the shop's bag count and coins | `#e5e9ef` |
-| `--preview-background` | Behind a character's preview (creation, selection) | `#dde3ea` |
+| `--preview-background` | Behind a character's preview (creation: the big view, the direction views and the hair style samples; selection) | `#dde3ea` |
 | `--border` | Borders and separators on panels | `#cbd2db` |
 | `--border-strong` | The border of an equipped item's slot and of a filled equipment box | `#8d98a8` |
 
