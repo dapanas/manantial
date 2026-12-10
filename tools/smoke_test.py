@@ -24052,6 +24052,15 @@ def step_map_lights(session, args):
             raise Failure("under reduced motion a light still flickers")
         result.append("the torch and the second lamp flicker, the others are steady, none under reduced motion; the "
                       "faint one at %.2f" % samples[0][middle(18, 12)]["power"])
+        # A theme whose night is clear: no light is looked for and nothing is drawn.
+        session.js("window.webClient.setThemeVariable('--night', 'transparent')")
+        try:
+            session.frames(3)
+            clear = night_of(session)
+        finally:
+            session.js("window.webClient.setThemeVariable('--night', null)")
+        if clear["sky"] != "none" or clear["lit"]:
+            raise Failure("with a clear --night the sky was drawn as %r with %d lights" % (clear["sky"], len(clear["lit"])))
         # The lights take the night away, not the weather: the rain's darker light and the fog stay over a lamp.
         # Sampled with the fog still (reduced motion), in the sky's layer and on the screen, around every light.
         sky_at = lambda x, y: session.read("skyPixel(%d, %d)" % (x, y))
@@ -24214,6 +24223,13 @@ def step_weather(session, args):
                 raise Failure("%s by day was drawn as %r" % (label, sky))
             if label in ("heavy rain", "fog"):
                 sky_screenshots(session, args, "weather-" + label.replace(" ", "-"))
+            if label == "fog" and args.screenshots:
+                # At a zoom of 2 on a phone of 3 real pixels a point, where a step of the fog's layer is largest.
+                session.js("window.webClient.setSetting('zoomStep', -1)")
+                session.frames(10)
+                session.screenshot(args.screenshots / "weather-fog-zoom-2-phone.png")
+                session.js("window.webClient.setSetting('zoomStep', 0)")
+                session.frames(5)
         if not drops["heavy rain"] > drops["rain"] * 1.5:
             raise Failure("heavy rain falls with %d drops, rain with %d" % (drops["heavy rain"], drops["rain"]))
         if not looks["heavy rain"] < looks["rain"] < clear:
