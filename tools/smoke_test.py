@@ -15642,6 +15642,8 @@ def step_action_ring(session, args):
                 session.read("goTo(%d, %d)" % spot)
                 session.until("the player at a quiet spot", lambda: (lambda p: (p["x"], p["y"]) == spot and not p["moving"])(
                     session.read("player()")), 15)
+        else:
+            result.append("SKIP the tap and the hold on an NPC: no --npc given")
 
         # A floor item: a tap picks it up; a hold opens its ring.
         session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
@@ -15783,6 +15785,41 @@ def step_action_ring(session, args):
                 session.screenshot(args.screenshots / ("ring-%s.png" % name))
             close_ring(session)
         result.append("inside a phone, sideways and a computer's touch screen, also from a corner")
+
+        # Attacking one monster, a tap on another that no path reaches (in the --pocket): the attack under way stops,
+        # as nothing can be asked for the other; the client marks nobody as attacked.
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        remove_fakes(session)
+        if not args.pocket:
+            result.append("SKIP a monster out of reach: no --pocket given")
+        else:
+            pocket = tile_option(args.pocket)
+            clear_windows(session)
+            walk_next_to(session, {"x": pocket[0], "y": pocket[1] - 3}, reach=1)
+            session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+            near = free_ground_near(session, session.read("player()"), (1,))
+            if not near:
+                raise Skip("no free ground next to the player near the pocket")
+            fake_monster_at(session, *near)
+            feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_NEIGHBOUR, "species": FAKE_MONSTER_SPECIES, "speed": 150,
+                                                 "pos": pos1(*pocket), "hp": 50, "max hp": 50})
+            session.until("the two fake monsters in view", lambda: {FAKE_MONSTER, FAKE_NEIGHBOUR} <= {
+                b["id"] for b in session.read("beings()")}, 3)
+            tap_point_settled(session, lambda: session.read("beingPoint(%d)" % FAKE_MONSTER))
+            session.until("one tap to attack the monster next to the player",
+                          lambda: session.read("player()").get("attackingId") == FAKE_MONSTER, 3)
+            acts, stops = sent(session, "CMSG_PLAYER_CHANGE_ACT"), sent(session, "CMSG_PLAYER_STOP_ATTACK")
+            session.wait(RING_DEAF_S)
+            session.tap(session.read("beingPoint(%d)" % FAKE_NEIGHBOUR))
+            session.until("the attack to stop for a monster out of reach", lambda: sent(session, "CMSG_PLAYER_STOP_ATTACK") > stops, 2)
+            session.wait(0.5)
+            attacking_id = session.read("player()").get("attackingId")
+            if attacking_id is not None or sent(session, "CMSG_PLAYER_CHANGE_ACT") != acts \
+                    or any(b["attacked"] for b in session.read("beings()")):
+                raise Failure("a tap on a monster out of reach left the client attacking %r (attacks asked %d)"
+                              % (attacking_id, sent(session, "CMSG_PLAYER_CHANGE_ACT") - acts))
+            remove_fakes(session)
+            result.append("attacking, a tap on a monster no path reaches stopped the attack, nobody marked attacked")
     finally:
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         close_ring(session)
