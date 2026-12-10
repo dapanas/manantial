@@ -17499,6 +17499,117 @@ def step_key_badges(session, args):
     return "; ".join(result)
 
 
+HUD_TIPS = {"status": ("ring.status", "F2"), "minimap": ("hud.minimapTip", "F6"), "chat": ("hud.chat", "keys.enter")}
+
+
+def hud_tip(session):
+    return session.read("hudTip()")
+
+
+def tip_fits(session, name, text, key, what, screen, away):
+    """Resting the mouse on a control shows its HUD tip: `text` and `key`, beside it (not over it, nor under the
+    pointer), inside the screen; the pointer gone (to `away`), it goes."""
+    point = session.read("controlPoint(%s)" % json.dumps(name))
+    hover(session, point)
+    tip = session.until("the HUD tip of %s" % what, lambda: (lambda t: t["open"] and t)(hud_tip(session)), 3)
+    if tip["name"] != text or tip["key"] != (key_text(session, key) if key else None):
+        raise Failure("the HUD tip of %s says %r and %r, not %r and %r" % (what, tip["name"], tip["key"], text, key_text(session, key)))
+    box, control = tip["box"], session.read("controlBox(%s)" % json.dumps(name))
+    if boxes_touch(box, control):
+        raise Failure("the HUD tip of %s %r covers it %r" % (what, box, control))
+    if box["x"] <= point["x"] <= box["x"] + box["width"] and box["y"] <= point["y"] <= box["y"] + box["height"]:
+        raise Failure("the HUD tip of %s lies under the pointer" % what)
+    if box["x"] < 0 or box["y"] < 0 or box["x"] + box["width"] > screen["width"] + 0.5 or box["y"] + box["height"] > screen["height"] + 0.5:
+        raise Failure("the HUD tip of %s is outside the screen: %r" % (what, box))
+    hover(session, away)
+    session.until("the HUD tip of %s to go with the pointer" % what, lambda: not hud_tip(session)["open"], 2)
+
+
+def step_hud_tips(session, args):
+    """HUD tips: in the mouse HUD, resting the pointer on a button of the HUD shows its name and its key beside it,
+    above or below, never over the button nor under the pointer, inside the screen: the player card, the minimap,
+    the chat button, the party list, the send button, a shortcut (its item and its place's key). It goes when the
+    pointer leaves, and none shows by finger. The keys window tells the mouse's two clicks."""
+    hud_free(session)
+    into_the_open(session)
+    if session.js("typeof window.webClient.hudTip !== 'function'"):
+        raise Failure("the test API has no HUD tip (hudTip())")
+    result = []
+    me = session.read("player()")
+    here = session.read("state()")["map"]
+    session.desktop(True)
+    try:
+        bare = map_points(session, 1)[0]
+        for name, (text, key) in HUD_TIPS.items():
+            tip_fits(session, name, session.read("text(%s)" % json.dumps(text)), key, "the " + name, DESKTOP, bare)
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            hover(session, session.read("controlPoint('chat')"))
+            session.until("the chat button's tip", lambda: hud_tip(session)["open"], 3)
+            session.screenshot(args.screenshots / "hud-tip-chat-computer.png")
+            hover(session, bare)
+        # The party list, in a party fed.
+        session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(PARTY_PACKETS))
+        try:
+            fed_party(session, "Tip party", [(me["id"], me["name"], here, 1, 1), (0x7fffff01, "Tip member", here, 0, 1)])
+            session.until("the party list", lambda: session.read("controlBox('partyList')"), 3)
+            tip_fits(session, "partyList", session.read("text('ring.party')"), "F11", "the party list", DESKTOP, bare)
+            press(session, "?")
+            session.until("the keys window", lambda: window_open(session, "keys"), 3)
+            session.frames(2)
+            if shown_badges(session).get("partyList", {}).get("key") != "F11":
+                raise Failure("with the keys window open, the party list's badge is %r" % shown_badges(session).get("partyList"))
+            keys = session.read("keys()")
+            said = " ".join(" ".join(row["keys"]) + " " + row["action"] for row in keys)
+            for words in ("keys.leftClick", "keys.rightClick"):
+                if session.read("text(%s)" % json.dumps(words)) not in said:
+                    raise Failure("the keys window says nothing of the %s" % words)
+            press(session, "Escape")
+        finally:
+            feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
+            session.js("window.webClient.loseMapPackets([], [])")
+        # The send button, in the chat.
+        press(session, "Enter")
+        session.until("the chat", lambda: session.read("controlBox('chatSend')"), 3)
+        tip_fits(session, "chatSend", session.read("text('hud.chatSend')"), "keys.enter", "the send button", DESKTOP, bare)
+        session.js("window.webClient.setSetting('keyBadges', 'always')")
+        session.frames(2)
+        if shown_badges(session).get("chatSend", {}).get("key") != key_text(session, "keys.enter"):
+            raise Failure("always, the send button's badge is %r" % shown_badges(session).get("chatSend"))
+        session.js("window.webClient.setSetting('keyBadges', 'hover')")
+        session.js("document.activeElement && document.activeElement.blur()")
+        close_chat(session)
+        # A shortcut: its item, and its place's key.
+        item = next((i for i in session.read("inventory()") if i.get("amount")), None)
+        if item and session.js("typeof window.webClient.putShortcut === 'function'"):
+            kept = session.read("shortcuts()")
+            session.read("putShortcut(%d, 2)" % item["item"])
+            try:
+                session.until("the shortcut", lambda: session.read("controlBox('shortcut:2')"), 3)
+                name = session.read("shortcuts()")[2]["name"]
+                tip_fits(session, "shortcut:2", name, "3", "a shortcut", DESKTOP, bare)
+            finally:
+                session.read("putShortcut(%s, 2)" % json.dumps(kept[2]["item"] if kept[2] else None))
+            result.append("tips on the player card, the minimap, the chat button, the party list, the send button and a "
+                          "shortcut, beside each, inside the screen; the keys window tells the two clicks")
+        else:
+            raise Failure("no item to put on the shortcut bar, or no putShortcut() in the test API")
+    finally:
+        session.js("window.webClient.setSetting('keyBadges', 'hover')")
+        session.desktop(False)
+        if session.read("pointerMode()") != "touch":
+            touch_again(session)
+    # By finger: none.
+    hud_free(session)
+    session.tap_control("minimap")
+    session.wait(0.8)
+    if hud_tip(session)["open"]:
+        raise Failure("a tap brought up a HUD tip: %r" % hud_tip(session))
+    press(session, "Escape")
+    result.append("none by finger")
+    return "; ".join(result)
+
+
 def step_replacements(session, args):
     """A worn piece can hide or change another (<replace> in the item's XML; the Mana client's
     updatePlayerSprites): a hat over a hair style that changes it, and differently by the direction faced. A
@@ -21849,6 +21960,7 @@ STEPS = [
     Step("left click", step_left_click, "hud mouse beings items"),
     Step("right click", step_right_click, "hud mouse beings items windows"),
     Step("key badges", step_key_badges, "hud mouse windows keys"),
+    Step("HUD tips", step_hud_tips, "hud mouse windows party"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
