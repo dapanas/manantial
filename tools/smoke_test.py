@@ -9099,6 +9099,45 @@ def creation_without_sample_box(other):
     return "with samples that paint nothing the big view was drawn by the look chosen"
 
 
+def creation_color_during_batch(other):
+    """A new hair color while the first batch of samples is still being dressed (its dressing slowed): the samples
+    whose dressing the new color cut short are not taken as measured; every hair style taken as measured had a
+    drawing to measure."""
+    other.read("slowDressing(400)")
+    try:
+        started = creation(other)["batchesStarted"]
+        other.read("holdCreationSamples(1)")
+        other.until("a batch of samples under way", lambda: creation(other)["batchesStarted"] > started, 5)
+        other.read("holdCreationSamples(1)")
+        state = creation(other)
+        index = (state["hairColors"].index(state["hairColor"]) + 1) % len(state["hairColors"])
+        other.tap_control("creationColor:%d" % index)
+        other.until("the next batch under way", lambda: creation(other)["batchesStarted"] > started + 1, 5)
+        other.wait(1.5)
+    finally:
+        other.read("slowDressing(0)")
+    boxes = creation(other)["measuredBoxes"]
+    if not boxes:
+        raise Failure("no hair style was measured with the dressing slowed")
+    empty = [style for style, box in boxes.items() if not box]
+    if empty:
+        raise Failure("hair styles %s were taken as measured with nothing drawn to measure" % ", ".join(empty))
+    return "a new hair color during the first batch: %d hair styles measured, each from its drawing" % len(boxes)
+
+
+def creation_box_covers(other):
+    """The box the views are drawn in holds every hair style's drawing, the tallest included."""
+    state = creation(other)
+    box = state["figureBox"]
+    if not box:
+        raise Failure("the box the views are drawn in is not known with every sample drawn")
+    for style, b in state["sampleBoxes"].items():
+        if b and (b["left"] < box["left"] or b["top"] < box["top"] or b["right"] > box["right"] or b["bottom"] > box["bottom"]):
+            raise Failure("the hair style %s reaches %r, past the box the views are drawn in %r" % (style, b, box))
+    tallest = min((b["top"] for b in state["sampleBoxes"].values() if b), default=None)
+    return "the views' box holds every hair style, the tallest reaching %s" % tallest
+
+
 def creation_cancelled_passes_measure(other):
     """Hair colors changed one after another while the samples are dressed: each new color starts the samples over,
     but the hair styles measured before count, and the views are drawn once every one has been measured, before a
@@ -9145,6 +9184,7 @@ def creation_while_samples_held(other):
                 lambda: creation(other)["hairStyle"] == state["hairStyles"][index], 2)
     if creation(other)["samplesReady"]:
         raise Failure("the samples were all dressed while they were held")
+    during = creation_color_during_batch(other)
     cancelled = creation_cancelled_passes_measure(other)
     other.read("holdCreationSamples(false)")
     first = other.until("the big view drawn", lambda: (lambda v: v["checksum"] and v)(creation(other)["views"]["big"]), 20)
@@ -9159,8 +9199,9 @@ def creation_while_samples_held(other):
     last = creation(other)["views"]["big"]
     if abs(last["scale"] - first["scale"]) > 0.01:
         raise Failure("the big view changed its size from %.0f to %.0f when the samples were all drawn" % (first["scale"], last["scale"]))
-    return ("while the samples were held the name, Walk and a sample answered; %s; let go, the big view was drawn at "
-            "%.0f and kept it" % (cancelled, first["scale"]))
+    covers = creation_box_covers(other)
+    return ("while the samples were held the name, Walk and a sample answered; %s; %s; let go, the big view was drawn "
+            "at %.0f and kept it; %s" % (during, cancelled, first["scale"], covers))
 
 
 def creation_checksums(other, seconds=1.0):
