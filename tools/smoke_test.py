@@ -14965,6 +14965,14 @@ def step_action_ring(session, args):
         fake_monster_at(session, *spots[0])
         session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
         monster_point = lambda: session.read("beingPoint(%d)" % FAKE_MONSTER)
+        # Its ring first, before anything else showed its game icon (attack): drawn as the ring opens, on a page
+        # that read it without the browser's cache.
+        hold_on(session, monster_point)
+        opened = session.until("a hold on the monster to open its ring", lambda: (lambda r: r["open"] and r)(ring(session)), 2)
+        if not opened.get("readyAtOpen") or not any(b["icon"] for b in opened["buttons"]):
+            raise Failure("the monster's ring opened with its game icons not drawn yet: %r, icons %r"
+                          % (opened.get("readyAtOpen"), [b["icon"] for b in opened["buttons"]]))
+        close_ring(session)
         session.read("pickTouchTarget(null)")
         before = quiet(session)
         tap_point_settled(session, monster_point)
@@ -15012,10 +15020,6 @@ def step_action_ring(session, args):
                           "after" % (quiet(session), LONG_HOLD_MS / 1000))
         if touch_target(session) is not None:
             raise Failure("a hold on a monster made it the target: %r" % touch_target(session))
-        # Its game icon (attack) drawn as the ring opened, on a page that read it without the browser's cache.
-        if not opened.get("readyAtOpen") or not any(b["icon"] for b in opened["buttons"]):
-            raise Failure("the monster's ring opened with its game icons not drawn yet: %r, icons %r"
-                          % (opened.get("readyAtOpen"), [b["icon"] for b in opened["buttons"]]))
         ring_fits(session, opened, monster_point(), "the monster's ring on a phone", PHONE)
         if args.screenshots:
             args.screenshots.mkdir(parents=True, exist_ok=True)
@@ -15062,27 +15066,30 @@ def step_action_ring(session, args):
             raise Failure("the tap that closed the ring also walked")
         remove_fakes(session)
 
-        # An NPC: a tap talks; a hold too, as it has nothing else to offer.
-        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
-        beside = free_ground_near(session, session.read("player()"), (2, 3))
-        feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_NEIGHBOUR, "species": 120, "speed": 150,
-                                             "pos": pos1(*beside), "hp": 0, "max hp": 0})
-        session.until("the fake NPC in view", lambda: any(b["id"] == FAKE_NEIGHBOUR for b in session.read("beings()")), 3)
-        npc_point = lambda: session.read("beingPoint(%d)" % FAKE_NEIGHBOUR)
-        talking = lambda: session.read("player()").get("pendingAction") == "talk" or sent(session, "CMSG_NPC_TALK") > talks
-        for how in ("tap", "hold"):
-            talks = sent(session, "CMSG_NPC_TALK")
-            if how == "tap":
-                tap_point_settled(session, npc_point)
-            else:
-                hold_on(session, npc_point)
-            session.until("a %s on an NPC to talk to it" % how, talking, 3)
-            if ring(session)["open"]:
-                raise Failure("a %s on an NPC opened a ring" % how)
-            clear_windows(session)
-            session.wait(0.6)
-        remove_fakes(session)
-        result.append("a tap or a hold on an NPC talked")
+        if args.npc:
+            # An NPC (a real one, which answers with its dialog): a tap talks; a hold too, as it has nothing else to offer.
+            npc = find_being(session, args.npc)
+            npc_point = lambda: session.read("beingPoint(%d)" % npc["id"])
+            talking = lambda: sent(session, "CMSG_NPC_TALK") > talks or session.read("dialog()")["open"]
+            for how in ("tap", "hold"):
+                talks = sent(session, "CMSG_NPC_TALK")
+                if how == "tap":
+                    tap_point_settled(session, npc_point)
+                else:
+                    hold_on(session, npc_point)
+                session.until("a %s on an NPC to talk to it" % how, talking, 3)
+                if ring(session)["open"]:
+                    raise Failure("a %s on an NPC opened a ring" % how)
+                session.until("the NPC's dialog", lambda: session.read("dialog()")["open"], 5)
+                clear_windows(session)
+                session.wait(0.6)
+            result.append("a tap or a hold on an NPC talked")
+            # Back where nothing else lies near for the floor item.
+            spot = quiet_spot(session)
+            if spot:
+                session.read("goTo(%d, %d)" % spot)
+                session.until("the player at a quiet spot", lambda: (lambda p: (p["x"], p["y"]) == spot and not p["moving"])(
+                    session.read("player()")), 15)
 
         # A floor item: a tap picks it up; a hold opens its ring.
         session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
