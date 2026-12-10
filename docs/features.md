@@ -618,7 +618,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   buttons: the action fan. What a real device must show and a headless browser cannot: a double tap on a phone neither zooms the page nor presses a ring button, a hold shows no menu or magnifier of the system, and the animation is smooth there. Near a corner of the screen, where no arc of the least radius fits, the arc
   goes a quarter or half a turn towards the middle of the screen (or turned up to 45° from it), a little farther
   out at each try (up to 160 px more), before the whole ring slides over the point.
-- The left click, in the mouse HUD, as the Mana client's (`gui/viewport.cpp`, `Viewport::mousePressed`): on a
+- The left click, in the mouse HUD, as the Mana client's (`gui/viewport.cpp`, `Viewport::mousePressed`), at the
+  press, however long the button stays down (on the ground, held, it guides the character): on a
   monster it attacks it (the monster becomes the target), on an NPC it talks to it, on a floor item it picks it up
   (the floor item becomes the target), on the ground (the local player's tile too) it walks there; on another
   player it makes it the target and does nothing else, as a first tap does: nothing sent, no player menu (its
@@ -704,9 +705,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - HUD tips, in the mouse HUD: the pointer resting a third of a second on a button of the HUD shows its name and
   its key beside it, above it in the lower half of the screen and below it in the upper half, inside the screen,
   never over the button (so never under the pointer, nor over its key badge): the player card ("Status", `F2`), the
-  minimap ("Map", `F6`), the chat button ("Chat", `Enter`), the party list ("Party", `F11`), the send button
-  ("Send", `Enter`) and a shortcut (its item or spell, and its place's key; a spell shortcut's browser title is
-  gone). The hover card's look, the key in a badge's. It goes with the pointer, a press or a key. None by finger.
+  minimap ("Map", `F6`), the chat button ("Chat", `Enter`), the party list ("Party", `F11`) and a shortcut (its item
+  or spell, and its place's key; a spell shortcut's browser title is gone). The send button keeps its browser title,
+  "Send", and no HUD tip over it. The hover card's look, the key in a badge's. It goes with the pointer, a press or a key. None by finger.
 - The hover card, on a computer, as the Mana client's being popup (`gui/beingpopup.cpp`, `Viewport::mouseMoved`):
   resting the mouse on a being or a floor item shows a small card by the pointer with its name; for a player,
   also its party (`SMSG_PLAYER_GUILD_PARTY_INFO`, which the server sends after the name of a player in a party)
