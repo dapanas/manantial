@@ -599,7 +599,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - The HUD, clean: the player card at the top left with the coins under it (the coins' HUD icon, in `--highlight`
   where it is the client's, and the figure as the shop writes it), the minimap in the top right corner as
   far from the screen's edge as the player card from the left one and level with it (8 px, or the safe area where
-  a notch takes more) (and, under it on a phone, the announcements, beside the party list while it shows), the party
+  a notch takes more), the party
   list under the coins while in a party, all clear of a notch on either side,
   the shortcut bar, the chat button and the thumb button. What the me ring offers (sit, bag, equipment, quests,
   settings, skills, the party window) is not a button of the HUD, on a touch screen and on a computer alike: the
@@ -736,12 +736,16 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   [the game file](game-file.md)); the default is tmwAthena's own, 255, which is safe on any server.
 - What the server tells every player. An announcement (`SMSG_GM_CHAT`: an administrator's `@broadcast`,
   `@localbroadcast` or `@kami`, a script's `announce` or `mapannounce`, a broadcast from `ladmin`) shows for 6 to
-  12 seconds as a band of its own (under the minimap on a phone, at the top between the player card and the
-  minimap on a wide screen), whether the chat is open or not, with who announced it when the server says
+  12 seconds (longer the longer it is) as a small line of its own low on the screen, whether the chat is open or
+  not: over the chat log (over the chat window while it is open, else over the shortcut bar and the chat button),
+  the newest lowest, up to three, never over the local player (its drawing and its name) nor the HUD at the top.
+  Where they would reach the local player they go beside it when that leaves them room (a phone held sideways),
+  else the oldest make way for the newest; the chat history keeps them all. They sit away from the middle of the
+  screen, where the fight is, and a screen reader reads each politely. With who announced it when the server says
   ("name : text", as an administrator's comes; the packet does not tell an administrator's from a script's,
   so the part before " : " counts as a name only if it can be a character's name, 4 to 23 of the letters the
   server allows: a script that writes "Fair : today at 3" is still shown as announced by "Fair"); in the chat history it is a line of its own look, and it is not
-  repeated in the chat log over the map. At most two show at once. The message of the day (tmwAthena's "This
+  repeated in the chat log over the map. The message of the day (tmwAthena's "This
   server is Free Software, for details type @source in chat", the first line signed "Server" that a connection
   brings) goes only to the chat history, once per session: a reconnection brings it again and it is not added
   twice. It is a licence notice: it stays reachable in the history (until `/clear`) without covering the game.
@@ -1266,7 +1270,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   line a script sends is painted once and added under those drawn. A quest's text in the quests window is
   painted the same way, but for the names of keys, which the Mana client does not put in there either. Where
   codes are not painted they are taken out: a speech bubble (as the Mana client's `Being::setSpeech`), an
-  announcement's band, a notice, the options of a choice (the Mana client's list shows them as written).
+  announcement over the map, a notice, the options of a choice (the Mana client's list shows them as written).
   **Chat lines are painted too**, in the history and over the map, as the Mana client's chat window paints
   every line (its `BrowserBox` reads links and colors in them, not the names of keys): each color from a theme
   variable of the chat's own (`--chat-text-code-0` to `9`, the same hues lightened to read on the dark panel;

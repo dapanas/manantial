@@ -76,7 +76,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--accent` | Buttons, focus, selection (the equipment box whose choice shows), ticks and sliders | `#2d62a6` |
 | `--accent-strong` | A pressed button; window titles, prices, coins, figures to notice | `#1e4577` |
 | `--accent-surface` | A light tint of the accent: a fact that takes away, the sound note | `#dfe9f6` |
-| `--highlight` | Experience, the stat points badge, coins (the HUD's icon of them), an equipped shortcut, announcements, the frame of the trade request and of the party invitation, the sparks of a shop's flight | `#f0b72f` |
+| `--highlight` | Experience, the stat points badge, coins (the HUD's icon of them), an equipped shortcut, the frame of the trade request and of the party invitation, the sparks of a shop's flight | `#f0b72f` |
 | `--highlight-surface` | An item the other player added late in a trade | `#fff3c7` |
 | `--danger` | Errors on panels, the delete button, a shop answer refused (the button's background), the coins a purchase floats ("−24") | `#b42318` |
 | `--danger-strong` | The delete button pressed | `#8b1a12` |
@@ -97,7 +97,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | Variable | Role | Default |
 |---|---|---|
 | `--overlay` | The dark of everything over the map; rules mix it with transparency (72 % HUD, 85 to 90 % pressed, 86 % chat) | `#12161c` |
-| `--overlay-hud` | The HUD's chips and buttons, the party list, the chat lines over the map | `color-mix(in srgb, var(--overlay) 72%, transparent)` |
+| `--overlay-hud` | The HUD's chips and buttons, the party list, the chat lines and the announcements over the map | `color-mix(in srgb, var(--overlay) 72%, transparent)` |
 | `--overlay-panel` | The open chat, the emote picker | `color-mix(in srgb, var(--overlay) 86%, transparent)` |
 | `--overlay-cover` | The overlay that covers the whole screen (a lost connection) | `rgb(10 12 16 / 78%)` |
 | `--hud-surface` | The HUD pieces: the player card, the coins, the minimap, the chat button, the shortcuts and the party list; and the discs of the thumb button and of the ring buttons (with its texture, round, no border picture) | `var(--overlay-hud)` |
@@ -111,7 +111,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--text-on-hud` | Text on the HUD pieces (the HP figures stay in `--text-on-overlay`, over the bar) | `var(--text-on-overlay)` |
 | `--hud-text-shadow` | The shadow of that text | `var(--text-shadow)` |
 | `--hud-bar-track` | The empty part of the HP, MP and experience bars and of the party list's HP bars | `color-mix(in srgb, var(--text-on-overlay) 20%, transparent)` |
-| `--callout` | Announcements, the trade request and the party invitation (mixed at 90 and 92 %) | `#1a1f27` |
+| `--callout` | The trade request and the party invitation (mixed at 92 %) | `#1a1f27` |
 | `--outline` | Shadows and outlines behind text over the map | `#000000` |
 | `--text-shadow` | The shadow of text over the map | `0 1px 1px color-mix(in srgb, var(--outline) 60%, transparent)` |
 | `--action` | The edge of the thumb button while it attacks, and of an action ring's "Attack" | `var(--accent)` |
@@ -133,7 +133,7 @@ values as defaults; those of the text codes are its hues, darkened to read on a 
 | `--chat-whisper` | A whisper's text | `#ffd6cf` |
 | `--chat-whisper-speaker` | Who whispers, or to whom | `#ffa79c` |
 | `--chat-server` | Lines of the server and of scripts | `#e3e8ef` |
-| `--chat-announcement` | Announcements in the chat | `var(--highlight)` |
+| `--chat-announcement` | Announcements in the chat, and over the map their edge and who announced them | `var(--highlight)` |
 | `--chat-party` | A line of the party chat | `#d9f7cf` |
 | `--chat-party-speaker` | Who said it; the party tab's name | `#a4e58c` |
 | `--chat-link` | A link to an item or a monster in a chat line | `#8fd3ff` |

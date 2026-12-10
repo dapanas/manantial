@@ -24,8 +24,10 @@ a whisper tab), `chatLink:N` (the links of the open tab's lines), `dialogLink:N`
 item longer texts (`null` puts the data's back), and `bagShowInChat` is the bag's "Show in chat". `themeColor(name)` gives the
 color a theme variable resolves to, and `chatCodeColors()` those of `--chat-text-code-0` to `9`. The runs of `dialog()`,
 `questsWindow()` and `shown` carry `link`, what the link they are the label of leads to, or `null`. `player()`
-and `beings()` carry the `emote` each being shows (`{id, name}` or `null`) and the speech each being shows and where its bubble was drawn; `announcements()` gives the announcements on screen (`text`, and `from`, who announced it, or `null`); the
-newest is the control `announcement`. `receivePacket(name, fields, tail)` feeds the client a packet as if the
+and `beings()` carry the `emote` each being shows (`{id, name}` or `null`) and the speech each being shows and where its bubble was drawn; `announcements()` gives the announcements on screen, oldest first (`text`, `from`, who announced it, or `null`,
+and the `box` each takes on screen); the newest is the control `announcement`, all of them together the control
+`announcements` (a live region: `controlAttribute('announcements', 'aria-live')`), and the chat log over the map
+the control `chatLog`. `receivePacket(name, fields, tail)` feeds the client a packet as if the
 map server had sent it, through the same reading as a real one: the smoke test uses it for what the server
 cannot be asked for at will (a monster's miss at a known place, a line said by the local player while the
 speech bubbles are off), and for the announcements while the announcer NPC is not loaded.
