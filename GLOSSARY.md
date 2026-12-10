@@ -244,8 +244,9 @@ _Avoid_: mob, enemy, creature
 
 **Target**:
 The being or floor item the local player has picked to act on: the monster it attacks, the monster, NPC or player
-picked with a key, the player a finger tapped once, the being or floor item whose action ring a hold opened, or the
-player whose player menu was opened while not attacking.
+picked with a key, the monster or player a finger tapped once, the floor item whose pick up a tap asked for, or the
+player whose player menu was opened while not attacking. A hold changes none: the target changes when a ring
+button acts on another.
 There is one at a time, marked on the map; stopping an attack drops it. A spell shortcut names it (a being). A
 player picked by opening its player menu or by a tap is a target for spells only: the attack keys go for a player
 only when it was picked with a key. A floor item is a target for the touch screen only (its action ring, the thumb
@@ -578,7 +579,7 @@ _Avoid_: popup menu, context menu, being menu
 
 **Action ring**:
 On a touch screen, the round of ring buttons that opens around a being or floor item held under the finger (a hold),
-or around another player tapped a second time: what can be done with it, each a HUD icon with a short label. Each
+or around the target tapped again (another player tapped a second time, a monster being attacked): what can be done with it, each a HUD icon with a short label. Each
 button shows where it stands from the first frame, fading in and growing a little (at once where the device asks
 for reduced motion). A monster's: attack and look (its monster card); an NPC's:
 talk; another player's: whisper, trade, invite to the party, attack where PvP allows, ignore and look (its player
@@ -591,7 +592,8 @@ _Avoid_: radial menu, pie menu, context menu, wheel, popup
 What a tap on something of the map does at once on a touch screen, as the Mana client's click: a monster is
 attacked (and becomes the target), an NPC talked to, a floor item picked up, and the local player opens the me
 ring. Another player has none: a first tap makes it the target, a second opens its action ring. Anything else
-that can be done with a monster or a floor item (look) is in its action ring, opened by a hold.
+that can be done with a monster or a floor item (look) is in its action ring, opened by a hold or by a tap on it once
+it is the target. While an item or monster card shows, a tap on the map only closes the card.
 _Avoid_: main action (that is the bag's button for an item), primary action, default action, quick action, direct action
 
 **Ring button**:
