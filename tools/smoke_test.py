@@ -24315,8 +24315,8 @@ def step_night_cost(session, args):
     try:
         session.js("window.webClient.setWeather(null)")
         played = session.read("state()")["map"]
-        for label, time_of_day, value in (("day", "12:00", 1), ("night", "19:00", 1), ("night, heavy rain and fog", "19:00", heavy),
-                                          ("day, heavy rain and fog", "12:00", heavy)):
+        for label, time_of_day, value in (("day", "12:00", 1), ("night", "19:00", 1), ("night and heavy rain", "19:00", 1 | bits["heavyRain"]),
+                                          ("night, heavy rain and fog", "19:00", heavy), ("day, heavy rain and fog", "12:00", heavy)):
             measure("%s: %s" % (played, label), time_of_day, value)
         mask(1)
         if view_map(session, LIGHTS_MAP, LIGHTS_AT) != LIGHTS_MAP:
