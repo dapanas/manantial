@@ -663,7 +663,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   no code makes a height up. The status bar style is `default`, not `black-translucent`: with that one an iPhone's
   installed app (iOS 26) lays the page out a status bar short and leaves the bottom of the screen bare, and draws
   nothing past it. An app installed with the old style keeps it until it is removed from the home screen and added
-  again. The theme color (the browser's bars) is the game file's `themeColor` (when it is a color), or else the
+  again. The theme color (the browser's bars) is the game file's `themeColor` (when it is a color; a `var()` is not taken, since one the page lacks would give the text's color), or else the
   page's background as the theme leaves it, as the color it comes to (`#rrggbb`), whatever the theme wrote (a `var()`, a `color-mix()`). What the me ring offers (sit, bag, equipment, quests,
   settings, skills, the party window) is not a button of the HUD, on a touch screen and on a computer alike: the
   thumb button and its me ring reach it by finger, a right click on the local player with a mouse, and the keys

@@ -17707,15 +17707,23 @@ EDGE_PAGE = r"""(async () => {
 })()"""
 
 
+# A color as the screen shows it, #rrggbb, whatever form it is written in.
+EDGE_COLOR = """(() => { const probe = document.createElement('i'); probe.style.color = %s; document.body.append(probe);
+  const c = getComputedStyle(probe).color; probe.remove();
+  const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  g.fillStyle = c; g.fillRect(0, 0, 1, 1);
+  return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, '0')).join(''); })()"""
+
+
 def step_screen_edges(session, args):
     """The map is drawn edge to edge, under a phone's notch, status bar and home indicator, while the HUD stays inside
     the safe areas, the chat button, the shortcut bar and the thumb button close above the bottom one: a phone upright
     and sideways (its notch on one side), on either thumb side, and a computer, and an installed app. Its status bar
     style is "default" (not "black-translucent", which an iPhone's installed app on iOS 26 lays out a status bar
     short and leaves bare at the bottom): with viewport-fit=cover the page still goes under the status bar, which
-    iOS blurs over the map. The theme color is the page's own background, the screens are as tall as the layout
-    viewport (100dvh, after 100%), no code makes a height up (no --page-height), and the manifest opens it
-    standalone."""
+    iOS blurs over the map. The theme color is the game file's themeColor when it is a color (a var() is none),
+    else the page's own background; the screens are as tall as the layout viewport (100dvh, after 100%), no code
+    makes a height up (no --page-height), and the manifest opens it standalone."""
     hud_free(session)
     into_the_open(session)
     result = []
@@ -17723,8 +17731,17 @@ def step_screen_edges(session, args):
     problems = []
     if page["statusBar"] != "default":
         problems.append("the status bar style is %r, not 'default'" % page["statusBar"])
-    if not page["themeColor"] or page["themeColorComputed"] != page["pageBackground"]:
-        problems.append("the theme color %r is not the page's background %r" % (page["themeColor"], page["pageBackground"]))
+    # The game file's themeColor when it gives a color (a var() is none: it would resolve to the text's color),
+    # else the page's own background.
+    given = json.loads(fetch(session.url, "game.json") or b"{}").get("themeColor")
+    wanted = page["pageBackground"]
+    if isinstance(given, str) and "var(" not in given.lower() and session.js(
+            "CSS.supports('color', %s)" % json.dumps(given)):
+        wanted = session.js(EDGE_COLOR % json.dumps(given))
+    if not page["themeColor"] or page["themeColorComputed"] != wanted:
+        problems.append("the theme color %r is not %r (%s)" % (
+            page["themeColor"], wanted, "the game file's themeColor %r" % given if wanted != page["pageBackground"]
+            else "the page's background"))
     if "viewport-fit=cover" not in (page["viewport"] or ""):
         problems.append("the viewport %r does not cover the screen" % page["viewport"])
     if not re.search(r"height:\s*100%;\s*height:\s*100dvh", page["screenRule"]):
@@ -17738,6 +17755,7 @@ def step_screen_edges(session, args):
     result.append("status bar 'default', theme color %s, screens 100dvh, nothing made up" % page["themeColor"])
     # A theme's background written as a mix: the theme color is the color it comes to, never the expression.
     try:
+        session.js("window.webClient.useThemeColor(''), true")      # whatever the game file gives: the background
         session.js("window.webClient.setThemeVariable('--page-background', 'color-mix(in srgb, #203040 50%, #406080)'), true")
         mixed = session.js(EDGE_PAGE)
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", mixed["themeColor"] or "") \
@@ -17746,11 +17764,13 @@ def step_screen_edges(session, args):
                           % (mixed["themeColor"], mixed["pageBackground"]))
     finally:
         session.js("window.webClient.setThemeVariable('--page-background', null), true")
+        session.js("window.webClient.useThemeColor(null), true")
     if session.js(EDGE_PAGE)["themeColorComputed"] != page["themeColorComputed"]:
         raise Failure("the theme color did not come back with the theme's background")
     # A game file's themeColor that is no color: the page's background, never the text's color a probe inherits.
     try:
-        for given, wanted in (("not a colour", page["pageBackground"]), ("#123456", "#123456")):
+        for given, wanted in (("not a colour", page["pageBackground"]), ("var(--missing)", page["pageBackground"]),
+                              ("var(--page-background)", page["pageBackground"]), ("#123456", "#123456")):
             session.js("window.webClient.useThemeColor(%s), true" % json.dumps(given))
             got = session.js(EDGE_PAGE)["themeColor"]
             if got != wanted:

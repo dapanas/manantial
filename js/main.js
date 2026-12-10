@@ -430,7 +430,9 @@ let gameThemeColor = '';         // the game file's themeColor, or ''
 function placeThemeColor() {
   const probe = document.createElement('i');
   // A game file's color that is no color would leave the probe the text's color: the page's background instead.
-  probe.style.color = gameThemeColor && CSS.supports('color', gameThemeColor) ? gameThemeColor : 'var(--page-background)';
+  // A var() passes CSS.supports whatever it names, and one the page lacks resolves to the text's color: none is taken.
+  const usable = gameThemeColor && !/var\(/i.test(gameThemeColor) && CSS.supports('color', gameThemeColor);
+  probe.style.color = usable ? gameThemeColor : 'var(--page-background)';
   document.body.append(probe);
   const computed = getComputedStyle(probe).color;
   probe.remove();
@@ -11274,8 +11276,6 @@ window.webClient = {
       focusVisible: element === document.activeElement && element.matches(':focus-visible'),
     };
   },
-  /** Sets a theme variable on the page (setThemeVariable('--name-player', '#ff00ff')), or removes what this set
-   *  with null, and has the drawing read the theme again, as when a game's style sheet loads. */
   /** Gives the page another theme color, as a game file's themeColor would (any text); null: the game file's. */
   useThemeColor: (value) => {
     testThemeColor ??= { color: gameThemeColor };
@@ -11283,6 +11283,8 @@ window.webClient = {
     if (value === null) testThemeColor = null;
     placeThemeColor();
   },
+  /** Sets a theme variable on the page (setThemeVariable('--name-player', '#ff00ff')), or removes what this set
+   *  with null, and has the drawing read the theme again, as when a game's style sheet loads. */
   setThemeVariable: (name, value) => {
     if (value === null) document.documentElement.style.removeProperty(name);
     else document.documentElement.style.setProperty(name, value);
