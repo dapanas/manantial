@@ -9065,6 +9065,46 @@ def creation_preview_holds(other, label):
         ", pinned through %d px of scrolling" % scrolled if scrolled > 0 else "")
 
 
+def creation_while_samples_held(other):
+    """With the hair style samples held undressed: the name, Walk and the samples take the player's hand at once;
+    then, let go, the samples are dressed a few at a time, and the big view is drawn once, at the size it keeps
+    when they are all drawn (it waits for the box every hair style fits in)."""
+    other.until("the character creation choices", lambda: creation(other)["samples"], 20)
+    state = creation(other)
+    if state["samplesReady"] or all(s["checksum"] for s in state["samples"]):
+        raise Failure("the samples were drawn while they were held")
+    other.js("window.webClient.setCreationName('Ana')")
+    if creation(other)["nameHint"]["text"] != page_text(other, "creation.nameShort", {"n": 1, "min": 4}):
+        raise Failure("the name hint does not follow while the samples are being dressed: %r" % creation(other)["nameHint"])
+    other.js("window.webClient.setCreationName('')")
+    walking = state["walking"]
+    other.tap_control("creationWalk")
+    other.until("Walk to answer while the samples are being dressed", lambda: creation(other)["walking"] != walking, 2)
+    other.tap_control("creationWalk")
+    other.until("Walk back", lambda: creation(other)["walking"] == walking, 2)
+    index = (state["hairStyles"].index(state["hairStyle"]) + 1) % len(state["hairStyles"])
+    other.tap_control("creationStyle:%d" % index)
+    other.until("a sample to be chosen while they are being dressed",
+                lambda: creation(other)["hairStyle"] == state["hairStyles"][index], 2)
+    if creation(other)["samplesReady"]:
+        raise Failure("the samples were all dressed while they were held")
+    other.read("holdCreationSamples(false)")
+    first = other.until("the big view drawn", lambda: (lambda v: v["checksum"] and v)(creation(other)["views"]["big"]), 20)
+    partly = 0
+    for _ in range(100):
+        c = creation(other)
+        if c["samplesReady"]:
+            break
+        partly = max(partly, sum(1 for s in c["samples"] if s["checksum"]))
+        other.wait(0.02)
+    other.until("every sample drawn", lambda: creation(other)["samplesReady"], 20)
+    last = creation(other)["views"]["big"]
+    if abs(last["scale"] - first["scale"]) > 0.01:
+        raise Failure("the big view changed its size from %.0f to %.0f when the samples were all drawn" % (first["scale"], last["scale"]))
+    return ("while the samples were held the name, Walk and a sample answered; let go, the big view was drawn at %.0f "
+            "and kept it" % first["scale"])
+
+
 def creation_checksums(other, seconds=1.0):
     """The big view's checksums over a while."""
     seen = set()
@@ -9190,6 +9230,20 @@ def creation_name_hints_hold(other):
             raise Failure("for the name %r the hint reads %r (%s), not %r (%s)" % (typed, hint["text"], hint["kind"], wanted, kind))
         if state["canCreate"] != can:
             raise Failure("for the name %r \"Create and enter\" is %s" % (typed, "on" if state["canCreate"] else "off"))
+    # What a screen reader hears: said at once when the kind of hint changes, after a pause in the typing otherwise.
+    other.js("window.webClient.setCreationName('')")
+    other.js("window.webClient.setCreationName('ab')")
+    short2 = page_text(other, "creation.nameShort", {"n": 2, "min": 4})
+    if creation(other)["nameSaid"] != short2:
+        raise Failure("a new kind of name hint was not said at once: %r" % creation(other)["nameSaid"])
+    other.js("window.webClient.setCreationName('abc')")
+    if creation(other)["nameSaid"] != short2:
+        raise Failure("the name hint was said again on a key that did not change its kind: %r" % creation(other)["nameSaid"])
+    other.until("the name hint said after a pause in the typing", lambda: creation(other)["nameSaid"] == page_text(
+        other, "creation.nameShort", {"n": 1, "min": 4}), 3)
+    other.js("window.webClient.setCreationName('abcd')")
+    if creation(other)["nameSaid"] != page_text(other, "creation.nameGood", {}):
+        raise Failure("a name that can be used was not said at once: %r" % creation(other)["nameSaid"])
     # Typed as a keyboard does: the hint follows.
     other.js("window.webClient.setCreationName('')")
     other.tap_control("creationName")
@@ -9200,12 +9254,14 @@ def creation_name_hints_hold(other):
     other.until("Create on for a name typed", lambda: creation(other)["canCreate"], 3)
     other.js("window.webClient.setCreationName('')")
     other.js("document.activeElement && document.activeElement.blur()")
-    return "the name hint said each case, Create only for a name that can be taken"
+    return ("the name hint said each case, Create only for a name that can be taken; a screen reader hears it when its "
+            "kind changes or after a pause")
 
 
 def creation_keyboard_holds(other):
-    """With a keyboard: Tab from the name reaches the hair style chosen, the arrows move along the samples without
-    choosing, Enter and Space choose; then the same with the hair color swatches."""
+    """With a keyboard: Tab from the name reaches the hair style chosen; the arrows move along the samples and choose
+    as they go, as radio buttons do; Enter and Space keep the one with the focus; then the same with the hair color
+    swatches."""
     state = creation(other)
     other.click(other.read("controlPoint('creationName')"))
     press(other, "Tab")
@@ -9213,29 +9269,32 @@ def creation_keyboard_holds(other):
     chosen = state["hairStyles"].index(state["hairStyle"])
     if at != "creationStyle:%d" % chosen:
         raise Failure("Tab from the name went to %r, not to the hair style chosen (creationStyle:%d)" % (at, chosen))
-    done = []
-    for key in ("Enter", " "):
-        press(other, "ArrowRight" if chosen + 1 < len(state["hairStyles"]) else "ArrowLeft")
-        moved = other.until("the arrow to move along the samples", lambda: (lambda f: f != at and f)(creation(other)["focused"]), 2)
-        if not moved.startswith("creationStyle:") or creation(other)["hairStyle"] != state["hairStyle"]:
-            raise Failure("an arrow went to %r and chose %r" % (moved, creation(other)["hairStyle"]))
-        press(other, key)
+    styles = state["hairStyles"]
+    arrows = ("ArrowRight", "ArrowLeft", "ArrowRight") if chosen + 1 < len(styles) else ("ArrowLeft", "ArrowRight", "ArrowLeft")
+    for arrow in arrows:
+        press(other, arrow)
+        moved = other.until("%s to move along the samples" % arrow, lambda: (lambda f: f != at and f)(creation(other)["focused"]), 2)
         index = int(moved.split(":")[1])
-        other.until("%r to choose the hair style sample" % key, lambda: creation(other)["hairStyle"] == state["hairStyles"][index], 2)
-        at, chosen, state = moved, index, creation(other)
-        done.append(key.strip() or "Space")
+        if not moved.startswith("creationStyle:"):
+            raise Failure("%s went to %r" % (arrow, moved))
+        other.until("%s to choose the sample it went to" % arrow, lambda: creation(other)["hairStyle"] == styles[index], 2)
+        at = moved
+    for key in ("Enter", " "):
+        press(other, key)
+        other.wait(0.2)
+        if creation(other)["hairStyle"] != styles[int(at.split(":")[1])] or creation(other)["focused"] != at:
+            raise Failure("%r on the chosen sample changed the choice or the focus" % key)
     press(other, "Tab")
-    colors = state["hairColors"]
-    chosen = colors.index(state["hairColor"])
+    colors = creation(other)["hairColors"]
+    chosen = colors.index(creation(other)["hairColor"])
     at = other.until("the focus on the hair color chosen", lambda: (lambda f: f and f.startswith("creationColor") and f)(creation(other)["focused"]), 2)
     if at != "creationColor:%d" % chosen:
         raise Failure("Tab from the samples went to %r, not to the hair color chosen (creationColor:%d)" % (at, chosen))
     press(other, "ArrowRight" if chosen + 1 < len(colors) else "ArrowLeft")
     moved = other.until("the arrow to move along the swatches", lambda: (lambda f: f != at and f)(creation(other)["focused"]), 2)
-    press(other, "Enter")
     index = int(moved.split(":")[1])
-    other.until("Enter to choose the hair color swatch", lambda: creation(other)["hairColor"] == colors[index], 2)
-    return "keyboard: Tab to the samples and the swatches, the arrows along them, %s choose" % " and ".join(done)
+    other.until("the arrow to choose the swatch it went to", lambda: creation(other)["hairColor"] == colors[index], 2)
+    return "keyboard: Tab to the samples and the swatches, the arrows move along them and choose, Enter and Space keep it"
 
 
 def create_a_character(session, other, args, user, password, name, existed):
@@ -9246,6 +9305,8 @@ def create_a_character(session, other, args, user, password, name, existed):
     start = "login" if existed else "createAccount"
     # The screen opens under reduced motion: Walk starts off.
     other.cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+    # The samples are held undressed: the screen must take the player's hand before they are all drawn.
+    other.read("holdCreationSamples(true)")
     submit_login(other, start, user, password)
     other.until("the character creation screen",
                 lambda: at_creation(other) or in_game(other) or login_refused(other), 60)
@@ -9254,6 +9315,7 @@ def create_a_character(session, other, args, user, password, name, existed):
                       "creation screen" % other.read("player()")["name"])
     if not at_creation(other):
         raise Failure("the login was refused: %r" % other.read("loginStatus()")["text"])
+    held = creation_while_samples_held(other)
     other.until("the preview to be drawn", lambda: creation(other)["preview"]["ready"], 20)
     leftover = other.read("untranslated()")
     if leftover:
@@ -9295,7 +9357,7 @@ def create_a_character(session, other, args, user, password, name, existed):
     state = creation(other)
     if len(state["hairStyles"]) < 2 or len(state["hairColors"]) < 2:
         raise Failure("the screen offers %d hair styles and %d hair colors" % (len(state["hairStyles"]), len(state["hairColors"])))
-    seen = [creation_preview_holds(other, "phone")]
+    seen = [held, creation_preview_holds(other, "phone")]
     seen.append(creation_walk_holds(other))
     seen.append(creation_directions_hold(other))
     seen.append(creation_samples_hold(other, change))
@@ -18007,7 +18069,8 @@ def step_screen_edges(session, args):
     # else the page's own background.
     given = json.loads(fetch(session.url, "game.json") or b"{}").get("themeColor")
     wanted = page["pageBackground"]
-    if isinstance(given, str) and "var(" not in given.lower() and session.js(
+    if isinstance(given, str) and not re.search(r"var\(|currentcolor|^\s*(inherit|initial|unset|revert|revert-layer)\s*$",
+                                                given, re.I) and session.js(
             "CSS.supports('color', %s)" % json.dumps(given)):
         wanted = session.js(EDGE_COLOR % json.dumps(given))
     if not page["themeColor"] or page["themeColorComputed"] != wanted:
@@ -18042,7 +18105,11 @@ def step_screen_edges(session, args):
     # A game file's themeColor that is no color: the page's background, never the text's color a probe inherits.
     try:
         for given, wanted in (("not a colour", page["pageBackground"]), ("var(--missing)", page["pageBackground"]),
-                              ("var(--page-background)", page["pageBackground"]), ("#123456", "#123456")):
+                              ("var(--page-background)", page["pageBackground"]), ("currentcolor", page["pageBackground"]),
+                              ("color-mix(in srgb, currentColor 50%, #123456)", page["pageBackground"]),
+                              ("inherit", page["pageBackground"]), ("initial", page["pageBackground"]),
+                              ("unset", page["pageBackground"]), ("revert", page["pageBackground"]),
+                              ("revert-layer", page["pageBackground"]), ("#123456", "#123456")):
             session.js("window.webClient.useThemeColor(%s), true" % json.dumps(given))
             got = session.js(EDGE_PAGE)["themeColor"]
             if got != wanted:
