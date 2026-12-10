@@ -2486,7 +2486,7 @@ def step_title_bars(session, args):
     session.js("window.webClient.receivePacket('SMSG_BEING_CHAT', {'block id': %d}, %s)"
                % (me["id"], json.dumps("%s : look at @@%d|@@" % (me["name"], item))))
     open_tab(session, "general")
-    tap_link(session, chat_link_index(session, item))
+    tap_link(session, chat_link_index(session, str(item)))
     session.until("the item card of the link", lambda: item_card(session)["open"], 3)
     title_bar_stays(session, "itemCard", "closeItemCard", "phone", lambda: not item_card(session)["open"])
     close_chat(session)
