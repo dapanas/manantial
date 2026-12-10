@@ -1941,15 +1941,17 @@ export class World {
   }
 
   tapBeing(being) {
-    if (!this.canAct() || being === this.localPlayer || being.dead) return;
+    if (!this.canAct() || being === this.localPlayer || being.dead) return false;
     if (being.type === 'npc') {
       this._stopAttack();
       this.pendingAction = { type: 'talk', id: being.id };
-      this._walkTo(being.tile(), 2);
-    } else if (being.type === 'monster') {
-      this.pendingAction = { type: 'attack', id: being.id };
-      this._walkTo(being.tile(), this.attackRange);  // with a bow there is no need to get next to the monster
+      return this._walkTo(being.tile(), 2);
     }
+    if (being.type === 'monster') {
+      this.pendingAction = { type: 'attack', id: being.id };
+      return this._walkTo(being.tile(), this.attackRange);  // with a bow there is no need to get next to the monster
+    }
+    return false;
   }
 
   tapFloorItem(id) {
@@ -1992,19 +1994,23 @@ export class World {
     return being;
   }
 
-  /** A being tapped once on a touch screen becomes the target, without acting on it: an attack under way on
-   *  another stops. A player is a target for spells only, as one picked by its player menu. */
   /** Attacks a monster as the Mana client's click does (LocalPlayer::attack): it becomes the target at once, and an
    *  attack under way on another is not stopped first; the new one's request replaces it (on arrival, at once when
-   *  in reach). */
+   *  in reach). One that no path reaches gets nothing asked for: the attack under way stops, and it stays the
+   *  target only. */
   attackBeing(being) {
     if (!this.canAct() || !being || being === this.localPlayer || being.dead || being.type !== 'monster') return;
     if (this.pendingAction && this.pendingAction.id !== being.id) this.pendingAction = null;
     this.target = being.id;
     this.targetForSpells = false;
-    this.tapBeing(being);
+    if (this.tapBeing(being)) return;
+    this.pendingAction = null;
+    this._stopAttack();
+    this.target = being.id;
   }
 
+  /** A being tapped once on a touch screen becomes the target, without acting on it: an attack under way on
+   *  another stops. A player is a target for spells only, as one picked by its player menu. */
   selectTarget(being) {
     if (!being || being === this.localPlayer || being.dead) return;
     if (being.id !== this.target) this._stopAttack();
