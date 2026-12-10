@@ -8997,7 +8997,7 @@ const TEST_CONTROLS = {
   partyKickConfirm: 'party-kick-confirm', partyKickCancel: 'party-kick-cancel', partyAccept: 'party-accept',
   partyDecline: 'party-decline', partyDeclineIgnore: 'party-decline-ignore', partyInvitationText: 'party-invitation-text',
   itemCard: 'item-card', closeItemCard: 'close-item-card', bagShowInChat: 'bag-show-in-chat', partyName: 'party-name-input', partyStart: 'party-start',
-  closePlayerMenu: 'close-player-menu', tradeAccept: 'trade-accept', tradeDecline: 'trade-decline',
+  closePlayerMenu: 'close-player-menu', playerMenuWindow: 'player-menu', tradeAccept: 'trade-accept', tradeDecline: 'trade-decline',
   tradeRequestCancel: 'trade-request-cancel', tradeLess: 'trade-less', tradeMore: 'trade-more', tradeAll: 'trade-all',
   tradeAdd: 'trade-add', tradeCoins: 'trade-coins-input', tradeCoinsSet: 'trade-coins-set', tradeConfirm: 'trade-confirm',
   tradeAgree: 'trade-agree', tradeCancel: 'trade-cancel', closeTrade: 'close-trade', tradeRequestText: 'trade-request-text',
@@ -9886,6 +9886,27 @@ window.webClient = {
    *  their own height back. */
   stretchWindows: (height) => {
     for (const id of [...WINDOWS, 'shop', 'trade', 'storage', 'dialog']) $(id).style.minHeight = height === null ? '' : `${height}px`;
+  },
+  /** Lengthens what every window holds by that much (px), with a spacer at its end, as a game's long texts and
+   *  long lists do, so that it scrolls; null takes the spacers away. */
+  lengthenWindows: (height) => {
+    for (const spacer of document.querySelectorAll('.test-spacer')) spacer.remove();
+    if (height === null) return;
+    for (const id of [...WINDOWS, 'shop', 'trade', 'storage', 'item-card']) {
+      const spacer = document.createElement('div');
+      spacer.className = 'test-spacer';
+      spacer.style.cssText = `display: block; flex: none; height: ${Number(height) || 0}px`;
+      $(id).append(spacer);
+    }
+  },
+  /** Scrolls a named control that scrolls (a long window) to its 'top' or its 'bottom', as a finger would, and
+   *  says whether it moved. */
+  scrollControlTo: (name, end) => {
+    const element = testElement(name);
+    if (!element) return false;
+    const before = element.scrollTop;
+    element.scrollTop = end === 'top' ? 0 : element.scrollHeight;
+    return element.scrollTop !== before;
   },
   /** How opaque a control is drawn, with what holds it (1: fully; null when it does not show): what the
    *  client dims says it cannot be used now. */

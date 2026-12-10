@@ -2399,6 +2399,111 @@ def step_windows(session, args):
     return "opened from the me ring by the thumb button and closed: %s; the status from the player card too" % ", ".join(opened)
 
 
+def title_bar_stays(session, window, closer, where, closed=None, mouse=False):
+    """A long window scrolled to its bottom keeps its title bar: its ✕ stays inside the window, on screen and on
+    top of everything, and a tap on it there (a click with a mouse) closes the window, when `closed` says how to
+    tell; without it the ✕ is not tapped. What the window holds is made long first, so that it scrolls on any
+    screen."""
+    session.read("lengthenWindows(1600)")
+    try:
+        session.frames(2)
+        if not session.read("scrollControlTo(%s, 'bottom')" % json.dumps(window)):
+            raise Failure("%s: the %s does not scroll with what it holds made long" % (where, window))
+        session.frames(2)
+        box, close = session.read("controlBox(%s)" % json.dumps(window)), session.read("controlBox(%s)" % json.dumps(closer))
+        height = session.js("innerHeight")
+        if not close or not box or close["y"] < box["y"] - 0.5 or close["y"] + close["height"] > box["y"] + box["height"] + 0.5 \
+                or close["y"] < -0.5 or close["y"] + close["height"] > height + 0.5:
+            raise Failure("%s: scrolled to its bottom, the %s's ✕ is not in it: %r in %r" % (where, window, close, box))
+        if not session.read("controlOnTop(%s)" % json.dumps(closer)):
+            raise Failure("%s: scrolled to its bottom, the %s's ✕ is covered" % (where, window))
+        if closed:
+            # Where it is now, without scrolling it into view first (the title bar must already be there).
+            point = session.read("controlPoint(%s)" % json.dumps(closer))
+            session.click(point) if mouse else session.tap(point)
+            session.until("the ✕ of the %s scrolled to its bottom to close it" % window, closed, 4)
+    finally:
+        session.read("lengthenWindows(null)")
+
+
+# The windows a key opens, as each one's key, its name in windows(), its control and its ✕.
+TITLE_BAR_WINDOWS = (("F1", "keys", "keysWindow", "closeKeys"), ("F2", "status", "statusWindow", "closeStatus"),
+                     ("F3", "bag", "bagWindow", "closeBag"), ("F4", "equipment", "equipmentWindow", "closeEquipment"),
+                     ("o", "outfits", "outfitsWindow", "closeOutfits"), ("F5", "skills", "skillsWindow", "closeSkills"),
+                     ("F9", "settings", "settingsWindow", "closeSettings"), ("F11", "party", "partyWindow", "closeParty"))
+
+
+def step_title_bars(session, args):
+    """Every window keeps its title bar at its top while it scrolls: with what it holds made long and scrolled to
+    its bottom, its ✕ is still in it, on top, and closes it. On a phone held upright, sideways and on a computer,
+    the windows a key opens (the bag with an item picked) and the quests; on a phone also the player menu (of a
+    player only this client sees), the item card (of a link in the chat), the shop and the storage (of their
+    NPCs, when the test world names them); the trade window in the trade step."""
+    clear_windows(session)
+    close_chat(session)
+    open_now = lambda name: lambda: session.read("windows()")[name]
+    shut = lambda name: lambda: not session.read("windows()")[name]
+    described = session.read("skills()")["described"]
+    checked = []
+    try:
+        for where, metrics in (("phone", PHONE), ("sideways", SIDEWAYS), ("computer", None)):
+            if metrics:
+                session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
+                session.until("the screen of a %s" % where, lambda: session.js("innerWidth") == metrics["width"], 3)
+            else:
+                session.desktop(True)
+            session.frames(3)
+            for key, name, window, closer in TITLE_BAR_WINDOWS:
+                if name == "skills" and not described:
+                    continue
+                press(session, key)
+                session.until("%s: %s to open the %s window" % (where, key, name), open_now(name), 4)
+                if name == "bag" and session.read("controlPoint('bagItem:0')"):
+                    (session.click if not metrics else session.tap)(session.read("controlPoint('bagItem:0')"))
+                    session.wait(0.3)
+                title_bar_stays(session, window, closer, where, shut(name), mouse=not metrics)
+            if metrics:
+                session.tap_control("quests")
+                session.until("%s: the quests window" % where, open_now("quests"), 4)
+                title_bar_stays(session, "questsWindow", "closeQuests", where, shut("quests"))
+            checked.append(where)
+    finally:
+        session.desktop(False)
+    result = ["%s: %s and quests (not on a computer)" % (", ".join(checked), ", ".join(w[1] for w in TITLE_BAR_WINDOWS
+                                                                                   if described or w[1] != "skills"))]
+    # On a phone: the player menu, the item card, the shop and the storage.
+    me = session.read("player()")
+    fx, fy = free_tiles(session, me, 1, apart=2)[0]
+    add_fake_player(session, fx, fy, "Title test")
+    try:
+        session.until("the fake player in view", lambda: being(session, "Title test"), 3)
+        tap_being(session, FAKE_PLAYER, lambda: session.read("playerMenu()")["open"], "the fake player's menu")
+        session.wait(PLAYER_MENU_DEAF_S)
+        title_bar_stays(session, "playerMenuWindow", "closePlayerMenu", "phone", shut("playerMenu"))
+    finally:
+        remove_fakes(session)
+    item = session.read("inventory()")[0]["item"]
+    session.js("window.webClient.receivePacket('SMSG_BEING_CHAT', {'block id': %d}, %s)"
+               % (me["id"], json.dumps("%s : look at @@%d|@@" % (me["name"], item))))
+    open_tab(session, "general")
+    tap_link(session, chat_link_index(session, item))
+    session.until("the item card of the link", lambda: item_card(session)["open"], 3)
+    title_bar_stays(session, "itemCard", "closeItemCard", "phone", lambda: not item_card(session)["open"])
+    close_chat(session)
+    result.append("phone: the player menu and the item card")
+    if args.shopkeeper:
+        shop_open(session, find_being(session, args.shopkeeper))
+        title_bar_stays(session, "shopWindow", "closeShop", "phone", shut("shop"))
+        result.append("the shop")
+    if args.storage_chest:
+        open_storage(session, args.storage_chest)
+        title_bar_stays(session, "storageWindow", "closeStorage", "phone", lambda: not storage_of(session)["open"])
+        result.append("the storage")
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result) + ": each scrolled to its bottom kept its ✕ in reach, which closed it"
+
+
 def step_sit(session, args):
     session.tap_control("sit")
     session.until("the player to sit", lambda: session.read("player()")["sitting"], 4)
@@ -8381,12 +8486,13 @@ def step_trade(session, args):
     offer_coins(other, coins + 1)
     session.until("the second player's offer", lambda: trade_of(session)["theirs"]["coins"] == coins + 1
                   and trade_of(session)["theirs"]["items"], 5, step=0.1)
+    title_bar_stays(session, "tradeWindow", "closeTrade", "phone")
     session.tap_control("tradeCancel")
     wait_both(session, other, "the cancelled trade to close", lambda s: trade_of(s) is None)
     other.until("the item back in the second player's bag", lambda: (
         owned_amount(other, item), other.read("player()")["coins"]) == expected["theirs"], 4)
     other.until("a notice that the other cancelled", lambda: any(me in n for n in other.read("notices()")), 3)
-    results.append("a trade cancelled halfway gave the item back")
+    results.append("a trade cancelled halfway gave the item back (scrolled to its bottom its ✕ stayed in reach)")
 
     # 4. Everything back, from the second player to the first, both confirming before agreeing.
     ask_and_accept(other, session, "command")
@@ -20676,6 +20782,7 @@ STEPS = [
     Step("keys release", step_keys_release, "walking keys"),
     Step("windows", step_windows, "windows"),
     Step("sit", step_sit, "walking"),
+    Step("title bars", step_title_bars, "windows items storage", wants=("shopkeeper", "storage_chest")),
     Step("particles", step_effect, "effects"),
     Step("server notices", step_server_notices, "notices chat", wants=("announcer",)),
     Step("announcement place", step_announcement_place, "notices"),
