@@ -25,7 +25,9 @@ item longer texts (`null` puts the data's back), and `bagShowInChat` is the bag'
 color a theme variable resolves to, and `chatCodeColors()` those of `--chat-text-code-0` to `9`. The runs of `dialog()`,
 `questsWindow()` and `shown` carry `link`, what the link they are the label of leads to, or `null`. `player()`
 and `beings()` carry the `emote` each being shows (`{id, name}` or `null`) and the speech each being shows and where its bubble was drawn; `announcements()` gives the announcements on screen, oldest first (`text`, `from`, who announced it, or `null`,
-and the `box` each takes on screen); the newest is the control `announcement`, all of them together the control
+whether it is `shown` (`false`: out of sight for want of room, still read by a screen reader) and the `box` each
+takes on screen), and `announcementPlacements()` how many times their place was worked out since the page
+loaded; the newest is the control `announcement`, all of them together the control
 `announcements` (a live region: `controlAttribute('announcements', 'aria-live')`), and the chat log over the map
 the control `chatLog`. `receivePacket(name, fields, tail)` feeds the client a packet as if the
 map server had sent it, through the same reading as a real one: the smoke test uses it for what the server
@@ -311,7 +313,8 @@ the first control is drawn over the second where both are, shown or not; `stretc
 at least that tall, as a game's longer texts do (`null` puts their own height back); `lengthenWindows(px)` adds
 that much to what every window holds (a spacer at its end), so that each one scrolls (`null` takes it away), and
 `scrollControlTo(name, 'top' or 'bottom')` scrolls a control that scrolls (a window) to that end, as a finger
-would, and says whether it moved. The windows themselves are the controls `bagWindow`, `statusWindow`,
+would, and says whether it moved; `focusControl(name)` puts the focus on a control as a keyboard's Tab would (the
+browser scrolls it into view); the control `titleBar:<window>` is a window's title bar (`titleBar:settingsWindow`). The windows themselves are the controls `bagWindow`, `statusWindow`,
 `questsWindow`, `settingsWindow`, `partyWindow`, `playerMenuWindow`, `chatWindow`, `dialogWindow`, `shopWindow`,
 `tradeWindow` and `storageWindow`, and `cards` is what holds the death card, the
 trade request and the party invitation.

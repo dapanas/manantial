@@ -568,7 +568,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   an item or monster card shows, a finger's tap on the map only closes it.
 - Keep fighting whoever attacks you (a setting, on unless turned off): when the monster the local player was
   attacking dies while other monsters are attacking it, the local player attacks the nearest of them at once, as
-  a tap on it would (walking up to it where it is out of reach), and so on while there are any. An attacker is a
+  a tap on it would (walking up to it where it is out of reach), and so on while there are any; only one that
+  stands within the local player's attack range and 2 tiles more: never one it walked away from, and a walk the
+  player asks for (a tap on the ground, a finger held, the keys) leaves behind every monster that hit it before. An attacker is a
   monster whose blow, a hit or a miss, reached the local player in the last 5 seconds (the slowest monster of The
   Mana World waits 4 between two): the server never says which monster chases whom, so one that comes and has not
   struck yet is not counted. Never another player, even one that hits. Only from an attack: a player standing idle
@@ -747,9 +749,12 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   `@localbroadcast` or `@kami`, a script's `announce` or `mapannounce`, a broadcast from `ladmin`) shows for 6 to
   12 seconds (longer the longer it is) as a small line of its own low on the screen, whether the chat is open or
   not: over the chat log (over the chat window while it is open, else over the shortcut bar and the chat button),
-  the newest lowest, up to three, never over the local player (its drawing and its name) nor the HUD at the top.
-  Where they would reach the local player they go beside it when that leaves them room (a phone held sideways),
-  else the oldest make way for the newest; the chat history keeps them all. They sit away from the middle of the
+  the newest lowest, up to three, never over the local player (its drawing and its name) nor the HUD, the notices
+  or the cards at the top. Where they would reach the local player they go beside it when that shows more of them
+  (a phone held sideways); those with no room, the oldest first and the newest too when even it does not fit (a
+  phone with the chat open), go out of sight, still read by a screen reader; the chat history keeps them all.
+  Their place is worked out again only when what it depends on changes (the screen, the chat, the chat log, the
+  shortcut bar, the notices and cards, the party list, where the local player is on screen), not every frame. They sit away from the middle of the
   screen, where the fight is, and a screen reader reads each politely. With who announced it when the server says
   ("name : text", as an administrator's comes; the packet does not tell an administrator's from a script's,
   so the part before " : " counts as a name only if it can be a character's name, 4 to 23 of the letters the
