@@ -12006,6 +12006,137 @@ def step_fight(session, args):
     return result
 
 
+# Block ids of the server that no being has: two more fake monsters for the keep fighting step.
+FAKE_SECOND_MONSTER, FAKE_THIRD_MONSTER = 0x7ffffff5, 0x7ffffff6
+
+
+def step_keep_fighting(session, args):
+    """Keep fighting whoever attacks you: when the monster the local player was attacking dies while another
+    monster is hitting it, the local player attacks that one at once (the nearest of them), never another player
+    that hits it; with the setting off it does nothing; a player standing idle and hit starts nothing; a walk ends
+    it as it ends the attack. The setting is a switch of the settings window, on by default. The monsters and the
+    blows are fed as the server's packets (a fake monster's death, its blows); the attack asked of the server for
+    them is the real packet."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    me = session.read("player()")
+    near = [(me["x"] + dx, me["y"] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1))
+            if session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))]
+    far = [(me["x"] + dx, me["y"] + dy) for dx in range(-2, 3) for dy in range(-2, 3) if max(abs(dx), abs(dy)) == 2
+           and session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))]
+    if len(near) < 2 or not far:
+        raise Failure("too few walkable tiles around the player at (%d, %d): %r, %r" % (me["x"], me["y"], near, far))
+    ids = (FAKE_MONSTER, FAKE_SECOND_MONSTER, FAKE_THIRD_MONSTER)
+    attacking = lambda: session.read("player()")["attackingId"]
+    being_by_id = lambda block: next((b for b in session.read("beings()") if b["id"] == block), None)
+
+    def monsters_around():
+        """Three fake monsters around the player: the first to attack, next to it; the second also next to it, the
+        third two tiles away."""
+        for block, (x, y) in zip(ids, near[:2] + far[:1]):
+            feed(session, "SMSG_BEING_VISIBLE", {"block id": block, "species": FAKE_MONSTER_SPECIES, "speed": 150,
+                                                 "pos": pos1(x, y), "hp": 50, "max hp": 50})
+        session.until("the fake monsters in view", lambda: all(being_by_id(b) for b in ids), 3)
+
+    def hits(source):
+        feed(session, "SMSG_BEING_ACTION", {"src id": source, "dst id": me["id"], "damage": 1, "damage type": 0})
+
+    def dies(block):
+        feed(session, "SMSG_BEING_REMOVE", {"block id": block, "type": 1})
+
+    def gone():
+        for block in ids + (FAKE_PLAYER,):
+            feed(session, "SMSG_BEING_REMOVE", {"block id": block, "type": 0})
+        press(session, "Shift")
+        session.until("no attack", lambda: attacking() is None, 3)
+        if position(session) != (me["x"], me["y"]):
+            session.read("goTo(%d, %d)" % (me["x"], me["y"]))
+            session.until("the player back where the step began", lambda: (lambda p: (p["x"], p["y"]) == (me["x"], me["y"])
+                          and not p["moving"])(session.read("player()")), 10)
+
+    def attack_first():
+        attack_by_thumb(session, being_by_id(FAKE_MONSTER))
+        session.until("the attack on the first fake monster", lambda: attacking() == FAKE_MONSTER, 4)
+
+    result = []
+    try:
+        # On: the attacker is attacked once the target dies, not the player that also hits.
+        monsters_around()
+        add_fake_player(session, near[0][0], near[0][1], "Hitter test")
+        attack_first()
+        hits(FAKE_PLAYER)
+        hits(FAKE_THIRD_MONSTER)
+        hits(FAKE_SECOND_MONSTER)
+        asked = sent(session, "CMSG_PLAYER_CHANGE_ACT")
+        dies(FAKE_MONSTER)
+        session.until("the attack to go on to the nearest monster hitting the player", lambda: attacking() == FAKE_SECOND_MONSTER, 3)
+        if sent(session, "CMSG_PLAYER_CHANGE_ACT") != asked + 1:
+            raise Failure("the attack on the attacker asked the server %d times" % (sent(session, "CMSG_PLAYER_CHANGE_ACT") - asked))
+        result.append("on: the target dead, the nearest of two monsters hitting the player attacked at once")
+        # That one dies too while the other one hits: on to it. Then with only the player hitting: nothing.
+        hits(FAKE_THIRD_MONSTER)
+        dies(FAKE_SECOND_MONSTER)
+        session.until("the attack to go on to the last monster hitting the player", lambda: attacking() == FAKE_THIRD_MONSTER, 4)
+        result.append("and on to the next one")
+        hits(FAKE_PLAYER)
+        dies(FAKE_THIRD_MONSTER)
+        session.wait(1.0)
+        if attacking() is not None or (being_by_id(FAKE_PLAYER) or {}).get("target"):
+            raise Failure("with only a player hitting, the attack went on to %r" % attacking())
+        result.append("never to a player that hits it")
+        gone()
+
+        # Idle and hit: nothing.
+        monsters_around()
+        hits(FAKE_SECOND_MONSTER)
+        dies(FAKE_MONSTER)
+        session.wait(1.0)
+        if attacking() is not None or session.read("player()")["pendingAction"]:
+            raise Failure("standing idle and hit, the player attacked %r by itself" % attacking())
+        result.append("idle and hit: nothing")
+        gone()
+
+        # A walk ends it: the target dies after the player walked away from it.
+        monsters_around()
+        attack_first()
+        hits(FAKE_SECOND_MONSTER)
+        start = position(session)
+        walked, how = tap_free_ground(session, start)
+        if not walked:
+            raise Failure("the player did not walk away: %s" % how)
+        dies(FAKE_MONSTER)
+        session.wait(1.0)
+        if attacking() is not None:
+            raise Failure("after a walk, the attack went on to %r" % attacking())
+        result.append("after a walk: nothing")
+        gone()
+
+        # Off: nothing. The switch is in the settings window, on by default.
+        session.tap_control("settings")
+        session.until("the settings window", lambda: window_open(session, "settings"), 4)
+        if not settings(session).get("keepFighting") or not session.read("controlBox('settingKeepFighting')"):
+            raise Failure("the setting to keep fighting is not on by default in the settings window: %r" % settings(session))
+        session.tap_control("settingKeepFighting")
+        session.until("the setting off", lambda: not settings(session)["keepFighting"], 3)
+        session.tap_control("closeSettings")
+        session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
+        monsters_around()
+        attack_first()
+        hits(FAKE_SECOND_MONSTER)
+        dies(FAKE_MONSTER)
+        session.wait(1.0)
+        if attacking() is not None:
+            raise Failure("with the setting off, the attack went on to %r" % attacking())
+        result.append("off: nothing")
+    finally:
+        gone()
+        session.js("window.webClient.setSetting('keepFighting', true)")
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
 def feed_for_notice(session, what, packet, fields, tail=None):
     """Feeds the client a packet of the map server and returns the notice it brought (a new one on screen)."""
     before = session.read("notices()")
@@ -20900,6 +21031,7 @@ STEPS = [
     Step("skill damage", step_skill_damage, "skills attacking effects"),
     Step("keys fight", step_keys_fight, "attacking keys", option="summoner"),
     Step("fight", step_fight, "attacking", option="fight", wants=("summoner",)),
+    Step("keep fighting", step_keep_fighting, "attacking windows"),
     Step("sound unlock", step_sound_unlock, "sound"),
     Step("sound", step_sound, "sound", wants=("summoner",)),
     Step("sound fallback", step_sound_fallback, "sound"),
