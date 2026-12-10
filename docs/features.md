@@ -636,7 +636,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   HUD, the windows and the chat it is the browser's (the shortcut bar's places keep theirs away, as before, for a
   phone's long touch). A pen's second button opens the ring as well. On a Mac, Ctrl and a click is the right
   click (the system's own) and attacks nothing: there Left Ctrl pressed alone waits 250 ms for a click before it
-  attacks, held as everywhere; on any other computer Left Ctrl with a click attacks, the Mana client's attack key.
+  attacks, held as everywhere, and a shorter tap with no click in it attacks at its release; on any other computer Left Ctrl with a click attacks, the Mana client's attack key.
   Nothing happens with a dialog, a shop, a trade or the storage open. A mouse that changes to the mouse HUD with
   the action fan open closes it, as the thumb button it goes by hides.
 - The HUD, clean: the player card at the top left with the coins under it (the coins' HUD icon, in `--highlight`
