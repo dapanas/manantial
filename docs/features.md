@@ -560,12 +560,15 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   toward where the finger is and follows it.
 - Tap actions, on a touch screen (a finger or a pen), as the Mana client's click: one tap on a monster attacks it
   (it becomes the target; a monster not yet the target is attacked too, as in the Mana client), on an NPC talks to
-  it, on a floor item picks it up, and on the local player (its tile or the one above; anyone else under the finger
-  wins) opens the me ring. Another player has no tap action: a first tap makes it the target (marked on the map,
-  nothing sent) and a second opens its action ring.
+  it, on a floor item picks it up (it becomes the target), and on the local player (its tile or the one above;
+  anyone else under the finger wins) opens the me ring. Another player has no tap action: a first tap makes it the
+  target (marked on the map, nothing sent). A tap on the target (that player, the monster being attacked, the floor
+  item asked for) opens its action ring: the way to "Look" and the rest that needs no hold, and so no timing. While
+  an item or monster card shows, a finger's tap on the map only closes it.
 - The action ring, on a touch screen: a hold (the finger kept still half a second, 14 px of slack) on a monster, a
-  floor item or another player makes it the target and opens its action ring around it, sends nothing and walks
-  nowhere; the finger lifted then does nothing more. On an NPC, whose only ring button would be "Talk", a hold talks
+  floor item or another player opens its action ring around it, sends nothing, walks nowhere, and leaves the target
+  and an attack under way as they were (a ring button that acts changes them); the finger lifted then does nothing
+  more. A hold refused (a death, a dialog, its being gone) leaves the finger to guide or tap. On an NPC, whose only ring button would be "Talk", a hold talks
   to it, as a tap does. A finger that moves before the half second guides the character, as on the ground. The
   ring offers a monster's "Attack" and "Look" (its monster card), an NPC's "Talk", another
   player's "Whisper", "Trade" (where the server lets players trade), "Invite" (unless in the party already),
@@ -577,7 +580,9 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   target's drawing, on the tightest ellipse that holds its buttons spaced evenly along it without one meeting another
   nor covering the target however large the zoom draws it (on a phone held upright the me ring's nine buttons lie
   about 150 px from the local player, where a circle widened only as far as the screen allowed put them 202 px
-  away), and leaves its target clear in the middle (so the other half of a double tap presses nothing). Near an edge of the screen the buttons go on an arc on the
+  away), and leaves its target clear in the middle (so the other half of a double tap presses nothing). The ellipse is
+  worked out once per number of buttons, their size, the screen and how far the target is drawn (taken as the ring
+  opens), trying 600 ellipses at most before falling back to a plain ring; a pinch closes an open ring. Near an edge of the screen the buttons go on an arc on the
   far side of the target (half a turn, or more where they need it), and only where no arc fits does the whole ring
   slide inside the screen; a button that comes under the finger then takes no tap for 400 ms. A ring button counts
   only after a press of its own (or from the keyboard): the click a browser makes of the tap that opened the ring
