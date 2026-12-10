@@ -435,6 +435,7 @@ export default {
   'shop.sold': 'Sold ×{n}!',
   'shop.refused.coins': 'Not enough coins',
   'shop.refused.weight': 'Too heavy to carry',
+  'shop.refused.stack': 'You already carry as many as you can',
   'shop.refused.room': 'No room in your bag',
   'shop.refused.unavailable': 'Not available now',
   'shop.refused.trading': 'Not while trading',

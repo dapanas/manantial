@@ -40,8 +40,10 @@ const SWITCH_WAIT_MS = 5000;
 // of a purchase or a sale refused.
 const BUY_REFUSALS = { 1: 'shop.refused.coins', 2: 'shop.refused.weight', 3: 'shop.refused.room', 4: 'shop.refused.trading' };
 const SELL_REFUSALS = { 1: 'shop.refused.sell', 2: 'shop.refused.trading', 3: 'shop.refused.unsellable' };
-// tmwAthena's inventory: MAX_INVENTORY slots (tmwa/src/mmo/consts.hpp), as the Mana client's InventoryHandler.
+// tmwAthena's inventory: MAX_INVENTORY slots (tmwa/src/mmo/consts.hpp), as the Mana client's InventoryHandler,
+// and MAX_AMOUNT, the most one stack holds (a purchase past it is refused with the code 2, pc_checkadditem).
 export const INVENTORY_SLOTS = 100;
+export const MAX_STACK = 30000;
 // Why the server could not put a floor item in the bag (tmwa/src/mmo/clif.t.hpp, PickupFail; the Mana client's
 // LocalPlayer::pickedUp): 1 the item is gone, 2 too heavy, 3 too far (this server never sends it), 4 the bag is
 // full, 5 the stack would be too big, 6 it is still another player's loot. The code is part of the text key
@@ -2383,6 +2385,13 @@ export class World {
   /** Free slots of the inventory, as the server counts them (pc_inventoryblank): equipped items take theirs. */
   get freeSlots() { return Math.max(0, INVENTORY_SLOTS - this.inventory.size); }
 
+  /** How many of an item the inventory holds, in every slot. */
+  carriedOf(item) {
+    let n = 0;
+    for (const entry of this.inventory.values()) if (entry.item === item) n += entry.amount;
+    return n;
+  }
+
   /** How many slots buying `amount` of an item takes, as the server counts them (npc_buylist, pc_checkadditem):
    *  one per unit of equipment (which never stacks; ammunition does), none for an item already carried, else
    *  one. The kind comes from the client data, the server's own is not told. */
@@ -2393,13 +2402,17 @@ export class World {
   }
 
   /** The text of a refusal: {key, text}. A purchase the coins do not pay says how many are missing, when it can;
-   *  the code 3 of a purchase is the bag's only when the bag has no room for it. */
+   *  the code 2 is the stack's when it would pass MAX_STACK, else the weight's; the code 3 of a purchase is the
+   *  bag's only when the bag has no room for it. */
   _shopRefusal(mode, fail, asked) {
     let key = (mode === 'buy' ? BUY_REFUSALS : SELL_REFUSALS)[fail] || (mode === 'buy' ? 'shop.refused.buy' : 'shop.refused.sell');
     let values = {};
     if (mode === 'buy' && fail === 1 && asked && asked.total > this.status.coins) {
       key = 'shop.short';
       values = { total: t('coin', { n: asked.total - this.status.coins }) };
+    }
+    if (mode === 'buy' && fail === 2 && asked && asked.item !== null && this.carriedOf(asked.item) + asked.amount > MAX_STACK) {
+      key = 'shop.refused.stack';
     }
     if (mode === 'buy' && fail === 3 && asked && asked.item !== null && this.freeSlots >= this.slotsFor(asked.item, asked.amount)) {
       key = 'shop.refused.unavailable';

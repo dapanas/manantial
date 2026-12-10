@@ -11,7 +11,7 @@ import { Reconnection } from './reconnection.js';
 import { Resources } from './resources.js';
 import { GameData, NEUTRAL } from './data.js';
 import { GameMap, TILE } from './map.js';
-import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS, TYPED_KINDS, whisperTab, CHAT_MAX_LINE, INVENTORY_SLOTS } from './world.js';
+import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS, TYPED_KINDS, whisperTab, CHAT_MAX_LINE, INVENTORY_SLOTS, MAX_STACK } from './world.js';
 import { parseTextCodes, chatRuns } from './text-codes.js';
 import { linkItemNames } from './item-links.js';
 import { KeptWhispers } from './whispers.js';
@@ -6518,7 +6518,6 @@ function testEquipmentGlows(being) {
 // key: item (when buying) or bag slot (when selling); last: the offer last selected, with its tab's mode
 const shopSelection = { key: null, amount: 1, last: null };
 const MAX_BUY = 99;              // the most offered at once, whatever the coins (the Mana client has no limit)
-const MAX_STACK = 30000;         // tmwa/src/mmo/consts.hpp MAX_AMOUNT: a stack never passes it (npc_buylist)
 const SHOP_DONE_MS = 1100;       // how long the button shows a shop answer that went through
 const SHOP_REFUSED_MS = 2600;    // and one refused: long enough to read why
 const FLIGHT_MS = 520;
@@ -6533,6 +6532,7 @@ const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
 // The shop answer the button shows ({kind: 'done' | 'refused', text, until}), or null.
 let shopAnswer = null;
 let shopAnswerTimer = 0;
+let shopShake = false;           // a refusal to shake the button for, once it is drawn saying why
 let shopRows = { signature: null, rows: new Map() };   // the rows drawn: their list, and each one's element by key
 const shopShown = { coins: null, taken: null };          // the figures the bag count and the coins show now
 let shopEffects = [];            // the parts of flights shown, for the test API: {n, kind, to, text, duration, at, blocks}
@@ -6560,11 +6560,7 @@ function placeIcons(root) {
 }
 
 /** How many of an item the inventory holds, in every slot. */
-function carriedOf(item) {
-  let n = 0;
-  for (const entry of world.inventory.values()) if (entry.item === item) n += entry.amount;
-  return n;
-}
+function carriedOf(item) { return world.carriedOf(item); }
 
 /** What the shopkeeper buys from the inventory: [slot, price per unit] pairs; what is equipped is left out. */
 function sellable(shop) {
@@ -6572,7 +6568,7 @@ function sellable(shop) {
 }
 
 /** The most of an item that can be bought now, and what holds it there: {most, by: 'coins' | 'weight' | 'room' |
- *  null}. What the coins pay, what the weight left allows (as the Mana client's BuyDialog, by the client data's
+ *  'stack' | null}. What the coins pay, what the weight left allows (as the Mana client's BuyDialog, by the client data's
  *  weight), what the free slots hold and what a stack takes (as the server's npc_buylist checks), never more
  *  than MAX_BUY. */
 function mostToBuy(item, price) {
@@ -6585,7 +6581,7 @@ function mostToBuy(item, price) {
   if (weight > 0 && s.maxWeight > 0) hold(Math.floor((s.maxWeight - s.weight) / weight), 'weight');
   if (world.slotsFor(item, 2) === 2) hold(world.freeSlots, 'room');            // equipment: a slot each
   else if (world.slotsFor(item, 1) === 1 && world.freeSlots < 1) hold(0, 'room');  // a new stack: one slot
-  hold(MAX_STACK - carriedOf(item), 'room');
+  hold(MAX_STACK - carriedOf(item), 'stack');                    // a stack holds 30000 at most
   return { most, by };
 }
 
@@ -6598,6 +6594,7 @@ function drawShop(change = null) {
   if (!shop) {
     if (!box.hidden) { box.hidden = true; updateButtons(); }
     endShopAnswer();
+    $('shop-said').textContent = $('shop-said-now').textContent = '';
     shopRows = { signature: null, rows: new Map() };
     $('shop-effects').replaceChildren();
     return;
@@ -6802,7 +6799,8 @@ function drawShopButton(shop, chosen, selling, amount, total, owned) {
   } else if (blocked) {
     parts.shift();
     label.textContent = aria = chosen.by === 'weight' ? t('shop.refused.weight')
-      : chosen.by === 'room' ? t('shop.refused.room') : t('shop.short', { total: coins(chosen.price - owned) });
+      : chosen.by === 'room' ? t('shop.refused.room') : chosen.by === 'stack' ? t('shop.refused.stack')
+        : t('shop.short', { total: coins(chosen.price - owned) });
   } else {
     icon.append(hudIcon(selling ? 'sell' : 'buy'));
     label.textContent = t(selling ? 'shop.sellAmount' : 'shop.buyAmount', { n: amount });
@@ -6813,6 +6811,11 @@ function drawShopButton(shop, chosen, selling, amount, total, owned) {
   if (button.dataset.look !== look) {
     button.replaceChildren(...parts);
     button.dataset.look = look;
+  }
+  // A refusal shakes the button once it says why: here, after the drawing that wrote it.
+  if (shopShake && state === 'refused') {
+    shopShake = false;
+    shakeShopButton(button);
   }
   button.classList.toggle('done', state === 'done');
   button.classList.toggle('refused', state === 'refused');
@@ -6838,17 +6841,11 @@ function showShopAnswer(answer) {
   } else {
     shopAnswer = { kind: 'refused', text: answer.refusal.text };
     sound.tone('refused');
-    // Shaken once drawn, so the button already says why.
-    requestAnimationFrame(() => {
-      const button = $('shop-buttons').querySelector('button');
-      if (!button || REDUCED_MOTION.matches) return;
-      button.classList.remove('shaking');
-      void button.offsetWidth;          // the animation starts again
-      button.classList.add('shaking');
-      shopEffect('shake', 'button', '', SHAKE_MS);
-      setTimeout(() => button.classList.remove('shaking'), SHAKE_MS);
-    });
+    shopShake = !REDUCED_MOTION.matches;     // drawShopButton shakes it once it says why
   }
+  // A screen reader is told: politely when it went through, at once when refused.
+  $('shop-said').textContent = shopAnswer.kind === 'done' ? shopAnswer.text : '';
+  $('shop-said-now').textContent = shopAnswer.kind === 'refused' ? shopAnswer.text : '';
   shopAnswerTimer = setTimeout(() => { shopAnswer = null; if (world?.shop) drawShop(); },
     answer.done ? SHOP_DONE_MS : SHOP_REFUSED_MS);
 }
@@ -6856,6 +6853,16 @@ function showShopAnswer(answer) {
 function endShopAnswer() {
   clearTimeout(shopAnswerTimer);
   shopAnswer = null;
+  shopShake = false;
+}
+
+/** Shakes the button once (a refusal), recording what it says meanwhile for the test API. */
+function shakeShopButton(button) {
+  button.classList.remove('shaking');
+  void button.offsetWidth;          // the animation starts again
+  button.classList.add('shaking');
+  shopEffect('shake', 'button', button.querySelector('.label')?.textContent ?? '', SHAKE_MS);
+  setTimeout(() => button.classList.remove('shaking'), SHAKE_MS);
 }
 
 /** Records a part of a flight for the test API. */
@@ -9449,6 +9456,7 @@ window.webClient = {
         disabled: confirm.disabled || confirm.getAttribute('aria-disabled') === 'true',
         busy: confirm.getAttribute('aria-busy') === 'true', focused: document.activeElement === confirm,
         fits: confirm.scrollWidth <= confirm.clientWidth + 1 && confirm.scrollHeight <= confirm.clientHeight + 1 } : null,
+      announced: { polite: $('shop-said').textContent, assertive: $('shop-said-now').textContent },
       answer: shopAnswer && confirm ? { kind: shopAnswer.kind, text: shopAnswer.text,
         successColor: confirmLook === themeColor('--success'), dangerColor: confirmLook === themeColor('--danger') } : {},
       facts: facts.filter((f, i) => shown[i] === f.text),

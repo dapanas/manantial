@@ -436,6 +436,7 @@ export default {
   'shop.sold': '¡Vendiste ×{n}!',
   'shop.refused.coins': 'No te alcanzan las monedas',
   'shop.refused.weight': 'Pesa demasiado para llevarlo',
+  'shop.refused.stack': 'Ya llevas todos los que caben',
   'shop.refused.room': 'No cabe en tu bolsa',
   'shop.refused.unavailable': 'No está disponible ahora',
   'shop.refused.trading': 'No mientras intercambias',

@@ -1611,6 +1611,10 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 @keyframes shop-shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); }
   60% { transform: translateX(-4px); } 80% { transform: translateX(2px); } }
 
+/* What a screen reader is told of a shop answer: in the page, never seen. */
+.screen-reader-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0; }
+
 /* The flight: a layer over the screen that takes no tap; what flies and floats is placed there by main.js. */
 #shop-effects { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
 .shop-flying { position: fixed; left: 0; top: 0; width: 32px; height: 32px; image-rendering: pixelated; }
