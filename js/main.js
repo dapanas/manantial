@@ -9588,7 +9588,10 @@ function testPreviewFit(preview, card) {
   const box = preview.getBoundingClientRect(), holder = card.getBoundingClientRect();
   const inCard = box.left >= holder.left - 0.5 && box.top >= holder.top - 0.5 && box.right <= holder.right + 0.5
     && box.bottom <= holder.bottom + 0.5;
-  return { clipped, top, height, inCard };
+  // How many of the screen's pixels each map pixel takes: the page's scaling of the canvas times what it draws by
+  // (drawnScale, the code's own, 1 where it draws map pixels one to one).
+  const scale = ((preview.clientWidth * (window.devicePixelRatio || 1)) / width) * (Number(preview.dataset.drawnScale) || 1);
+  return { clipped, top, height, inCard, scale, side: width };
 }
 
 /** A number that changes when the pixels of the preview change. */

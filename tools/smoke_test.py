@@ -9181,10 +9181,21 @@ def step_character_previews(session, args):
                         label, card["name"], fit["top"], fit["height"]))
                 if not fit["inCard"]:
                     raise Failure("%s: the preview of %s goes past its card" % (label, card["name"]))
+                if abs(fit["scale"] - round(fit["scale"])) > 0.01 or round(fit["scale"]) < 1:
+                    raise Failure("%s: the preview of %s takes %.2f of the screen's pixels per pixel of the sprite, not a "
+                                  "whole number" % (label, card["name"], fit["scale"]))
+            # The same size in every frame: sampled over a second.
+            sides = set()
+            for _ in range(10):
+                sides.update(c["preview"]["side"] for c in selection(session)["characters"])
+                session.wait(0.1)
+            if len(sides) > len(cards):
+                raise Failure("%s: the previews changed their size between frames: %r" % (label, sorted(sides)))
             if args.screenshots:
                 args.screenshots.mkdir(parents=True, exist_ok=True)
                 session.screenshot(args.screenshots / ("character-previews-%s.png" % label))
-            result.append("%s: %d whole" % (label, len(cards)))
+            result.append("%s: %d whole, at %s screen pixels per sprite pixel" % (
+                label, len(cards), ", ".join("%.0f" % c["preview"]["scale"] for c in cards)))
         session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         session.wait(0.3)
         enter_with(session, name)
