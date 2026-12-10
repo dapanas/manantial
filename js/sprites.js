@@ -202,11 +202,6 @@ export class Sprite {
     return out;
   }
 
-  /** How high above the point of draw() the highest pixel this sprite paints reaches, in any frame of any of its
-   *  actions but dead (map pixels, negative upwards): the empty rows a frame has over its drawing do not count.
-   *  One value for the whole sprite, so that what sits on it holds still while the being stands, walks, attacks
-   *  or turns, as the Mana client keeps its sprite top still (spritedef.cpp, updateMinOffsetY, which looks at the
-   *  stand action's offsets only). null when the sprite draws nothing now. */
   /** How far sideways from the point of draw() any frame of any of its actions but dead reaches (map pixels): one
    *  value for the whole sprite, as drawingTop. null when the sprite draws nothing now. */
   drawingHalfWidth() {
@@ -215,6 +210,11 @@ export class Sprite {
     return this.def.drawingHalfWidth;
   }
 
+  /** How high above the point of draw() the highest pixel this sprite paints reaches, in any frame of any of its
+   *  actions but dead (map pixels, negative upwards): the empty rows a frame has over its drawing do not count.
+   *  One value for the whole sprite, so that what sits on it holds still while the being stands, walks, attacks
+   *  or turns, as the Mana client keeps its sprite top still (spritedef.cpp, updateMinOffsetY, which looks at the
+   *  stand action's offsets only). null when the sprite draws nothing now. */
   drawingTop() {
     if (!this.anim) return null;
     if (this.def.drawingTop === undefined) this.def.drawingTop = definitionTop(this.def);
