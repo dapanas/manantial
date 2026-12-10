@@ -121,8 +121,13 @@ function keepUntested(form, entry) {
   form.untested = kept.length ? kept.slice(0, MAX_UNTESTED) : null;
 }
 
-// Letters the server accepts in a character name (char_name_letters in char_athena.conf): no accents and no ñ.
-const VALID_NAME = /^[A-Za-z0-9 $&'()*+,\-.;<=>?\\^_`|~]{4,23}$/;
+// Letters the server accepts in a character name (char_name_letters in char_athena.conf): no accents and no ñ;
+// and how long a name may be: tmwAthena's min_name_length, and the 24 bytes of its name field less the last one.
+const NAME_LETTERS = "A-Za-z0-9 $&'()*+,\\-.;<=>?\\\\^_`|~";     // as a class of a regular expression
+export const NAME_MIN = 4;
+export const NAME_MAX = 23;
+const NAME_LETTER = new RegExp(`^[${NAME_LETTERS}]$`);
+const VALID_NAME = new RegExp(`^[${NAME_LETTERS}]{${NAME_MIN},${NAME_MAX}}$`);
 
 // Why the char server refuses to create a character (tmwa/src/char/char.cpp, make_new_char): the text of each
 // one is 'error.createCharacter.<code>'.
@@ -631,6 +636,9 @@ export class Characters {
 
 /** Whether a text can be a character's name on this server (what it lets a character be called). */
 export function isCharacterName(text) { return VALID_NAME.test(text); }
+
+/** Whether the server takes a letter in a character's name. */
+export function isNameLetter(letter) { return NAME_LETTER.test(letter); }
 
 function requireName(name) {
   if (!VALID_NAME.test(name)) {

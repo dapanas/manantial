@@ -220,6 +220,38 @@ export class Sprite {
     if (this.def.drawingTop === undefined) this.def.drawingTop = definitionTop(this.def);
     return this.def.drawingTop;
   }
+
+  /** The box the painted pixels of every frame of these actions take up, in every direction, relative to the point
+   *  of draw() (map pixels): {left, top, right, bottom}, right and bottom just past the last painted pixel. An
+   *  action the sprite lacks counts as the one it draws instead (actionShown). One value for the whole sprite, so
+   *  that a preview's enlargement stays while it walks or turns; null when it paints nothing in them. */
+  paintedBox(actions) {
+    const key = actions.join();
+    if (!this.def.paintedBoxes) this.def.paintedBoxes = new Map();
+    if (!this.def.paintedBoxes.has(key)) this.def.paintedBoxes.set(key, definitionBox(this.def, actions));
+    return this.def.paintedBoxes.get(key);
+  }
+}
+
+/** The box the painted pixels of some actions' frames take up, as Sprite.paintedBox says it; null without frames. */
+function definitionBox(def, actions) {
+  let box = null;
+  const shown = new Set(actions.map((action) => def.actionShown(action)).filter((name) => name !== null));
+  for (const action of shown) {
+    for (const a of def.actions.get(action).values()) {
+      for (const f of a.frames) {
+        const set = def.imagesets.get(f.imageset);
+        if (!set) continue;
+        const left = -set.width / 2 + f.dx + set.dx, top = -set.height + f.dy + set.dy;
+        const painted = paintedBox(set, f.index);
+        if (!painted) continue;
+        const b = { left: left + painted.left, top: top + painted.top, right: left + painted.right, bottom: top + painted.bottom };
+        box = box ? { left: Math.min(box.left, b.left), top: Math.min(box.top, b.top), right: Math.max(box.right, b.right),
+          bottom: Math.max(box.bottom, b.bottom) } : b;
+      }
+    }
+  }
+  return box;
 }
 
 /** How far from the point of draw() a sprite definition's frames reach sideways, at most, in any frame of any of its
@@ -252,7 +284,7 @@ function definitionTop(def) {
         if (!set) continue;
         const frameTop = -set.height + f.dy + set.dy;
         boxTop = boxTop === null ? frameTop : Math.min(boxTop, frameTop);
-        const row = paintedRow(set, f.index);
+        const row = paintedBox(set, f.index)?.top ?? null;
         if (row !== null) top = top === null ? frameTop + row : Math.min(top, frameTop + row);
       }
     }
@@ -260,15 +292,16 @@ function definitionTop(def) {
   return top ?? boxTop ?? -TILE;
 }
 
-let paintedCanvas = null;        // where a frame is drawn alone to find its first painted row
+let paintedCanvas = null;        // where a frame is drawn alone to find its painted pixels
 
-/** The first row of an imageset's frame with a pixel that is not fully transparent, kept with the imageset;
- *  null for an empty frame, 0 when its image cannot be read (another origin that does not allow it, said once
- *  per imageset in the diagnostics log). */
-function paintedRow(set, index) {
-  if (!set.paintedRows) set.paintedRows = new Map();
-  if (set.paintedRows.has(index)) return set.paintedRows.get(index);
-  let row = 0;
+/** The box of an imageset's frame that holds its pixels that are not fully transparent, in the frame's own pixels
+ *  ({left, top, right, bottom}, right and bottom just past the last painted column and row), kept with the
+ *  imageset; null for an empty frame, the whole frame when its image cannot be read (another origin that does not
+ *  allow it, said once per imageset in the diagnostics log). */
+function paintedBox(set, index) {
+  if (!set.paintedBoxes) set.paintedBoxes = new Map();
+  if (set.paintedBoxes.has(index)) return set.paintedBoxes.get(index);
+  let box = { left: 0, top: 0, right: set.width, bottom: set.height };
   if (!set.unreadable) {
     try {
       if (!paintedCanvas) paintedCanvas = document.createElement('canvas');
@@ -279,18 +312,24 @@ function paintedRow(set, index) {
       c.drawImage(set.image, (index % set.columns) * set.width, Math.floor(index / set.columns) * set.height,
         set.width, set.height, 0, 0, set.width, set.height);
       const pixels = c.getImageData(0, 0, set.width, set.height).data;
-      row = null;
+      box = null;
       for (let i = 3; i < pixels.length; i += 4) {
-        if (pixels[i]) { row = Math.floor((i >> 2) / set.width); break; }
+        if (!pixels[i]) continue;
+        const x = (i >> 2) % set.width, y = Math.floor((i >> 2) / set.width);
+        if (!box) box = { left: x, top: y, right: x + 1, bottom: y + 1 };
+        else {
+          if (x < box.left) box.left = x;
+          if (x + 1 > box.right) box.right = x + 1;
+          box.bottom = y + 1;
+        }
       }
     } catch (e) {
       // An image of another origin taints the canvas for good: the next frame is read on a fresh one.
       paintedCanvas = null;
       set.unreadable = true;
-      row = 0;
-      log(`sprites: the pixels of ${set.source} cannot be read (${e.name}): the tops of its frames are used`);
+      log(`sprites: the pixels of ${set.source} cannot be read (${e.name}): its whole frames are counted`);
     }
   }
-  set.paintedRows.set(index, row);
-  return row;
+  set.paintedBoxes.set(index, box);
+  return box;
 }

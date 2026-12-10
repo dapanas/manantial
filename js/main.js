@@ -5,7 +5,7 @@ import { log, enable, recentLines } from './diagnostics.js';
 import { t, applyTexts, configureTexts, currentLanguage, useLanguage } from './texts.js';
 import {
   login, backToCharacters, startingStats, isRefusal, isCancelled, isNewPassword, MAX_CHARACTERS, NEW_PASSWORD_MIN,
-  checkServer, feedGameWorlds, feedUpdateHost,
+  checkServer, feedGameWorlds, feedUpdateHost, isNameLetter, NAME_MIN, NAME_MAX,
 } from './session.js';
 import { Reconnection } from './reconnection.js';
 import { Resources } from './resources.js';
@@ -867,22 +867,37 @@ function setUpGameWorldChoice() {
 
 // --- character creation ----------------------------------------------------------------------------------
 // The screen an account without a character gets after the login: a name, a hair style and a hair color, with
-// a preview that is a being like those of the map, dressed and drawn by the same code. No gender is asked:
-// the server creates every character neutral, and the preview has the neutral body the game will draw for it.
+// a preview made of beings like those of the map, dressed and drawn by the same code: the big view and the four
+// direction views. No gender is asked: the server creates every character neutral, and the preview has the
+// neutral body the game will draw for it. Each hair style is offered as a sample in the hair color chosen, each
+// hair color as a swatch of its tones, both named as the client data names them (in the page's language where the
+// language files carry the name).
 
 const PREVIEW_SIZE = 64;           // what a preview holds: 64 x 64 map pixels, more where a being is drawn taller
 const PREVIEW_FOOT_ROOM = 6;       // map pixels under a previewed being's feet
 const PREVIEW_TOP_ROOM = 2;        // and over the highest pixel it paints
 const PREVIEW_CONTEXT = { willReadFrequently: true };   // a small canvas kept in memory: reading it back is cheap
+const CREATION_DIRECTIONS = ['down', 'left', 'up', 'right'];   // the direction views, in their order
+const CREATION_ACTIONS = ['stand', 'walk'];   // what the preview plays: the box a figure is drawn in holds both
+const CREATION_MARGIN = 1;         // map pixels left clear around a figure in a view
+const SAMPLE_PART = 0.55;          // how much of a figure's height a hair style sample shows, from the top
 const creation = {
   pending: null,                 // session.js's Characters while the screen shows
   user: '',
   fromSelection: false,          // it was opened from the character selection, where "Back" returns
-  choices: null,                 // {hairStyles: [number], hairColors: [{id, swatch}]} from the client data
+  choices: null,                 // {hairStyles, hairStyleNames, hairColors: [{id, swatch, tones, name}]} (data.js)
   look: { hairStyle: 0, hairColor: 0 },
-  being: null,                   // the previewed being
-  ready: false,                  // the preview shows the look chosen (its sprites have loaded)
-  ticket: 0,                     // counts the looks asked for: only the last one to load marks the preview ready
+  views: [],                     // the big view first, then the direction views: {being, canvas, button, direction}
+  being: null,                   // the big view's being
+  bigDirection: 'down',          // where the big view faces
+  walking: false,                // Walk: the previews walk in place
+  samples: [],                   // a hair style sample each: {hairStyle, being, canvas, button, version, drawnAs}
+  samplesReady: false,           // every sample is drawn in the hair color chosen
+  figureBox: null,               // the box every hair style's figure fits in (map pixels from its feet), once known
+  ready: false,                  // the views show the look chosen (their sprites have loaded)
+  ticket: 0,                     // counts the looks asked for: only the last one to load marks the views ready
+  sampleTicket: 0,               // the same for the hair colors the samples were dressed in
+  nameLeft: false,               // the name field was left with something in it: a name too short is told as wrong
   busy: false,
   lastFrame: 0,
 };
@@ -1064,9 +1079,19 @@ async function openCreation(pending, user, fromSelection = false) {
   creation.fromSelection = fromSelection;
   creation.choices = null;
   creation.ready = false;
+  creation.views = [];
+  creation.being = null;
+  creation.samples = [];
+  creation.samplesReady = false;
+  creation.figureBox = null;
+  creation.bigDirection = 'down';
+  creation.walking = !reducedMotion.matches;     // it walks from the start, unless the device asks for reduced motion
+  creation.nameLeft = false;
   $('creation-name').value = '';
-  $('creation-colors').replaceChildren();
+  $('creation-name').maxLength = NAME_MAX;
+  for (const id of ['creation-styles', 'creation-colors', 'creation-directions']) $(id).replaceChildren();
   showScreen('creation-screen');
+  $('creation-screen').scrollTop = 0;
   drawCreation();
   setCreationStatus(t('creation.loading'));
   try {
@@ -1077,68 +1102,357 @@ async function openCreation(pending, user, fromSelection = false) {
     setCreationStatus(t('creation.unavailable', { detail: error.message }), true);
     return;
   }
+  const { hairStyles, hairStyleNames, hairColors } = creation.choices;
   // Like the Mana client, the screen opens on a hair style and a hair color picked at random.
   const any = (list) => list[Math.floor(Math.random() * list.length)];
-  creation.look = {
-    hairStyle: any(creation.choices.hairStyles) ?? 0,
-    hairColor: any(creation.choices.hairColors)?.id ?? 0,
+  creation.look = { hairStyle: any(hairStyles) ?? 0, hairColor: any(hairColors)?.id ?? 0 };
+  const previewBeing = (direction) => {
+    const being = new Being(0, 'player', 0, 0, 0);
+    being.gender = NEUTRAL;                    // as the server creates every character
+    being.dir = direction;
+    return being;
   };
-  $('creation-colors').replaceChildren(...creation.choices.hairColors.map((color, index) => {
+  creation.views = [{ being: previewBeing('down'), canvas: $('creation-preview'), button: null, direction: null },
+    ...CREATION_DIRECTIONS.map((direction) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'creation-direction';
+      const view = document.createElement('div');
+      view.className = 'creation-direction-view';
+      const canvas = document.createElement('canvas');
+      view.append(canvas);
+      const name = document.createElement('span');
+      name.textContent = t(`creation.facing.${direction}`);
+      button.append(view, name);
+      button.addEventListener('click', () => turnBigView(direction));
+      return { being: previewBeing(direction), canvas, button, direction };
+    })];
+  creation.being = creation.views[0].being;
+  $('creation-directions').replaceChildren(...creation.views.slice(1).map((view) => view.button));
+  creation.samples = hairStyles.map((hairStyle, index) => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.style.background = color.swatch;
-    button.setAttribute('aria-label', t('creation.hairColorNumber', { n: index + 1 }));
+    button.className = 'creation-sample';
+    button.setAttribute('role', 'radio');
+    const name = hairStyleName(hairStyle);
+    button.setAttribute('aria-label', t('creation.styleLabel', { name, n: index + 1, total: hairStyles.length }));
+    button.title = name;
+    const canvas = document.createElement('canvas');
+    const number = document.createElement('span');
+    number.setAttribute('aria-hidden', 'true');
+    number.textContent = String(index + 1);
+    button.append(canvas, number);
+    button.addEventListener('click', () => { changeLook({ hairStyle }); showChosenSample(); });
+    const being = previewBeing('down');
+    being.hairStyle = hairStyle;
+    return { hairStyle, being, canvas, button, version: 0, drawnAs: '' };
+  });
+  $('creation-styles').replaceChildren(...creation.samples.map((sample) => sample.button));
+  $('creation-colors').replaceChildren(...hairColors.map((color, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'creation-swatch';
+    button.setAttribute('role', 'radio');
+    const name = hairColorName(color, index);
+    button.setAttribute('aria-label', name);
+    button.title = name;
+    for (const tone of color.tones) {
+      const band = document.createElement('i');
+      band.style.background = tone;
+      button.append(band);
+    }
     button.addEventListener('click', () => changeLook({ hairColor: color.id }));
     return button;
   }));
-  creation.being = new Being(0, 'player', 0, 0, 0);
-  creation.being.gender = NEUTRAL;             // as the server creates every character
   setCreationStatus('');
-  changeLook({});
+  changeLook({}, true);
+  showChosenSample(false);
   creation.lastFrame = performance.now();
   requestAnimationFrame(drawPreview);
 }
 
-/** Changes part of the look and dresses the preview again. */
-function changeLook(change) {
+/** A hair style's name as the page shows it: the data's, in the page's language where it has it. */
+function hairStyleName(hairStyle) {
+  const styles = creation.choices ? creation.choices.hairStyles : [];
+  return dataName('hairStyleName', creation.choices?.hairStyleNames?.[hairStyle] || '')
+    || t('creation.hairStyleNumber', { n: styles.indexOf(hairStyle) + 1 });
+}
+
+/** A hair color's name as the page shows it, the same way; index: its place among those offered. */
+function hairColorName(color, index) {
+  return dataName('hairColorName', color.name || '') || t('creation.hairColorNumber', { n: index + 1 });
+}
+
+/** A name of the client data in the page's language: the language files carry it under `${kind}.${its words in
+ *  camel case}` ('hairStyleName.longAndCurly' for "Long and curly"); without that, the name as the data writes it,
+ *  with a capital first letter. */
+function dataName(kind, name) {
+  const words = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words.length) return name;
+  const key = `${kind}.${words.map((w, i) => (i ? w[0].toUpperCase() + w.slice(1) : w)).join('')}`;
+  const text = t(key);
+  return text === key ? name.charAt(0).toLocaleUpperCase() + name.slice(1) : text;
+}
+
+/** Changes part of the look and dresses the views again; a new hair color dresses the samples too (all: every
+ *  sample, as when the screen opens). */
+function changeLook(change, all = false) {
   if (creation.busy || !creation.choices) return;
+  const newColor = all || (change.hairColor !== undefined && change.hairColor !== creation.look.hairColor);
   Object.assign(creation.look, change);
-  Object.assign(creation.being, creation.look);
   creation.ready = false;
   const ticket = ++creation.ticket;
-  dressBeing(creation.being, data, resources).then(() => { if (ticket === creation.ticket) creation.ready = true; });
+  Promise.all(creation.views.map((view) => {
+    Object.assign(view.being, creation.look);
+    return dressBeing(view.being, data, resources);
+  })).then(() => { if (ticket === creation.ticket) creation.ready = true; });
+  if (newColor) dressSamples();
   drawCreation();
 }
 
-function stepHairStyle(by) {
-  const styles = creation.choices ? creation.choices.hairStyles : [];
-  if (!styles.length) return;
-  const index = styles.indexOf(creation.look.hairStyle);
-  changeLook({ hairStyle: styles[(index + by + styles.length) % styles.length] });   // goes round, as in the Mana client
+/** Dresses every hair style sample in the hair color chosen; the first time, the box every figure fits in is
+ *  worked out from them, so that the views keep their enlargement whatever the hair style. */
+function dressSamples() {
+  creation.samplesReady = false;
+  const ticket = ++creation.sampleTicket;
+  Promise.all(creation.samples.map(async (sample) => {
+    sample.being.hairColor = creation.look.hairColor;
+    await dressBeing(sample.being, data, resources);
+    sample.version++;
+  })).then(() => {
+    if (ticket !== creation.sampleTicket) return;
+    creation.figureBox ??= figureBox(creation.samples.map((sample) => sample.being));
+    creation.samplesReady = true;
+  });
+}
+
+/** The box the painted pixels of some beings take up in every frame of what the preview plays, from their feet, in
+ *  whole map pixels with CREATION_MARGIN around it: {left, top, right, bottom}; null while none is drawn. */
+function figureBox(beings) {
+  let box = null;
+  for (const being of beings) {
+    const b = being.sprite ? being.paintedBox(CREATION_ACTIONS) : null;
+    if (!b) continue;
+    box = box ? { left: Math.min(box.left, b.left), top: Math.min(box.top, b.top), right: Math.max(box.right, b.right),
+      bottom: Math.max(box.bottom, b.bottom) } : { ...b };
+  }
+  return box && { left: Math.floor(box.left) - CREATION_MARGIN, top: Math.floor(box.top) - CREATION_MARGIN,
+    right: Math.ceil(box.right) + CREATION_MARGIN, bottom: Math.ceil(box.bottom) + CREATION_MARGIN };
+}
+
+/** The part of a figure's box a hair style sample shows: a square from its top, SAMPLE_PART of its height. */
+function sampleBox(box) {
+  const side = Math.max(8, Math.round((box.bottom - box.top) * SAMPLE_PART));
+  const left = Math.round((box.left + box.right - side) / 2);
+  return { left, top: box.top, right: left + side, bottom: box.top + side };
+}
+
+/** Turns the big view to face a direction. */
+function turnBigView(direction) {
+  creation.bigDirection = direction;
+  drawCreation();
+}
+
+/** Another hair style and another hair color, at random. */
+function surpriseLook() {
+  if (creation.busy || !creation.choices) return;
+  const other = (list, now) => {
+    const rest = list.filter((value) => value !== now);
+    return rest.length ? rest[Math.floor(Math.random() * rest.length)] : now;
+  };
+  changeLook({ hairStyle: other(creation.choices.hairStyles, creation.look.hairStyle),
+    hairColor: other(creation.choices.hairColors.map((color) => color.id), creation.look.hairColor) });
+  showChosenSample();
+}
+
+/** Scrolls the samples sideways (never the screen) so that the one chosen shows, where they scroll. */
+function showChosenSample(smooth = true) {
+  const strip = $('creation-styles');
+  const sample = creation.samples.find((s) => s.hairStyle === creation.look.hairStyle);
+  if (!sample || strip.scrollWidth <= strip.clientWidth + 1) return;
+  const left = sample.button.offsetLeft - strip.offsetLeft, right = left + sample.button.offsetWidth;
+  if (left >= strip.scrollLeft && right <= strip.scrollLeft + strip.clientWidth) return;
+  strip.scrollTo({ left: Math.max(0, left - (strip.clientWidth - sample.button.offsetWidth) / 2),
+    behavior: smooth && !reducedMotion.matches ? 'smooth' : 'auto' });
+}
+
+/** What the name hint says of a name as it is typed (trimmed, its spaces joined, as it is sent): {kind: 'info',
+ *  'short', 'bad' or 'good', text, length, ok: the server can take it (but for one already taken)}. */
+function nameHint(typed) {
+  const letters = [...typed.trim().replace(/\s+/g, ' ')];
+  const length = letters.length;
+  if (!length) return { kind: 'info', text: t('creation.nameRule', { min: NAME_MIN, max: NAME_MAX }), length, ok: false };
+  const refused = letters.find((letter) => !isNameLetter(letter));
+  if (refused) {
+    // An accented letter: the plain one, when the server takes that.
+    const plain = refused.normalize('NFD').replace(/\p{M}+/gu, '');
+    const text = plain && plain !== refused && [...plain].every(isNameLetter)
+      ? t('creation.nameAccent', { letter: refused, plain }) : t('creation.nameLetter', { letter: refused });
+    return { kind: 'bad', text, length, ok: false };
+  }
+  if (length < NAME_MIN) {
+    return { kind: 'short', text: t('creation.nameShort', { n: NAME_MIN - length, min: NAME_MIN }), length, ok: false };
+  }
+  if (length > NAME_MAX) return { kind: 'bad', text: t('creation.nameLong', { max: NAME_MAX }), length, ok: false };
+  return { kind: 'good', text: t('creation.nameGood'), length, ok: true };
+}
+
+/** The name hint, the count of letters and whether the field is marked wrong. A name too short is told plainly
+ *  while it is typed, and as wrong once the field was left with it. */
+function drawNameHint() {
+  const hint = nameHint($('creation-name').value);
+  const kind = hint.kind === 'short' ? (creation.nameLeft ? 'bad' : 'info') : hint.kind;
+  const e = $('creation-name-hint');
+  e.textContent = hint.text;
+  e.dataset.kind = kind;
+  $('creation-name').setAttribute('aria-invalid', String(kind === 'bad'));
+  $('creation-name-count').textContent = `${hint.length}/${NAME_MAX}`;
+  return hint;
 }
 
 /** Puts the controls in line with the look chosen. */
 function drawCreation() {
-  const styles = creation.choices ? creation.choices.hairStyles : [];
-  $('creation-style-count').textContent = styles.length
-    ? t('creation.styleCount', { n: styles.indexOf(creation.look.hairStyle) + 1, total: styles.length }) : '';
-  const colors = creation.choices ? creation.choices.hairColors : [];
+  const choices = creation.choices;
+  const styles = choices ? choices.hairStyles : [];
+  const colors = choices ? choices.hairColors : [];
+  const { hairStyle, hairColor } = creation.look;
+  const shown = (output, name, rest) => {
+    const strong = document.createElement('strong');
+    strong.textContent = name;
+    output.replaceChildren(...(name ? [strong] : []), ...(rest ? [name ? ` · ${rest}` : rest] : []));
+  };
+  const styleIndex = styles.indexOf(hairStyle);
+  shown($('creation-style-count'), styleIndex >= 0 ? hairStyleName(hairStyle) : '',
+    styleIndex >= 0 ? t('creation.styleCount', { n: styleIndex + 1, total: styles.length }) : '');
+  const colorIndex = colors.findIndex((color) => color.id === hairColor);
+  shown($('creation-color-name'), colorIndex >= 0 ? hairColorName(colors[colorIndex], colorIndex) : '', '');
+  // Each group of choices is reached by Tab at the one chosen; the arrows go along it (moveAlong).
+  creation.samples.forEach((sample) => {
+    const checked = sample.hairStyle === hairStyle;
+    sample.button.setAttribute('aria-checked', String(checked));
+    sample.button.tabIndex = checked ? 0 : -1;
+    sample.button.disabled = creation.busy;
+  });
   [...$('creation-colors').children].forEach((button, index) => {
-    button.setAttribute('aria-pressed', String(colors[index].id === creation.look.hairColor));
+    const checked = colors[index].id === hairColor;
+    button.setAttribute('aria-checked', String(checked));
+    button.tabIndex = checked ? 0 : -1;
     button.disabled = creation.busy;
   });
-  for (const id of ['creation-previous-style', 'creation-next-style']) $(id).disabled = creation.busy || styles.length < 2;
-  $('creation-create').disabled = creation.busy || !creation.choices;
+  for (const view of creation.views.slice(1)) view.button.setAttribute('aria-pressed', String(view.direction === creation.bigDirection));
+  $('creation-walk').setAttribute('aria-pressed', String(creation.walking));
+  $('creation-surprise').disabled = creation.busy || !choices || (styles.length < 2 && colors.length < 2);
+  $('creation-preview').setAttribute('aria-label', styleIndex >= 0 && colorIndex >= 0
+    ? t('creation.previewLook', { style: hairStyleName(hairStyle), color: hairColorName(colors[colorIndex], colorIndex),
+      facing: t(`creation.facing.${creation.bigDirection}`) }) : t('creation.preview'));
+  const hint = drawNameHint();
+  $('creation-create').disabled = creation.busy || !choices || !hint.ok;
   $('creation-back').disabled = creation.busy;
 }
 
+/** The keys in a group of choices (the samples, the swatches, the direction views): the arrows move the focus to the
+ *  next one that way on the screen, without choosing it; left and right go on to the one before or after where none
+ *  is that way (the end of a row). Home and End go to the first and the last; Enter or Space chooses. */
+function moveAlong(event) {
+  const group = event.currentTarget;
+  const items = [...group.children].filter((item) => item instanceof HTMLElement);
+  const at = items.indexOf(document.activeElement);
+  if (at < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+  // Enter and Space choose the one with the focus, once (the browser's own press of a button is held back).
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    if (!event.repeat) items[at].click();
+    return;
+  }
+  let next = null;
+  if (event.key === 'Home') next = 0;
+  else if (event.key === 'End') next = items.length - 1;
+  else {
+    const way = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[event.key];
+    if (!way) return;
+    const middle = (item) => { const b = item.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
+    const [hx, hy] = middle(items[at]);
+    let best = Infinity;
+    items.forEach((item, index) => {
+      const [x, y] = middle(item);
+      const along = (x - hx) * way[0] + (y - hy) * way[1];
+      const across = Math.abs((x - hx) * way[1] - (y - hy) * way[0]);
+      if (index === at || along < 2 || across > Math.abs(along) * 2) return;
+      if (along + 2 * across < best) { best = along + 2 * across; next = index; }
+    });
+    if (next === null && way[0]) next = at + way[0] >= 0 && at + way[0] < items.length ? at + way[0] : null;
+  }
+  event.preventDefault();
+  if (next === null) return;
+  items[next].focus({ preventScroll: true });
+  items[next].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+}
+
 function drawPreview(now) {
-  if ($('creation-screen').hidden || !creation.being) return;
+  if ($('creation-screen').hidden || !creation.views.length) return;
   requestAnimationFrame(drawPreview);
-  const being = creation.being;
-  being.update(Math.min(100, now - creation.lastFrame));
+  const ms = Math.min(100, now - creation.lastFrame);
   creation.lastFrame = now;
-  drawPreviewOf(being, $('creation-preview'));
+  const action = creation.walking ? 'walk' : 'stand';
+  const box = creation.figureBox || figureBox([creation.being]);
+  creation.views.forEach((view, index) => {
+    view.being.dir = index ? view.direction : creation.bigDirection;
+    playInPlace(view.being, action, ms);
+    drawFigure(view.being, view.canvas, box);
+  });
+  if (!creation.figureBox) return;
+  const part = sampleBox(creation.figureBox);
+  for (const sample of creation.samples) {
+    const b = sample.button.getBoundingClientRect();
+    const drawnAs = `${sample.version} ${b.width} ${b.height} ${window.devicePixelRatio}`;
+    if (sample.drawnAs === drawnAs) continue;
+    sample.drawnAs = drawnAs;
+    playInPlace(sample.being, 'stand', 0);
+    drawFigure(sample.being, sample.canvas, part);
+  }
+}
+
+/** Has a being of the preview play an action where it stands (the walk without moving), its sprites together. */
+function playInPlace(being, action, ms) {
+  if (!being.sprite) return;
+  being.sprite.play(action, being.dir);
+  being.sprite.update(ms);
+  for (const layer of being.extras) {
+    layer.play(being.sprite.action, being.sprite.dir);
+    layer.update(ms);
+  }
+}
+
+/** Draws a being in a view's canvas, sharp: the canvas takes the room inside what holds it, in whole pixels of the
+ *  screen, with a pixel for each of them, and the box of map pixels given (from the being's feet) is drawn in its
+ *  middle enlarged by the most whole pixels that fit. */
+function drawFigure(being, canvas, box) {
+  const dpr = window.devicePixelRatio || 1;
+  const holder = canvas.parentElement;
+  const room = holder.getBoundingClientRect();
+  const roomWidth = Math.max(0, room.width - 2 * holder.clientLeft), roomHeight = Math.max(0, room.height - 2 * holder.clientTop);
+  const width = Math.max(1, Math.floor(roomWidth * dpr)), height = Math.max(1, Math.floor(roomHeight * dpr));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+    canvas.style.width = `${width / dpr}px`;
+    canvas.style.height = `${height / dpr}px`;
+    canvas.style.left = `${Math.floor((roomWidth * dpr - width) / 2) / dpr}px`;
+    canvas.style.top = `${Math.floor((roomHeight * dpr - height) / 2) / dpr}px`;
+  }
+  const c = canvas.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, width, height);
+  if (!being.sprite || !box) return;
+  const boxWidth = box.right - box.left, boxHeight = box.bottom - box.top;
+  const scale = Math.max(1, Math.floor(Math.min(width / boxWidth, height / boxHeight)));
+  canvas.dataset.drawnScale = String(scale);
+  c.imageSmoothingEnabled = false;
+  const x = Math.floor((width - boxWidth * scale) / 2) - (box.left + Math.round(being.px)) * scale;
+  const y = Math.floor((height - boxHeight * scale) / 2) - (box.top + Math.round(being.py)) * scale;
+  c.setTransform(scale, 0, 0, scale, x, y);
+  being.draw(c);
+  c.setTransform(1, 0, 0, 1, 0, 0);
 }
 
 /** Draws a being standing in a preview's canvas, whole and sharp: the canvas has a pixel for each of the screen's,
@@ -1185,6 +1499,7 @@ async function submitCreation() {
     if (found && world) showNotice(found);
     creation.pending = null;
     creation.being = null;
+    creation.views = [];
     setCreationStatus('');
   } catch (error) {
     log(`character creation failed: ${error.stack || error.message}`);
@@ -1197,13 +1512,20 @@ async function submitCreation() {
 
 function setUpCreation() {
   $('creation-form').addEventListener('submit', (event) => { event.preventDefault(); submitCreation(); });
-  $('creation-previous-style').addEventListener('click', () => stepHairStyle(-1));
-  $('creation-next-style').addEventListener('click', () => stepHairStyle(1));
+  $('creation-name').addEventListener('input', drawCreation);
+  $('creation-name').addEventListener('blur', () => { creation.nameLeft = $('creation-name').value.trim() !== ''; drawCreation(); });
+  $('creation-walk').addEventListener('click', () => { creation.walking = !creation.walking; drawCreation(); });
+  $('creation-surprise').addEventListener('click', surpriseLook);
+  for (const id of ['creation-styles', 'creation-colors', 'creation-directions']) {
+    $(id).addEventListener('keydown', moveAlong);
+    $(id).addEventListener('keyup', (event) => { if (event.key === ' ') event.preventDefault(); });
+  }
   $('creation-back').addEventListener('click', () => {
     if (creation.busy) return;
     const { pending, user, fromSelection } = creation;
     creation.pending = null;
     creation.being = null;
+    creation.views = [];
     setCreationStatus('');
     if (fromSelection) { openSelection(pending, user); return; }
     pending.cancel();
@@ -1766,6 +2088,7 @@ function forgetAccount() {
   if (creation.pending && creation.pending !== choosing.pending) creation.pending.cancel();
   creation.pending = null;
   creation.being = null;
+  creation.views = [];
 }
 
 /** Leaves the game (if in it) for the login screen, forgetting the account; reason, if any, goes on its status
@@ -9631,7 +9954,7 @@ const TEST_CONTROLS = {
   settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', settingsWindow: 'settings', settingZoomIn: 'setting-zoom-in',
   settingZoomOut: 'setting-zoom-out', settingZoomReset: 'setting-zoom-reset', settingZoomValue: 'setting-zoom-value', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs', chatNote: 'chat-note',
   chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
-  creationName: 'creation-name', creationPreviousStyle: 'creation-previous-style', creationNextStyle: 'creation-next-style',
+  creationName: 'creation-name', creationWalk: 'creation-walk', creationSurprise: 'creation-surprise', creationBigView: 'creation-preview',
   creationCreate: 'creation-create', creationBack: 'creation-back', bagShortcut: 'bag-shortcut', equipmentBag: 'equipment-bag', outfitsBag: 'outfits-bag', placeChoice: 'place-choice-card', placeChoiceCancel: 'place-choice-cancel',
   noticeButton: 'notice-button', closeKeys: 'close-keys', overlaySecondButton: 'overlay-second-button',
   changeCharacter: 'change-character', logOut: 'log-out', loginLicense: 'login-license',
@@ -9686,6 +10009,7 @@ const TEST_LISTS = {
   ringButton: '#action-ring .ring-button', bagItem: '#bag-slots button', bagButton: '#bag-buttons button', statButton: '.stat button', notice: '#notices .notice',
   chatLine: '#chat-history li', chatTab: '#chat-tabs .chat-tab-name', chatLink: '#chat-history .text-link',
   dialogLink: '#dialog-text .text-link', questLink: '#quests-list .text-link', emote: '#emote-list button', onlinePlayer: '#chat-online-list button', creationColor: '#creation-colors button',
+  creationStyle: '#creation-styles button', creationDirection: '#creation-directions button',
   characterCard: '#selection-list button', tradeBagItem: '#trade-bag button',
   storageItem: '#storage-stored button', storageBagItem: '#storage-bag button',
   partyRow: '#party-rows .party-row', partyMember: '#party-members li', partyKick: '#party-members button.kick',
@@ -9832,7 +10156,7 @@ function testPreviewFit(preview, card) {
     && box.bottom <= holder.bottom + 0.5;
   // How many of the screen's pixels each map pixel takes: the page's scaling of the canvas times what it draws by
   // (drawnScale, the code's own, 1 where it draws map pixels one to one).
-  const scale = ((preview.clientWidth * (window.devicePixelRatio || 1)) / width) * (Number(preview.dataset.drawnScale) || 1);
+  const scale = ((box.width * (window.devicePixelRatio || 1)) / width) * (Number(preview.dataset.drawnScale) || 1);
   return { clipped, top, height, inCard, scale, side: width };
 }
 
@@ -10809,22 +11133,72 @@ window.webClient = {
   /** The update host of every login server from now on (null: none; undefined: what each announces). */
   feedUpdateHost: (host) => feedUpdateHost(host),
   /** The character creation screen: whether it shows, the name typed, the look chosen, what there is to choose
-   *  from (hairStyles in the order the previous and next controls go through, hairColors in the order of
-   *  creationColor:N), its status line (text, whether it reports an error, whether a creation is under way)
-   *  and the preview: whether it shows the look chosen, a checksum of its pixels, and the gender of the body
-   *  it draws, as player() reports it ('F', 'M' or null). */
-  characterCreation: () => ({
-    open: !$('creation-screen').hidden, name: $('creation-name').value,
-    hairStyle: creation.look.hairStyle, hairColor: creation.look.hairColor,
-    hairStyles: creation.choices ? creation.choices.hairStyles.slice() : [],
-    hairColors: creation.choices ? creation.choices.hairColors.map((color) => color.id) : [],
-    status: { text: $('creation-status').textContent, error: $('creation-status').classList.contains('error'),
-      busy: creation.busy },
-    preview: { ready: creation.ready, checksum: testPreviewChecksum(),
-      gender: creation.being ? testGender(creation.being.gender) : null, body: creation.being?.drawn?.body ?? null },
-  }),
-  /** Writes the character's name in the character creation screen. */
-  setCreationName: (name) => { $('creation-name').value = String(name); },
+   *  from (hairStyles in the order of creationStyle:N, hairColors in the order of creationColor:N), its status
+   *  line (text, whether it reports an error, whether a creation is under way) and the preview: whether it shows
+   *  the look chosen, a checksum of the big view's pixels, and the gender of the body it draws, as player()
+   *  reports it ('F', 'M' or null). Then the views (the big one and the direction views, each with where it
+   *  faces, its checksum and how it fits, as a character card's preview), Walk (walking, walkPressed), the hair
+   *  style samples and hair color swatches (each with its look, name, label, role, whether it is checked; a
+   *  sample's checksum, a swatch's number of tones; samplesReady once all are drawn in the hair color chosen),
+   *  what is shown beside their titles (styleShown, colorShown), the names of their groups, the name hint and
+   *  whether "Create and enter" takes a tap (canCreate), the control with the focus (a name of controlPoint), and
+   *  the layout: wide or not, and where the preview (stage), the choices and the buttons (actions) are. */
+  characterCreation: () => {
+    const box = (e) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width, height: b.height }; };
+    const listed = (name) => [...document.querySelectorAll(TEST_LISTS[name])];
+    const active = document.activeElement;
+    let focused = active === $('creation-name') ? 'creationName' : null;
+    for (const name of ['creationStyle', 'creationColor', 'creationDirection']) {
+      const index = listed(name).indexOf(active);
+      if (index >= 0) focused = `${name}:${index}`;
+    }
+    const [big, ...directions] = creation.views;
+    const label = (id) => $(id).textContent.trim();
+    return {
+      open: !$('creation-screen').hidden, name: $('creation-name').value,
+      hairStyle: creation.look.hairStyle, hairColor: creation.look.hairColor,
+      hairStyles: creation.choices ? creation.choices.hairStyles.slice() : [],
+      hairColors: creation.choices ? creation.choices.hairColors.map((color) => color.id) : [],
+      status: { text: $('creation-status').textContent, error: $('creation-status').classList.contains('error'),
+        busy: creation.busy },
+      preview: { ready: creation.ready, checksum: testPreviewChecksum(),
+        gender: creation.being ? testGender(creation.being.gender) : null, body: creation.being?.drawn?.body ?? null },
+      views: {
+        big: big ? { direction: creation.bigDirection, checksum: testCanvasChecksum(big.canvas),
+          ...testPreviewFit(big.canvas, $('creation-stage')) } : null,
+        directions: directions.map((view) => ({ direction: view.direction, label: view.button.textContent.trim(),
+          pressed: view.button.getAttribute('aria-pressed') === 'true', checksum: testCanvasChecksum(view.canvas),
+          ...testPreviewFit(view.canvas, view.button) })),
+      },
+      walking: creation.walking, walkPressed: $('creation-walk').getAttribute('aria-pressed') === 'true',
+      samples: creation.samples.map((sample) => ({ hairStyle: sample.hairStyle, name: sample.button.title,
+        label: sample.button.getAttribute('aria-label'), role: sample.button.getAttribute('role'),
+        checked: sample.button.getAttribute('aria-checked') === 'true', checksum: testCanvasChecksum(sample.canvas) })),
+      samplesReady: creation.samplesReady,
+      swatches: listed('creationColor').map((button, index) => ({ hairColor: creation.choices.hairColors[index].id,
+        name: button.title, label: button.getAttribute('aria-label'), role: button.getAttribute('role'),
+        checked: button.getAttribute('aria-checked') === 'true', tones: button.children.length })),
+      styleShown: $('creation-style-count').textContent, colorShown: $('creation-color-name').textContent,
+      groups: { styles: label('creation-styles-title'), colors: label('creation-colors-title'),
+        directions: $('creation-directions').getAttribute('aria-label') || '' },
+      nameHint: { text: $('creation-name-hint').textContent, kind: $('creation-name-hint').dataset.kind || '' },
+      canCreate: !$('creation-create').disabled,
+      focused,
+      layout: { wide: matchMedia('(min-width: 700px)').matches, stage: box($('creation-stage')),
+        choices: box($('creation-choices')), actions: box($('creation-actions')) },
+    };
+  },
+  /** Writes the character's name in the character creation screen, as typing it would (the name hint follows). */
+  setCreationName: (name) => {
+    $('creation-name').value = String(name);
+    $('creation-name').dispatchEvent(new Event('input'));
+  },
+  /** Scrolls the character creation screen to that many CSS px from its top (as far as it goes); returns where
+   *  it is. */
+  scrollCreation: (y) => {
+    $('creation-screen').scrollTop = Number(y) || 0;
+    return $('creation-screen').scrollTop;
+  },
   /** The character selection: whether it shows, its characters in the order of characterCard:N (name, level,
    *  character number, whether it is the selected one, and its preview: whether it shows the look and a
    *  checksum of its pixels), the index selected, the name of the character whose deletion is being asked

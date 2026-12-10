@@ -210,6 +210,9 @@
   /* where the trade request and the party invitation go: under the party's place of the HUD. The code sets it
      as that place moves (main.js, placeCards): part of the layout, not of a theme */
   --cards-top: calc(212px + var(--safe-top));
+  /* how tall the character creation screen's preview is on a narrow phone, pinned at its top (part of the layout,
+     not of a theme) */
+  --creation-stage-height: clamp(250px, 44dvh, 400px);
   /* the thumb button and the ring buttons (main.js reads the ring buttons' size to place them) */
   --thumb-size: 64px;
   --ring-button-width: 80px;
@@ -398,67 +401,257 @@ button:disabled { opacity: 0.6; }
 #game-world-status { min-height: 1.4em; margin: 4px 0 0; text-align: center; font-size: 14px; }
 #game-world-form button.secondary { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 
-/* --- character creation --- */
+/* --- character creation: the preview (a big view, the four direction views under it, Walk and Surprise me over
+   it) and the choices (the name with its hint, the hair style samples, the hair color swatches), with Back and
+   Create at the foot. On a narrow phone the screen scrolls and the preview stays pinned at its top, the buttons
+   at its foot; on a wide screen the preview stands on the left, pinned, and the choices on the right. --- */
 #creation-screen {
   display: grid;
-  place-items: center;
-  padding: 16px;
+  place-items: start center;
+  padding: max(8px, var(--safe-top)) max(8px, var(--safe-right)) 0 max(8px, var(--safe-left));
   overflow: auto;
+  overscroll-behavior: contain;
+  /* What is scrolled into view (a control reached by Tab, a field typed in) stays clear of the pinned preview and
+     of the buttons at the foot. */
+  scroll-padding: calc(var(--safe-top) + var(--creation-stage-height) + 8px) 0 calc(var(--safe-bottom) + 84px);
   background: var(--screen-background);
 }
 
 #creation-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  width: min(100%, 360px);
-  padding: max(8px, 20px - var(--panel-border-width));
-  border-radius: var(--radius-panel);
+  width: min(100%, 560px);
+  padding: max(6px, 16px - var(--panel-border-width)) max(6px, 14px - var(--panel-border-width)) 0;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
   background: var(--panel-fill);
   box-shadow: var(--shadow);
 }
 
 #creation-form h1 { margin: 0; font-size: 22px; text-align: center; font-family: var(--font-display); }
-#creation-form label, .creation-label { font-size: 14px; font-weight: var(--font-weight-label); margin-top: 4px; }
+.creation-label { font-size: 14px; font-weight: var(--font-weight-label); }
 
-/* The preview is drawn at the sprite's own size and enlarged by whole pixels. */
-#creation-preview {
-  justify-self: center;
-  width: 160px;
-  height: 160px;
+/* The preview: pinned at the top of the screen while the choices scroll under it, on the panel's own fill. */
+#creation-stage {
+  position: sticky;
+  top: var(--safe-top);
+  z-index: 2;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 6px;
+  height: var(--creation-stage-height);
+  margin: 0 calc(-1 * max(6px, 14px - var(--panel-border-width)));
+  padding: 4px max(6px, 14px - var(--panel-border-width)) 8px;
+  background: var(--panel-fill);
+  background-attachment: local;
+  box-shadow: 0 6px 6px -5px color-mix(in srgb, var(--outline) 45%, transparent);
+}
+/* While the name is typed on a phone the preview lets go, so that the field stays clear of it over the keyboard. */
+#creation-form:has(#creation-name:focus) #creation-stage { position: relative; }
+
+#creation-tools { display: flex; justify-content: space-between; gap: 8px; }
+.creation-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 0;
+  padding: 0 14px;
+  border: 2px solid var(--border);
+  border-radius: 22px;
+  background: var(--raised-fill);
+  color: var(--text);
+}
+.creation-tool span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.creation-tool svg { flex: none; width: 18px; height: 18px; shape-rendering: crispEdges; }
+.creation-tool:active { background: var(--surface-pressed); }
+.creation-tool[aria-pressed="true"] { border-color: var(--accent-strong); background: var(--accent); color: var(--text-on-accent); }
+
+/* Each view is drawn at the sprite's own size, enlarged by whole pixels to the most that fits; its canvas takes
+   whole pixels of the screen inside what holds it (main.js, drawFigure). */
+#creation-view {
+  position: relative;
+  min-height: 0;
   border: 2px solid var(--border);
   border-radius: var(--radius);
   background: var(--preview-background);
-  image-rendering: pixelated;
+  overflow: hidden;
 }
+.creation-direction-view { position: relative; min-height: 0; overflow: hidden; }
+:is(#creation-view, .creation-direction-view, .creation-sample) canvas { position: absolute; display: block; image-rendering: pixelated; }
 
+#creation-directions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.creation-direction {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 84px;
+  min-height: 0;
+  padding: 2px 2px 3px;
+  border: 2px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--preview-background);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.1;
+}
+.creation-direction span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.creation-direction[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); color: var(--text); }
+
+#creation-choices { display: grid; gap: 10px; align-content: start; }
+.creation-part {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised-fill);
+}
+.creation-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+.creation-head output { margin-left: auto; color: var(--text-secondary); font-size: 14px; text-align: right; font-variant-numeric: tabular-nums; }
+.creation-head output strong { color: var(--text); font-weight: var(--font-weight-strong); }
+
+#creation-name-box { position: relative; }
 #creation-name {
   width: 100%;
   min-height: 48px;
-  padding: 0 12px;
+  padding: 0 64px 0 12px;
   border: 2px solid var(--border);
   border-radius: var(--radius-small);
   background: var(--surface-input);
 }
-
 #creation-name:focus { outline: 0; border-color: var(--accent); }
-.creation-row { display: flex; align-items: center; gap: 8px; }
-.creation-row .creation-label { flex: 1; margin: 0; }
-.creation-row button, #creation-back { background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
-#creation-style-count { min-width: 4em; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
-#creation-colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
+#creation-name[aria-invalid="true"] { border-color: var(--danger); }
+#creation-name-count {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+#creation-name-hint { min-height: 2.6em; margin: 0; color: var(--text-secondary); font-size: 14px; line-height: 1.3; }
+#creation-name-hint[data-kind="bad"] { color: var(--danger); font-weight: 600; }
+#creation-name-hint[data-kind="good"] { color: var(--success); font-weight: 600; }
 
-#creation-colors button {
-  min-height: 44px;
+/* The hair style samples: two rows that scroll sideways on a narrow phone, a grid on a wide screen. */
+#creation-styles {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, 64px);
+  grid-auto-columns: 64px;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  padding: 2px 2px 6px;
+}
+.creation-sample {
+  position: relative;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
   padding: 0;
   border: 2px solid var(--border);
   border-radius: var(--radius-small);
+  background: var(--preview-background);
+  color: var(--text-muted);
+  scroll-snap-align: start;
+}
+.creation-sample { overflow: hidden; }
+.creation-sample span { position: absolute; top: 2px; left: 4px; font-size: 11px; line-height: 1; }
+.creation-sample:active, .creation-direction:active { background: var(--preview-background); }
+.creation-sample[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); color: var(--accent-strong); }
+
+/* The hair color swatches: the tones of each, darkest at the bottom; the one chosen marked. */
+#creation-colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; padding: 2px; }
+.creation-swatch {
+  position: relative;
+  display: flex;
+  flex-direction: column-reverse;
+  min-height: 44px;
+  padding: 2px;
+  border: 2px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+.creation-swatch:active { background: var(--surface-raised); }
+.creation-swatch i { flex: 1; }
+.creation-swatch i:first-child { border-radius: 0 0 4px 4px; }
+.creation-swatch i:last-child { border-radius: 4px 4px 0 0; }
+.creation-swatch[aria-checked="true"] { border-color: var(--text); box-shadow: 0 0 0 2px var(--text); }
+.creation-swatch[aria-checked="true"]::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--surface-raised);
+  border-radius: 50%;
+  background: var(--text);
 }
 
-#creation-colors button[aria-pressed="true"] { border-color: var(--text); box-shadow: inset 0 0 0 3px var(--surface-raised); }
-#creation-create { margin-top: 8px; }
-#creation-status { min-height: 1.4em; margin: 4px 0 0; text-align: center; font-size: 14px; }
+/* Back and Create, at the foot of the screen while the rest scrolls. */
+#creation-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  gap: 4px;
+  margin: 0 calc(-1 * max(6px, 14px - var(--panel-border-width)));
+  padding: 6px max(6px, 14px - var(--panel-border-width)) max(10px, calc(var(--safe-bottom) + 6px));
+  background: var(--panel-fill);
+  background-attachment: local;
+  box-shadow: 0 -6px 6px -5px color-mix(in srgb, var(--outline) 45%, transparent);
+}
+#creation-buttons { display: flex; gap: 8px; }
+#creation-create { flex: 1 1 auto; min-width: 0; }
+#creation-back { flex: none; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
+#creation-status { min-height: 1.3em; margin: 0; text-align: center; font-size: 14px; }
+#creation-status:empty { min-height: 0; }
 #creation-status.error { color: var(--danger); font-weight: 600; }
 
+/* A wide screen: the preview on the left, as tall as the screen allows and pinned while the choices scroll; the
+   choices and the buttons on the right. */
+@media (min-width: 700px) {
+  #creation-screen { scroll-padding: 12px 0; place-items: center; padding: max(12px, var(--safe-top)) max(16px, var(--safe-right)) max(12px, var(--safe-bottom)) max(16px, var(--safe-left)); }
+  #creation-form {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-areas: "title title" "stage choices" "stage actions";
+    grid-template-rows: auto 1fr auto;
+    column-gap: 18px;
+    width: min(100%, 1000px);
+    padding-bottom: max(6px, 14px - var(--panel-border-width));
+    border-radius: var(--radius-panel);
+  }
+  #creation-form h1 { grid-area: title; }
+  #creation-stage {
+    grid-area: stage;
+    align-self: start;
+    top: 0;
+    height: min(560px, calc(100dvh - 2 * max(12px, var(--safe-top)) - 2 * var(--panel-border-width) - 56px));
+    min-height: 250px;
+    margin: 0;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
+  #creation-form:has(#creation-name:focus) #creation-stage { position: sticky; }
+  .creation-direction { height: clamp(96px, 22dvh, 170px); }
+  #creation-choices { grid-area: choices; }
+  #creation-actions { grid-area: actions; position: static; margin: 0; padding: 8px 0 0; background: none; box-shadow: none; }
+  #creation-styles {
+    grid-auto-flow: row;
+    grid-template-rows: none;
+    grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+    grid-auto-rows: auto;
+    overflow: visible;
+  }
+  .creation-sample { aspect-ratio: 1; height: auto; }
+}
 /* --- character selection: a card per character, a finger wide, two on a phone and three on a wide screen --- */
 #selection-screen {
   display: grid;

@@ -399,6 +399,19 @@ export class Being {
     return top ?? -TILE;
   }
 
+  /** The box the painted pixels of all its sprites take up in every frame of these actions (['stand', 'walk']),
+   *  relative to (px, py) in map pixels: {left, top, right, bottom}; null when it paints nothing in them. */
+  paintedBox(actions) {
+    let box = null;
+    for (const sprite of [this.sprite, ...this.extras]) {
+      const b = sprite ? sprite.paintedBox(actions) : null;
+      if (!b) continue;
+      box = box ? { left: Math.min(box.left, b.left), top: Math.min(box.top, b.top), right: Math.max(box.right, b.right),
+        bottom: Math.max(box.bottom, b.bottom) } : { ...b };
+    }
+    return box;
+  }
+
   /** How far sideways from px any of its sprites reaches in any frame of their actions but dead (map pixels); half
    *  a tile when it draws nothing. */
   drawingHalfWidth() {

@@ -146,6 +146,7 @@ export class GameData {
     this.items = new Map();
     this.bodies = {};            // 'female' | 'male' | 'other' | 'unisex' -> sprite reference (the <sprite gender>)
     this.hairColors = new Map(); // color -> skin, underwear and hair palettes
+    this.hairColorNames = new Map();   // color -> its name in itemcolors.xml ('' without one)
     this.hairStyleFiles = null;  // list of files in items/hairsprite, loaded the first time
     // Skills (skills.xml, the Mana client's gui/skilldialog.cpp, loadSkills): the sets in the order read, each
     // {name (null: none written), skills: [id…] in the order written}, and per id {id, set, levels: Map(level ->
@@ -191,7 +192,9 @@ export class GameData {
     this.portalEffect = path('particles', 'graphics/particles/') + path('portalEffectFile', 'warparea.particle.xml');
     const colors = await this.resources.xml('itemcolors.xml').catch(() => null);
     for (const node of colors ? colors.querySelectorAll('list[name="hair"] > color') : []) {
-      this.hairColors.set(parseInt(node.getAttribute('id'), 10), node.getAttribute('value'));
+      const id = parseInt(node.getAttribute('id'), 10);
+      this.hairColors.set(id, node.getAttribute('value'));
+      this.hairColorNames.set(id, (node.getAttribute('name') || '').trim());
     }
   }
 
@@ -534,8 +537,11 @@ export class GameData {
   }
 
   /**
-   * What a person picks from when creating a character: {hairStyles: [number…], hairColors: [{id, swatch}…]},
-   * swatch being a color of the hair's own palette ("#rrggbb"), to show the hair color without naming it.
+   * What a person picks from when creating a character: {hairStyles: [number…], hairStyleNames: {number: name},
+   * hairColors: [{id, swatch, tones, name}…]}. A hair style's name is its item's in items/hairsprite ('' without
+   * one); a hair color's tones are its hair palette's colors ("#rrggbb", darkest first), swatch the middle one, and
+   * its name the one itemcolors.xml gives it: a placeholder (a name in parentheses, as "(free slot)") or none
+   * takes the name of the first color with the same palettes that has one ('' if none has).
    *
    * The ranges come from charcreation.xml (<hairstyle min max>, <haircolor min max>), as in the Mana client,
    * and only the hair styles and hair colors the data really has are offered. Without that file: every hair
@@ -567,10 +573,37 @@ export class GameData {
       }
       seen.add(palettes);
       // The hair's palette is the last one; a tone from its middle stands for the whole of it.
-      const tones = palettes.split(';').pop().replace(/^#/, '').split(',');
-      hairColors.push({ id, swatch: '#' + tones[Math.floor(tones.length / 2)].trim().slice(0, 6) });
+      const tones = palettes.split(';').pop().replace(/^#/, '').split(',').map((tone) => '#' + tone.trim().slice(0, 6));
+      hairColors.push({ id, swatch: tones[Math.floor(tones.length / 2)], tones, name: this._hairColorName(id) });
     }
-    return { hairStyles, hairColors };
+    const hairStyleNames = Object.fromEntries(await Promise.all(hairStyles.map(async (id) => [id, await this._hairStyleName(id)])));
+    return { hairStyles, hairStyleNames, hairColors };
+  }
+
+  /** A hair color's name in itemcolors.xml; for a placeholder or none, the name of the first color with the same
+   *  palettes that has one; '' if none has. */
+  _hairColorName(id) {
+    const placeholder = (name) => !name || /^\(.*\)$/.test(name);
+    const own = this.hairColorNames.get(id) || '';
+    if (!placeholder(own)) return own;
+    const palettes = this.hairColors.get(id);
+    for (const [other, value] of [...this.hairColors].sort((a, b) => a[0] - b[0])) {
+      const name = this.hairColorNames.get(other) || '';
+      if (value === palettes && !placeholder(name)) return name;
+    }
+    return '';
+  }
+
+  /** A hair style's name: its item's in items/hairsprite, or ''. */
+  async _hairStyleName(id) {
+    try {
+      const prefix = `items/hairsprite/item${String(id).padStart(2, '0')}_`;
+      const file = (await this._hairStyleFiles()).find((f) => f.startsWith(prefix));
+      const root = file ? await this.resources.xml(file) : null;
+      return (root?.querySelector('item')?.getAttribute('name') || '').trim();
+    } catch {
+      return '';
+    }
   }
 
   /**

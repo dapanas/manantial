@@ -115,21 +115,50 @@
 <main id="creation-screen" class="screen" hidden>
   <form id="creation-form" autocomplete="off" method="post">
     <h1 data-t="creation.title">Create your character</h1>
-    <canvas id="creation-preview" width="64" height="64" role="img" data-t-aria="creation.preview"></canvas>
-    <label for="creation-name" data-t="creation.name">Character name</label>
-    <input id="creation-name" type="text" required minlength="4" maxlength="23" autocapitalize="words"
-           autocorrect="off" spellcheck="false" autocomplete="off" enterkeyhint="done">
-    <div class="creation-row" role="group" data-t-aria="creation.hairStyle">
-      <span class="creation-label" data-t="creation.hairStyle">Hair style</span>
-      <button id="creation-previous-style" type="button" data-t-aria="creation.previousHairStyle">◀</button>
-      <output id="creation-style-count" aria-live="polite"></output>
-      <button id="creation-next-style" type="button" data-t-aria="creation.nextHairStyle">▶</button>
+    <section id="creation-stage" data-t-aria="creation.preview">
+      <div id="creation-tools">
+        <button id="creation-walk" type="button" class="creation-tool" aria-pressed="false">
+          <svg viewBox="0 0 9 9" aria-hidden="true"><path fill="currentColor" d="M4 0h2v2H4zM3 2h3v1h1v1h1v1H6v2h1v2H5V7H4v2H2V8h1V5H2v1H1V4h1V3h1z"/></svg>
+          <span data-t="creation.walk">Walk</span></button>
+        <button id="creation-surprise" type="button" class="creation-tool" data-t-title="creation.surpriseHelp">
+          <svg viewBox="0 0 9 9" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M1 0h7v1h1v7H8v1H1V8H0V1h1zm0 1v7h7V1zM2 2h1v1H2zM6 2h1v1H6zM4 4h1v1H4zM2 6h1v1H2zM6 6h1v1H6z"/></svg>
+          <span data-t="creation.surprise">Surprise me</span></button>
+      </div>
+      <div id="creation-view"><canvas id="creation-preview" width="64" height="64" role="img"></canvas></div>
+      <div id="creation-directions" role="group" data-t-aria="creation.directions"></div>
+    </section>
+    <div id="creation-choices">
+      <div class="creation-part">
+        <label for="creation-name" class="creation-label" data-t="creation.name">Character name</label>
+        <div id="creation-name-box">
+          <input id="creation-name" type="text" maxlength="23" autocapitalize="words" autocorrect="off" spellcheck="false"
+                 autocomplete="off" enterkeyhint="done" aria-describedby="creation-name-hint">
+          <span id="creation-name-count" aria-hidden="true"></span>
+        </div>
+        <p id="creation-name-hint" aria-live="polite"></p>
+      </div>
+      <div class="creation-part">
+        <div class="creation-head">
+          <span id="creation-styles-title" class="creation-label" data-t="creation.hairStyle">Hair style</span>
+          <output id="creation-style-count"></output>
+        </div>
+        <div id="creation-styles" role="radiogroup" aria-labelledby="creation-styles-title"></div>
+      </div>
+      <div class="creation-part">
+        <div class="creation-head">
+          <span id="creation-colors-title" class="creation-label" data-t="creation.hairColor">Hair color</span>
+          <output id="creation-color-name"></output>
+        </div>
+        <div id="creation-colors" role="radiogroup" aria-labelledby="creation-colors-title"></div>
+      </div>
     </div>
-    <span class="creation-label" data-t="creation.hairColor">Hair color</span>
-    <div id="creation-colors" role="group" data-t-aria="creation.hairColor"></div>
-    <button id="creation-create" type="submit" data-t="creation.create">Create and enter</button>
-    <button id="creation-back" type="button" data-t="creation.back">Back</button>
-    <p id="creation-status" role="status" aria-live="polite"></p>
+    <div id="creation-actions">
+      <p id="creation-status" role="status" aria-live="polite"></p>
+      <div id="creation-buttons">
+        <button id="creation-back" type="button" class="secondary" data-t="creation.back">Back</button>
+        <button id="creation-create" type="submit" data-t="creation.create">Create and enter</button>
+      </div>
+    </div>
   </form>
 </main>
 
