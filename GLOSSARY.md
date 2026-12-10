@@ -374,6 +374,11 @@ non-binary, other (that is the client data's name for the neutral drawing, not t
 
 **Hair style**, **Hair color**:
 The two parts of a look a person picks when creating a character, each known by its number in the client data.
+Each also has a name there: a hair style's is the name of its item in `items/hairsprite`, a hair color's the name
+of its color in the `hair` list of `itemcolors.xml`; the client shows it in the page's language when the language
+files carry it, keyed by that name, and as the data writes it otherwise. A hair color the data names as a
+placeholder (a name in parentheses, such as "(free slot)") takes the name of the first color with the same
+palettes.
 _Avoid_: haircut, hairdo, hair dye
 
 ### Skills and magic
@@ -1228,8 +1233,46 @@ _Avoid_: character editor, signup, avatar builder
 
 **Preview**:
 The drawing of a look outside the map: the one being chosen on the character creation screen, before the
-character that will wear it exists, and each character's on the character selection.
+character that will wear it exists, and each character's on the character selection. It is always drawn
+enlarged by a whole number of the screen's pixels per pixel of the sprite, and whole.
 _Avoid_: portrait, avatar, thumbnail
+
+**Big view**, **Direction views**:
+The two parts of the character creation screen's preview: the big view shows the character large, facing one
+way; the four direction views under it show it small facing each way a being faces (front, left, back, right).
+Tapping a direction view turns the big view that way. On a narrow phone the preview stays pinned at the top of
+the screen while the choices scroll under it; on a wide screen it stands on the left and the choices on the right.
+_Avoid_: thumbnail, mini view, angle, turntable
+
+**Walk in place**:
+The character creation screen's "Walk" switch: the previews play the walk animation without moving, as the
+character will walk on the map, and stand again when it is switched off. It starts on, unless the device asks for
+reduced motion.
+_Avoid_: animate, preview mode, play
+
+**Hair style sample**:
+One hair style on the character creation screen, drawn as the head and shoulders of the character with that
+hair style in the hair color chosen, with its number; its name and its place among them ("3 of 20") are said for
+the one chosen and to a screen reader for each. They scroll sideways in two rows on a narrow phone and wrap into
+a grid on a wide screen. The arrows go from one to the next; Enter or Space chooses it.
+_Avoid_: thumbnail, tile (that is the map's), card (that is the character selection's), swatch
+
+**Hair color swatch**:
+One hair color on the character creation screen, shown as the tones of its palette, darkest at the bottom; the
+one chosen is marked and its name is said beside the title. The arrows go from one to the next; Enter or Space
+chooses it.
+_Avoid_: chip, dot, sample (that is a hair style's)
+
+**Surprise me**:
+The character creation screen's button that picks another hair style and another hair color at random.
+_Avoid_: randomize, dice, shuffle, random look
+
+**Name hint**:
+The line under the name field of the character creation screen that tells, while the name is typed, what the
+server will make of it: how long a name is, how many letters are missing, a letter it refuses (an accented one
+with the plain letter to write instead), or that the name can be used. "Create and enter" stays off until the
+name can be used; a name already taken is still told by the server, on the status line, after it.
+_Avoid_: validation error, warning, tooltip
 
 **Window**:
 A panel that opens over the map and closes again: bag, equipment, outfits, status, skills, quests, settings,
