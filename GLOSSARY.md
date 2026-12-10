@@ -244,13 +244,13 @@ _Avoid_: mob, enemy, creature
 
 **Target**:
 The being or floor item the local player has picked to act on: the monster it attacks, the monster, NPC or player
-picked with a key, the monster or player a finger tapped once, the floor item whose pick up a tap asked for, or the
-player whose player menu was opened while not attacking. A hold changes none: the target changes when a ring
-button acts on another.
+picked with a key, the monster or player a finger tapped once or a mouse's left click went on, the floor item
+whose pick up a tap or a click asked for, or the player whose player menu was opened while not attacking. A hold
+and a right click change none: the target changes when a ring button acts on another.
 There is one at a time, marked on the map; stopping an attack drops it. A spell shortcut names it (a being). A
-player picked by opening its player menu or by a tap is a target for spells only: the attack keys go for a player
-only when it was picked with a key. A floor item is a target for the touch screen only (its action ring, the thumb
-button): the server knows nothing of it.
+player picked by opening its player menu, by a tap or by a click is a target for spells only: the attack keys go
+for a player only when it was picked with a key. A floor item is a target for the HUD only (its action ring, the
+thumb button): the server knows nothing of it.
 _Avoid_: prey, victim, enemy, selection, focus
 
 **Attacking**:
@@ -610,18 +610,22 @@ _Avoid_: storage dialog, bank window, second bag
 **Player menu**:
 The small window about another player: its name, its level, party and PvP channel when the server tells them, and
 what can be done with it: trade, invite to the party, whisper, ignore, and attack where PvP allows. It opens from
-that player's action ring ("Look") and, on a computer, on clicking the player.
+that player's action ring ("Look"), however that ring was opened.
 _Avoid_: popup menu, context menu, being menu
 
 **Action ring**:
-On a touch screen, the round of ring buttons that opens around a being or floor item held under the finger (a hold),
-or around the target tapped again (another player tapped a second time, a monster being attacked): what can be done with it, each a HUD icon with a short label. Each
+The round of ring buttons of what can be done with a being or a floor item, each a HUD icon with a short label. By
+finger it opens around a being or floor item held under the finger (a hold), or around the target tapped again
+(another player tapped a second time, a monster being attacked); with a mouse, a right click on a being or floor
+item opens it around the point clicked, kept inside the screen, an NPC's too (its one button, "Talk"): a right
+click never acts by itself. Each
 button shows where it stands from the first frame, fading in and growing a little (at once where the device asks
 for reduced motion). A monster's: attack and look (its monster card); an NPC's:
 talk; another player's: whisper, trade, invite to the party, attack where PvP allows, ignore and look (its player
 menu); a floor item's: pick up and look (its item card); the local player's is the me ring. Nothing is under the
-finger that opened it: the target stays clear in its middle. A tap outside it closes it and does nothing else.
-What has a single thing to do (an NPC) opens none: a hold does it, as a tap does.
+finger or the pointer that opened it: the target, or the point clicked, stays clear in its middle. A tap or a click
+outside it, or Escape, closes it and does nothing else. By finger, what has a single thing to do (an NPC) opens
+none: a hold does it, as a tap does. Its buttons are reached with Tab, as any button.
 _Avoid_: radial menu, pie menu, context menu, wheel, popup
 
 **Tap action**:
@@ -629,7 +633,9 @@ What a tap on something of the map does at once on a touch screen, as the Mana c
 attacked (and becomes the target), an NPC talked to, a floor item picked up, and the local player opens the me
 ring. Another player has none: a first tap makes it the target, a second opens its action ring. Anything else
 that can be done with a monster or a floor item (look) is in its action ring, opened by a hold or by a tap on it once
-it is the target. While an item or monster card shows, a tap on the map only closes the card.
+it is the target. While an item or monster card shows, a tap on the map only closes the card. A mouse's left click
+does the same to a monster, an NPC and a floor item; another player clicked becomes the target, and opens
+nothing; the local player clicked is the ground under it.
 _Avoid_: main action (that is the bag's button for an item), primary action, default action, quick action, direct action
 
 **Ring button**:
@@ -638,18 +644,20 @@ _Avoid_: action (that is a sprite's), option (that is a dialog's), slice, item (
 
 **Action fan**:
 The same ring buttons laid out in an arc beside the thumb button instead of around the target, for whoever prefers
-them under the thumb: a setting (the game file gives its default).
+them under the thumb: a setting (the game file gives its default), for the touch HUD only.
 _Avoid_: radial menu, quick menu, fan menu
 
 **Me ring**:
 The local player's own action ring: sit or stand, the emote picker, the bag, the equipment, the skills, the
-status, the quests, the party window and the settings (and the keys window where there is a keyboard). It goes around
-the local player, an ellipse as tight as its buttons allow, and opens on tapping the local player, or from the thumb button when there
-is nothing else to do, which then shows "Me" with the local player's face, drawn from its sprites, hair included.
+status, the quests, the party window and the settings (and the keys window where there is a keyboard or a mouse).
+By finger it goes around the local player, an ellipse as tight as its buttons allow, and opens on tapping the local
+player, or from the thumb button when there is nothing else to do, which then shows "Me" with the local player's
+face, drawn from its sprites, hair included. With a mouse a right click on the local player opens it around the
+point clicked.
 _Avoid_: self menu, character menu, profile, avatar menu
 
 **Thumb button**:
-The round button in a bottom corner of a touch screen (the right one, or the left for the left-handed: a setting
+The round button in a bottom corner of the touch HUD (the right one, or the left for the left-handed: a setting
 the game file gives a default for) that does the most likely thing now, and shows its HUD icon: stand up while
 sitting, else act on the target (attack a monster, talk to an NPC, pick up a floor item, open a player's action
 ring), else answer the monster that hit the local player a moment ago, else pick up what lies a few steps away,
@@ -1105,9 +1113,34 @@ _Avoid_: enable, activate, start
 
 **HUD**:
 What stays on screen over the map while playing: the local player's name and bars (HP, MP and experience),
-the coins under them, the minimap in the top right corner, the party list, the shortcut bar, the chat button and
-the thumb button. What the me ring offers is not a button of the HUD.
+the coins under them, the minimap in the top right corner, the party list, the shortcut bar, the chat button and,
+in the touch HUD, the thumb button. What the me ring offers is not a button of the HUD.
 _Avoid_: toolbar, top bar, dashboard
+
+**Pointer mode**:
+Whether the HUD is the touch HUD or the mouse HUD, which follows the pointer used last. A finger or a pen gives the
+touch HUD: the thumb button, a tap's tap action, a hold's action ring. A mouse gives the mouse HUD: no thumb button,
+a left click as the Mana client's, a right click's action ring. It changes at once, either way, with a press of the
+other kind of pointer or a mouse that moves; the keyboard never changes it. The page starts with the HUD of the
+screen's main pointer (the mouse HUD where the screen is used with a keyboard first), and takes it again whenever
+the device's pointers change.
+_Avoid_: input mode (the keyboard counts for nothing), desktop mode, device mode, layout
+
+**Key badge**:
+The small mark over a button of the HUD, of the me ring or of the chat with the key that does the same thing, as
+the keys window lists it: `F2` on the player card, `F6` on the minimap, `Enter` on the chat button and the send
+button, `F11` on the party list, `S`, `F3`, `F4` and the rest on the me ring, and on the thumb button the key of what it
+does now (attack, talk, pick up, stand up). Plain text, in its own theme variables. The setting "Keys over the
+icons" says when: never; in the mouse HUD, while the keys window is open and on the button under the pointer or
+reached with Tab (the default); or always, the touch HUD too. The shortcut bar's places show their own numbers
+apart from it.
+_Avoid_: hotkey label, keycap (that is the keys window's), shortcut (that is the shortcut bar's), hint
+
+**HUD tip**:
+The small card that shows in the mouse HUD beside the button of the HUD under the resting pointer: its name and
+its key (a shortcut's: its item or spell, and its place's key). It goes above or below the button, never over it nor
+under the pointer, inside the screen.
+_Avoid_: tooltip, title (the browser's own), hover card (that is a being's or a floor item's)
 
 **HUD piece**:
 Each part of the HUD that stands on a background of its own: the player card, the coins, the minimap, the
@@ -1284,14 +1317,16 @@ for the actions this client has.
 _Avoid_: hotkey, keybinding, shortcut (that is an item on the shortcut bar)
 
 **Keys window**:
-The window that lists the keys that work and what each one does. `F1` (the Mana client's key) and `?` (the
-character, whatever keys a keyboard types it with) open and close it.
+The window that lists the keys that work and what each one does, and the mouse's two clicks. `F1` (the Mana
+client's key) and `?` (the character, whatever keys a keyboard types it with) open and close it. In the mouse HUD
+the HUD stays beside it, its buttons showing their key badges.
 _Avoid_: help window, cheat sheet, controls screen
 
 **Settings**:
 The window where the person sets how the client behaves on this device: whether there is sound, the volume of
 the music and of the sound effects, whether names and speech bubbles show over the map, whether the camera is
-smooth, whether to keep fighting, and the zoom step, with a button that puts it back to 0.
+smooth, whether to keep fighting, the zoom step, with a button that puts it back to 0, where the action ring
+opens, the thumb button's side and when the key badges show.
 Kept in the browser,
 for whoever uses it, whatever the account.
 _Avoid_: options, preferences, setup, config (that is the server's `config.json`)
