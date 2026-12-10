@@ -16928,8 +16928,11 @@ def map_points(session, count):
 
 
 def touch_again(session):
-    """Back to the touch HUD as a finger would: a tap on the coins, which do nothing of their own."""
-    session.tap(session.read("controlPoint('coins')"))
+    """Back to the touch HUD as a finger would. The finger's press is given to the page itself: a tap anywhere on
+    screen would land on something (the coins take no touch: the map under them, an NPC there, would)."""
+    session.js("document.body.dispatchEvent(new PointerEvent('pointerdown', {pointerType: 'touch', bubbles: true, "
+               "clientX: 1, clientY: 1})); document.body.dispatchEvent(new PointerEvent('pointerup', "
+               "{pointerType: 'touch', bubbles: true, clientX: 1, clientY: 1}))")
     session.until("the touch HUD again", lambda: pointer_mode(session) == "touch", 2)
 
 
@@ -16965,8 +16968,9 @@ def step_pointer_mode(session, args):
         a, b, c = map_points(session, 3)
         hover(session, a)
         mode_now(session, "mouse", "the mouse moved")
-        touch_again(session)
+        session.tap(c)                            # a finger's real tap, on the bare map: a walk there
         mode_now(session, "touch", "a tap after the mouse")
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
         # A fan open beside the thumb button goes with it when the mouse takes over.
         placement = session.read("settings()")["actionPlacement"]
         session.js("window.webClient.setSetting('actionPlacement', 'fan')")
@@ -17749,12 +17753,10 @@ def step_mac_ctrl_click(session, args):
 
 
 def ring_shape(session, opened):
-    """The ring's buttons relative to the point they go around, rounded: what tells one layout from another."""
-    centre = ring(session)["centre"]
-    boxes = [session.read("controlBox('ringButton:%d')" % i) for i in range(len(opened["buttons"]))]
-    if not centre or not all(boxes):
-        return None
-    return tuple((round(b["x"] - centre["x"]), round(b["y"] - centre["y"])) for b in boxes)
+    """The ring's buttons relative to the point they go around, as one frame placed them: what tells one layout
+    from another."""
+    shape = ring(session).get("shape")
+    return tuple(tuple(b) for b in shape) if shape else None
 
 
 def step_ring_in_a_corner(session, args):
@@ -17784,8 +17786,9 @@ def step_ring_in_a_corner(session, args):
             for step in range(4):
                 there = (x - 1, y) if step % 2 == 0 else (x, y)
                 here = (x, y) if step % 2 == 0 else (x - 1, y)
-                feed(session, "SMSG_BEING_MOVE", {"block id": FAKE_MONSTER, "species": FAKE_MONSTER_SPECIES, "speed": 150,
-                                                  "pos2": pos2(here[0], here[1], there[0], there[1]), "hp": 50, "max hp": 50})
+                feed(session, "SMSG_BEING_MOVE", {"block id": FAKE_MONSTER, "mob class": FAKE_MONSTER_SPECIES, "speed": 150,
+                                                  "tick": 0, "pos2": pos2(here[0], here[1], there[0], there[1]),
+                                                  "hp": 50, "max hp": 50})
                 for _ in range(6):
                     session.wait(0.08)
                     if not ring(session)["open"]:
