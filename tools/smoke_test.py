@@ -9762,9 +9762,10 @@ def step_shop_answer(session, args):
     bought, flies the item's icon to the bag count, which bumps and counts, floats the coins paid beside the
     coins, throws a few sparks and plays a tone; the amount goes back to 1 and the button to plain by itself. A
     sale flies a coin to the coins and floats what was paid. A refusal turns it red, shakes it and says why, for
-    every reason the server gives (simulated: the server's answer held back and another given in its place). Each
-    flight lasts under a second and takes no tap away; with reduced motion there is none, but the answer shows.
-    The bag ends as it began."""
+    every reason the server gives (simulated: the request kept from the server and an answer given in its place),
+    the shake once the button says why. A screen reader hears the answer: politely when done, at once when
+    refused. Each flight lasts under a second and takes no tap away; with reduced motion there is none, but the
+    answer shows. The bag ends as it began, and the coins changed only by what was really bought and sold."""
     keeper = find_being(session, args.shopkeeper)
     items = shop_open(session, keeper)
     shop = lambda: session.read("shop()") or {}
@@ -9774,6 +9775,8 @@ def step_shop_answer(session, args):
     cheapest = min(usable, key=lambda i: items[i]["price"])
     offer, item = items[cheapest], items[cheapest]["item"]
     start = owned(session, item)
+    bag_before = carried(session)
+    coins_before = session.read("player()")["coins"]
     said = []
     if session.js("typeof window.webClient.shopEffects !== 'function'"):
         raise Failure("the test API has no shopEffects(): what the shop showed of its answers")
@@ -9807,6 +9810,8 @@ def step_shop_answer(session, args):
             raise Failure("the shop answer says %r, not %r" % (done.get("text"), bought))
         if not done.get("successColor"):
             raise Failure("the shop answer of a purchase is not in the success color: %r" % done)
+        if (shop().get("announced") or {}).get("polite") != bought:
+            raise Failure("a screen reader is not told politely that 3 were bought: %r" % shop().get("announced"))
         if shop().get("amount") != 1:
             raise Failure("after the purchase the amount is %r, not 1" % shop().get("amount"))
         session.wait(1.1)
@@ -9839,11 +9844,11 @@ def step_shop_answer(session, args):
         def refused_purchase(code, reason_key, values=None, prepare=None, restore=None):
             mark = last_effect()
             at = now_ms()
-            session.js("window.webClient.loseMapPackets([], ['SMSG_NPC_BUY_RESPONSE'])")
+            # The request never reaches the server: nothing is bought, and its answer is the one given here.
+            session.js("window.webClient.loseMapPackets(['CMSG_NPC_BUY_REQUEST'], ['SMSG_NPC_BUY_RESPONSE'])")
             try:
                 session.tap_control("shopConfirm:0")
                 session.until("the purchase pending", lambda: confirm().get("busy"), 2, step=0.03)
-                session.wait(0.4)
                 session.js("window.webClient.loseMapPackets()")
                 if prepare:
                     prepare()
@@ -9858,9 +9863,14 @@ def step_shop_answer(session, args):
                 raise Failure("a purchase refused with %d says %r, not %r" % (code, got.get("text"), wanted))
             if not got.get("dangerColor"):
                 raise Failure("the refusal %d is not in the danger color: %r" % (code, got))
+            if (shop().get("announced") or {}).get("assertive") != wanted:
+                raise Failure("a screen reader is not told at once why %d was refused: %r" % (code, shop().get("announced")))
             session.wait(0.5)
-            if ("shake", "button") not in {(e["kind"], e.get("to")) for e in effects_since(mark)}:
+            shakes = [e for e in effects_since(mark) if e["kind"] == "shake"]
+            if not shakes:
                 raise Failure("the refusal %d did not shake the button" % code)
+            if shakes[0].get("text") != wanted:
+                raise Failure("the button shook for the refusal %d while it said %r, not why" % (code, shakes[0].get("text")))
             if "tone:refused" not in tones_since(at):
                 raise Failure("the refusal %d played no tone" % code)
             session.until("the button plain after the refusal %d" % code, lambda: not answer().get("kind"), 5)
@@ -9930,11 +9940,10 @@ def step_shop_answer(session, args):
             offers = session.until("the sell list", lambda: shop().get("items"), 6)
             mine = next(i for i, o in enumerate(offers) if o["item"] == item)
             shop_select(session, mine, "sell")
-            session.js("window.webClient.loseMapPackets([], ['SMSG_NPC_SELL_RESPONSE'])")
+            session.js("window.webClient.loseMapPackets(['CMSG_NPC_SELL_REQUEST'], ['SMSG_NPC_SELL_RESPONSE'])")
             try:
                 session.tap_control("shopConfirm:0")
                 session.until("the sale pending", lambda: confirm().get("busy"), 2, step=0.03)
-                session.wait(0.4)
                 session.js("window.webClient.loseMapPackets()")
                 feed(session, "SMSG_NPC_SELL_RESPONSE", {"fail": code})
                 got = session.until("the sale refused (%d)" % code, lambda: (lambda a: a.get("kind") == "refused" and a)(answer()), 3, step=0.03)
@@ -9960,11 +9969,116 @@ def step_shop_answer(session, args):
             session.until("the button on", lambda: not confirm().get("disabled"), 4)
             session.tap_control("shopConfirm:0")
             session.until("the rest sold", lambda: owned(session, item) == start, 6)
+        # Bought for real: 3, then 1 with reduced motion; sold: all 4 back.
+        wanted_coins = coins_before - 4 * offer["price"] + 4 * paid
+        session.until("the coins settled", lambda: session.read("player()")["coins"] == wanted_coins, 4)
+        if carried(session) != bag_before:
+            raise Failure("the step left the bag as %r, not as found %r" % (carried(session), bag_before))
+        said.append("the bag as found, the coins changed only by 4 bought and 4 sold")
     finally:
         session.js("window.webClient.loseMapPackets()")
         reduced_motion(session, False)
         shop_close(session)
     return "%s: %s" % (offer["name"], "; ".join(said))
+
+
+FAKE_SLOT = 400                      # the first inventory slot the shop's fed cases fill (beyond the real ones)
+
+
+def step_shop_most(session, args):
+    """What holds Max, each with its figure known beforehand, the bag and the stacks told to the client (fed): with
+    the coins told plenty, a piece of equipment takes a slot each, so two free slots make the most 2; an item not
+    carried needs one free slot, so a full bag makes it 0 and the button says there is no room; the server's code
+    3 with the bag full says no room; a stack of 29997 lets 3 more be bought, and of 30000 none, the button then
+    saying the stack is full, as the server's code 2 for it does. Nothing is bought: the requests never leave."""
+    keeper = find_being(session, args.shopkeeper)
+    items = shop_open(session, keeper)
+    shop = lambda: session.read("shop()") or {}
+    confirm = lambda: shop().get("confirm") or {}
+    answer = lambda: shop().get("answer") or {}
+    me = session.read("player()")
+    index = {o["item"]: i for i, o in enumerate(items)}
+    shirt, drink, cake = 1202, 501, 513
+    for wanted in (shirt, drink, cake):
+        if wanted not in index:
+            raise Skip("the shopkeeper does not sell the item %d" % wanted)
+    if owned(session, drink):
+        raise Skip("the player carries Cactus Drink: it must be an item not carried")
+    fakes = []                       # [(slot, amount)] told to the client
+
+    def add(slot, item, amount):
+        feed(session, "SMSG_PLAYER_INVENTORY_ADD", {"ioff2": slot, "name id": item, "amount": amount})
+        fakes.append((slot, amount))
+
+    def fill_to(free):
+        taken = len(session.read("inventory()"))
+        for k in range(INVENTORY_SLOTS - free - taken):
+            add(FAKE_SLOT + len(fakes), 505, 1)
+        session.until("%d free slots" % free, lambda: INVENTORY_SLOTS - len(session.read("inventory()")) == free, 4)
+
+    def empty_fakes():
+        for slot, amount in fakes:
+            feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": slot, "amount": amount})
+        del fakes[:]
+
+    def most_of(item, wanted, what):
+        shop_select(session, index[item])
+        got = session.until("the most of %s: %d" % (what, wanted), lambda: (lambda m: m if m == wanted else None)(shop().get("most")), 3)
+        return got
+
+    def refused(code, reason, before_answer=None):
+        session.js("window.webClient.loseMapPackets(['CMSG_NPC_BUY_REQUEST'], ['SMSG_NPC_BUY_RESPONSE'])")
+        try:
+            session.tap_control("shopConfirm:0")
+            session.until("the purchase pending", lambda: confirm().get("busy"), 2, step=0.03)
+            if before_answer:
+                before_answer()
+            feed(session, "SMSG_NPC_BUY_RESPONSE", {"fail": code})
+            got = session.until("the refusal %d" % code, lambda: (lambda a: a.get("kind") == "refused" and a)(answer()), 3, step=0.03)
+        finally:
+            session.js("window.webClient.loseMapPackets()")
+        if got["text"] != page_text(session, reason):
+            raise Failure("the code %d says %r, not %r" % (code, got["text"], page_text(session, reason)))
+        session.until("the button plain after the refusal %d" % code, lambda: not answer().get("kind"), 5)
+
+    said = []
+    feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": 99999})
+    try:
+        # Free slots: equipment takes one each.
+        fill_to(2)
+        most_of(shirt, 2, "Cotton Shirt with 2 free slots")
+        session.tap_control("shopMax")
+        session.until("Max to make 2 shirts", lambda: shop().get("amount") == 2, 3)
+        most_of(drink, SHOP_MOST, "Cactus Drink with 2 free slots")
+        said.append("2 free slots: Max 2 of a piece of equipment, %d of an item not carried" % SHOP_MOST)
+
+        # The server's code 3 with the bag full: no room. Then the most is 0 and the button says why.
+        refused(3, "shop.refused.room", before_answer=lambda: fill_to(0))
+        most_of(drink, 0, "Cactus Drink with a full bag")
+        session.until("the button saying there is no room", lambda: confirm().get("text") == page_text(session, "shop.refused.room")
+                      and confirm().get("disabled"), 3)
+        said.append("a full bag: code 3 said no room, and then the button, Max 0")
+        empty_fakes()
+
+        # The stack: 30000 at most in one.
+        have = owned(session, cake)
+        add(FAKE_SLOT + 50, cake, 29997 - have)
+        most_of(cake, 3, "Cake with 29997 carried")
+        session.tap_control("shopMax")
+        session.until("Max to make 3 cakes", lambda: shop().get("amount") == 3, 3)
+        session.tap_control("shopLess")
+        session.tap_control("shopLess")
+        session.until("one cake", lambda: shop().get("amount") == 1, 3)
+        refused(2, "shop.refused.stack", before_answer=lambda: add(FAKE_SLOT + 50, cake, 3))
+        most_of(cake, 0, "Cake with 30000 carried")
+        session.until("the button saying the stack is full", lambda: confirm().get("text") == page_text(session, "shop.refused.stack"), 3)
+        said.append("a stack of 29997: Max 3; at 30000 code 2 said the stack is full, and then the button, Max 0")
+    finally:
+        session.js("window.webClient.loseMapPackets()")
+        empty_fakes()
+        feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": me["coins"]})
+        shop_close(session)
+    return "; ".join(said)
 
 
 def item_index(session):
@@ -20482,6 +20596,7 @@ STEPS = [
     Step("shop", step_shop, "items", option="shopkeeper"),
     Step("shop rows", step_shop_rows, "items", option="shopkeeper"),
     Step("shop answer", step_shop_answer, "items sound", option="shopkeeper"),
+    Step("shop most", step_shop_most, "items", option="shopkeeper"),
     Step("item facts", step_item_facts, "items", option="shopkeeper"),
     Step("shortcut bar", step_shortcuts, "items keys", wants=("shopkeeper",)),
     Step("twelve shortcuts", step_twelve_shortcuts, "items keys skills"),
