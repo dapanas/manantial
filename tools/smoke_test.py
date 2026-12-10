@@ -16980,6 +16980,104 @@ def step_pointer_mode(session, args):
     return "; ".join(result)
 
 
+def settled_click(session, point_of):
+    """Clicks what point_of() gives once the player stands still and the camera is at rest."""
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    camera_at_rest(session)
+    session.click(point_of())
+
+
+def step_left_click(session, args):
+    """The mouse's left click, as the Mana client's (gui/viewport.cpp, Viewport::mousePressed): on a monster it
+    attacks it (the monster becomes the target), on another player it makes it the target and does nothing else
+    (no player menu, no ring, nothing sent; clicked again, still nothing), on a floor item it picks it up, on an
+    NPC it talks to it, on the bare ground it walks there. No ring opens. On a computer, in the mouse HUD."""
+    hud_free(session)
+    into_the_open(session)
+    if session.read("player()")["sitting"]:
+        press(session, "s")
+        session.until("the player to stand", lambda: not session.read("player()")["sitting"], 4)
+    result = []
+    item = 505                          # an item of the base data (the painter's)
+    session.desktop(True)
+    try:
+        if session.js("typeof window.webClient.pointerMode === 'function'") and session.read("pointerMode()") != "mouse":
+            raise Failure("a computer is not in the mouse HUD: %r" % session.read("pointerMode()"))
+        me = session.read("player()")
+        spots = free_tiles(session, me, 3)
+        # A monster: attacked, and the target.
+        fake_monster_at(session, *spots[0])
+        session.until("the fake monster in view", lambda: any(b["id"] == FAKE_MONSTER for b in session.read("beings()")), 3)
+        session.read("pickTouchTarget(null)")
+        before = quiet(session)
+        settled_click(session, lambda: session.read("beingPoint(%d)" % FAKE_MONSTER))
+        session.until("a click on a monster to attack it", lambda: session.read("player()").get("pendingAction") == "attack"
+                      or sent(session, "CMSG_PLAYER_CHANGE_ACT") > before["CMSG_PLAYER_CHANGE_ACT"], 3)
+        target = touch_target(session)
+        if not target or target["id"] != FAKE_MONSTER or ring(session)["open"]:
+            raise Failure("a click on a monster left the target %r, a ring %s" % (target, "open" if ring(session)["open"] else "closed"))
+        press(session, "Shift")
+        session.until("no target", lambda: touch_target(session) is None, 3)
+        remove_fakes(session)
+        result.append("a monster clicked: attacked, the target")
+        # Another player: the target, nothing else.
+        add_fake_player(session, *spots[1], "Click test")
+        session.until("the fake player in view", lambda: any(b["id"] == FAKE_PLAYER for b in session.read("beings()")), 3)
+        for time_ in ("once", "twice"):
+            before = quiet(session)
+            settled_click(session, lambda: session.read("beingPoint(%d)" % FAKE_PLAYER))
+            session.until("a click on a player to make it the target", lambda: (lambda t: t and t["kind"] == "player"
+                          and t["id"] == FAKE_PLAYER)(touch_target(session)), 3)
+            session.wait(0.5)
+            if session.read("playerMenu()")["open"] or ring(session)["open"] or quiet(session) != before:
+                raise Failure("a player clicked %s opened %s or sent %r" % (time_, "the player menu" if session.read(
+                    "playerMenu()")["open"] else "a ring" if ring(session)["open"] else "nothing",
+                    {k: v - before[k] for k, v in quiet(session).items() if v != before[k]}))
+        remove_fakes(session)
+        session.read("pickTouchTarget(null)")
+        result.append("a player clicked once or twice: the target, nothing opened nor sent")
+        # A floor item: picked up.
+        feed(session, "SMSG_ITEM_VISIBLE", {"block id": FAKE_ITEM, "name id": item, "x": spots[2][0], "y": spots[2][1], "amount": 1})
+        pickups = sent(session, "CMSG_ITEM_PICKUP")
+        settled_click(session, lambda: session.read("tilePoint(%d, %d)" % spots[2]))
+        session.until("a click on a floor item to pick it up", lambda: sent(session, "CMSG_ITEM_PICKUP") > pickups
+                      or session.read("player()").get("pendingAction") == "pickUp", 4)
+        if ring(session)["open"]:
+            raise Failure("a click on a floor item opened a ring")
+        feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+        result.append("a floor item clicked: picked up")
+        # The bare ground: a walk there.
+        ground = free_ground_near(session, session.read("player()"), (3, 4))
+        walks = sent(session, "CMSG_PLAYER_CHANGE_DEST")
+        settled_click(session, lambda: session.read("tilePoint(%d, %d)" % ground))
+        session.until("a click on the ground to walk there", lambda: sent(session, "CMSG_PLAYER_CHANGE_DEST") > walks, 3)
+        session.until("the walk's end", lambda: (lambda p: not p["moving"] and (p["x"], p["y"]) == tuple(ground))(
+            session.read("player()")), 8)
+        result.append("the ground clicked: walked there")
+        # An NPC: talked to.
+        if args.npc:
+            npc = find_being(session, args.npc)
+            talks = sent(session, "CMSG_NPC_TALK")
+            settled_click(session, lambda: session.read("beingPoint(%d)" % npc["id"]))
+            session.until("a click on an NPC to talk to it", lambda: sent(session, "CMSG_NPC_TALK") > talks
+                          or session.read("dialog()")["open"], 4)
+            session.until("the NPC's dialog", lambda: session.read("dialog()")["open"], 5)
+            if ring(session)["open"]:
+                raise Failure("a click on an NPC opened a ring")
+            clear_windows(session)
+            result.append("an NPC clicked: talked to")
+        else:
+            result.append("SKIP the click on an NPC: no --npc given")
+    finally:
+        remove_fakes(session)
+        feed(session, "SMSG_ITEM_REMOVE", {"block id": FAKE_ITEM})
+        session.desktop(False)
+        if session.js("typeof window.webClient.pointerMode === 'function'") and session.read("pointerMode()") != "touch":
+            touch_again(session)
+    return "; ".join(result)
+
+
 def step_replacements(session, args):
     """A worn piece can hide or change another (<replace> in the item's XML; the Mana client's
     updatePlayerSprites): a hat over a hair style that changes it, and differently by the direction faced. A
@@ -21327,6 +21425,7 @@ STEPS = [
     Step("action fan", step_action_fan, "hud beings"),
     Step("clean HUD", step_clean_hud, "hud windows"),
     Step("pointer mode", step_pointer_mode, "hud mouse keys"),
+    Step("left click", step_left_click, "hud mouse beings items"),
     Step("replacements", step_replacements, "beings"),
     Step("genders in view", step_genders_in_view, "gender beings"),
     Step("own updates", step_own_updates, "gender beings"),
