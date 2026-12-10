@@ -4019,6 +4019,8 @@ function setUpTouches() {
       if (mapTouches.size >= 2) { startTouchPinch(); return; }
       if (pinchLeftover) return;
     }
+    // A mouse's right button: the action ring of what lies under the pointer (a pen's too, where it has one).
+    if (e.button === 2 && e.pointerType !== 'touch') { ringByMouse(e.clientX, e.clientY); return; }
     if (finger || (e.pointerType === 'mouse' && e.button !== 0)) return;
     // What a finger (not a mouse) went down on, for a hold: the being or floor item under it, unless a ring shows.
     const under = e.pointerType !== 'mouse' && world && !ringShown()
@@ -4055,7 +4057,10 @@ function setUpTouches() {
     liftTouch(e.pointerId);
     if (finger && finger.id === e.pointerId) finger = null;
   });
+  // The browser's own menu never shows over the map, nor over the ring a right click opened on it: the right
+  // button is the ring's. Everywhere else (the HUD, the windows, the chat) it is the browser's.
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  $('action-ring').addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
 /** Point of the map, in pixels, that lies under a point of the screen. */
@@ -4176,6 +4181,8 @@ function onTap(clientX, clientY, pointerType = 'touch') {
 const RING_DEAF_MS = 400;        // a tap on the target this soon after its ring opened leaves the ring alone
 const RING_MARGIN = 4;           // CSS px a ring keeps from the screen's edges
 const RING_GAP = 4;              // CSS px between two ring buttons
+const RING_FARTHER_STEP = 8;     // CSS px a ring in a corner goes out at each try
+const RING_FARTHER_MOST = 160;   // and at most
 const FAN_RADII = [104, 184, 264, 344, 424, 504];   // the arcs the action fan fills, from the thumb button's middle out
 const FAN_FROM = 33;             // degrees above the horizontal the action fan starts, clear of the bottom row
 const THUMB_EVERY_MS = 250;      // how often the thumb button looks again at what it would do
@@ -4300,6 +4307,23 @@ function tapAction(target, at) {
   if (target.kind === 'floorItem') { world.tapFloorItem(target.id); pickTouchTarget(target); return; }
   if (target.kind === 'monster') world.attackBeing(target.being);
   else world.tapBeing(target.being);
+}
+
+/** A right click on the map: the action ring of what lies under the pointer, around the point clicked and kept inside
+ *  the screen, as the Mana client's menu of a being (an NPC's too, with its one button: a right click never acts by
+ *  itself; the local player's me ring, also while dead). Elsewhere it only closes a ring that shows. Nothing is
+ *  sent, and the target stays as it was. */
+function ringByMouse(clientX, clientY) {
+  closeRing();
+  if (!world) return;
+  const thing = thingAt(clientX, clientY, (MIN_TOUCH_SIZE * (window.devicePixelRatio || 1)) / zoom, true);
+  if (!thing) return;
+  const target = targetOfThing(thing);
+  if (target.kind === 'me') {
+    if (!world.canAct() && !(world.localPlayer.dead && !world.offline && !world.viewing)) return;
+  } else if (deadRefusal() || !world.canAct()) return;
+  const at = { x: clientX, y: clientY };
+  openRing(target, at, at, false, true);
 }
 
 /** A hold on a being or a floor item: its action ring, the target and whatever is under way left as they are (a
@@ -4469,18 +4493,30 @@ function insideScreen(boxes, at) {
 }
 
 /** The ring buttons around a screen point, inside the screen, none over the point: the whole ring where it fits;
- *  near an edge, an arc on the side away from it (half a turn, then two thirds, then most of one); where none fits,
- *  the whole ring slid inside the screen as little as it must (a button may then lie over the point). Boxes in
+ *  near an edge, an arc on the side away from it (half a turn, then two thirds, then most of one); in a corner, a
+ *  quarter or half a turn towards the middle of the screen, farther out; where none fits, the whole ring slid
+ *  inside the screen as little as it must (a button may then lie over the point). Boxes in
  *  screen px, and the middle they go around. */
 function ringAround(at, n, size, least = 0) {
   const whole = ringLayout(n, size, undefined, least);
   if (insideScreen(whole, at)) return { boxes: whole.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at };
+  const away = (Math.atan2(innerHeight / 2 - at.y, innerWidth / 2 - at.x) * 180) / Math.PI;
+  const arcOf = (span, towards = away) => (n === 1 ? [towards]
+    : Array.from({ length: n }, (_, i) => towards - span / 2 + (span * i) / (n - 1)));
   if (n > 1) {
-    const away = (Math.atan2(innerHeight / 2 - at.y, innerWidth / 2 - at.x) * 180) / Math.PI;
     for (const span of [180, 240, 300]) {
-      const angles = Array.from({ length: n }, (_, i) => away - span / 2 + (span * i) / (n - 1));
-      const arc = ringLayout(n, size, angles, least);
+      const arc = ringLayout(n, size, arcOf(span), least);
       if (insideScreen(arc, at)) return { boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at };
+    }
+  }
+  // Nearer a corner than those arcs allow (a right click there): a quarter turn or half of one towards the middle of
+  // the screen, or turned a little from it, a little farther out at each try, before anything slides over the point.
+  for (let farther = RING_FARTHER_STEP; farther <= RING_FARTHER_MOST; farther += RING_FARTHER_STEP) {
+    for (const span of [90, 180]) {
+      for (const turn of [0, -15, 15, -30, 30, -45, 45]) {
+        const arc = ringLayout(n, size, arcOf(span, away + turn), least + farther);
+        if (ringClear(arc) && insideScreen(arc, at)) return { boxes: arc.map((b) => ({ ...b, x: b.x + at.x, y: b.y + at.y })), centre: at };
+      }
     }
   }
   const left = Math.min(...whole.map((b) => b.x)), right = Math.max(...whole.map((b) => b.x + b.width));
@@ -4512,14 +4548,15 @@ function fanLayout(n, size, thumb, left) {
 }
 
 /** Opens a target's action ring (or fan). centreAt: a screen point to open it at instead of its target's;
- *  tapPoint: where the finger that opened it is. */
-function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false) {
+ *  tapPoint: where the finger that opened it is; byMouse: a right click opened it, at centreAt, the pointer: a
+ *  ring (never the fan, which goes by the thumb button), with only the pointer clear in its middle. */
+function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false, byMouse = false) {
   if (!world) return;
   const does = ringButtons(target, world, { skills: skillsDescribed(), keys: keyboardFirst() || pointerMode === 'mouse',
     ignored: target.kind === 'player' && !!ignored && ignored.has(target.being.name) });
   if (!does.length) return;
   closeLinkCard();
-  const mode = settings.get('actionPlacement');
+  const mode = byMouse ? 'ring' : settings.get('actionPlacement');
   const ring = $('action-ring');
   const name = target.kind === 'me' ? '' : target.kind === 'floorItem'
     ? data.item(world.floorItems.get(target.id).item).name : target.being.name || '';
@@ -4539,7 +4576,7 @@ function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false) 
     button.append(disc, label);
     // A click counts only after a press on this button, or from the keyboard (detail 0): the click a browser makes
     // of the tap that opened the ring, wherever it lands, presses nothing.
-    button.addEventListener('pointerdown', () => { button.dataset.pressed = '1'; });
+    button.addEventListener('pointerdown', (e) => { if (e.button === 0) button.dataset.pressed = '1'; });
     button.addEventListener('click', (e) => {
       if (e.detail > 0 && button.dataset.pressed !== '1') return;
       // A ring slid inside the screen may have put a button under the finger that opened it: right after, the
@@ -4555,7 +4592,7 @@ function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false) 
   Object.assign(actionRing, { open: true, target, mode, openedAt: performance.now(), centre: null, buttons, anchor: centreAt,
     tapPoint, windows: shownWindows(), placedAt: null,
     // How far the target is drawn around its middle, taken once: its frames and a zoom would lay the ring out anew.
-    least: Math.ceil(targetReach(target)),
+    least: byMouse ? 0 : Math.ceil(targetReach(target)),
     readyAtOpen: buttons.every((b) => [...b.querySelectorAll('img')].every((img) => img.complete && img.naturalWidth > 0)) });
   ring.hidden = false;
   placeRing(true);
@@ -4820,7 +4857,8 @@ function updateHoverCard(now, force = false) {
   if (!force && now < hoverNextTime) return;
   hoverNextTime = now + HOVER_EVERY_MS;
   const card = $('hover-card');
-  if (!hoverPoint || finger || !world || world.offline || !$('overlay').hidden) { hideHoverCard(); return; }
+  // A ring that shows (a right click's, by the pointer) has the pointer's attention: no card over it.
+  if (!hoverPoint || finger || actionRing.open || !world || world.offline || !$('overlay').hidden) { hideHoverCard(); return; }
   const lines = hoverLines(thingAt(hoverPoint.x, hoverPoint.y, 0, true));
   if (!lines.length) { hideHoverCard(); return; }
   const key = lines.join('\n');
