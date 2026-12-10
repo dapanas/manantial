@@ -9103,7 +9103,7 @@ def creation_color_during_batch(other):
     """A new hair color while the first batch of samples is still being dressed (its dressing slowed): the samples
     whose dressing the new color cut short are not taken as measured; every hair style taken as measured had a
     drawing to measure."""
-    other.read("slowDressing(400)")
+    other.read("slowDressing(1500)")
     try:
         started = creation(other)["batchesStarted"]
         other.read("holdCreationSamples(1)")
@@ -9113,7 +9113,7 @@ def creation_color_during_batch(other):
         index = (state["hairColors"].index(state["hairColor"]) + 1) % len(state["hairColors"])
         other.tap_control("creationColor:%d" % index)
         other.until("the next batch under way", lambda: creation(other)["batchesStarted"] > started + 1, 5)
-        other.wait(1.5)
+        other.wait(3.5)
     finally:
         other.read("slowDressing(0)")
     boxes = creation(other)["measuredBoxes"]
