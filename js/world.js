@@ -2394,7 +2394,9 @@ export class World {
 
   /** How many slots buying `amount` of an item takes, as the server counts them (npc_buylist, pc_checkadditem):
    *  one per unit of equipment (which never stacks; ammunition does), none for an item already carried, else
-   *  one. The kind comes from the client data, the server's own is not told. */
+   *  one. The kind comes from the client data, the server's own is not told: equipment is an item whose type
+   *  begins with 'equip-' and is not 'equip-ammo' (the server's itemdb_isequip leaves arrows out), which holds
+   *  while the client data types items as the server's item table does. */
   slotsFor(item, amount) {
     const type = this.data.item(item).type || '';
     if (type.startsWith('equip-') && type !== 'equip-ammo') return amount;

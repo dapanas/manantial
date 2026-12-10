@@ -1196,11 +1196,17 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   A row per item: its icon (48 px), its name, how many the character carries ("You have 3") and its price with
   the coin's icon; a row the coins cannot pay has its icon and name dimmed, its price whole in `--price-unaffordable`. The player picks an
   item and how many with the amount buttons (`−`, `+`, `×5`, `×10` and Max): Max gives the most, as many as the
-  coins pay, the weight left allows (the client data's weight, as the Mana client's BuyDialog), the free slots
-  hold (one per unit of equipment, one for an item not carried yet, as the server's `npc_buylist` counts them)
-  and a stack takes (30000), never more than 99 at once; selling, what the slot has. Under them the total, the
+  coins pay, the weight left allows, the free slots hold (one per unit of equipment, one for an item not carried
+  yet, as the server's `npc_buylist` counts them) and a stack takes (30000 in all of an item), never more than 99
+  at once; selling, what the slot has. Two of those rest on the client data, since the server tells neither: the
+  weight is the item's in the client data (`items.xml`, as the Mana client's BuyDialog), so a game whose client
+  data weighs an item otherwise than its server's item table may see Max offer more than the server takes, and
+  get the code 2 (too heavy) back; and equipment is told by the client data's type, an item whose type begins with
+  `equip-` but is not `equip-ammo` (ammunition stacks, as the server's `itemdb_isequip` has it), so a game whose
+  client data types an item otherwise than its server may see the slots counted wrong, and get the code 3. Under them the total, the
   coins left after it (selling: the coins after it), and buying something that weighs, the weight after it. Where
-  the most is 0 the button says why: how many coins are missing, too heavy, or no room in the bag.
+  the most is 0 the button says why: how many coins are missing, too heavy, no room in the bag, or a stack already
+  as full as it can be.
   A purchase or a sale is pending until the server answers it (it answers every one), and for 350 ms after: the
   button is off meanwhile and, until the answer, a coin turns on it beside "Buying…" or "Selling…"
   (`aria-busy`), so a double tap or a second Enter asks nothing more. It is the same button from one drawing to
@@ -1213,11 +1219,14 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   (`--danger`), shaken once, saying why for 2.6 s, and the amount kept. The reasons are the server's codes
   (`SMSG_NPC_BUY_RESPONSE` and `SMSG_NPC_SELL_RESPONSE`, from `npc_buylist` and `npc_selllist` in
   `tmwa/src/map/npc.cpp`): buying, 1 not enough coins (with how many are missing when the client can tell), 2 too
-  heavy (also a stack that would pass 30000), 3 no room in the bag, or, when the bag has room for it by the
+  heavy, or, when what is carried of the item and the amount asked pass 30000, a stack already full ("You already
+  carry as many as you can"), 3 no room in the bag, or, when the bag has room for it by the
   client's count, "not available now" (the same code says the shopkeeper is out of reach or does not sell that
   item), 4 while trading; selling, 1 the sale could not be done (a wrong slot or amount, out of reach), 2 while
   trading, 3 an item shopkeepers do not take; any other code, that the purchase or the sale could not be done. An
-  answer to a shop closed meanwhile is said by a notice instead. A sale's coins are said by the shop, without
+  answer to a shop closed meanwhile is said by a notice instead. A screen reader is told the answer through two
+  live regions of the shop, politely when it went through and at once (`assertive`) when refused, besides the
+  button's label; the shake comes once the button says why. A sale's coins are said by the shop, without
   the "+N coins" notice.
   The **flight** of an answer that went through, where the player looks: buying, the item's icon flies from the
   button to the bag count (0.52 s), which bumps and throws a few sparks (`--highlight`) as it lands and counts to
@@ -1235,8 +1244,10 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   its game file gives them (`hud.icons`), the client's line drawings elsewhere. Tested against the server with a
   test shopkeeper (buy, sell, a double tap on Buy and on Sell asking once, the server's answer lost, the rows,
   the amount buttons, the flight and the tone of a purchase and a sale), and also a shop opened from a dialog with
-  the `shop` command; the refusals and a few coins or a heavy load are simulated (the server's answer held back
-  and another given, the coins or the weight told for a moment).
+  the `shop` command; the refusals and a few coins or a heavy load are simulated (the request kept from the
+  server and an answer given, the coins or the weight told for a moment), and so is each cap of Max with its
+  figure known beforehand (a bag told nearly full, then full, with the code 3; a stack told of 29997, then 30000,
+  with the code 2).
 - Text codes in an NPC's lines, painted as the Mana client's `BrowserBox` paints them (`js/text-codes.js`,
   from `gui/widgets/browserbox.cpp`): `##0` to `##9` color what follows until the next code, each from a theme
   variable of its own (`--text-code-0` to `--text-code-9`: the Mana client's black, red, green, blue, orange,

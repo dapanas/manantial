@@ -154,13 +154,14 @@ under the amount buttons as written, the figures of its top (`bag`, `coins`), th
 also when only marked off with `aria-disabled`; `busy` while a purchase or a sale waits for the server's answer;
 whether it is `focused`; whether its text `fits` it; `null` when there is none), the shop `answer` the button
 shows (`kind`: `done` or `refused`, its `text`, and whether the button is in the `successColor` or the
-`dangerColor`; `{}` without one) and the `facts` its detail shows; each of its `items` also says how its row
+`dangerColor`; `{}` without one), what a screen reader was told of the last one (`announced`: `{polite,
+assertive}`, the texts of the shop's two live regions) and the `facts` its detail shows; each of its `items` also says how its row
 shows it: `priceText`, `owned` (the figure it says, 0 when it says none), whether it is `dimmed` (its icon and name; the price stays whole) and its price
 `priceUnaffordable` (`priceColor`), whether its icon shows (`iconShown`) and how wide (`iconSize`), and whether
 its price has the coin's icon (`coinIcon`). `money(n)` writes an amount of coins as the client does (the HUD and
 the shop alike, without the icon). `shopEffects()` lists the parts of the shop's flights shown lately, oldest
 first: `n` (counted from the page's start), `kind` (`flight`, `bump`, `count`, `float`, `sparks`, `shake`), `to`
-(`bag`, `coins`, `button`), the `text` that floated, its `duration` in ms, when it began (`at`, as
+(`bag`, `coins`, `button`), the `text` that floated (or, for a shake, what the button said then), its `duration` in ms, when it began (`at`, as
 `performance.now()`) and whether the layer it shows in takes taps (`blocks`). A shop answer's tone is in
 `sound().played` as `tone:buy`, `tone:sell` or `tone:refused`. The shop's controls are `shopTitle`,
 `shopBuyTab`, `shopSellTab`, `shopBag`, `shopCoins`, `shopItem:N`, `shopLess`, `shopMore`, `shopFive`,

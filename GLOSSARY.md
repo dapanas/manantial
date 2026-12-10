@@ -540,13 +540,13 @@ _Avoid_: store, market, trade (a trade is between two players), chip or purse (f
 **Shop answer**:
 What the shop's button shows once the server answered a purchase or a sale of the open shop: **done**, in the
 success color, with what went through ("Bought ×3!"), or **refused**, in the danger color, with why (not enough
-coins and how many are missing, too heavy, no room in the bag, while trading, an item the shopkeeper does not
+coins and how many are missing, too heavy, no room in the bag, a stack already full, while trading, an item the shopkeeper does not
 take). It goes back to the plain button by itself; the game goes on meanwhile.
 _Avoid_: result, response (that is the packet), feedback, toast, error (a refusal is not the client's fault)
 
 **Amount buttons**:
 The buttons of the shop that set how many: `−` and `+` by one, `×5` and `×10` to that amount, and "Max" to the
-**most**, as many as the coins pay, the weight left allows and the free slots hold (and, selling, as many as the
+**most**, as many as the coins pay, the weight left allows, the free slots hold and a stack takes (and, selling, as many as the
 slot has). Under them the total and the coins left after it.
 _Avoid_: quantity shortcuts (a shortcut is the shortcut bar's), stepper, spinner, quick amounts
 
