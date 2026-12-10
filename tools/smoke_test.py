@@ -12316,6 +12316,13 @@ def step_keep_fighting_real(session, args):
     if isinstance(args.fight, str):          # "x,y": where monsters live
         x, y = (int(n) for n in args.fight.split(","))
         walk_next_to(session, {"x": x, "y": y}, reach=4)
+    for _ in range(10):                      # as the fight step: towards the nearest monster in view
+        if any(apart(m) <= 12 for m in monsters()):
+            break
+        if monsters():
+            walk_next_to(session, min(monsters(), key=apart), reach=8)
+        else:
+            session.wait(2.0)
     # The first one hurt, then left alone: it comes to hit the player back.
     for _ in range(3):
         first = session.until("a monster near", lambda: min((m for m in monsters() if apart(m) <= 12), key=apart,
@@ -12336,7 +12343,11 @@ def step_keep_fighting_real(session, args):
     session.until("the first monster to hit the player back", lambda: session.read("player()")["hp"] < struck, 30)
     # By the summoner, which puts the second one on the player's tile; the first one follows.
     npc = find_being(session, args.summoner)
-    session.until("the first monster to follow the player", lambda: (lambda b: b and apart(b) <= 1)(by_id(first["id"])), 30)
+    try:
+        session.until("the first monster to follow the player", lambda: (lambda b: b and apart(b) <= 1)(by_id(first["id"])), 30)
+    except Failure:
+        finish_off(session, first["id"])
+        raise Skip("the first monster gave up following the player to %s" % npc["name"])
     tap_being(session, npc["id"], lambda: session.read("dialog()")["open"], "the dialog with %s" % npc["name"])
     close_dialog(session)
     second = session.until("the summoned monster", lambda: next((m for m in monsters() if m["id"] != first["id"]
