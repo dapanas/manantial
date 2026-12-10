@@ -259,6 +259,19 @@ What the local player does to a monster that is its target, or to another player
 stop.
 _Avoid_: fighting, combat mode, auto-attack
 
+**Attacker**:
+A monster whose blow, a hit or a miss, reached the local player a moment ago (in the last 5 seconds, more than the
+slowest monster of The Mana World waits between two blows): one that is attacking it now. Another player is never
+counted.
+_Avoid_: aggressor, enemy, mob, hater
+
+**Keep fighting**:
+A setting, on unless the player turns it off: when the monster the local player was attacking dies while
+attackers are on it, the local player attacks the nearest of them at once, and so on while there are any.
+Only from an attack: a player that stood idle and is hit starts nothing by itself, and walking, choosing
+another target or talking to an NPC ends it as it ends any attack.
+_Avoid_: auto-attack, auto-target, auto-fight, retaliate, chain attack
+
 **PvP**:
 Players attacking each other, which tmwAthena allows only on a PvP map (a flag of the map, told on entering it)
 or between players of the same PvP channel (a number per player; any player joins channel 1 with `@pvp`). Only
@@ -1276,7 +1289,7 @@ _Avoid_: help window, cheat sheet, controls screen
 **Settings**:
 The window where the person sets how the client behaves on this device: whether there is sound, the volume of
 the music and of the sound effects, whether names and speech bubbles show over the map, whether the camera is
-smooth, and the zoom step, with a button that puts it back to 0.
+smooth, whether to keep fighting, and the zoom step, with a button that puts it back to 0.
 Kept in the browser,
 for whoever uses it, whatever the account.
 _Avoid_: options, preferences, setup, config (that is the server's `config.json`)
