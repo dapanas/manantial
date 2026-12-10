@@ -233,7 +233,9 @@ but lets nothing more arrive or leave, as a phone that lost the network. The ove
 oldest first (at most 20): `connection` (`login`, `char` or `map`), `after` (ms it had been opening when it was
 given up) and `at` (the page's clock, ms).
 For the characters: `characterSelection()` describes the character selection (`open`, its `characters` in the
-order of `characterCard:N` with `name`, `level`, `number`, `selected` and `preview` {`ready`, `checksum`}, the
+order of `characterCard:N` with `name`, `level`, `number`, `selected` and `preview` {`ready`, `checksum`, `clipped` (something painted on
+the canvas's outer rows or columns: the drawing goes on past them), `top` (its first painted row) of `height`, and
+`inCard` (the canvas inside its card)}, the
 index `selected`, the name of the one being deleted (`deleting`) and whether the typed name lets it go
 (`canDelete`), `free`, and `status`); `setDeleteName(text)` types that name. Its controls are `selectionEnter`,
 `selectionNew`, `selectionDelete`, `selectionBack`, `deleteName`, `deleteConfirm`, `deleteCancel`; the password change: `characterSelection()`
