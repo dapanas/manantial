@@ -16877,6 +16877,9 @@ def hair_shown(replacements, hair_style, facing):
 # ring). The keyboard never changes it.
 
 
+MOUSE_AFTER_TOUCH_S = 0.55            # a little more than the moment after a touch when the mouse's events count for nothing
+
+
 def pointer_mode(session):
     return session.read("pointerMode()")
 
@@ -16953,6 +16956,7 @@ def step_pointer_mode(session, args):
         hover(session, a)                        # where the mouse already was: the browser telling it again
         session.wait(0.2)
         mode_now(session, "touch", "the mouse's pointer told again where it rests, after a tap")
+        session.wait(MOUSE_AFTER_TOUCH_S)        # what the browser tells right after a touch is no move of the mouse
         hover(session, b)
         mode_now(session, "mouse", "the mouse moved after a tap")
         for key in ("h", "Escape"):
