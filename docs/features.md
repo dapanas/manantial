@@ -227,9 +227,10 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - Several characters per account, as in the Mana client (`gui/charselectdialog.cpp`): the server keeps up to 9
   (`char_slots`). An account with exactly one character goes straight into the game with it; one with several
   gets the character selection: a card per character with its name, level and look (a preview drawn by the same
-  code as the beings of the map, with what it wears, whole: a preview's canvas is 64 map pixels square, larger where
-  a tall hat or tall hair reaches higher, and the page scales it into the same place, as in the character creation
-  and the equipment window), "Enter", "New character" (the character creation screen,
+  code as the beings of the map, with what it wears, whole and sharp: a preview holds 64 map pixels square, more where a
+  tall hat, tall hair or a wide piece reaches farther in any frame of the being, so its size holds while it moves,
+  enlarged by the most whole pixels of the screen that fit (a canvas pixel to each of the screen's), as in the
+  character creation and the equipment window; a selection's preview is 128 CSS px), "Enter", "New character" (the character creation screen,
   in the lowest free character number; its "Back" returns to the selection) and "Delete". Deleting asks for the
   character's name, typed exactly as it is, before the button works. tmwAthena's `CMSG_CHAR_DELETE` carries an
   e-mail that the server no longer reads (`tmwa/src/char/char.cpp`, case `0x68`: it deletes any character of the
