@@ -1169,6 +1169,12 @@ A panel that opens over the map and closes again: bag, equipment, outfits, statu
 party, shop, chat, keys, trade, storage, player menu, item card, monster card.
 _Avoid_: panel (a window is one; not every panel is a window), modal, popup
 
+**Title bar**:
+The top row of a window: its name and its ✕, and what a window keeps beside them (the shop's bag count and coins,
+the storage's search). It stays at the top of the window while what is under it scrolls, so the ✕ is always in
+reach.
+_Avoid_: header (the element's name, not the player's word), top bar (that is not the HUD's), caption
+
 **Bag**:
 The window that shows the inventory.
 
