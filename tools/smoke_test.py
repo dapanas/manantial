@@ -12139,6 +12139,20 @@ def step_keep_fighting(session, args):
     return "; ".join(result)
 
 
+def finish_off(session, block, seconds=40):
+    """Attacks a monster that hits the local player until it dies (or the time is up), so that it does not follow
+    the player into the steps after."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        monster = next((b for b in session.read("beings()") if b["id"] == block and not b["dead"]), None)
+        if not monster:
+            return
+        if session.read("player()")["attackingId"] != block:
+            attack_by_thumb(session, monster)
+        session.wait(1.0)
+    press(session, "Shift")
+
+
 def step_keep_fighting_real(session, args):
     """Keep fighting, played against the server: a monster hurt by the local player comes to hit it back; the
     summoner (--summoner) puts another one next to the player, which the player attacks and kills while the
@@ -12191,14 +12205,15 @@ def step_keep_fighting_real(session, args):
         return not by_id(second["id"])
     session.until("the summoned monster to die", died, 40, step=0.05)
     if not near[-1]:
+        finish_off(session, first["id"])
         raise Skip("the first monster was not next to the player as the summoned one died")
     session.until("the attack to go on to the monster still hitting the player", lambda: session.read(
         "player()")["attackingId"] == first["id"], 3)
     hp = by_id(first["id"])["hp"]
     session.until("the first monster hurt by the attack that went on", lambda: (lambda b: not b or b["hp"] < hp)(
         by_id(first["id"])), 20)
-    press(session, "Shift")
-    return ("monster %d killed while monster %d hit the player: the attack went on to %d by itself and hurt it"
+    session.until("the first monster killed by the attack that went on", lambda: not by_id(first["id"]), 40)
+    return ("monster %d killed while monster %d hit the player: the attack went on to %d by itself and killed it"
             % (second["id"], first["id"], first["id"]))
 
 
