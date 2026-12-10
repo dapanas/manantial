@@ -17694,6 +17694,8 @@ def step_mac_ctrl_click(session, args):
     result = []
     me = session.read("player()")
     spot = free_ground_near(session, me, (2, 3))
+    if spot is None:
+        raise Skip("no free ground 2 or 3 tiles from the player")
     attacking = lambda before: session.read("player()").get("pendingAction") == "attack" \
         or sent(session, "CMSG_PLAYER_CHANGE_ACT") > before["CMSG_PLAYER_CHANGE_ACT"]
     try:
