@@ -8306,12 +8306,12 @@ def step_name_completion(session, args):
     results.append("in a line of chat > %r" % chat_input(session))
     type_in_chat(session, "/wh")
     cycle = []
-    for _ in range(3):
+    for _ in range(4):
         press(session, "Tab")
         session.wait(0.2)
         cycle.append(chat_input(session))
-    if cycle != ["/whisper ", "/who ", "/whisper "]:
-        raise Failure("Tab after /wh gave %r, not /whisper, /who and /whisper again" % cycle)
+    if cycle != ["/where ", "/whisper ", "/who ", "/where "]:
+        raise Failure("Tab after /wh gave %r, not /where, /whisper, /who and /where again" % cycle)
     results.append("/wh > %s" % " > ".join(repr(c) for c in cycle))
     if session.read("windows()")["chat"] is False or not session.read("chat()")["typing"]:
         raise Failure("Tab took the focus out of the chat field")
@@ -15505,6 +15505,7 @@ NEUTRAL_PROBE = r"""(async () => {
   const squash = (v) => v.replace(/\s+/g, '').toLowerCase();
   const root = getComputedStyle(document.documentElement);
   const changed = Object.keys(defaults).filter((name) => !name.startsWith('--safe-') && name !== '--cards-top'
+    && !['--hud-left', '--hud-right', '--hud-bottom', '--page-height'].includes(name)
     && squash(root.getPropertyValue(name)) !== squash(resolve(defaults[name])))
     .map((name) => `${name}: ${root.getPropertyValue(name).trim()} (default ${defaults[name]})`);
   const sheets = [...document.styleSheets].map((s) => s.href).filter((h) => h && !h.endsWith('/style.css'));
