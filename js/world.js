@@ -94,6 +94,9 @@ const BUTTON_REACH = 12;       // tiles within which "attack the nearest" and "p
 // How long a monster's blow on the local player makes it an attacker, one attacking it now: more than the slowest
 // monster of The Mana World waits between two blows (4 s), so that one between its blows still counts.
 const ATTACKER_MS = 5000;
+// How far beyond the local player's attack range an attacker may be for keep fighting to go for it: one hitting it
+// now stands that near; one farther away is one the player walked away from, and it never runs back to it.
+const ATTACKER_REACH = 2;
 // Speech over a being's head: the Mana client keeps it 5 s (src/being.h, setSpeech) and never more than 10 s
 // (SPEECH_MAX_TIME). Here a long text earns extra time up to that maximum, and is cut with an ellipsis.
 const SPEECH_TIME = 5000;
@@ -1890,6 +1893,7 @@ export class World {
     const destination = this.map.nearestWalkable({ x, y });
     if (!destination) { this.events.noWay(x, y); return false; }
     this._stopAttack();
+    this.attackers.clear();          // walking away on purpose: who hit before is left behind, not fought again
     this.pendingAction = null;
     if (this._walkTo(destination)) return destination;
     this.events.noWay(x, y);
@@ -2041,8 +2045,9 @@ export class World {
   }
 
   /** Keep fighting: the monster the local player attacked died; the nearest attacker, a monster whose blow reached
-   *  it in the last ATTACKER_MS, is attacked at once, as a tap on it would, where the setting is on and the player
-   *  can act (no dialog, shop, trade or storage open). Never another player. */
+   *  it in the last ATTACKER_MS and that stands within its attack range and ATTACKER_REACH tiles more, is attacked at
+   *  once, as a tap on it would, where the setting is on and the player can act (no dialog, shop, trade or storage
+   *  open). Never another player. */
   _keepFighting() {
     if (!this.keepFighting || !this.canAct()) return;
     const now = performance.now();
@@ -2053,7 +2058,7 @@ export class World {
       if (!being || being.dead || now - at > ATTACKER_MS) { this.attackers.delete(id); continue; }
       const c = being.tile();
       const d = Math.max(Math.abs(c.x - this.localPlayer.x), Math.abs(c.y - this.localPlayer.y));
-      if (d < distance) { nearest = being; distance = d; }
+      if (d <= this.attackRange + ATTACKER_REACH && d < distance) { nearest = being; distance = d; }
     }
     if (nearest) this.attackBeing(nearest);
   }
