@@ -1196,6 +1196,13 @@ _Avoid_: desktop (a wide screen need not be a computer), mobile, breakpoint
 One of the stages that fill the whole page, one at a time: login, character selection, character creation, game.
 _Avoid_: page, view, scene
 
+**Safe area**:
+The part of a phone's screen clear of what the phone puts over it: the notch or the camera's island, the status
+bar, the rounded corners and the home indicator, where a swipe belongs to the phone. The map is drawn under all of
+them, edge to edge, on a phone's browser and in the installed app alike; the HUD stays inside the safe area, the
+chat button, the shortcut bar and the thumb button just above its bottom edge.
+_Avoid_: safe zone, notch area, inset (that is how far the browser says each side of it reaches), padding
+
 **Character selection**:
 The screen that lists an account's characters, each with its name, level and look, to enter with one, create
 another or delete one. An account with exactly one character goes past it into the game; the change of
