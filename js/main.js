@@ -4203,6 +4203,7 @@ let thumbChoiceNow = { does: 'me', target: { kind: 'me' } };
 function readHud(hud) {
   hudIcons = {};
   hudDefaults = settings.setGameDefaults(hud && typeof hud === 'object' ? hud : {});
+  document.body.dataset.keyBadges = settings.get('keyBadges');
   const icons = hud && typeof hud.icons === 'object' && hud.icons ? hud.icons : {};
   for (const [name, path] of Object.entries(icons)) {
     if (!HUD_ICON_NAMES.includes(name) && name !== 'unignore') {
@@ -4570,6 +4571,7 @@ function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false, 
     const disc = document.createElement('span');
     disc.className = 'ring-disc';
     disc.append(hudIcon(what));
+    if (target.kind === 'me') setKeyBadge(disc, ME_RING_KEYS[what] || null);
     const label = document.createElement('span');
     label.className = 'ring-label';
     label.textContent = t(`ring.${what}`);
@@ -4771,6 +4773,7 @@ function drawThumb(now) {
   button.dataset.does = does;
   button.setAttribute('aria-label', t('thumb.title', { action: label }));
   $('thumb-label').textContent = label;
+  setKeyBadge(button, THUMB_KEYS[does] || null);
   let picture;
   if (does === 'me' && !hudIcons.me) {
     // The local player's own face, drawn from its sprites; the client's icon until they have loaded.
@@ -4987,8 +4990,10 @@ function createButton(text, action, className = '') {
 
 /** Chat and Bag can be opened when no other panel is taking up the bottom of the screen. */
 function updateButtons() {
+  // In the mouse HUD the keys window leaves the HUD beside it, its buttons showing their key badges.
+  const keysBeside = pointerMode === 'mouse' && !$('keys').hidden;
   const free = $('dialog').hidden && $('chat').hidden && $('shop').hidden && $('trade').hidden
-    && $('storage').hidden && WINDOWS.every((id) => $(id).hidden);
+    && $('storage').hidden && WINDOWS.every((id) => $(id).hidden || (id === 'keys' && keysBeside));
   for (const id of ['open-chat', 'thumb-button', 'minimap']) $(id).hidden = !free;
   // What the me ring offers is not a button of the HUD (the keys still open each): the HUD keeps what is looked at,
   // the chat and, in the touch HUD, the thumb button. The mouse HUD has none, nor makes room for it.
@@ -5008,7 +5013,7 @@ function updateButtons() {
   placeCards();
   placeChoiceTakenOver();
   $('game-screen').classList.toggle('choosing-place', !!placeChoice);
-  $('shortcut-bar').hidden = placeChoice ? false : !free || !shownLength();
+  $('shortcut-bar').hidden = placeChoice ? false : !free || keysBeside || !shownLength();
   // While an item is dragged the bar goes over the windows open, not on them: in the map above the highest one.
   const bar = $('shortcut-bar');
   bar.style.bottom = '';
@@ -5025,6 +5030,7 @@ function updateButtons() {
   const extra = $('shortcut-bar').hidden ? 0 : Math.max(0, $('shortcut-bar').offsetHeight - 46);
   $('chat-log').style.marginBottom = extra ? `${extra}px` : '';
   $('open-skills').hidden = true;
+  placeKeyBadges();
 }
 
 function setUpActions() {
@@ -5157,7 +5163,8 @@ function drawSettings() {
 }
 
 // The settings of a few words: their group in the settings window, one button per word.
-const SETTING_CHOICES = [['setting-placement', 'actionPlacement'], ['setting-thumb', 'thumbSide']];
+const SETTING_CHOICES = [['setting-placement', 'actionPlacement'], ['setting-thumb', 'thumbSide'],
+  ['setting-key-badges', 'keyBadges']];
 
 /** The zoom row of the settings window: the step shown on this screen ("Automatic" for 0), its buttons off at
  *  the screen's limits and Reset off at 0. */
@@ -5185,6 +5192,7 @@ function changeSetting(name, value) {
     if (settings.get('keepWhispers')) { saveKeptWhispers(); keptWhispers.flush(); } else keptWhispers.forget();
   }
   if (name === 'thumbSide' || name === 'actionPlacement') { closeRing(); updateButtons(); }
+  if (name === 'keyBadges') placeKeyBadges();
   if (name === 'keepFighting' && world) world.keepFighting = settings.get('keepFighting');
   drawSettings();
 }
@@ -8776,6 +8784,43 @@ const TOUCH_POINTER = matchMedia('(any-pointer: coarse)');
 function keyboardFirst() { return FINE_POINTER.matches || !TOUCH_POINTER.matches; }
 function markKeyboardFirst() { document.body.classList.toggle('keyboard-first', keyboardFirst()); }
 
+// --- key badges -----------------------------------------------------------------------------------------
+// The key that does what a button of the HUD, of the me ring or of the chat does, as the keys window lists it (the
+// Mana client's own), shown over it as a small badge of plain text. When it shows is the style sheet's, from the
+// setting keyBadges (body's data-key-badges), the pointer mode (data-pointer) and #game-screen's keys-open.
+
+// The HUD's buttons that have a key: the id of the button and the key (a text key, or the key's own name).
+const HUD_KEYS = { 'player-card': 'F2', minimap: 'F6', 'open-chat': 'keys.enter', 'party-list': 'F11', 'chat-send': 'keys.enter' };
+// The me ring's buttons that have one, by what they do.
+const ME_RING_KEYS = { sit: 'S', stand: 'S', bag: 'F3', equipment: 'F4', skills: 'F5', status: 'F2', party: 'F11',
+  settings: 'F9', keys: 'F1' };
+// What the thumb button does now that a key does as well (KEY_ACTIONS: X, T, Z, S).
+const THUMB_KEYS = { attack: 'X', talk: 'T', pickUp: 'Z', stand: 'S' };
+
+function keyName(key) { return key.startsWith('keys.') ? t(key) : key; }
+
+/** Puts a key badge on an element (a button, or a ring button's disc), or takes it away (key null). */
+function setKeyBadge(element, key) {
+  let badge = element.querySelector(':scope > .key-badge');
+  if (!key) { badge?.remove(); return; }
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.className = 'key-badge';
+    badge.setAttribute('aria-hidden', 'true');
+    element.append(badge);
+  }
+  const text = keyName(key);
+  if (badge.textContent !== text) badge.textContent = text;
+}
+
+/** The HUD's key badges, in the language of the page; the setting and whether the keys window shows, for the
+ *  style sheet. */
+function placeKeyBadges() {
+  for (const [id, key] of Object.entries(HUD_KEYS)) setKeyBadge($(id), key);
+  document.body.dataset.keyBadges = settings.get('keyBadges');
+  $('game-screen').classList.toggle('keys-open', !$('keys').hidden);
+}
+
 /** The pointer mode: 'touch' (the touch HUD: the thumb button, taps and holds) or 'mouse' (the mouse HUD: no thumb
  *  button, the left click as the Mana client's, the right click's action ring). It follows the pointer used last,
  *  at once: a finger's or a pen's press gives the touch HUD, a mouse's press or a mouse that moves the mouse HUD. A
@@ -8798,6 +8843,7 @@ function usePointer(mode) {
 
 function setUpPointerMode() {
   document.body.dataset.pointer = pointerMode;
+  document.body.dataset.keyBadges = settings.get('keyBadges');
   window.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse') {
       mouseSeenAt = `${e.screenX},${e.screenY}`;
@@ -9155,7 +9201,9 @@ const TEST_CONTROLS = {
   newVersion: 'new-version', newVersionReload: 'new-version-reload', newVersionLater: 'new-version-later',
   thumb: 'thumb-button', actionRing: 'action-ring', settingPlacementRing: 'setting-placement-ring',
   settingPlacementFan: 'setting-placement-fan', settingThumbLeft: 'setting-thumb-left', settingThumbRight: 'setting-thumb-right',
-  settingKeepFighting: 'setting-keep-fighting',
+  settingKeepFighting: 'setting-keep-fighting', settingKeyBadges: 'setting-key-badges',
+  settingKeyBadgesNever: 'setting-key-badges-never', settingKeyBadgesHover: 'setting-key-badges-hover',
+  settingKeyBadgesAlways: 'setting-key-badges-always',
   keysWindow: 'keys', deathCard: 'death-card', deathRespawn: 'death-respawn', deathConfirm: 'death-confirm',
   deathCancel: 'death-cancel', cards: 'cards', dialogWindow: 'dialog', shopWindow: 'shop', tradeWindow: 'trade',
   chatWindow: 'chat', bagWindow: 'bag', statusWindow: 'status', questsWindow: 'quests', settingsWindow: 'settings',
@@ -9879,6 +9927,7 @@ window.webClient = {
     equipmentDrawn = '';
     outfitsDrawn = '';
     if (world) drawHud();
+    placeKeyBadges();
     return currentLanguage();
   },
   /** Takes every outfit of this account off the device and out of the session. */
@@ -10665,7 +10714,7 @@ window.webClient = {
   settings: () => settings.all(),
   /** Forgets that a setting which follows the device was chosen (smoothCamera): it is again what the device
    *  asks for, as for a person who never touched its switch. */
-  forgetSetting: (name) => { settings.forget(name); closeRing(); updateButtons(); drawSettings(); },
+  forgetSetting: (name) => { settings.forget(name); closeRing(); updateButtons(); placeKeyBadges(); drawSettings(); },
   /** The action ring or fan: whether it is open, as a ring around its target or a fan beside the thumb button
    *  (mode), its target ({kind, id}), its buttons in the order of ringButton:N ({does, label, icon: the address
    *  of the game's picture, or null for the client's}) and whether they open with their animation (animated). */
@@ -10707,6 +10756,27 @@ window.webClient = {
       icon: !picture ? null : picture.tagName === 'IMG' ? picture.src : picture.tagName === 'CANVAS' ? 'face' : 'client',
       faceFacing: picture && picture.tagName === 'CANVAS' && faceBeing ? faceBeing.dir : null,
       count: document.querySelectorAll('#thumb-button').length };
+  },
+  /** The key badges of the named controls on the page (of controlPoint: status, minimap, chat, partyList, chatSend,
+   *  thumb, ringButton:N), by name: {key: what it says, shown: whether it shows (its control too), box: where (CSS
+   *  px), color and background: as the browser computes them}. */
+  keyBadges: () => {
+    const out = {};
+    for (const badge of document.querySelectorAll('.key-badge')) {
+      const owner = badge.parentElement.closest('button');
+      let name = Object.keys(TEST_CONTROLS).find((n) => $(TEST_CONTROLS[n]) === owner);
+      if (!name) {
+        const index = [...document.querySelectorAll(TEST_LISTS.ringButton)].indexOf(owner);
+        if (index >= 0) name = `ringButton:${index}`;
+      }
+      if (!name) continue;
+      const style = getComputedStyle(badge);
+      const box = badge.getBoundingClientRect();
+      out[name] = { key: badge.textContent, shown: testVisible(owner) && style.display !== 'none' && box.width > 0,
+        box: { x: box.left, y: box.top, width: box.width, height: box.height }, color: style.color,
+        background: style.backgroundColor };
+    }
+    return out;
   },
   /** The pointer mode: 'touch' (the touch HUD) or 'mouse' (the mouse HUD). */
   pointerMode: () => pointerMode,

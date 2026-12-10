@@ -80,6 +80,10 @@
   --action: var(--accent);
   --action-pick-up: var(--success);
   --hud-disc-border: color-mix(in srgb, var(--text-on-overlay) 45%, transparent);
+  /* a key badge: the key of a button over it, plain text, readable over any HUD piece and its texture */
+  --key-badge-surface: color-mix(in srgb, var(--overlay) 92%, transparent);
+  --key-badge-text: var(--text-on-overlay);
+  --key-badge-border: color-mix(in srgb, var(--text-on-overlay) 55%, transparent);
   --hp: #c93c3c;
   --mp: #5b9bf5;
   --experience: var(--highlight);
@@ -957,6 +961,25 @@ button.danger:active { background: var(--danger-strong); }
   stroke-linejoin: round; }
 img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixelated; }
 
+/* --- key badges: the key of a button of the HUD, of the me ring (on its disc) or of the chat, over its top right
+   corner (the player card's bottom right, clear of its stat points badge; inside the minimap, which clips what
+   goes past its edge). When they show (main.js, placeKeyBadges): the setting keyBadges always, or on mouse hover in
+   the mouse HUD, on the button under the pointer or reached with Tab, and on all while the keys window is open.
+   Never in the way of a press: the button under it takes it. --- */
+.key-badge {
+  position: absolute; top: -5px; right: -5px; z-index: 1; display: none; min-width: 18px; padding: 0 4px;
+  border: 1px solid var(--key-badge-border); border-radius: 4px; background: var(--key-badge-surface);
+  color: var(--key-badge-text); font: 700 11px/16px var(--font-ui); text-align: center; text-shadow: none;
+  white-space: nowrap; pointer-events: none;
+}
+#player-card > .key-badge { top: auto; bottom: -5px; }
+#minimap > .key-badge { top: 4px; right: 4px; }
+.ring-disc { position: relative; }
+body[data-key-badges="always"] .key-badge,
+body[data-pointer="mouse"][data-key-badges="hover"] :is(:hover, :focus-visible) > .key-badge,
+body[data-pointer="mouse"][data-key-badges="hover"] .ring-button:is(:hover, :focus-visible) .key-badge,
+body[data-pointer="mouse"][data-key-badges="hover"] #game-screen.keys-open .key-badge { display: block; }
+
 /* --- action ring: the ring buttons of a target, around it (or, as the action fan, beside the thumb button); main.js
    places each (openRing). Each opens in a short animation where it stands, a tap counting from its first frame;
    none where the device asks for reduced motion. --- */
@@ -1388,8 +1411,9 @@ img.hud-icon, canvas.hud-icon { width: 32px; height: 32px; image-rendering: pixe
 .setting-choice { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 10px; min-height: 48px;
   padding: 2px 0; border-top: 1px solid var(--border); }
 .setting-choice > span:first-child { flex: 1 1 auto; }
-.setting-choices { display: flex; gap: 4px; }
-.setting-choice button { min-height: 44px; padding: 0 12px; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
+/* The choices wrap onto another row rather than cut a word of one in two (a window breaks long words anywhere). */
+.setting-choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.setting-choice button { overflow-wrap: normal; min-height: 44px; padding: 0 12px; background: var(--raised-fill); color: var(--text); border: 2px solid var(--border); }
 .setting-choice button[aria-pressed="true"] { background: var(--accent); color: var(--text-on-accent); border-color: var(--accent); }
 #settings-sound-note { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--accent-surface); color: var(--accent-strong); font-size: 14px; }
 .settings-help { margin: 8px 0 0; color: var(--text-muted); font-size: var(--font-size-help); }

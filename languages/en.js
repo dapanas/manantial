@@ -265,6 +265,10 @@ export default {
   'settings.thumbLeft': 'Left',
   'settings.thumbRight': 'Right',
   'settings.keepFighting': 'Keep fighting whoever attacks you',
+  'settings.keyBadges': 'Keys over the icons',
+  'settings.keyBadgesNever': 'Never',
+  'settings.keyBadgesHover': 'On mouse hover',
+  'settings.keyBadgesAlways': 'Always',
 
   'bag.title': 'Bag',
   'bag.close': 'Close the bag',

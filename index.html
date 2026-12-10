@@ -177,7 +177,7 @@
   <div id="shortcut-bar" role="group" data-t-aria="shortcuts.title" hidden></div>
   <ol id="chat-log" data-t-aria="hud.chatLog"></ol>
 
-  <button id="open-chat" type="button" data-t-aria="hud.chatOpen" data-t="hud.chat">Chat</button>
+  <button id="open-chat" type="button" data-t-aria="hud.chatOpen"><span data-t="hud.chat">Chat</span></button>
   <div id="bottom-right">
     <button id="action-sit" type="button" data-t="hud.sit">Sit</button>
     <button id="open-bag" type="button" data-t="hud.bag">Bag</button>
@@ -389,6 +389,14 @@
       <span class="setting-choices">
         <button id="setting-thumb-left" type="button" data-choice="left" data-t="settings.thumbLeft">Left</button>
         <button id="setting-thumb-right" type="button" data-choice="right" data-t="settings.thumbRight">Right</button>
+      </span>
+    </div>
+    <div id="setting-key-badges" class="setting-choice" role="group" aria-labelledby="setting-key-badges-label">
+      <span id="setting-key-badges-label" data-t="settings.keyBadges">Keys over the icons</span>
+      <span class="setting-choices">
+        <button id="setting-key-badges-never" type="button" data-choice="never" data-t="settings.keyBadgesNever">Never</button>
+        <button id="setting-key-badges-hover" type="button" data-choice="hover" data-t="settings.keyBadgesHover">On mouse hover</button>
+        <button id="setting-key-badges-always" type="button" data-choice="always" data-t="settings.keyBadgesAlways">Always</button>
       </span>
     </div>
     <label id="setting-keep-fighting" class="setting-switch"><span data-t="settings.keepFighting">Keep fighting whoever attacks you</span><input id="setting-keep-fighting-input" type="checkbox"></label>

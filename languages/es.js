@@ -266,6 +266,10 @@ export default {
   'settings.thumbLeft': 'Izquierda',
   'settings.thumbRight': 'Derecha',
   'settings.keepFighting': 'Seguir peleando con quien te ataca',
+  'settings.keyBadges': 'Teclas sobre los iconos',
+  'settings.keyBadgesNever': 'Nunca',
+  'settings.keyBadgesHover': 'Al pasar el ratón',
+  'settings.keyBadgesAlways': 'Siempre',
 
   'bag.title': 'Bolsa',
   'bag.close': 'Cerrar la bolsa',

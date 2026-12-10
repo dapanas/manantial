@@ -2,8 +2,8 @@
 // Copyright © 2026 Daniel Pérez and contributors
 // The settings of the client on this device (the settings window): sound, the volume of the music and of the
 // sound effects, whether names and speech bubbles show over the map, whether the camera is smooth, whether
-// whisper tabs are kept on the device, the zoom step, where the action ring opens, the thumb button's side and
-// whether to keep fighting. They
+// whisper tabs are kept on the device, the zoom step, where the action ring opens, the thumb button's side,
+// whether to keep fighting and when the key badges show. They
 // belong to whoever uses the browser, not to an account, and are kept in its storage; where storage is blocked
 // they last for the page.
 
@@ -23,11 +23,12 @@ export const DEFAULT_SETTINGS = {
   actionPlacement: 'ring',         // a target's ring buttons: around it ('ring') or beside the thumb button ('fan')
   thumbSide: 'right',              // the bottom corner of the thumb button: 'right' or 'left'
   keepFighting: true,              // the monster attacked dead, the nearest monster attacking the player is attacked
+  keyBadges: 'hover',              // the key badges: 'never', 'hover' (the mouse HUD's keys window, pointer and Tab) or 'always'
 };
 
 // The settings that take one of a few words: the words each takes. Until the person chooses, the game file's
 // word (setGameDefaults), else the client's.
-const CHOICES = { actionPlacement: ['ring', 'fan'], thumbSide: ['right', 'left'] };
+const CHOICES = { actionPlacement: ['ring', 'fan'], thumbSide: ['right', 'left'], keyBadges: ['never', 'hover', 'always'] };
 
 // The whole numbers a number setting takes: what is asked for or found stored is rounded and kept within them.
 // The zoom step's are wider than any screen allows (main.js keeps the zoom within the screen's own limits), so
