@@ -623,9 +623,14 @@ The bottom corner of the thumb button, right or left: a setting, the game file's
 _Avoid_: handedness, dominant hand, layout
 
 **HUD icon**:
-The picture of a ring button or of the thumb button for one thing it does (attack, talk, pick up…). The client has
-plain ones of its own; a game gives its own pictures in its game file.
+The picture of a ring button or of the thumb button for one thing it does (attack, talk, pick up…), and of the send
+button. The client has plain ones of its own; a game gives its own pictures in its game file.
 _Avoid_: glyph, emoji, symbol, sprite (that is a being's)
+
+**Send button**:
+The button beside the chat field that sends the line written: a paper plane, its HUD icon (`send`), with "Send"
+for screen readers and as its title, not as a word on it.
+_Avoid_: submit, enter button, post
 
 **Hover card**:
 The small card that shows, on a computer, what lies under the resting pointer: a being's name, and a player's
