@@ -23828,9 +23828,10 @@ def box_brightness(session, control, fx=0.25, fy=0.3, size=10):
 
 
 def switch_setting(session, control, name, on):
-    """Sets a switch of the settings window by touch, checking it is a finger's size on the phone's screen."""
-    session.tap_control("settings")
-    session.until("the settings window", lambda: window_open(session, "settings"), 4)
+    """Sets a switch of the settings window by touch, checking it is a finger's size on the phone's screen. The
+    settings open from the me ring, the thumb button's on a quiet spot (an NPC or a floor item near gives the
+    thumb button something else to do)."""
+    open_window_by_thumb(session, "settings", "settings")
     session.read("scrollToControl(%s)" % json.dumps(control))
     box = session.read("controlBox(%s)" % json.dumps(control))
     if not box or box["height"] < 43.9 or box["x"] < 0 or box["x"] + box["width"] > PHONE["width"]:
@@ -23911,8 +23912,9 @@ def step_night(session, args):
         session.wait(0.4)
         night = {"map": brightness(session, ground), "minimap": box_brightness(session, "minimap")}
         n = night_of(session)
-        if n["sky"] != "fill":
-            raise Failure("the night without lights in view was drawn as %r, not one fill" % n["sky"])
+        # One fill where no light is in view; a game's own lamps near the player make it the layer.
+        if n["sky"] != ("layer" if n["lit"] else "fill"):
+            raise Failure("the night with %d lights in view was drawn as %r" % (len(n["lit"]), n["sky"]))
         sky_screenshots(session, args, "night")
         for where in ("map", "minimap"):
             if night[where] > day[where] * 0.85:
