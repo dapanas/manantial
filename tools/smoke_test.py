@@ -6220,6 +6220,32 @@ def step_commands(session, args):
     return "%s gave a notice and sent nothing; /help listed %d lines; /clear emptied the open tab" % (command, len(helped))
 
 
+def step_where(session, args):
+    """/where writes in the chat the map played and the local player's tile, as the Mana client's (its file name,
+    "coordinates: x, y"), as a line of the client's own; /help lists it, and Tab completes it."""
+    open_chat(session)
+    me = session.read("player()")
+    here = session.read("state()")["map"]
+    before = len(chat_lines(session))
+    send_chat(session, "/where")
+    said = session.until("the answer to /where", lambda: chat_lines(session)[before:], 3)
+    wanted = page_text(session, "chat.where", {"map": here, "x": me["x"], "y": me["y"]})
+    if [(l["kind"], l["text"]) for l in said] != [("info", wanted)]:
+        raise Failure("/where wrote %r, not the line %r" % ([(l["kind"], l["text"]) for l in said], wanted))
+    before = len(chat_lines(session))
+    send_chat(session, "/help")
+    helped = session.until("the help in the history", lambda: chat_lines(session)[before:], 3)
+    listed = page_text(session, "chat.help.where")
+    if listed not in [l["text"] for l in helped]:
+        raise Failure("/help does not list /where (%r): %r" % (listed, [l["text"] for l in helped]))
+    type_in_chat(session, "/whe")
+    press(session, "Tab")
+    session.until("Tab to complete /where", lambda: chat_input(session) == "/where ", 3)
+    session.js("window.webClient.setChatInput('')")
+    close_chat(session)
+    return "/where wrote %r; /help lists it; Tab completed /whe" % wanted
+
+
 def chat_fits(session, what):
     """The chat window is inside the screen with its tab strip in one row, and its controls and the open tab on
     top and inside it."""
@@ -22724,6 +22750,7 @@ STEPS = [
     Step("chat tabs", step_chat_tabs, "chat", needs=SECOND, wants=("second_user",)),
     Step("who is online", step_who, "chat", needs=SECOND),
     Step("chat commands", step_commands, "chat", needs=SECOND),
+    Step("where", step_where, "chat"),
     Step("chat recall", step_chat_recall, "chat keys"),
     Step("name completion", step_name_completion, "chat keys", needs=SECOND),
     Step("ignore", step_ignore, "chat", needs=SECOND),
