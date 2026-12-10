@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright © 2026 Daniel Pérez and contributors
 // The settings of the client on this device (the settings window): sound, the volume of the music and of the
-// sound effects, whether names and speech bubbles show over the map, whether the camera is smooth, whether
+// sound effects, whether names and speech bubbles show over the map, whether the camera is smooth, whether the
+// night and the weather show, whether
 // whisper tabs are kept on the device, the zoom step, where the action ring opens, the thumb button's side,
 // whether to keep fighting and when the key badges show. They
 // belong to whoever uses the browser, not to an account, and are kept in its storage; where storage is blocked
@@ -18,6 +19,8 @@ export const DEFAULT_SETTINGS = {
   names: true,                     // the names of players and NPCs over the map (the target's always shows)
   bubbles: true,                   // speech bubbles over whoever speaks (the chat keeps the lines anyway)
   smoothCamera: true,              // the camera follows with a soft delay and shakes on death (false: glued)
+  night: true,                     // the map darkens at night, where the game has a night (night.js)
+  weather: true,                   // rain and fog, where the game has weather (weather.js)
   keepWhispers: true,              // the whisper tabs and their lines kept on the device, per account (whispers.js)
   zoomStep: 0,                     // whole steps of zoom over (in) or under (out) the automatic zoom
   actionPlacement: 'ring',         // a target's ring buttons: around it ('ring') or beside the thumb button ('fan')

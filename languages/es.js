@@ -401,6 +401,8 @@ export default {
   'settings.bubbles': 'Globos de diálogo',
   'settings.keepWhispers': 'Guardar los susurros en este dispositivo',
   'settings.smoothCamera': 'Cámara suave',
+  'settings.night': 'Noche',
+  'settings.weather': 'Lluvia y niebla',
   'settings.zoom': 'Zoom',
   'settings.zoomIn': 'Acercar',
   'settings.zoomOut': 'Alejar',

@@ -400,6 +400,8 @@ export default {
   'settings.bubbles': 'Speech bubbles',
   'settings.keepWhispers': 'Keep whispers on this device',
   'settings.smoothCamera': 'Smooth camera',
+  'settings.night': 'Night',
+  'settings.weather': 'Rain and fog',
   'settings.zoom': 'Zoom',
   'settings.zoomIn': 'Zoom in',
   'settings.zoomOut': 'Zoom out',

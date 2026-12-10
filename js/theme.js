@@ -16,6 +16,8 @@ const VARIABLES = {
   targetRing: '--target-ring', targetRingAttacking: '--target-ring-attacking', walkMarker: '--walk-marker',
   walkMarkerRefused: '--walk-marker-refused',
   floorItem: '--floor-item', beingPlaceholder: '--being-placeholder',
+  // The night and the weather (night.js, weather.js), where the game has them.
+  night: '--night', nightLight: '--night-light', rain: '--rain', rainShade: '--rain-shade', fog: '--fog',
   beingPlaceholderMonster: '--being-placeholder-monster',
   minimapNpc: '--minimap-npc', minimapMonster: '--minimap-monster', minimapPlayer: '--minimap-player',
   minimapSelf: '--minimap-self', minimapParty: '--minimap-party',

@@ -30,6 +30,8 @@ import { ringButtons, thumbChoice } from './hud-actions.js';
 import { plainIcon, HUD_ICON_NAMES } from './hud-icons.js';
 import { MinimapView, layOutNames } from './minimap-view.js';
 import { VersionCheck, pageVersion } from './version.js';
+import { DayNight, readDayNight, clockFromAddress, minuteOf } from './night.js';
+import { Weather, readWeather, weatherFromAddress, weatherOfMask, weatherOfWords } from './weather.js';
 import { installSteps, isInstalledApp, installedModeQueries, InstallNotNow, installPrompt } from './install.js';
 
 tellHeldConnections(log);      // a held connection opened again goes to the diagnostics log
@@ -370,6 +372,7 @@ async function loadGame() {
     if (r.ok) game = await r.json();
   } catch { /* no file */ }
   configureTexts({ language: game.language, texts: game.texts });
+  readSky(game);
   if (game.startingStats !== undefined) {
     newCharacterStats = startingStats(game.startingStats);
     if (String(newCharacterStats) !== String(game.startingStats)) {
@@ -3005,7 +3008,7 @@ function setUpZoom() {
 
 let frameCount = 0;
 const FRAME_COSTS_KEPT = 60;     // the last frames measured, for the test API
-const frameCosts = [];           // {work, particles}: ms of the page's own work in each of the last frames
+const frameCosts = [];           // {work, particles, covered, night, weather}: ms of the page's own work in each of the last frames
 let worstFrame = 0;              // ms of the page's own work in the slowest frame since the test API asked
 let particleWork = 0;            // ms the particles took so far in this frame
 let coveredWork = 0;             // ms the covered beings took in this frame: finding them and drawing them again
@@ -3039,6 +3042,7 @@ function frame(now) {
     particleWork += performance.now() - particlesStart;
     drawStatusIcons(ms);
     updateEquipmentGlows(now);
+    updateWeather(ms);
     draw(ms);
     if (!$('equipment').hidden) drawEquipmentPreview();
     world.map.buildMinimap(MINIMAP_SLICE_MS);
@@ -3051,11 +3055,14 @@ function frame(now) {
     updateHoverCard(now);
     frameCount++;
     // What this frame cost the page, and its particles' part (updating them here, drawing them in draw()).
-    frameCosts.push({ work: performance.now() - now, particles: particleWork, covered: coveredWork });
+    frameCosts.push({ work: performance.now() - now, particles: particleWork, covered: coveredWork, night: nightWork,
+      weather: weatherWork });
     worstFrame = Math.max(worstFrame, frameCosts[frameCosts.length - 1].work);
     if (frameCosts.length > FRAME_COSTS_KEPT) frameCosts.shift();
     particleWork = 0;
     coveredWork = 0;
+    nightWork = 0;
+    weatherWork = 0;
   }
 }
 
@@ -3228,6 +3235,16 @@ function draw(ms) {
   if (particles) particles.draw(ctx);       // for now always above the beings
   particleWork += performance.now() - particlesDrawn;
   if (!testAmbientHidden) map.drawAmbient(ctx, 'overlay', viewWidth, viewHeight, zoom);
+  // The weather and then the night over all of that, under the names, bars and texts: the night darkens the rain
+  // and the fog too.
+  const weatherDrawn = performance.now();
+  weather.draw(ctx, zoom, camera, { rain: theme.rain, shade: theme.rainShade, fog: theme.fog });
+  const nightDrawn = performance.now();
+  weatherWork += nightDrawn - weatherDrawn;
+  nightAmount = dayNight.amount(map, nightDrawn, settings.get('night'));
+  dayNight.drawLit(ctx, nightAmount, theme.night, theme.nightLight,
+    { map, camera, zoom, beings: world.beings.values(), now: nightDrawn });
+  nightWork += performance.now() - nightDrawn;
 
   // Texts: in real pixels, so the lettering stays sharp at any zoom.
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -4199,6 +4216,9 @@ function drawMinimap(now) {
   c.fillStyle = theme.mapBackground;
   c.fillRect(0, 0, side, side);
   c.drawImage(map.minimapImage(), -x0 * scale, -y0 * scale, map.width * scale, map.height * scale);
+  // The night darkens the minimap's map as much as the map, never its signs and dots.
+  dayNight.draw(c, nightAmount, theme.night);
+  minimapNightAmount = nightAmount;
   const place = (x, y) => {
     const at = { x: (x - x0) * scale, y: (y - y0) * scale };
     return at.x < 0 || at.y < 0 || at.x > side || at.y > side ? null : at;
@@ -4261,6 +4281,8 @@ function drawLargeMinimap(now) {
     const at = v.toCanvas(x0, y0);
     c.drawImage(map.minimapImage(), x0, y0, x1 - x0, y1 - y0, at.sx * dpr, at.sy * dpr, (x1 - x0) * v.scale * dpr, (y1 - y0) * v.scale * dpr);
   }
+  dayNight.draw(c, nightAmount, theme.night);
+  largeMinimapNightAmount = nightAmount;
   const place = (x, y) => {
     const { sx, sy } = v.toCanvas(x, y);
     return sx < 0 || sy < 0 || sx > width || sy > height ? null : { x: sx * dpr, y: sy * dpr };
@@ -5694,6 +5716,7 @@ function setUpStatus() {
 
 const SETTING_INPUTS = { sound: 'setting-sound-input', music: 'setting-music-input', effects: 'setting-effects-input',
   names: 'setting-names-input', bubbles: 'setting-bubbles-input', smoothCamera: 'setting-camera-input',
+  night: 'setting-night-input', weather: 'setting-weather-input',
   keepWhispers: 'setting-keep-whispers-input', keepFighting: 'setting-keep-fighting-input' };
 
 function drawSettings() {
@@ -5707,6 +5730,9 @@ function drawSettings() {
     $(SETTING_INPUTS[name]).disabled = !settings.get('sound');
   }
   $('settings-sound-note').hidden = sound.supported;
+  // A game without a night or weather has none to turn off.
+  $('setting-night').hidden = !dayNight.config;
+  $('setting-weather').hidden = !weatherConfig;
   drawZoomSetting();
   for (const [group, name] of SETTING_CHOICES) {
     for (const button of $(group).querySelectorAll('button[data-choice]')) {
@@ -7192,6 +7218,67 @@ function setUpDragging() {
   // The bag beside the equipment or the outfits window, from that window, where there is room for both: on a
   // tablet nothing else opens it there (the HUD's bag button hides while a window is open).
   for (const id of ['equipment-bag', 'outfits-bag']) $(id).addEventListener('click', () => openWindow('bag', drawBag));
+}
+
+// --- night and weather ---------------------------------------------------------------------------------------
+// The game's night (night.js) and weather (weather.js), where its game file has them, each under its setting.
+// The address may force the game clock (?time=HH:MM) and the weather (?weather=rain,heavyRain,fog or none), for
+// as long as the page lives, to see them on a device without waiting; so may the test API, which keeps what it
+// forces for the tab, through reloads, unless the address forces it (the smoke test holds a clear day at each
+// login, so the steps that compare the screen never meet the night of the real clock or a server's rain).
+
+let dayNight = new DayNight(null);   // none until the game file is read
+let weatherConfig = null;        // the game file's weather (readWeather), or null: none
+const weather = new Weather();
+let weatherForced = null;        // {rain, fog} in place of the mask's, or null
+let weatherForcedBy = null;      // 'address' or 'test', with weatherForced
+let weatherMap = null;           // the map the weather was last updated for
+let nightAmount = 0;             // how far into the night the last frame was drawn, 0 to 1 (the minimap follows it)
+let minimapNightAmount = 0;      // and the minimap and the enlarged minimap, for the test API
+let largeMinimapNightAmount = 0;
+let nightWork = 0;               // ms the night took in this frame
+let weatherWork = 0;             // ms the weather took in this frame
+const HELD_SKY_KEY = 'heldSky';  // the tab's storage: {clock, weather} the test API forces
+
+/** The game file's night and weather, and what the address or the tab force of them. */
+function readSky(game) {
+  dayNight = new DayNight(readDayNight(game.dayNight));
+  weatherConfig = readWeather(game.weather);
+  let held = null;
+  try { held = JSON.parse(sessionStorage.getItem(HELD_SKY_KEY) || 'null'); } catch { /* storage blocked or damaged */ }
+  const clock = clockFromAddress(location.search);
+  if (clock != null) [dayNight.forced, dayNight.forcedBy] = [clock, 'address'];
+  else if (held && typeof held.clock === 'number') [dayNight.forced, dayNight.forcedBy] = [held.clock, 'test'];
+  const forced = weatherFromAddress(location.search);
+  if (forced) [weatherForced, weatherForcedBy] = [forced, 'address'];
+  else if (held && held.weather) [weatherForced, weatherForcedBy] = [weatherOfWords(held.weather), 'test'];
+}
+
+/** Keeps for the tab what the test API forces: {clock: a minute or null, weather: words or null}. */
+function keepHeldSky(clock, words) {
+  try { sessionStorage.setItem(HELD_SKY_KEY, JSON.stringify({ clock, weather: words })); } catch { /* storage blocked */ }
+}
+
+/** {rain, fog} -> the words that force it ("heavyRain,fog", "none"). */
+function weatherWordsOf(w) {
+  const words = [...(w.rain >= 1 ? ['heavyRain'] : w.rain > 0 ? ['rain'] : []), ...(w.fog > 0 ? ['fog'] : [])];
+  return words.join(',') || 'none';
+}
+
+/** The weather a map should have now, {rain, fog}: none indoors, with the setting off or without the game's. */
+function wantedWeather(map) {
+  if (!weatherConfig || !settings.get('weather') || !map || map.indoor) return { rain: 0, fog: 0 };
+  return weatherForced || weatherOfMask(weatherConfig, map.mask);
+}
+
+function updateWeather(ms) {
+  const started = performance.now();
+  const map = world.map;
+  const wanted = wantedWeather(map);
+  // Another map has its own weather at once: the rain of the street does not follow the player indoors.
+  if (weatherMap !== map) { weatherMap = map; weather.clear(); weather.rain = wanted.rain; weather.fog = wanted.fog; }
+  weather.update(ms, wanted, canvas.width / zoom, canvas.height / zoom, !reducedMotion.matches);
+  weatherWork += performance.now() - started;
 }
 
 // --- equipment glows -----------------------------------------------------------------------------------------
@@ -10070,7 +10157,7 @@ const TEST_CONTROLS = {
   shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', shopLess: 'shop-less', overlayButton: 'overlay-button',
   settings: 'open-settings', closeSettings: 'close-settings', settingSound: 'setting-sound',
   settingMusic: 'setting-music-input', settingEffects: 'setting-effects-input', settingNames: 'setting-names',
-  settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', settingsWindow: 'settings', settingZoomIn: 'setting-zoom-in',
+  settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', settingNight: 'setting-night', settingWeather: 'setting-weather', settingsWindow: 'settings', settingZoomIn: 'setting-zoom-in',
   settingZoomOut: 'setting-zoom-out', settingZoomReset: 'setting-zoom-reset', settingZoomValue: 'setting-zoom-value', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs', chatNote: 'chat-note',
   chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
   creationName: 'creation-name', creationWalk: 'creation-walk', creationSurprise: 'creation-surprise', creationBigView: 'creation-preview',
@@ -10451,6 +10538,54 @@ window.webClient = {
    *  must not have clouds drifting over them. */
   showAmbientLayers: (on) => { testAmbientHidden = !on; },
   /** The text of a file of the client data, or null when it has none. */
+  /** The night: the game file's (its time zone, dusk, dawn, twilight in minutes and light items by id), the
+   *  minute of the day the game clock reads and what forces it, whether this map darkens, the setting, how far
+   *  into the night the last frame drew the map, the minimap and the enlarged minimap (0 to 1), the map lights of
+   *  this map ({x, y in map pixels, radius in tiles, color, flicker, strength, kind}), the lights the last frame
+   *  drew ({x, y, radius, power, flicker, kind: 'tile', 'object' or 'item', being, color}) and its mean cost per
+   *  frame (ms). */
+  night: () => {
+    const c = dayNight.config, map = world && world.map;
+    return { configured: !!c, timeZone: c ? c.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone : null,
+      dusk: c ? c.dusk : null, dawn: c ? c.dawn : null, twilight: c ? c.twilight : null,
+      lightItems: c ? Object.fromEntries(c.lightItems) : {},
+      minute: c ? dayNight.minuteOfDay(performance.now()) : null, forced: dayNight.forced, forcedBy: dayNight.forcedBy,
+      darkens: !!map && dayNight.darkens(map), indoor: !!map && map.indoor, setting: settings.get('night'),
+      amount: nightAmount, minimapAmount: minimapNightAmount, largeMinimapAmount: largeMinimapNightAmount,
+      lights: c && map ? dayNight.lightsOf(map).lights.map((l) => ({ x: l.x, y: l.y, radius: l.radius, color: l.color,
+        flicker: l.flicker, strength: l.strength, kind: l.kind })) : [],
+      lit: dayNight.lastLit,
+      ms: frameCosts.length ? frameCosts.reduce((sum, f) => sum + f.night, 0) / frameCosts.length : 0 };
+  },
+  /** Puts the game clock at a time of day ("HH:MM") for this tab, kept through reloads unless the address forces
+   *  one; null: the device's clock again. Returns the minute forced. */
+  setGameClock: (time) => {
+    const minute = time == null ? null : minuteOf(time);
+    [dayNight.forced, dayNight.forcedBy] = minute == null ? [null, null] : [minute, 'test'];
+    keepHeldSky(minute, weatherForcedBy === 'test' ? weatherWordsOf(weatherForced) : null);
+    return dayNight.forced;
+  },
+  /** The weather: the game file's bits, the map's mask, the weather wanted now ({rain, fog}, 0 to 1) and what
+   *  forces it, the rain and fog drawn now (eased), the drops falling, how long the fog has drifted (ms), the
+   *  setting and its mean cost per frame (ms). */
+  weather: () => ({ configured: !!weatherConfig, bits: weatherConfig ? { ...weatherConfig.bits } : null,
+    mask: world ? world.map.mask : null, wanted: world ? wantedWeather(world.map) : { rain: 0, fog: 0 },
+    ...weather.state(), forced: weatherForced, forcedBy: weatherForcedBy, setting: settings.get('weather'),
+    ms: frameCosts.length ? frameCosts.reduce((sum, f) => sum + f.weather, 0) / frameCosts.length : 0 }),
+  /** Forces the weather for this tab ("rain", "heavyRain", "fog", joined by commas, or "none"), kept through
+   *  reloads unless the address forces one; null: the map's mask again. */
+  setWeather: (words) => {
+    const forced = words == null ? null : weatherOfWords(words);
+    [weatherForced, weatherForcedBy] = forced ? [forced, 'test'] : [null, null];
+    keepHeldSky(dayNight.forcedBy === 'test' ? dayNight.forced : null, forced ? String(words) : null);
+    return weatherForced;
+  },
+  /** Holds a clear day for this tab (the game clock at noon, no weather), unless the address forces either. */
+  holdClearDay: () => {
+    if (dayNight.forcedBy !== 'address') [dayNight.forced, dayNight.forcedBy] = [12 * 60, 'test'];
+    if (weatherForcedBy !== 'address') [weatherForced, weatherForcedBy] = [{ rain: 0, fog: 0 }, 'test'];
+    keepHeldSky(dayNight.forcedBy === 'test' ? dayNight.forced : null, weatherForcedBy === 'test' ? weatherWordsOf(weatherForced) : null);
+  },
   dataFile: (path) => resources.text(String(path)).catch(() => null),
   /** The catalog files of the client data read so far in this game, in order. */
   catalogFiles: () => (data ? [...data.filesRead] : []),

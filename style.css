@@ -9,6 +9,16 @@
   --page-background: #1c2027;
   --screen-background: linear-gradient(#2a313b, var(--page-background));
   --map-background: #111418;
+  /* The night over the map and the minimap (js/night.js): this color at this opacity at full night, light
+     enough that the map stays easy to read. */
+  --night: rgb(10 10 60 / 0.41);
+  /* The faint warm tint at the middle of a light at night, at this opacity; a light may bring its own color. */
+  --night-light: rgb(255 176 96 / 0.22);
+  /* The weather (js/weather.js): the rain's streaks, the darker light of heavy rain (half of it for rain) and the
+     color of the fog's banks. */
+  --rain: rgb(214 226 242 / 0.6);
+  --rain-shade: rgb(16 26 44 / 0.18);
+  --fog: #e2e8ee;
   --surface: #f6f7f9;
   --surface-raised: #ffffff;
   --surface-input: #ffffff;

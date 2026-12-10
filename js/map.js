@@ -10,6 +10,13 @@ import { pathSearch } from './path-search.js';
 
 export const TILE = 32;
 const CHUNK = 16;                  // tiles per side of each already painted map chunk
+export const LIGHT_RADIUS_MOST = 8;   // tiles: the largest radius of a light of the night (night.js)
+
+/** A light's color as a map or the game file writes it ("#rrggbb"), or null. */
+export function lightColor(value) {
+  return /^#[0-9a-f]{6}$/i.test(String(value || '')) ? String(value).toLowerCase() : null;
+}
+
 const GID_MASK = 0x1fffffff;       // clears the flip flags
 // Gids past the last tileset's first one by more than this are of no tileset (none has that many tiles: 65536 tiles
 // of 32 x 32 pixels are an image of 8192 x 8192). What is kept by gid stops there: a damaged map may name gids up to
@@ -138,12 +145,16 @@ export class GameMap {
     m.title = root.querySelector('properties > property[name="name"]')?.getAttribute('value') || name;
     // The music the map names (a file of the data's music folder), or null.
     m.music = root.querySelector(':scope > properties > property[name="music"]')?.getAttribute('value') || null;
+    // A map under a roof or under ground (its property indoor true): no night and no weather there (night.js,
+    // weather.js).
+    m.indoor = root.querySelector(':scope > properties > property[name="indoor"]')?.getAttribute('value') === 'true';
 
     m.files = [path];              // the map's files and its tilesets', read through resources
     // Tilesets: each one covers the gids from its firstgid on.
     m.tilesets = [];
     m.animations = new Map();      // gid -> its animation, for the tiles that have one
     m.animationStamp = 0;          // goes up each time an update changes the frame of any animation
+    m.tileLights = new Map();      // gid -> {radius, color, flicker}: tiles that are map lights (night.js)
     // The tileset files are asked for all at once: one after another, a town's twenty-odd took as many round
     // trips of the link (seconds over a tunnel). They are taken in the map's order all the same.
     const nodes = [...root.querySelectorAll(':scope > tileset')];
@@ -171,6 +182,14 @@ export class GameMap {
       // Animated tiles: a <tile> with an <animation> shows other tiles of its tileset in turn, each for its
       // duration in ms (the Mana client's readTileAnimation).
       for (const tile of def.querySelectorAll(':scope > tile')) {
+        // A map light (night.js): the tile property light, its radius in tiles; lightColor (#rrggbb, else the
+        // theme's --night-light) and lightFlicker (true: a fire's) with it.
+        const property = (key) => tile.querySelector(`:scope > properties > property[name="${key}"]`)?.getAttribute('value');
+        const light = parseFloat(property('light'));
+        if (light > 0) {
+          m.tileLights.set(tileset.firstGid + (parseInt(tile.getAttribute('id'), 10) || 0),
+            { radius: Math.min(light, LIGHT_RADIUS_MOST), color: lightColor(property('lightColor')), flicker: property('lightFlicker') === 'true' });
+        }
         const frames = [...tile.querySelectorAll(':scope > animation > frame')].map((f) => ({
           index: parseInt(f.getAttribute('tileid'), 10) || 0,
           duration: Math.max(0, parseInt(f.getAttribute('duration'), 10) || 0),
@@ -261,6 +280,7 @@ export class GameMap {
     // (PARTICLE_EFFECT, the file as its name) and the portals (WARP), which get the portal marker. Each is
     // {file, portal, x, y, width, height} in pixels; an object group's x and y move its objects by whole tiles.
     m.effects = [];
+    m.lights = [];                 // map lights of the objects (night.js): {x, y (map pixels), radius, color, flicker, strength}
     const tileWidth = parseInt(root.getAttribute('tilewidth'), 10) || TILE;
     const tileHeight = parseInt(root.getAttribute('tileheight'), 10) || TILE;
     for (const group of root.querySelectorAll(':scope > objectgroup')) {
@@ -269,8 +289,21 @@ export class GameMap {
       for (const object of group.querySelectorAll(':scope > object')) {
         const type = (object.getAttribute('type') || '').toUpperCase();
         const name = object.getAttribute('name') || '';
-        if (type !== 'WARP' && !(type === 'PARTICLE_EFFECT' && name)) continue;
         const number = (attribute) => parseInt(object.getAttribute(attribute), 10) || 0;
+        // A map light (night.js): an object of the type light (class in the maps of Tiled 1.9), lighting from its
+        // middle, with its properties radius (tiles, 3 without one), color (#rrggbb, else the theme's
+        // --night-light), flicker (true: a fire's) and strength (0 to 1, how much of the night it takes away).
+        if ((type || object.getAttribute('class') || '').toUpperCase() === 'LIGHT') {
+          const property = (key) => object.querySelector(`:scope > properties > property[name="${key}"]`)?.getAttribute('value');
+          const radius = parseFloat(property('radius')), strength = parseFloat(property('strength'));
+          // A tile object's place is its bottom left corner; any other's, its top left.
+          const top = number('y') + offsetY - (object.hasAttribute('gid') ? number('height') : 0);
+          m.lights.push({ x: number('x') + offsetX + number('width') / 2, y: top + number('height') / 2,
+            radius: radius > 0 ? Math.min(radius, LIGHT_RADIUS_MOST) : 3, color: lightColor(property('color')),
+            flicker: property('flicker') === 'true', strength: strength >= 0 && strength <= 1 ? strength : 1 });
+          continue;
+        }
+        if (type !== 'WARP' && !(type === 'PARTICLE_EFFECT' && name)) continue;
         // A portal's destination, where its object names it (The Mana World's maps write dest_map).
         const dest = type === 'WARP' ? object.querySelector(':scope > properties > property[name="dest_map"]')
           ?.getAttribute('value') || null : null;
