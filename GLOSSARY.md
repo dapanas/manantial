@@ -885,7 +885,7 @@ _Avoid_: hidden being (an NPC may be invisible, which is another thing), occlude
 **Ambient layer**:
 An image a map repeats across the screen over or under itself (clouds, fog, rain, the darkness of a cave), which
 slides on its own and with the camera. Of two kinds: an overlay, over the map, and a background, under it.
-_Avoid_: weather, fog layer, parallax layer
+_Avoid_: weather (that is the client's own rain and fog, by the map's mask), fog layer, parallax layer
 
 **Animated tile**:
 A tile whose tileset gives it an animation: it shows other tiles of its tileset in turn, each for its own time
@@ -902,6 +902,79 @@ _Avoid_: block, tile cache, page
 A number on a map layer and one on the map: the layer shows while the two share a bit. The server changes the
 map's, so a script can lay a carpet or open a wall for a player.
 _Avoid_: layer flag, visibility, layer filter
+
+**Weather bits**:
+Three bits of the map's mask that the game file names for the weather: rain, heavy rain and fog. A server script
+sets them with the rest of the mask; the layers' own bits are untouched by them, as long as the two kinds of bit
+are kept apart.
+_Avoid_: weather flags, weather mask (the mask is the map's, the bits are three of it), weather code
+
+**Weather**:
+Rain and fog over an outdoor map, drawn by the client alone while the weather bits of the map's mask say so: rain
+falling across the screen with the light a little darker (more of both for heavy rain), and fog in patches that
+drift slowly over parts of the map. It eases in and out over a few seconds. Only seen: nothing of it reaches the
+server. A setting; under reduced motion the rain does not fall and the fog does not drift: only the darker light
+and the still patches show.
+_Avoid_: ambient layer (that is the map's own images), climate, precipitation, storm, scenery
+
+**Rain**:
+The weather's falling streaks over the screen and the darker light under them; **heavy rain** has more streaks
+and darker light.
+_Avoid_: drizzle, shower, drops (alone)
+
+**Fog**:
+The weather's soft patches of pale haze drifting over parts of the map, clear ground between them.
+_Avoid_: mist, haze (alone), fog layer (that is an ambient layer)
+
+**Night**:
+The darkening of an outdoor map, in the theme's night color, by the game clock: day, the dusk, the night and the
+dawn. It is drawn over the map, its beings, particles, weather and ambient layers, under names, bars, speech
+bubbles and the HUD, and over the minimap's map, never its dots. Only a game whose game file says when its night
+is has one. A setting.
+_Avoid_: darkness, day/night cycle, nightfall, lighting (alone)
+
+**Game clock**:
+The time of day the night follows: the device's clock read in the game's time zone, so every player of a game
+has the same night wherever they are. Neither tmwAthena nor the Mana client has one; `?time=HH:MM` in the
+address puts it at that time, for testing.
+_Avoid_: server time, world time, local time (that is the device's)
+
+**Dusk**:
+When the night begins to fall, by the game clock; the twilight after it darkens the map until full night.
+_Avoid_: sunset, evening
+
+**Dawn**:
+When the night is gone, by the game clock; the twilight before it lightens the map back to day.
+_Avoid_: sunrise, morning
+
+**Twilight**:
+The minutes after the dusk and before the dawn during which the night eases in or out.
+_Avoid_: transition, fade, gloaming
+
+**Indoor map**:
+A map whose property `indoor` is true: under a roof or under ground. It never darkens at night and never has
+weather.
+_Avoid_: interior, inside map, cave (a cave is one kind)
+
+**Light**:
+A soft round spot that takes the night away around a place, with a faint warm tint at its middle. Its radius is
+in tiles; it shows only at night. Either a map light or a light item's.
+_Avoid_: lamp (that is what a map shows), glow (an equipment glow is particles), light source, halo
+
+**Map light**:
+A light the map declares: a tile whose tileset gives it the tile properties of a light (a lamp, a lit window, a
+torch), or an object of the type `light` in the map's objects.
+_Avoid_: static light, light object (that is one of its two ways), point light
+
+**Flicker**:
+The slow, gentle waver of a fire's light (a torch, a campfire): a little weaker and smaller now and then, never
+off. Only a light that asks for it flickers, and none under reduced motion.
+_Avoid_: blink, flash, pulse
+
+**Light item**:
+An item the game file says gives light when worn (a lantern held in the hand, an amulet): a light around the player
+who wears it, the local player or any other in sight.
+_Avoid_: lantern (alone), torch item, glowing item (that is an equipment glow)
 
 **Collision**:
 The tiles of a map that cannot be walked on.
@@ -1401,7 +1474,8 @@ _Avoid_: help window, cheat sheet, controls screen
 The window where the person sets how the client behaves on this device: whether there is sound, the volume of
 the music and of the sound effects, whether names and speech bubbles show over the map, whether the camera is
 smooth, whether to keep fighting, the zoom step, with a button that puts it back to 0, where the action ring
-opens, the thumb button's side and when the key badges show.
+opens, the thumb button's side and when the key badges show; and, where the game has them, whether the night and
+the weather show.
 Kept in the browser,
 for whoever uses it, whatever the account.
 _Avoid_: options, preferences, setup, config (that is the server's `config.json`)
