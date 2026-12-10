@@ -8658,6 +8658,8 @@ const CHAT_COMMANDS = {
     return true;
   },
   who: () => world.requestOnlineList(),
+  // As the Mana client's /where (commandhandler.cpp, handleWhere): the map played and the local player's tile.
+  where: () => world.chatInfo(t('chat.where', { map: world.map.name, x: world.localPlayer.x, y: world.localPlayer.y })),
   // An action, as the Mana client sends it: the text between asterisks, in map chat.
   me: (args, linked) => {
     if (!args) return true;
@@ -8705,7 +8707,7 @@ const CHAT_COMMANDS = {
     return true;
   },
   help: () => {
-    for (const name of ['title', 'w', 'who', 'me', 'trade', 'party', 'p', 'ignore', 'unignore', 'clear', 'help']) world.chatInfo(t(`chat.help.${name}`));
+    for (const name of ['title', 'w', 'who', 'where', 'me', 'trade', 'party', 'p', 'ignore', 'unignore', 'clear', 'help']) world.chatInfo(t(`chat.help.${name}`));
   },
 };
 CHAT_COMMANDS.whisper = CHAT_COMMANDS.w;

@@ -209,6 +209,8 @@ export default {
   'chat.help.title': 'Commands:',
   'chat.help.w': '/w name text: whisper to a player; a name with spaces goes in "quotes". /w name alone opens that player\'s tab.',
   'chat.help.who': '/who: who is online',
+  'chat.help.where': '/where: the map you are on and your tile (x, y)',
+  'chat.where': '{map}, coordinates: {x}, {y}',
   'chat.help.me': '/me text: say what your character does',
   'chat.help.ignore': '/ignore name: stop seeing what that player says, whispers and shows; /ignore alone lists who you ignore',
   'chat.help.unignore': '/unignore name: see that player again',

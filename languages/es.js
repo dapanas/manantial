@@ -210,6 +210,8 @@ export default {
   'chat.help.title': 'Comandos:',
   'chat.help.w': '/w nombre texto: susurro a un jugador; un nombre con espacios va entre "comillas". /w nombre, solo, abre la pestaña de ese jugador.',
   'chat.help.who': '/who: quién está en línea',
+  'chat.help.where': '/where: el mapa en el que estás y tu casilla (x, y)',
+  'chat.where': '{map}, coordenadas: {x}, {y}',
   'chat.help.me': '/me texto: decir lo que hace tu personaje',
   'chat.help.ignore': '/ignore nombre: dejar de ver lo que dice, susurra y muestra ese jugador; /ignore, solo, lista a quién ignoras',
   'chat.help.unignore': '/unignore nombre: volver a verlo',
