@@ -53,7 +53,7 @@ BROWSER_IMAGE=chromedp/headless-shell:158.0.8127.18
 # first of them only. Every step must be in a job (`steps` checks it, and so does tools/validate.py). They are
 # put together so that the jobs take about as long as each other.
 JOBS=(
-  "world: walking map effects beings theme sound"
+  "world: walking map effects beings theme sound night"
   "interface: windows notices dialog items storage keys characters skills"
   "players: players chat trade party attacking"
   "session: account connection news servers version"

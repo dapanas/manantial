@@ -1836,6 +1836,9 @@ def submit_login(session, call, user, password, news=False):
     login stops at the news notice when the news is new, as a player's does; without it the login goes on from
     whatever news there is (the test API's default), so that no step meets a notice it does not play."""
     login_made()
+    # A clear day for every step, unless the address forces the clock or the weather: steps that compare the
+    # screen must not meet the night or the rain of the real clock or of a server's weather.
+    session.js("window.webClient.holdClearDay && window.webClient.holdClearDay()")
     session.hand_secret("login", password)
     session.js("window.webClient.%s(%s, %s, {news: %s})" % (call, json.dumps(user), secret("login"), json.dumps(news)))
 
@@ -23784,6 +23787,467 @@ def step_news(session, args):
     return "; ".join(results)
 
 
+# --- night, lights and weather ---------------------------------------------------------------------------------
+
+LIGHTS_MAP = "test-lights"         # the test world's lamp field, only drawn: lamps of tile properties, light objects
+LIGHTS_AT = (12, 9)
+
+
+def night_of(session):
+    return session.read("night()")
+
+
+def weather_of(session):
+    return session.read("weather()")
+
+
+def set_clock(session, time_of_day):
+    """Puts the game clock at a time of day ("HH:MM"), or back on the device's clock (None)."""
+    session.js("window.webClient.setGameClock(%s)" % json.dumps(time_of_day))
+    session.frames(3)
+
+
+def brightness(session, point, size=24):
+    """The mean brightness (0 to 255) of a square of `size` CSS pixels around a point of the screen."""
+    pixels = session.pixels(point["x"] - size // 2, point["y"] - size // 2, size, size)
+    return sum(0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in pixels) / len(pixels)
+
+
+def tile_middle(session, x, y):
+    """The screen point of the middle of a tile."""
+    corner, beyond = session.read("tilePoint(%d, %d)" % (x, y)), session.read("tilePoint(%d, %d)" % (x + 1, y + 1))
+    return {"x": (corner["x"] + beyond["x"]) / 2, "y": (corner["y"] + beyond["y"]) / 2}
+
+
+def box_brightness(session, control, fx=0.25, fy=0.3, size=10):
+    """The brightness of a small square inside a control's box, at fractions of its width and height."""
+    box = session.read("controlBox(%s)" % json.dumps(control))
+    if not box:
+        raise Failure("the control %s is not on screen" % control)
+    return brightness(session, {"x": box["x"] + box["width"] * fx, "y": box["y"] + box["height"] * fy}, size)
+
+
+def switch_setting(session, control, name, on):
+    """Sets a switch of the settings window by touch, checking it is a finger's size on the phone's screen."""
+    session.tap_control("settings")
+    session.until("the settings window", lambda: window_open(session, "settings"), 4)
+    session.read("scrollToControl(%s)" % json.dumps(control))
+    box = session.read("controlBox(%s)" % json.dumps(control))
+    if not box or box["height"] < 43.9 or box["x"] < 0 or box["x"] + box["width"] > PHONE["width"]:
+        raise Failure("the switch %s is missing or not a finger's size on a phone: %r" % (control, box))
+    if settings(session)[name] != on:
+        session.tap_control(control)
+        session.until("the %s switch to turn %s" % (name, "on" if on else "off"), lambda: settings(session)[name] == on, 3)
+    session.tap_control("closeSettings")
+    session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
+    session.frames(3)
+
+
+def step_night(session, args):
+    """The night: the map darkens by the game clock read in the game's time zone, day before the dusk, easing
+    into full night over the twilight and out of it before the dawn; the minimap and the enlarged minimap darken
+    as much, their dots do not; an indoor map never darkens; reduced motion changes nothing of it; its setting
+    turns it off."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    first = night_of(session)
+    if not first["configured"]:
+        raise Skip("the game file gives no night (dayNight)")
+    result = []
+    try:
+        # The device's clock, read in the game's time zone.
+        set_clock(session, None)
+        import datetime
+        import zoneinfo
+        now = datetime.datetime.now(zoneinfo.ZoneInfo(first["timeZone"]))
+        wanted = now.hour * 60 + now.minute + now.second / 60
+        read = night_of(session)["minute"]
+        if min(abs(read - wanted), 1440 - abs(read - wanted)) > 1.5:
+            raise Failure("the game clock reads minute %.1f; in %s it is %.1f" % (read, first["timeZone"], wanted))
+        result.append("the clock in %s (%02d:%02d)" % (first["timeZone"], now.hour, now.minute))
+        dusk, dawn, twilight = first["dusk"], first["dawn"], first["twilight"]
+        at = lambda minute: "%02d:%02d" % ((minute // 60) % 24, minute % 60)
+        minutes = lambda text: int(text[:2]) * 60 + int(text[3:])
+        d, w = minutes(dusk), minutes(dawn)
+        table = [(at(d - 60), 0, 0), (at(d - 1), 0, 0), (at(d), 0, 0.02), (at(d + twilight // 2), 0.2, 0.8),
+                 (at(d + twilight), 0.98, 1), (at(d + 30), 1, 1), (at(w - twilight - 30), 1, 1),
+                 (at(w - twilight // 2), 0.2, 0.8), (at(w), 0, 0.02), (at(w + 30), 0, 0), ("12:00", 0, 0)]
+        amounts = []
+        for time_of_day, least, most in table:
+            set_clock(session, time_of_day)
+            amount = night_of(session)["amount"]
+            amounts.append("%s %.2f" % (time_of_day, amount))
+            if not least - 1e-6 <= amount <= most + 1e-6:
+                raise Failure("at %s the night drew %.3f, not %s to %s (dusk %s, dawn %s, twilight %d min)" % (
+                    time_of_day, amount, least, most, dusk, dawn, twilight))
+        result.append("dusk %s, dawn %s, twilight %d min: %s" % (dusk, dawn, twilight, ", ".join(amounts)))
+        # The map, the minimap and the enlarged minimap darker at night.
+        me = position(session)
+        ground = tile_middle(session, me[0], me[1] + 2)
+        set_clock(session, "12:00")
+        session.wait(0.4)                  # the minimap draws a few times a second
+        day = {"map": brightness(session, ground), "minimap": box_brightness(session, "minimap")}
+        set_clock(session, at(d + 30))
+        session.wait(0.4)
+        night = {"map": brightness(session, ground), "minimap": box_brightness(session, "minimap")}
+        n = night_of(session)
+        for where in ("map", "minimap"):
+            if night[where] > day[where] * 0.85:
+                raise Failure("the %s is not darker at night: %.0f by day, %.0f by night" % (where, day[where], night[where]))
+        if abs(n["minimapAmount"] - n["amount"]) > 1e-6:
+            raise Failure("the minimap drew the night at %.3f, the map at %.3f" % (n["minimapAmount"], n["amount"]))
+        session.tap_control("minimap")
+        session.until("the enlarged minimap", lambda: window_open(session, "minimap"), 4)
+        session.wait(0.4)
+        if abs(night_of(session)["largeMinimapAmount"] - n["amount"]) > 1e-6:
+            raise Failure("the enlarged minimap drew the night at %r" % night_of(session)["largeMinimapAmount"])
+        large_night = box_brightness(session, "minimapMap", 0.2, 0.2)
+        set_clock(session, "12:00")
+        session.wait(0.4)
+        large_day = box_brightness(session, "minimapMap", 0.2, 0.2)
+        session.tap_control("closeMinimap")
+        session.until("the enlarged minimap to close", lambda: not window_open(session, "minimap"), 3)
+        if large_night > large_day * 0.85:
+            raise Failure("the enlarged minimap is not darker at night: %.0f by day, %.0f by night" % (large_day, large_night))
+        result.append("brightness by day and night: map %.0f/%.0f, minimap %.0f/%.0f, enlarged minimap %.0f/%.0f" % (
+            day["map"], night["map"], day["minimap"], night["minimap"], large_day, large_night))
+        # Reduced motion: the night is not motion, it stays.
+        set_clock(session, at(d + 30))
+        reduced_motion(session, True)
+        session.frames(3)
+        still = night_of(session)["amount"]
+        reduced_motion(session, False)
+        if still < 0.999:
+            raise Failure("under reduced motion the night drew %.3f" % still)
+        # An indoor map never darkens.
+        if view_map(session, "test-2", (12, 12)) != "test-2":
+            raise Failure("the client did not draw test-2")
+        session.frames(3)
+        inside = night_of(session)
+        view_map(session, None)
+        if not inside["indoor"] or inside["darkens"] or inside["amount"] != 0:
+            raise Failure("the indoor test room at night: %r" % {k: inside[k] for k in ("indoor", "darkens", "amount")})
+        result.append("the indoor test room stays lit; reduced motion keeps the night")
+        # The setting.
+        switch_setting(session, "settingNight", "night", False)
+        off = night_of(session)["amount"]
+        switch_setting(session, "settingNight", "night", True)
+        if off != 0 or night_of(session)["amount"] < 0.999:
+            raise Failure("the night setting: off drew %.3f, on again %.3f" % (off, night_of(session)["amount"]))
+        result.append("its setting turns it off and on")
+    finally:
+        reduced_motion(session, False)
+        set_clock(session, "12:00")
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+def lit_by_kind(session):
+    """The lights the last frame drew, by where they stand: {(x, y) in map pixels: light}."""
+    return {(round(l["x"]), round(l["y"])): l for l in night_of(session)["lit"]}
+
+
+def step_map_lights(session, args):
+    """Map lights: tiles whose tileset gives them a light's tile properties and objects of the type light (also
+    written with Tiled's attribute class) take the night away around them, only at night; the one far off the view
+    is not drawn; those that ask for it flicker, a little and never off, and under reduced motion none does; a
+    faint one takes away half; the night's setting turns them off with it."""
+    clear_windows(session)
+    close_chat(session)
+    if not night_of(session)["configured"]:
+        raise Skip("the game file gives no night (dayNight)")
+    played = session.read("state()")["map"]
+    result = []
+    try:
+        if view_map(session, LIGHTS_MAP, LIGHTS_AT) != LIGHTS_MAP:
+            raise Failure("the client did not draw %s" % LIGHTS_MAP)
+        set_clock(session, "12:00")
+        n = night_of(session)
+        middle = lambda x, y: (x * 32 + 16, y * 32 + 16)
+        wanted = {middle(8, 6): ("tile", False, 3, "#ffe0a0", 1), middle(16, 6): ("tile", True, 2.5, None, 1),
+                  middle(12, 11): ("object", False, 2.5, "#ffd890", 1), middle(6, 12): ("object", True, 2, None, 1),
+                  middle(18, 12): ("object", False, 2, None, 0.5), middle(21, 18): ("object", False, 2, None, 1)}
+        found = {(round(l["x"]), round(l["y"])): (l["kind"], l["flicker"], l["radius"], l["color"], l["strength"])
+                 for l in n["lights"]}
+        if found != wanted:
+            raise Failure("the lights of %s: %r, not %r" % (LIGHTS_MAP, found, wanted))
+        if n["lit"] or n["amount"]:
+            raise Failure("by day %d lights were drawn (night %.2f)" % (len(n["lit"]), n["amount"]))
+        lit_point, dark_point = tile_middle(session, 12, 11), tile_middle(session, 12, 6)
+        day = (brightness(session, lit_point), brightness(session, dark_point))
+        set_clock(session, "19:00")
+        lit = lit_by_kind(session)
+        if set(lit) != set(wanted) - {middle(21, 18)}:
+            raise Failure("at night the lights drawn are %r: all in view, not the far one" % sorted(lit))
+        night = (brightness(session, lit_point), brightness(session, dark_point))
+        if abs(day[0] - day[1]) > 0.05 * day[0] or night[0] < night[1] * 1.15:
+            raise Failure("brightness at a light and away from it: %.0f and %.0f by day, %.0f and %.0f by night" % (
+                day[0], day[1], night[0], night[1]))
+        result.append("6 lights read (2 tiles, 4 objects, one with the attribute class), 5 in view drawn at night, "
+                      "none by day; at a light and away from it %.0f/%.0f by day, %.0f/%.0f by night" % (*day, *night))
+        # Flicker: the fires' power and size waver, the others' never.
+        samples = []
+        for _ in range(10):
+            samples.append(lit_by_kind(session))
+            session.wait(0.1)
+        spread = lambda key, field: max(s[key][field] for s in samples) - min(s[key][field] for s in samples)
+        for key, (kind, flickers, radius, color, strength) in wanted.items():
+            if key == middle(21, 18):
+                continue
+            moved = spread(key, "power")
+            if flickers and not 0.01 < moved <= strength * 0.3:
+                raise Failure("the %s light at %r flickered by %.3f" % (kind, key, moved))
+            if not flickers and moved:
+                raise Failure("the steady %s light at %r changed by %.3f" % (kind, key, moved))
+            if min(s[key]["power"] for s in samples) < strength * 0.7:
+                raise Failure("the light at %r went down to %.2f of %.2f" % (key, min(s[key]["power"] for s in samples), strength))
+        reduced_motion(session, True)
+        session.frames(3)
+        still = []
+        for _ in range(5):
+            still.append(lit_by_kind(session))
+            session.wait(0.1)
+        reduced_motion(session, False)
+        if any(max(s[k]["power"] for s in still) != min(s[k]["power"] for s in still) for k in still[0]):
+            raise Failure("under reduced motion a light still flickers")
+        result.append("the torch and the second lamp flicker, the others are steady, none under reduced motion; the "
+                      "faint one at %.2f" % samples[0][middle(18, 12)]["power"])
+        switch_setting(session, "settingNight", "night", False)
+        off = night_of(session)
+        switch_setting(session, "settingNight", "night", True)
+        if off["lit"] or off["amount"]:
+            raise Failure("with the night off, %d lights were drawn" % len(off["lit"]))
+    finally:
+        reduced_motion(session, False)
+        set_clock(session, "12:00")
+        view_map(session, None)
+    if session.read("state()")["map"] != played:
+        raise Failure("the map played (%s) did not come back" % played)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+def step_light_items(session, args):
+    """Light items: an item the game file says gives light, worn, lights the night around whoever wears it: the
+    second player's seen by the local player, the local player's seen by both; taken off, the light goes."""
+    other = second_player(args)
+    items = outfitter_items(args)
+    light_items = night_of(session).get("lightItems") or {}
+    held, carried = items["oneHanded"], items["twoHanded"]
+    if str(held) not in light_items or str(carried) not in light_items:
+        raise Skip("the game file makes neither of the outfitter's weapons a light item (dayNight.lightItems)")
+    for player in (session, other):
+        dress(player, args, items)
+    result = []
+    try:
+        me = session.read("player()")
+        walk_next_to(other, {"x": me["x"], "y": me["y"], "name": me["name"]}, reach=2, taps=80)
+        them = other.read("player()")["name"]
+        session.until("the second player in sight", lambda: being(session, them), 10)
+        for player in (session, other):
+            set_clock(player, "21:00")
+        item_lights = lambda s: [l for l in night_of(s)["lit"] if l["kind"] == "item"]
+        if item_lights(session):
+            raise Failure("item lights before any light item is worn: %r" % item_lights(session))
+        theirs = being(session, them)
+        beside = tile_middle(session, theirs["x"], theirs["y"] + 1)
+        before = brightness(session, beside, 16)
+        wear(other, held, True)
+        session.until("the light of the second player's %d" % held, lambda: any(
+            l["being"] == theirs["id"] for l in item_lights(session)), 6)
+        light = next(l for l in item_lights(session) if l["being"] == theirs["id"])
+        session.frames(3)
+        after = brightness(session, beside, 16)
+        if abs(light["radius"] - light_items[str(held)]["radius"]) > 1e-6 or after < before * 1.1:
+            raise Failure("the second player's light: %r; beside it %.0f before, %.0f after" % (light, before, after))
+        result.append("the second player's item %d lights around it (radius %.1f; beside it %.0f to %.0f)" % (
+            held, light["radius"], before, after))
+        wear(session, carried, True)
+        mine = lambda s, who: [l for l in item_lights(s) if l["being"] == who]
+        session.until("the local player's light", lambda: mine(session, me["id"]), 6)
+        other.until("the second player to see the local player's light", lambda: mine(other, being(other, me["name"])["id"]), 6)
+        own = mine(session, me["id"])[0]
+        wanted = light_items[str(carried)]
+        if abs(own["radius"] - wanted["radius"]) > 1e-6 or own["color"] != wanted["color"]:
+            raise Failure("the local player's light: %r, not %r" % (own, wanted))
+        result.append("the local player's %d too, in its color %s, seen by both" % (carried, own["color"]))
+        wear(other, held, False)
+        wear(session, carried, False)
+        session.until("the lights to go with the items", lambda: not item_lights(session), 6)
+        other.until("the second player's lights to go too", lambda: not item_lights(other), 6)
+        result.append("both gone when taken off")
+    finally:
+        for player in (session, other):
+            set_clock(player, "12:00")
+        for player in (session, other):
+            undress(player, args, items)
+    return "; ".join(result)
+
+
+def step_weather(session, args):
+    """The weather by the map's mask: the game file's bits for rain, heavy rain and fog, fed in a mask as a
+    server script sets it, bring rain falling with the light a little darker (more of both for heavy rain), fog
+    in patches, both, and none again, easing in and out; the layers keep their own bits; an indoor map has none;
+    its setting turns it off; under reduced motion the rain does not fall and the fog does not drift, the darker
+    light and the patches stay."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    first = weather_of(session)
+    if not first["configured"]:
+        raise Skip("the game file has no weather")
+    bits = first["bits"]
+    mask = lambda value: feed(session, "SMSG_MAP_MASK", {"mask": value, "unused": 0})
+    layers = lambda: [(l["name"], l["shown"]) for l in session.read("mapDrawing()")["layers"]]
+    plain_layers = layers()
+    me = position(session)
+    ground = tile_middle(session, me[0] + 1, me[1] + 2)
+    result = []
+    try:
+        session.js("window.webClient.setWeather(null)")      # from the map's mask again
+        session.wait(0.5)
+        clear = brightness(session, ground, 40)
+        drops = {}
+        table = [("rain", 1 | bits["rain"], 0.5, 0), ("heavy rain", 1 | bits["heavyRain"], 1, 0),
+                 ("fog", 1 | bits["fog"], 0, 1), ("rain and fog", 1 | bits["rain"] | bits["fog"], 0.5, 1),
+                 ("heavy rain and fog", 1 | bits["rain"] | bits["heavyRain"] | bits["fog"], 1, 1), ("none", 1, 0, 0)]
+        looks = {}
+        for label, value, rain, fog in table:
+            mask(value)
+            session.until("the weather of mask %d" % value, lambda: (lambda w: w["wanted"] == {"rain": rain, "fog": fog})(
+                weather_of(session)), 3)
+            session.until("the %s to ease in fully" % label, lambda: (lambda w: abs(w["rain"] - rain) < 1e-6
+                          and abs(w["fog"] - fog) < 1e-6)(weather_of(session)), 6)
+            session.wait(0.3)
+            w = weather_of(session)
+            if layers() != plain_layers:
+                raise Failure("with mask %d the layers show %r instead of %r" % (value, layers(), plain_layers))
+            if (w["drops"] > 0) != (rain > 0):
+                raise Failure("%s: %d drops falling" % (label, w["drops"]))
+            drops[label] = w["drops"]
+            looks[label] = brightness(session, ground, 40)
+        if not drops["heavy rain"] > drops["rain"] * 1.5:
+            raise Failure("heavy rain falls with %d drops, rain with %d" % (drops["heavy rain"], drops["rain"]))
+        if not looks["heavy rain"] < looks["rain"] < clear:
+            raise Failure("the light under rain is not darker: clear %.0f, rain %.0f, heavy rain %.0f" % (
+                clear, looks["rain"], looks["heavy rain"]))
+        if abs(looks["none"] - clear) > 0.03 * clear:
+            raise Failure("after the weather the ground is %.0f, not %.0f as before it" % (looks["none"], clear))
+        result.append("bits %d, %d, %d: rain %d drops, heavy rain %d; brightness clear %.0f, rain %.0f, heavy rain %.0f, "
+                      "fog %.0f, both %.0f; none again %.0f; the layers untouched" % (
+                          bits["rain"], bits["heavyRain"], bits["fog"], drops["rain"], drops["heavy rain"], clear,
+                          looks["rain"], looks["heavy rain"], looks["fog"], looks["rain and fog"], looks["none"]))
+        # Reduced motion: no rain falls, no fog drifts; the darker light and the patches stay.
+        mask(1 | bits["rain"] | bits["fog"])
+        session.until("rain and fog again", lambda: (lambda w: w["rain"] == 0.5 and w["fog"] == 1)(weather_of(session)), 6)
+        reduced_motion(session, True)
+        session.frames(3)
+        drift = weather_of(session)["drift"]
+        session.wait(1.0)
+        w = weather_of(session)
+        reduced_motion(session, False)
+        if w["drops"] or w["drift"] != drift or w["rain"] != 0.5 or w["fog"] != 1:
+            raise Failure("under reduced motion: %r (drift was %r)" % (w, drift))
+        session.wait(1.0)
+        if weather_of(session)["drift"] == w["drift"] or not weather_of(session)["drops"]:
+            raise Failure("without reduced motion again the rain does not fall or the fog does not drift: %r" % weather_of(session))
+        # Indoors none, whatever the mask.
+        if view_map(session, "test-2", (12, 12)) != "test-2":
+            raise Failure("the client did not draw test-2")
+        mask(1 | bits["heavyRain"] | bits["fog"])
+        session.wait(0.5)
+        inside = weather_of(session)
+        view_map(session, None)
+        if inside["wanted"] != {"rain": 0, "fog": 0}:
+            raise Failure("the indoor test room has weather: %r" % inside["wanted"])
+        # The setting.
+        mask(1 | bits["rain"] | bits["fog"])
+        session.until("rain and fog on the field", lambda: weather_of(session)["wanted"] == {"rain": 0.5, "fog": 1}, 3)
+        switch_setting(session, "settingWeather", "weather", False)
+        session.until("the weather to go with its setting", lambda: (lambda w: w["rain"] == 0 and w["fog"] == 0
+                      and not w["drops"])(weather_of(session)), 6)
+        switch_setting(session, "settingWeather", "weather", True)
+        session.until("the weather back with its setting", lambda: weather_of(session)["rain"] == 0.5, 6)
+        result.append("under reduced motion no drop falls and the fog stays still; none indoors; its setting turns it off")
+    finally:
+        reduced_motion(session, False)
+        mask(1)
+        session.js("window.webClient.setWeather('none')")
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(result)
+
+
+def step_sky_address(session, args):
+    """The address forces the game clock and the weather, for testing: ?time=HH:MM and ?weather= (rain,
+    heavyRain, fog, joined by commas, or none); a value that is neither is ignored."""
+    if not night_of(session)["configured"] or not weather_of(session)["configured"]:
+        raise Skip("the game file gives no night or no weather")
+    joined = lambda query: args.url + ("&" if "?" in args.url else "?") + query
+    result = []
+    for query, minute, weather in (("time=19:30&weather=heavyRain,fog", 1170, {"rain": 1, "fog": 1}),
+                                   ("time=06:05&weather=rain", 365, {"rain": 0.5, "fog": 0}),
+                                   ("time=7:5&weather=none", None, {"rain": 0, "fog": 0}),
+                                   ("time=25:00&weather=snow", None, None)):
+        tab = Session(args.cdp_port, joined(query))
+        try:
+            step_page(tab, args)
+            n, w = night_of(tab), weather_of(tab)
+            if n["forced"] != minute or (minute is not None and n["forcedBy"] != "address") or w["forced"] != weather:
+                raise Failure("?%s: the clock forced at %r by %r, the weather %r" % (query, n["forced"], n["forcedBy"], w["forced"]))
+        finally:
+            tab.close()
+        result.append("?%s: %s, %s" % (query, "minute %d" % minute if minute is not None else "the clock",
+                                        weather if weather is not None else "the mask"))
+    return "; ".join(result)
+
+
+def step_night_cost(session, args):
+    """What the night, its lights and the weather cost a frame on a phone: the lamp field by day and clear, at
+    night with its lights, and at night with heavy rain and fog; the page's own work per frame (ms, medians of
+    three), and the night's and the weather's part."""
+    clear_windows(session)
+    close_chat(session)
+    n, w = night_of(session), weather_of(session)
+    if not n["configured"] or not w["configured"]:
+        raise Skip("the game file gives no night or no weather")
+    bits = w["bits"]
+    mask = lambda value: feed(session, "SMSG_MAP_MASK", {"mask": value, "unused": 0})
+    costs = {}
+    try:
+        if view_map(session, LIGHTS_MAP, LIGHTS_AT) != LIGHTS_MAP:
+            raise Failure("the client did not draw %s" % LIGHTS_MAP)
+        session.js("window.webClient.setWeather(null)")
+        for label, time_of_day, value in (("day", "12:00", 1), ("night", "19:00", 1),
+                                          ("night, heavy rain and fog", "19:00", 1 | bits["heavyRain"] | bits["fog"]),
+                                          ("day, heavy rain and fog", "12:00", 1 | bits["heavyRain"] | bits["fog"])):
+            set_clock(session, time_of_day)
+            mask(value)
+            session.wait(3.0)                # the weather eases in over 2.5 s
+            runs = []
+            for _ in range(3):
+                frame = frame_cost(session, 1.2)[0]
+                runs.append((frame, night_of(session)["ms"], weather_of(session)["ms"]))
+            runs.sort()
+            costs[label] = runs[1]
+    finally:
+        mask(1)
+        session.js("window.webClient.setWeather('none')")
+        set_clock(session, "12:00")
+        view_map(session, None)
+    report = "; ".join("%s %.2f ms (night %.2f, weather %.2f)" % (label, *c) for label, c in costs.items())
+    added = costs["night, heavy rain and fog"][1] + costs["night, heavy rain and fog"][2]
+    if added > NIGHT_BUDGET_MS:
+        raise Failure("the night and the weather take %.2f ms a frame, over the budget of %.1f: %s" % (added, NIGHT_BUDGET_MS, report))
+    return "a phone's screen: " + report
+
+
+NIGHT_BUDGET_MS = 6.0              # what the night with its lights and heavy rain with fog may take of a phone's frame
+
+
 class Step:
     """One step of the test.
     name    what the PASS, FAIL and SKIP lines call it, and --only and --skip
@@ -23829,6 +24293,7 @@ GROUPS = {
     "news": "the news: the news notice at a login, the link question, reading it again, files that fail, the update host, a reconnection, the three screens",
     "servers": "the server list: one server, several, server checks, the pass-through, the game world choice",
     "version": "the client version: versioned addresses, the version check, the login screen reloading itself, the new version card",
+    "night": "the night by the game clock, the minimap at night, indoor maps, map lights, light items, the weather by the map's mask, the address's overrides, their settings and their cost",
 }
 
 SECOND = ("second player",)        # for the steps the second player takes part in
@@ -23864,6 +24329,11 @@ STEPS = [
     Step("viewed map", step_viewed_map, "map connection"),
     Step("map memory", step_map_memory, "map"),
     Step("ambient layers", step_ambient_layers, "map"),
+    Step("night", step_night, "night map windows"),
+    Step("map lights", step_map_lights, "night map"),
+    Step("weather", step_weather, "night map"),
+    Step("night and weather in the address", step_sky_address, "night"),
+    Step("night cost", step_night_cost, "night map"),
     Step("fighting between players", step_player_fight, "attacking"),
     Step("map change", step_map_change, "map", wants=("portal", "portal_back")),
     Step("map loading", step_map_loading, "map"),
@@ -23937,6 +24407,7 @@ STEPS = [
     Step("party", step_party, "party chat", needs=SECOND),
     Step("dead player", step_dead_player, "players beings party", needs=SECOND),
     Step("equipment glows", step_equipment_glows, "equipment effects players", needs=SECOND, option="outfitter"),
+    Step("light items", step_light_items, "night equipment players", needs=SECOND, option="outfitter"),
     Step("gender", step_gender, "gender players connection", needs=SECOND, option="gender_npc"),
     Step("party answers", step_party_answers, "party"),
     Step("party members", step_party_members, "party chat connection"),

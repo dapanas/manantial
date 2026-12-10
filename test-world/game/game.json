@@ -15,6 +15,17 @@
     }
   },
   "news": "news.txt",
+  "dayNight": {
+    "timeZone": "Asia/Tokyo",
+    "dusk": "18:00",
+    "dawn": "06:00",
+    "twilight": 20,
+    "lightItems": {
+      "521": 2.5,
+      "1200": { "radius": 3, "color": "#c8e0ff" }
+    }
+  },
+  "weather": true,
   "credits": [
     {
       "text": "Tilesets, NPC classes, monsters, items and sounds: The Mana World client data and server data, GPLv2 (their COPYING); each graphic's authors and license (GPLv2, CC BY-SA, CC0) are in the client data's license file",

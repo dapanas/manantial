@@ -2,10 +2,18 @@
   "comment": "The test world: everything generate.py, install.sh and smoke.sh need to know about it. Tiles are x,y from the top left corner of the map.",
   "maps": {
     "test-1": {"name": "Test field", "width": 64, "height": 64},
-    "test-2": {"name": "Test room", "width": 24, "height": 24}
+    "test-2": {"name": "Test room", "width": 24, "height": 24, "indoor": true}
   },
   "largeMap": {"map": "test-large", "name": "Large field", "width": 880, "height": 810, "maskedFromX": 600, "mask": 2, "absurdX": 101, "absurdY": 103,
                "comment": "Only drawn, never played (the server has no such map): as large as a whole town, for what grows with a map's size. Its layer Roof shows with the map's mask bit 2, east of maskedFromX. The tile at absurdX, absurdY has the largest gid a map can name, of no tileset."},
+  "lightsMap": {"map": "test-lights", "name": "Lamp field", "width": 24, "height": 20, "viewAt": [12, 9],
+                "posts": [{"x": 8, "y": 8, "column": 0}, {"x": 16, "y": 8, "column": 1}],
+                "tiles": [{"id": 0, "light": 3, "lightColor": "#ffe0a0"}, {"id": 1, "light": 2.5, "lightFlicker": true}],
+                "objects": [{"name": "Window", "x": 12, "y": 11, "radius": 2.5, "color": "#ffd890"},
+                            {"name": "Torch", "x": 6, "y": 12, "radius": 2, "flicker": true, "attribute": "class"},
+                            {"name": "Faint", "x": 18, "y": 12, "radius": 2, "strength": 0.5},
+                            {"name": "Far", "x": 21, "y": 18, "radius": 2}],
+                "comment": "Only drawn, never played (the server has no such map): a field at night. Lamp posts of a tileset the map embeds, whose top tiles carry a light's tile properties (the second flickers), and light objects (the torch written with Tiled's attribute class instead of type, a faint one, one far off the view at viewAt)."},
   "collisionFirstGids": {
     "comment": "Tiles of test-1's collision layer that hold the first tile of another tileset: tmwAthena's tmx_converter.py counts the first tile of any tileset as free, so the server walks there, and so must the client. The first takes the second tileset's first gid, the second the third's.",
     "map": "test-1",

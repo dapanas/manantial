@@ -11,6 +11,7 @@ monsters and items rows of The Mana World's server data.
 Written, next to this file:
   client/maps/NAME.tmx                    the maps the client draws (they name the base's tilesets)
   client/maps/test-large.tmx              a map as large as a whole town, only drawn (largeMap)
+  client/maps/test-lights.tmx             a small field with lamps and lights of the night, only drawn (lightsMap)
   client/catalogs*/…xml                   two tiny sets of client data, to test how catalog files include others
   client/skills.xml, client/skills.d/     the skills the skills window describes, in front of the base's
   server/world/map/data/NAME.wlk          where the server lets beings walk
@@ -69,8 +70,10 @@ def tmx(world, name):
              'tilewidth="32" tileheight="32" infinite="0" nextlayerid="%d" nextobjectid="%d">'
              % (width, height, len(LAYERS) + 2, len(world["portals"]) + 1),
              " <properties>",
-             '  <property name="name" value="%s"/>' % size["name"],
-             " </properties>"]
+             '  <property name="name" value="%s"/>' % size["name"]]
+    if size.get("indoor"):
+        lines.append('  <property name="indoor" type="bool" value="true"/>')
+    lines += [" </properties>"]
     lines += [' <tileset firstgid="%d" source="%s"/>' % tileset for tileset in TILESETS]
     for number, layer in enumerate(LAYERS, 1):
         value = values.get(layer, lambda x, y: 0)
@@ -125,6 +128,55 @@ def large_tmx(world):
         lines += ['  <data encoding="base64" compression="zlib">',
                   "   " + base64.b64encode(zlib.compress(data, 9)).decode("ascii"), "  </data>", " </layer>"]
     lines.append("</map>")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def lights_tmx(world):
+    """The lights map, only drawn: grass, a tileset of lamps embedded in the map whose tiles carry the tile
+    properties of a light (one steady, one that flickers), lamp posts made of them, and objects of the type light
+    (one written with Tiled's older attribute class, one that flickers, one far from the others)."""
+    lit = world["lightsMap"]
+    width, height = lit["width"], lit["height"]
+    first = TILESETS[-1][0] + 256         # after woodland_village's 256 tiles
+    posts = {}
+    for post in lit["posts"]:
+        # A lamp post of the sheet is three tiles tall: the lamp on top, the post under it.
+        for row in range(3):
+            posts[(post["x"], post["y"] - 2 + row)] = first + post["column"] + 6 * row
+    ground = lambda x, y: WALL if x < 1 or y < 1 or x >= width - 1 or y >= height - 1 else GRASS
+    over = lambda x, y: posts.get((x, y), 0)
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>',
+             "<!-- %s -->" % NOTE,
+             '<map version="1.5" orientation="orthogonal" renderorder="right-down" width="%d" height="%d" '
+             'tilewidth="32" tileheight="32" infinite="0" nextlayerid="4" nextobjectid="%d">'
+             % (width, height, len(lit["objects"]) + 1),
+             " <properties>",
+             '  <property name="name" value="%s"/>' % lit["name"],
+             " </properties>"]
+    lines += [' <tileset firstgid="%d" source="%s"/>' % tileset for tileset in TILESETS]
+    lines += [' <tileset firstgid="%d" name="lamps" tilewidth="32" tileheight="32" tilecount="18" columns="6">' % first,
+              '  <image source="../graphics/tiles/artis-lamps-x1x3.png" width="192" height="96"/>']
+    for tile in lit["tiles"]:
+        lines += ['  <tile id="%d">' % tile["id"], "   <properties>"]
+        lines += ['    <property name="%s"%s value="%s"/>' % (key, ' type="bool"' if isinstance(tile[key], bool) else "",
+                  str(tile[key]).lower() if isinstance(tile[key], bool) else tile[key])
+                  for key in ("light", "lightColor", "lightFlicker") if key in tile]
+        lines += ["   </properties>", "  </tile>"]
+    lines.append(" </tileset>")
+    for number, (layer, value) in enumerate((("Ground", ground), ("Over", over), ("Collision", lambda x, y: 0)), 1):
+        rows = [",".join(str(value(x, y)) for x in range(width)) for y in range(height)]
+        lines += [' <layer id="%d" name="%s" width="%d" height="%d">' % (number, layer, width, height),
+                  '  <data encoding="csv">', ",\n".join(rows), "</data>", " </layer>"]
+    lines.append(' <objectgroup id="4" name="Objects" visible="0">')
+    for number, light in enumerate(lit["objects"], 1):
+        lines += ['  <object id="%d" name="%s" %s="light" x="%d" y="%d" width="32" height="32">'
+                  % (number, light["name"], light.get("attribute", "type"), light["x"] * 32, light["y"] * 32),
+                  "   <properties>"]
+        lines += ['    <property name="%s"%s value="%s"/>' % (key, ' type="bool"' if isinstance(light[key], bool) else "",
+                  str(light[key]).lower() if isinstance(light[key], bool) else light[key])
+                  for key in ("radius", "color", "flicker", "strength") if key in light]
+        lines += ["   </properties>", "  </object>"]
+    lines += [" </objectgroup>", "</map>"]
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
@@ -810,6 +862,7 @@ def files(world):
     out = {"client/%s" % path: text for path, text in catalog_files().items()}
     out.update(theme_pictures())
     out["client/maps/%s.tmx" % world["largeMap"]["map"]] = large_tmx(world)
+    out["client/maps/%s.tmx" % world["lightsMap"]["map"]] = lights_tmx(world)
     out.update(skills_files(world))
     maps = sorted(world["maps"])
     mob, start = world["monsters"], world["start"]
