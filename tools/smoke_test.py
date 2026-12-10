@@ -18086,6 +18086,28 @@ def ring_hole(session, point):
     return nearest
 
 
+RING_KEEP_SLACK = 8       # CSS px a slid ring may come nearer its target than its reach while it stays slid
+
+
+def ring_keeps_clear(session, what, slack=0):
+    """Every ring button keeps the target's reach from the target's point (less `slack`, a slid ring staying so), and
+    none covers the box the target is drawn in. Returns the nearest a button came to the point."""
+    r = ring(session)
+    point, reach, drawn = r.get("targetPoint"), r.get("reach"), r.get("targetBox")
+    if reach is None:
+        raise Failure("the test API's ring() does not say the ring's reach")
+    nearest = ring_hole(session, point)
+    if nearest is not None and nearest < reach - slack - 0.5:
+        raise Failure("%s: a ring button came %.1f px from its target's middle, nearer than its reach %d (%s)" % (
+            what, nearest, reach, r.get("placement")))
+    if drawn:
+        for i in range(len(r["buttons"])):
+            box = session.read("controlBox('ringButton:%d')" % i)
+            if box and boxes_touch(box, drawn):
+                raise Failure("%s: ring button %d %r covers its target drawn at %r (%s)" % (what, i, box, drawn, r.get("placement")))
+    return nearest
+
+
 def me_ring_by_thumb(session):
     """Opens the me ring from the thumb button, around the local player wherever it walks. Returns the ring."""
     session.until("the thumb button to offer the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
@@ -18137,6 +18159,7 @@ def step_ring_while_walking(session, args):
                     shapes.add(shape)
                 hole = ring_hole(session, session.read("beingPoint(%d)" % me["id"]))
                 covered += hole == 0
+                ring_keeps_clear(session, "walking %+d, %+d" % (dx, dy), RING_KEEP_SLACK)
                 frames += 1
             close_ring(session)
             if not frames:
@@ -18192,6 +18215,7 @@ def step_ring_at_the_slide_edge(session, args):
             open_on_player()
             session.wait(0.15)
             placement = ring(session).get("placement")
+            ring_keeps_clear(session, "opened at tile %d" % x)
             close_ring(session)
             session.read("pickTouchTarget(null)")
             remove_fakes(session)
@@ -18205,7 +18229,9 @@ def step_ring_at_the_slide_edge(session, args):
         in_view_at(edge)
         open_on_player()
         session.wait(0.2)
+        ring_keeps_clear(session, "opened at tile %d" % edge)
         sequence, placements = [ring_shape(session, None)], {ring(session)["placement"]}
+        before = ring(session)["placement"]
         for step in range(4):
             here, there = ((edge, row), (edge + 1, row)) if step % 2 == 0 else ((edge + 1, row), (edge, row))
             feed(session, "SMSG_PLAYER_MOVE", dict(look, **{"block id": FAKE_PLAYER, "pos2": pos2(here[0], here[1], there[0], there[1])}))
@@ -18216,7 +18242,12 @@ def step_ring_at_the_slide_edge(session, args):
                 shape = ring_shape(session, None)
                 if shape and shape != sequence[-1]:
                     sequence.append(shape)
-                placements.add(ring(session)["placement"])
+                now = ring(session)["placement"]
+                placements.add(now)
+                # Slid on entering keeps the whole reach; one slid already may come a little nearer.
+                ring_keeps_clear(session, "walking near tile %d (%s after %s)" % (edge, now, before),
+                                 RING_KEEP_SLACK if now == "slid" and before == "slid" else 0)
+                before = now
         # Once, from the whole ring to the arc, at most: never back and forth as the target crosses again.
         if len(sequence) > 2:
             raise Failure("walking twice each way between tiles %d and %d, where a whole ring gives way to an arc, the ring "

@@ -9580,6 +9580,24 @@ function testGender(gender) { return gender === 0 ? 'F' : gender === 1 ? 'M' : N
 let testReconnectionLook = null;
 let testAmbientHidden = false;   // the test API turned the ambient layers off
 
+/** The screen box a ring's target is drawn in (CSS px): a being from its drawing top to its feet, as wide as any of
+ *  its frames reaches; a floor item's tile. */
+function testTargetBox(target) {
+  let left, top, right, bottom;
+  if (target.kind === 'floorItem') {
+    const item = world.floorItems.get(target.id);
+    if (!item) return null;
+    [left, top, right, bottom] = [item.x * TILE, item.y * TILE, (item.x + 1) * TILE, (item.y + 1) * TILE];
+  } else {
+    const being = target.kind === 'me' ? world.localPlayer : world.beings.get(target.id);
+    if (!being || !being.sprite) return null;
+    const half = being.drawingHalfWidth();
+    [left, top, right, bottom] = [being.px - half, being.py + being.drawingTop(), being.px + half, being.py];
+  }
+  const a = testScreenPoint(left, top), b = testScreenPoint(right, bottom);
+  return { x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y };
+}
+
 /** Whether a preview shows its whole drawing: `clipped` when something is painted on the canvas's outer rows or
  *  columns (the drawing goes on past them), the painted part's `top` row of the canvas's `height`, and whether the
  *  canvas lies inside the card that holds it (`inCard`). */
@@ -11048,6 +11066,10 @@ window.webClient = {
       searches: actionRing.open ? actionRing.searches : 0,
       // How it was laid out last: whole around its target, slid inside the screen, on an arc, or pushed over it.
       placement: actionRing.open && actionRing.mode === 'ring' ? actionRing.placement ?? null : null,
+      // How near its buttons may come to its target's point (CSS px), and the box its target is drawn in on screen
+      // (the farthest any frame reaches up and sideways, down to its feet), or null.
+      reach: actionRing.open ? actionRing.least : null,
+      targetBox: actionRing.open ? testTargetBox(actionRing.target) : null,
       // Where each button is placed, relative to the point they go around, as one frame placed them.
       shape: actionRing.open && actionRing.placedAt ? buttons.map((b) => [Math.round(parseFloat(b.style.left) - actionRing.placedAt.x),
         Math.round(parseFloat(b.style.top) - actionRing.placedAt.y)]) : null,
