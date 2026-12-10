@@ -12110,10 +12110,12 @@ def step_keep_fighting(session, args):
     def monsters_around(second=None):
         """Three fake monsters around the player: the first to attack, next to it; the second also next to it (or
         on `second`), the third two tiles away."""
-        for block, (x, y) in zip(ids, [near[0], second or near[1], far[0]]):
+        tiles = [near[0], second or near[1], far[0]]
+        for block, (x, y) in zip(ids, tiles):
             feed(session, "SMSG_BEING_VISIBLE", {"block id": block, "species": FAKE_MONSTER_SPECIES, "speed": 150,
                                                  "pos": pos1(x, y), "hp": 50, "max hp": 50})
-        session.until("the fake monsters in view", lambda: all(being_by_id(b) for b in ids), 3)
+        session.until("the fake monsters in view on %r (the player on %r)" % (tiles, position(session)),
+                      lambda: all(being_by_id(b) for b in ids), 3)
 
     def hits(source):
         feed(session, "SMSG_BEING_ACTION", {"src id": source, "dst id": me["id"], "damage": 1, "damage type": 0})
@@ -12259,6 +12261,9 @@ def step_keep_fighting(session, args):
         session.js(fed_map_change(session.read("state()")["map"], me["x"], me["y"]))
         changed_map.append(True)
         session.until("the map change to take the fake monsters away", lambda: not being_by_id(FAKE_MONSTER), 5)
+        # Entered again once the server tells the beings around anew (they come after the map is loaded).
+        session.until("the map entered again", lambda: session.read("state()")["canAct"]
+                      and any(b["type"] == "npc" for b in session.read("beings()")), 15)
         session.wait(0.5)
         monsters_around()
         attack_first()
