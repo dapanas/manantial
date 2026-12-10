@@ -612,9 +612,10 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   ellipse is worked out once per number of buttons, their size, the screen and the reach, trying 600 ellipses at
   most before falling back to a plain ring; a pinch closes an open ring. Where the whole ring does not fit around
   its target (a target off the middle of the screen, a camera that lags behind a walk), the same ring slides inside
-  the screen when it still keeps the reach from the target, so a me ring opened while walking keeps its shape; near
-  an edge of the screen, where that would bring a button over the target, the buttons go on an arc on the far side
-  of the target (half a turn, or more where they need it), and only where no arc fits does the whole ring slide
+  the screen when it still keeps half the reach from the target, so a me ring opened while walking keeps its shape,
+  and once slid it stays so until a button would come over the target; near an edge of the screen, where that would
+  bring a button nearer, the buttons go on an arc on the far side of the target (half a turn, or more where they
+  need it), and an arc taken stays while it fits, also as the target walks back (never back and forth), and only where no arc fits does the whole ring slide
   inside the screen over it; a button that comes under the finger then takes no tap for 400 ms. A ring button counts
   only after a press of its own (or from the keyboard): the click a browser makes of the tap that opened the ring
   presses nothing, wherever it lands. It follows a target that walks, and may open over a window (another window coming
