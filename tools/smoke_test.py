@@ -9126,6 +9126,52 @@ def enter_with(session, name):
     login_made()
 
 
+def step_character_previews(session, args):
+    """Each character's preview on the character selection shows the whole character, the tall hat it wears
+    included (the outfitter's hat with a glow, worn for this step), inside its card: on a phone upright, sideways
+    and on a computer."""
+    items = outfitter_items(args)
+    hat = items.get("headGlow")
+    if not hat:
+        raise Skip("no hat named for the outfitter (--outfitter-items headGlow=ID)")
+    name = session.read("player()")["name"]
+    result = []
+    dress(session, args, items)
+    try:
+        wear(session, hat, True)
+        hud_free(session)
+        to_quiet_spot(session)
+        change_character(session)
+        for label, metrics in (("phone", PHONE), ("sideways", SIDEWAYS), ("computer", DESKTOP)):
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
+            session.wait(0.5)
+            cards = selection(session)["characters"]
+            for card in cards:
+                fit = card["preview"]
+                if fit.get("clipped") is None:
+                    raise Failure("the test API's characterSelection() does not say whether a preview is clipped")
+                if fit["clipped"]:
+                    raise Failure("%s: the preview of %s is cut at its edges (its drawing from row %r of %r)" % (
+                        label, card["name"], fit["top"], fit["height"]))
+                if not fit["inCard"]:
+                    raise Failure("%s: the preview of %s goes past its card" % (label, card["name"]))
+            if args.screenshots:
+                args.screenshots.mkdir(parents=True, exist_ok=True)
+                session.screenshot(args.screenshots / ("character-previews-%s.png" % label))
+            result.append("%s: %d whole" % (label, len(cards)))
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.wait(0.3)
+        enter_with(session, name)
+        in_view(session)
+    finally:
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        if at_selection(session):
+            enter_with(session, name)
+            in_view(session)
+        undress(session, args, items)
+    return "the previews whole, the hat %d worn: %s" % (hat, "; ".join(result))
+
+
 def step_characters(session, args):
     """Several characters on one account, as in the Mana client: an account whose only character plays goes
     straight in; the change of character in the settings brings the character selection, which creates a
@@ -22702,6 +22748,7 @@ STEPS = [
     Step("party on the minimap", step_party_minimap, "party map"),
     Step("character creation", step_character_creation, "characters", wants=("creation_user",)),
     Step("several characters", step_characters, "characters connection", wants=("creation_user",)),
+    Step("character previews", step_character_previews, "characters equipment", option="outfitter"),
     Step("new account password", step_new_password, "account"),
     Step("desktop keys", step_desktop_keys, "keys windows"),
     Step("npc dialog", step_npc, "dialog", option="npc"),

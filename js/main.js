@@ -9565,6 +9565,27 @@ function testGender(gender) { return gender === 0 ? 'F' : gender === 1 ? 'M' : N
 let testReconnectionLook = null;
 let testAmbientHidden = false;   // the test API turned the ambient layers off
 
+/** Whether a preview shows its whole drawing: `clipped` when something is painted on the canvas's outer rows or
+ *  columns (the drawing goes on past them), the painted part's `top` row of the canvas's `height`, and whether the
+ *  canvas lies inside the card that holds it (`inCard`). */
+function testPreviewFit(preview, card) {
+  const { width, height } = preview;
+  const pixels = preview.getContext('2d', PREVIEW_CONTEXT).getImageData(0, 0, width, height).data;
+  const painted = (x, y) => pixels[(y * width + x) * 4 + 3] > 0;
+  let clipped = false, top = null;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (!painted(x, y)) continue;
+      if (top === null) top = y;
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) clipped = true;
+    }
+  }
+  const box = preview.getBoundingClientRect(), holder = card.getBoundingClientRect();
+  const inCard = box.left >= holder.left - 0.5 && box.top >= holder.top - 0.5 && box.right <= holder.right + 0.5
+    && box.bottom <= holder.bottom + 0.5;
+  return { clipped, top, height, inCard };
+}
+
 /** A number that changes when the pixels of the preview change. */
 function testPreviewChecksum() { return testCanvasChecksum($('creation-preview')); }
 
@@ -10525,7 +10546,8 @@ window.webClient = {
     open: !$('selection-screen').hidden,
     characters: choosing.cards.map((card, i) => ({ name: card.character.name, level: card.character.level,
       number: card.character.number, selected: i === choosing.selected, ...testLook(card.being),
-      preview: { ready: card.ready && !!card.being.sprite, checksum: testCanvasChecksum(card.canvas) } })),
+      preview: { ready: card.ready && !!card.being.sprite, checksum: testCanvasChecksum(card.canvas),
+        ...testPreviewFit(card.canvas, card.button) } })),
     selected: choosing.cards.length ? choosing.selected : null,
     deleting: choosing.deleting ? choosing.deleting.name : null,
     canDelete: !!choosing.deleting && !$('selection-delete-confirm').disabled,
