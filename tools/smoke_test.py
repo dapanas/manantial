@@ -17686,7 +17686,8 @@ def ctrl_click(session, point):
 
 def step_mac_ctrl_click(session, args):
     """On a Mac, Ctrl and a click is the right click (the browser's own menu comes with it): it opens the action ring
-    and never acts, the Ctrl pressed for it attacking nothing. Left Ctrl held alone still attacks there, and on any
+    and never acts, the Ctrl pressed for it attacking nothing. Left Ctrl held alone still attacks there, and so
+    does a short tap of it (released before the wait for a click ends), and on any
     other computer Left Ctrl with a click attacks, as the Mana client's attack key does."""
     hud_free(session)
     into_the_open(session)
@@ -17740,7 +17741,17 @@ def step_mac_ctrl_click(session, args):
         finally:
             session.key("Control", False)
         press(session, "Shift")
+        session.until("no attack", lambda: session.read("player()").get("attackingId") is None
+                      and session.read("player()").get("pendingAction") is None, 3)
         result.append("Left Ctrl held alone attacked there")
+        # A short tap of Left Ctrl (shorter than the wait for a click) attacks too, at its release.
+        before = quiet(session)
+        session.key("Control", True, MODIFIERS["Control"])
+        session.wait(0.1)
+        session.key("Control", False)
+        session.until("a short tap of Left Ctrl on a Mac to attack", lambda: attacking(before), 3)
+        press(session, "Shift")
+        result.append("a tap of 100 ms attacked")
     finally:
         remove_fakes(session)
         close_ring(session)
