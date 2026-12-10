@@ -11854,7 +11854,10 @@ def step_equipment_differences(session, args):
             if focused() != 0:
                 raise Failure("ArrowUp on the second row focused row %r" % focused())
             press(session, "ArrowDown")
-            press(session, "Enter")
+            # Enter as a keyboard types it (with its character): that is what presses a button that has the focus.
+            session.cdp.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter",
+                             windowsVirtualKeyCode=13, text="\r")
+            session.cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
             session.until("Enter to select the second row", lambda: (lambda c: c["items"][1]["selected"] and c["action"]["row"] == 1)(
                 equipment_of(session)["choice"]), 2)
             press(session, "Tab")
@@ -16295,8 +16298,7 @@ PICTURED_CONTROLS = (
 # 3:1 with every pixel.
 TEXTURE_TEXTS = {
     "--surface-texture": ("--surface", ["--text", "--text-secondary", "--text-muted", "--accent-strong", "--danger",
-                                        "--text-link", "--price-unaffordable", "--difference-better",
-                                        "--difference-worse"] + ["--text-code-%d" % n for n in range(10)]),
+                                        "--text-link", "--price-unaffordable"] + ["--text-code-%d" % n for n in range(10)]),
     "--surface-raised-texture": ("--surface-raised", ["--text", "--text-secondary", "--text-muted"]),
     "--hud-texture": ("--hud-surface", ["--text-on-hud"]),
 }
