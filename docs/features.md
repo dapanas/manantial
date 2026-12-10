@@ -755,6 +755,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   `/unignore`, `/clear` (empties the open tab, as the Mana client's), `/help`;
   an unknown one answers with a notice. A line that starts with `@` is a command of the server and travels as
   it is.
+- The send button beside the chat field is a paper plane (its HUD icon `send`: the client's line drawing, or the
+  game's picture), at least 48 px wide, with "Send" as its label for screen readers and its title.
 - In the chat field, as in the Mana client (`gui/widgets/textfield.cpp`): Up and Down bring back the typed lines
   of the session, lines and commands (the last 50, only in memory; Down past the newest gives back what was
   being typed), and Tab completes the word before the caret: after a `/` at the start, with the chat's
