@@ -424,14 +424,17 @@ async function loadGame() {
 }
 
 let gameThemeColor = '';         // the game file's themeColor, or ''
+// What a themeColor may not be: what the probe would resolve against the page's text rather than give as a color.
+const THEME_COLOR_REFUSED = /var\(|currentcolor|^\s*(inherit|initial|unset|revert|revert-layer)\s*$/i;
 
 /** The browser's bars (the theme color): the game file's color, or else the page's own background as the theme
  *  leaves it, so they look part of the page; as #rrggbb, whatever the theme wrote (a var(), a color-mix()). */
 function placeThemeColor() {
   const probe = document.createElement('i');
   // A game file's color that is no color would leave the probe the text's color: the page's background instead.
-  // A var() passes CSS.supports whatever it names, and one the page lacks resolves to the text's color: none is taken.
-  const usable = gameThemeColor && !/var\(/i.test(gameThemeColor) && CSS.supports('color', gameThemeColor);
+  // A var() passes CSS.supports whatever it names, and one the page lacks resolves to the text's color: none is taken;
+  // nor currentcolor (the text's color itself), nor a CSS-wide keyword (inherit, initial, unset, revert…).
+  const usable = gameThemeColor && !THEME_COLOR_REFUSED.test(gameThemeColor) && CSS.supports('color', gameThemeColor);
   probe.style.color = usable ? gameThemeColor : 'var(--page-background)';
   document.body.append(probe);
   const computed = getComputedStyle(probe).color;
@@ -881,6 +884,8 @@ const CREATION_DIRECTIONS = ['down', 'left', 'up', 'right'];   // the direction 
 const CREATION_ACTIONS = ['stand', 'walk'];   // what the preview plays: the box a figure is drawn in holds both
 const CREATION_MARGIN = 1;         // map pixels left clear around a figure in a view
 const SAMPLE_PART = 0.55;          // how much of a figure's height a hair style sample shows, from the top
+const SAMPLE_BATCH = 6;            // hair style samples dressed together, between two pauses
+const NAME_SAY_PAUSE_MS = 900;     // a name hint of the same kind is told to a screen reader after this pause in the typing
 const creation = {
   pending: null,                 // session.js's Characters while the screen shows
   user: '',
@@ -891,9 +896,15 @@ const creation = {
   being: null,                   // the big view's being
   bigDirection: 'down',          // where the big view faces
   walking: false,                // Walk: the previews walk in place
-  samples: [],                   // a hair style sample each: {hairStyle, being, canvas, button, version, drawnAs}
+  samples: [],                   // a hair style sample each: {hairStyle, being, canvas, button, version (of its
+                                 // dressing), drawnAs (the version drawn)}
   samplesReady: false,           // every sample is drawn in the hair color chosen
   figureBox: null,               // the box every hair style's figure fits in (map pixels from its feet), once known
+  figureBoxes: new Map(),        // that box by the hair styles offered (their numbers joined), kept for the next time
+  growingBox: null,              // the box of the samples dressed so far, while the first ones are dressed
+  sampleLayout: '',              // the size the samples were laid out at when they were last drawn
+  saidKind: 'info',              // the kind of name hint a screen reader was last told
+  sayTimer: null,                // tells it the hint after a pause in the typing
   ready: false,                  // the views show the look chosen (their sprites have loaded)
   ticket: 0,                     // counts the looks asked for: only the last one to load marks the views ready
   sampleTicket: 0,               // the same for the hair colors the samples were dressed in
@@ -1084,6 +1095,13 @@ async function openCreation(pending, user, fromSelection = false) {
   creation.samples = [];
   creation.samplesReady = false;
   creation.figureBox = null;
+  creation.growingBox = null;
+  creation.sampleLayout = '';
+  creation.saidKind = 'info';
+  clearTimeout(creation.sayTimer);
+  $('creation-name-said').textContent = '';
+  const big = $('creation-preview');
+  big.width = big.width;                       // empty until the box of every hair style is known
   creation.bigDirection = 'down';
   creation.walking = !reducedMotion.matches;     // it walks from the start, unless the device asks for reduced motion
   creation.nameLeft = false;
@@ -1103,6 +1121,7 @@ async function openCreation(pending, user, fromSelection = false) {
     return;
   }
   const { hairStyles, hairStyleNames, hairColors } = creation.choices;
+  creation.figureBox = creation.figureBoxes.get(hairStyles.join()) || null;
   // Like the Mana client, the screen opens on a hair style and a hair color picked at random.
   const any = (list) => list[Math.floor(Math.random() * list.length)];
   creation.look = { hairStyle: any(hairStyles) ?? 0, hairColor: any(hairColors)?.id ?? 0 };
@@ -1145,7 +1164,7 @@ async function openCreation(pending, user, fromSelection = false) {
     button.addEventListener('click', () => { changeLook({ hairStyle }); showChosenSample(); });
     const being = previewBeing('down');
     being.hairStyle = hairStyle;
-    return { hairStyle, being, canvas, button, version: 0, drawnAs: '' };
+    return { hairStyle, being, canvas, button, version: 0, drawnAs: -1 };
   });
   $('creation-styles').replaceChildren(...creation.samples.map((sample) => sample.button));
   $('creation-colors').replaceChildren(...hairColors.map((color, index) => {
@@ -1210,26 +1229,56 @@ function changeLook(change, all = false) {
   drawCreation();
 }
 
-/** Dresses every hair style sample in the hair color chosen; the first time, the box every figure fits in is
- *  worked out from them, so that the views keep their enlargement whatever the hair style. */
-function dressSamples() {
+/** Dresses every hair style sample in the hair color chosen, SAMPLE_BATCH at a time with a pause between (the screen
+ *  keeps answering whatever the number of hair styles), the one chosen first. The first time, the box every figure
+ *  fits in is worked out from them as they come, and the views are drawn once it is known, so that they never
+ *  change their enlargement whatever the hair style; it is kept for the next time the screen opens. */
+async function dressSamples() {
   creation.samplesReady = false;
   const ticket = ++creation.sampleTicket;
-  Promise.all(creation.samples.map(async (sample) => {
-    sample.being.hairColor = creation.look.hairColor;
-    await dressBeing(sample.being, data, resources);
-    sample.version++;
-  })).then(() => {
+  const color = creation.look.hairColor;
+  const chosen = creation.samples.findIndex((sample) => sample.hairStyle === creation.look.hairStyle);
+  const order = chosen > 0 ? [creation.samples[chosen], ...creation.samples.filter((_, i) => i !== chosen)] : creation.samples.slice();
+  for (let i = 0; i < order.length; i += SAMPLE_BATCH) {
+    await creationPause();
     if (ticket !== creation.sampleTicket) return;
-    creation.figureBox ??= figureBox(creation.samples.map((sample) => sample.being));
-    creation.samplesReady = true;
+    const batch = order.slice(i, i + SAMPLE_BATCH);
+    await Promise.all(batch.map(async (sample) => {
+      sample.being.hairColor = color;
+      await dressBeing(sample.being, data, resources);
+      sample.version++;
+    }));
+    if (ticket !== creation.sampleTicket) return;
+    if (!creation.figureBox) creation.growingBox = figureBox(batch.map((sample) => sample.being), creation.growingBox);
+  }
+  if (!creation.figureBox && creation.growingBox) {
+    creation.figureBox = creation.growingBox;
+    creation.figureBoxes.set(creation.choices.hairStyles.join(), creation.figureBox);
+  }
+  creation.samplesReady = true;
+}
+
+let creationSamplesHeld = false;   // the test API holds the samples undressed
+
+/** A pause between two batches of samples: until the browser is idle (a short while at most), and for as long as
+ *  the test API holds them. */
+function creationPause() {
+  return new Promise((resolve) => {
+    const go = () => {
+      if (creationSamplesHeld) setTimeout(go, 50);
+      else if (window.requestIdleCallback) requestIdleCallback(() => resolve(), { timeout: 50 });
+      else setTimeout(resolve, 0);
+    };
+    go();
   });
 }
 
 /** The box the painted pixels of some beings take up in every frame of what the preview plays, from their feet, in
- *  whole map pixels with CREATION_MARGIN around it: {left, top, right, bottom}; null while none is drawn. */
-function figureBox(beings) {
-  let box = null;
+ *  whole map pixels with CREATION_MARGIN around it, joined with a box given: {left, top, right, bottom}; null
+ *  while none is drawn. */
+function figureBox(beings, joined = null) {
+  let box = joined && { left: joined.left + CREATION_MARGIN, top: joined.top + CREATION_MARGIN,
+    right: joined.right - CREATION_MARGIN, bottom: joined.bottom - CREATION_MARGIN };
   for (const being of beings) {
     const b = being.sprite ? being.paintedBox(CREATION_ACTIONS) : null;
     if (!b) continue;
@@ -1307,6 +1356,16 @@ function drawNameHint() {
   e.dataset.kind = kind;
   $('creation-name').setAttribute('aria-invalid', String(kind === 'bad'));
   $('creation-name-count').textContent = `${hint.length}/${NAME_MAX}`;
+  // A screen reader is told the hint at once when its kind changes, and otherwise after a pause in the typing,
+  // never at every key; the hint on the screen follows every key.
+  clearTimeout(creation.sayTimer);
+  const say = () => {
+    const now = nameHint($('creation-name').value);
+    creation.saidKind = now.kind;
+    $('creation-name-said').textContent = now.text;
+  };
+  if (hint.kind !== creation.saidKind) say();
+  else if ($('creation-name-said').textContent !== hint.text) creation.sayTimer = setTimeout(say, NAME_SAY_PAUSE_MS);
   return hint;
 }
 
@@ -1351,8 +1410,9 @@ function drawCreation() {
 }
 
 /** The keys in a group of choices (the samples, the swatches, the direction views): the arrows move the focus to the
- *  next one that way on the screen, without choosing it; left and right go on to the one before or after where none
- *  is that way (the end of a row). Home and End go to the first and the last; Enter or Space chooses. */
+ *  next one that way on the screen, and choose it among the samples and the swatches (radio buttons); left and
+ *  right go on to the one before or after where none is that way (the end of a row). Home and End go to the first
+ *  and the last; Enter or Space chooses (or turns the big view, on a direction view). */
 function moveAlong(event) {
   const group = event.currentTarget;
   const items = [...group.children].filter((item) => item instanceof HTMLElement);
@@ -1386,6 +1446,8 @@ function moveAlong(event) {
   if (next === null) return;
   items[next].focus({ preventScroll: true });
   items[next].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+  // In a group of radio buttons (the samples, the swatches) the arrows choose as they go, as radio buttons do.
+  if (group.getAttribute('role') === 'radiogroup') items[next].click();
 }
 
 function drawPreview(now) {
@@ -1394,19 +1456,23 @@ function drawPreview(now) {
   const ms = Math.min(100, now - creation.lastFrame);
   creation.lastFrame = now;
   const action = creation.walking ? 'walk' : 'stand';
-  const box = creation.figureBox || figureBox([creation.being]);
+  const box = creation.figureBox;
+  if (!box) return;                  // the views wait for the box of every hair style: they never change size
   creation.views.forEach((view, index) => {
     view.being.dir = index ? view.direction : creation.bigDirection;
     playInPlace(view.being, action, ms);
     drawFigure(view.being, view.canvas, box);
   });
-  if (!creation.figureBox) return;
-  const part = sampleBox(creation.figureBox);
+  // A sample is drawn again when it was dressed anew, or when the samples were laid out at another size.
+  const strip = $('creation-styles');
+  const first = creation.samples[0]?.button;
+  const layout = `${strip.clientWidth} ${first ? first.offsetWidth : 0} ${first ? first.offsetHeight : 0} ${window.devicePixelRatio}`;
+  const relaid = layout !== creation.sampleLayout;
+  creation.sampleLayout = layout;
+  const part = sampleBox(box);
   for (const sample of creation.samples) {
-    const b = sample.button.getBoundingClientRect();
-    const drawnAs = `${sample.version} ${b.width} ${b.height} ${window.devicePixelRatio}`;
-    if (sample.drawnAs === drawnAs) continue;
-    sample.drawnAs = drawnAs;
+    if (!relaid && sample.drawnAs === sample.version) continue;
+    sample.drawnAs = sample.version;
     playInPlace(sample.being, 'stand', 0);
     drawFigure(sample.being, sample.canvas, part);
   }
@@ -11161,7 +11227,7 @@ window.webClient = {
       hairColors: creation.choices ? creation.choices.hairColors.map((color) => color.id) : [],
       status: { text: $('creation-status').textContent, error: $('creation-status').classList.contains('error'),
         busy: creation.busy },
-      preview: { ready: creation.ready, checksum: testPreviewChecksum(),
+      preview: { ready: creation.ready && !!creation.figureBox, checksum: testPreviewChecksum(),
         gender: creation.being ? testGender(creation.being.gender) : null, body: creation.being?.drawn?.body ?? null },
       views: {
         big: big ? { direction: creation.bigDirection, checksum: testCanvasChecksum(big.canvas),
@@ -11182,6 +11248,7 @@ window.webClient = {
       groups: { styles: label('creation-styles-title'), colors: label('creation-colors-title'),
         directions: $('creation-directions').getAttribute('aria-label') || '' },
       nameHint: { text: $('creation-name-hint').textContent, kind: $('creation-name-hint').dataset.kind || '' },
+      nameSaid: $('creation-name-said').textContent,
       canCreate: !$('creation-create').disabled,
       focused,
       layout: { wide: matchMedia('(min-width: 700px)').matches, stage: box($('creation-stage')),
@@ -11193,6 +11260,8 @@ window.webClient = {
     $('creation-name').value = String(name);
     $('creation-name').dispatchEvent(new Event('input'));
   },
+  /** Holds the character creation's hair style samples undressed (true) from now on, or lets them be dressed. */
+  holdCreationSamples: (on) => { creationSamplesHeld = !!on; return creationSamplesHeld; },
   /** Scrolls the character creation screen to that many CSS px from its top (as far as it goes); returns where
    *  it is. */
   scrollCreation: (y) => {

@@ -446,8 +446,9 @@ button:disabled { opacity: 0.6; }
   background-attachment: local;
   box-shadow: 0 6px 6px -5px color-mix(in srgb, var(--outline) 45%, transparent);
 }
-/* While the name is typed on a phone the preview lets go, so that the field stays clear of it over the keyboard. */
-#creation-form:has(#creation-name:focus) #creation-stage { position: relative; }
+/* While the name is typed on a phone the preview and the buttons let go, so that the field stays clear of them over
+   the keyboard (Enter creates). */
+#creation-form:has(#creation-name:focus) :is(#creation-stage, #creation-actions) { position: relative; }
 
 #creation-tools { display: flex; justify-content: space-between; gap: 8px; }
 .creation-tool {
@@ -532,6 +533,8 @@ button:disabled { opacity: 0.6; }
   pointer-events: none;
 }
 #creation-name-hint { min-height: 2.6em; margin: 0; color: var(--text-secondary); font-size: 14px; line-height: 1.3; }
+/* What a screen reader is told of the name hint (main.js, drawNameHint): not shown, the hint above is. */
+.creation-said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #creation-name-hint[data-kind="bad"] { color: var(--danger); font-weight: 600; }
 #creation-name-hint[data-kind="good"] { color: var(--success); font-weight: 600; }
 
