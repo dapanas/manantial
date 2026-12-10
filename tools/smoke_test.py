@@ -16936,6 +16936,117 @@ def touch_again(session):
     session.until("the touch HUD again", lambda: pointer_mode(session) == "touch", 2)
 
 
+EDGE_GAP_MOST = 6        # CSS px the chat button and the thumb button may keep above a phone's bottom safe area
+EDGE_GAP_PLAIN = 10      # and above the bottom of a screen without one
+
+
+def safe_insets(session, insets):
+    """Gives the page a phone's safe areas ({top, bottom, left, right} in CSS px; {} for none), as a notch, a status
+    bar and a home indicator would, and waits for the page to take them."""
+    session.cdp.call("Emulation.setSafeAreaInsetsOverride", insets=insets)
+    want = [insets.get(side, 0) for side in ("top", "right", "bottom", "left")]
+    session.until("the safe areas %r" % (insets or "gone"), lambda: session.read("safeArea()") and [
+        session.read("safeArea()")[side] for side in ("top", "right", "bottom", "left")] == want, 3)
+    session.frames(3)
+
+
+def edges_hold(session, label, width, height, inset, plain_gap=EDGE_GAP_PLAIN):
+    """The map drawn over the whole screen (width x height CSS px, under the safe areas `inset`), the HUD inside the
+    safe areas, and the chat button and the thumb button close above the bottom one. What it saw, in words."""
+    screen = session.read("controlBox('gameScreen')")
+    canvas = session.read("controlBox('gameCanvas')")
+    view = session.read("view()")
+    for name, box in (("game screen", screen), ("map", canvas)):
+        if not box or abs(box["x"]) > 0.5 or abs(box["y"]) > 0.5 or abs(box["width"] - width) > 0.5 \
+                or abs(box["height"] - height) > 0.5:
+            raise Failure("%s: the %s takes %r, not the whole %dx%d screen" % (label, name, box, width, height))
+    if abs(view["width"] - width * view["density"]) > 2 or abs(view["height"] - height * view["density"]) > 2:
+        raise Failure("%s: the map is drawn at %dx%d real pixels on a %dx%d screen" % (
+            label, view["width"], view["height"], width * view["density"], height * view["density"]))
+    left, top = inset.get("left", 0), inset.get("top", 0)
+    right, bottom = width - inset.get("right", 0), height - inset.get("bottom", 0)
+    controls = list(CLEAN_HUD_SHOWS) + ["shortcutBar", "partyList"]
+    if mouse_hud(session):
+        controls.remove("thumb")
+    for control in controls:
+        box = session.read("controlBox(%s)" % json.dumps(control))
+        if not box:
+            if control in CLEAN_HUD_SHOWS:
+                raise Failure("%s: the HUD does not show %s" % (label, control))
+            continue
+        if box["x"] < left - 0.5 or box["y"] < top - 0.5 or box["x"] + box["width"] > right + 0.5 \
+                or box["y"] + box["height"] > bottom + 0.5:
+            raise Failure("%s: %s %r is outside the safe areas (%r on %dx%d)" % (label, control, box, inset, width, height))
+    gaps = []
+    most = EDGE_GAP_MOST if inset.get("bottom") else plain_gap
+    for control in ("chat", "thumb"):
+        box = session.read("controlBox(%s)" % json.dumps(control))
+        if not box:
+            continue
+        gap = bottom - (box["y"] + box["height"])
+        if gap > most + 0.5:
+            raise Failure("%s: the %s button stands %.0f px above the bottom %s, more than %d" % (
+                label, control, gap, "safe area" if inset.get("bottom") else "edge", most))
+        gaps.append("%s %.0f px" % (control, gap))
+    bar = session.read("controlBox('shortcutBar')")
+    chat = session.read("controlBox('chat')")
+    if bar and chat and chat["y"] - (bar["y"] + bar["height"]) > 12.5:
+        raise Failure("%s: the shortcut bar %r stays high over the chat button %r" % (label, bar, chat))
+    return "%s: the map on all %dx%d, the HUD inside %r, %s above the bottom" % (
+        label, width, height, inset, ", ".join(gaps) or "nothing")
+
+
+def step_screen_edges(session, args):
+    """The map is drawn edge to edge, under a phone's notch, status bar and home indicator, while the HUD stays inside
+    the safe areas, the chat button, the shortcut bar and the thumb button close above the bottom one: a phone upright
+    and sideways (its notch on one side), on either thumb side, and a computer. The installed app on an iPhone that
+    lays the page out shorter than the screen (by the status bar's height, simulated: the window shorter than the
+    screen) still fills the whole screen."""
+    hud_free(session)
+    into_the_open(session)
+    result = []
+    upright = {"top": 47, "bottom": 34}
+    sideways = {"left": 47, "right": 47, "bottom": 21}
+    try:
+        for side in ("right", "left"):
+            session.read("setSetting('thumbSide', %s)" % json.dumps(side))
+            for label, metrics, inset in (("phone", PHONE, upright), ("sideways", SIDEWAYS, sideways)):
+                session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
+                safe_insets(session, inset)
+                hud_free(session)
+                said = edges_hold(session, "%s, thumb %s" % (label, side), metrics["width"], metrics["height"], inset)
+                if args.screenshots:
+                    args.screenshots.mkdir(parents=True, exist_ok=True)
+                    session.screenshot(args.screenshots / ("screen-edges-%s-%s.png" % (label, side)))
+                if side == "right":
+                    result.append(said)
+        session.read("forgetSetting('thumbSide')")
+        safe_insets(session, {})
+        session.desktop(True)
+        result.append(edges_hold(session, "computer", DESKTOP["width"], DESKTOP["height"], {}))
+        session.desktop(False)
+        # The installed app on an iPhone that lays the page out shorter than its screen, by the status bar's height:
+        # the window 59 px shorter than the screen, which the page knows from Safari's sign of the installed app.
+        short = dict(PHONE, height=PHONE["height"] - 59, screenWidth=PHONE["width"], screenHeight=PHONE["height"])
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **short)
+        session.js("Object.defineProperty(navigator, 'standalone', {value: true, configurable: true}), "
+                   "dispatchEvent(new Event('resize')), true")
+        safe_insets(session, {"top": 59, "bottom": 34})
+        session.until("the page to fill the screen", lambda: (lambda b: b and abs(b["height"] - PHONE["height"]) < 0.5)(
+            session.read("controlBox('gameScreen')")), 2)
+        result.append(edges_hold(session, "installed app laid out short", PHONE["width"], PHONE["height"],
+                                 {"top": 59, "bottom": 34}).replace("installed app laid out short: ", "installed app laid out "
+                                                                  "59 px short: "))
+    finally:
+        session.read("forgetSetting('thumbSide')")
+        session.js("delete navigator.standalone, dispatchEvent(new Event('resize')), true")
+        session.cdp.call("Emulation.setSafeAreaInsetsOverride", insets={})
+        session.desktop(False)
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+        session.wait(0.5)
+    return "; ".join(result)
+
+
 def step_pointer_mode(session, args):
     """The pointer mode follows the pointer used last. A phone starts with the touch HUD (the thumb button), a
     computer with the mouse HUD: no thumb button, and the chat button, the shortcut bar and the chat log keep the
@@ -22280,6 +22391,7 @@ STEPS = [
     Step("thumb button", step_thumb_button, "hud beings items"),
     Step("action fan", step_action_fan, "hud beings"),
     Step("clean HUD", step_clean_hud, "hud windows"),
+    Step("screen edges", step_screen_edges, "hud windows"),
     Step("pointer mode", step_pointer_mode, "hud mouse keys"),
     Step("left click", step_left_click, "hud mouse beings items"),
     Step("right click", step_right_click, "hud mouse beings items windows"),

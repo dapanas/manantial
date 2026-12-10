@@ -9291,6 +9291,7 @@ init();
 
 const TEST_TYPES = { player: 'player', npc: 'npc', monster: 'monster' };
 const TEST_CONTROLS = {
+  gameScreen: 'game-screen', gameCanvas: 'game-canvas', shortcutBar: 'shortcut-bar',
   announcements: 'announcements', chatLog: 'chat-log', bag: 'open-bag', closeBag: 'close-bag', status: 'player-card', hpBar: 'hp-bar', mpBar: 'mp-bar', experienceBar: 'experience-bar', closeStatus: 'close-status', statusIcons: 'status-icons',
   quests: 'open-quests', closeQuests: 'close-quests', chat: 'open-chat', sit: 'action-sit',
   minimap: 'minimap', minimapWindow: 'minimap-window', minimapMap: 'minimap-map',
@@ -10182,6 +10183,18 @@ window.webClient = {
   /** Scrolls a named control into view inside what scrolls around it (a long window), as a finger would before
    *  tapping it. */
   scrollToControl: (name) => { testElement(name)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); },
+  /** The phone's safe areas as the page has them, in CSS px: {top, right, bottom, left} (0 where there is none). */
+  safeArea: () => {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position: fixed; visibility: hidden; padding: env(safe-area-inset-top, 0px) '
+      + 'env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px)';
+    document.body.append(probe);
+    const style = getComputedStyle(probe);
+    const sides = { top: parseFloat(style.paddingTop), right: parseFloat(style.paddingRight),
+      bottom: parseFloat(style.paddingBottom), left: parseFloat(style.paddingLeft) };
+    probe.remove();
+    return sides;
+  },
   /** The rectangle a named control takes on screen (CSS pixels), or null if it does not show. */
   controlBox: (name) => {
     const element = testElement(name);
