@@ -1254,13 +1254,13 @@ _Avoid_: animate, preview mode, play
 One hair style on the character creation screen, drawn as the head and shoulders of the character with that
 hair style in the hair color chosen, with its number; its name and its place among them ("3 of 20") are said for
 the one chosen and to a screen reader for each. They scroll sideways in two rows on a narrow phone and wrap into
-a grid on a wide screen. The arrows go from one to the next; Enter or Space chooses it.
+a grid on a wide screen. The arrows go from one to the next and choose it, as radio buttons do.
 _Avoid_: thumbnail, tile (that is the map's), card (that is the character selection's), swatch
 
 **Hair color swatch**:
 One hair color on the character creation screen, shown as the tones of its palette, darkest at the bottom; the
-one chosen is marked and its name is said beside the title. The arrows go from one to the next; Enter or Space
-chooses it.
+one chosen is marked and its name is said beside the title. The arrows go from one to the next and choose it, as
+radio buttons do.
 _Avoid_: chip, dot, sample (that is a hair style's)
 
 **Surprise me**:
@@ -1271,7 +1271,9 @@ _Avoid_: randomize, dice, shuffle, random look
 The line under the name field of the character creation screen that tells, while the name is typed, what the
 server will make of it: how long a name is, how many letters are missing, a letter it refuses (an accented one
 with the plain letter to write instead), or that the name can be used. "Create and enter" stays off until the
-name can be used; a name already taken is still told by the server, on the status line, after it.
+name can be used; a name already taken is still told by the server, on the status line, after it. A screen reader
+is told it when its kind changes (missing letters, a letter refused, a name that can be used) or after a pause in
+the typing, not at every key.
 _Avoid_: validation error, warning, tooltip
 
 **Window**:
