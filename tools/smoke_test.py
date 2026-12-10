@@ -10246,6 +10246,22 @@ def step_shop_answer_looks(session, args):
         said.append("bought 1: %d icon(s) 32 px flew onto the bag count, %d coin(s) to the button, %d sparks, the price "
                     "floated under the coins and showed, no notice" % (len(flying), len(paid_coins), len(sparks)))
         session.until("the button plain again", lambda: not answer().get("kind"), 4)
+        # Another item that comes while a purchase waits for its answer (a script's gift) is still told by its notice.
+        other = next((o for o in items if o["item"] != item["item"]), None)
+        if other:
+            session.js("window.webClient.loseMapPackets(['CMSG_NPC_BUY_REQUEST'], ['SMSG_NPC_BUY_RESPONSE'])")
+            try:
+                session.tap_control("shopConfirm:0")
+                session.until("the purchase pending", lambda: (shop().get("confirm") or {}).get("busy"), 2, step=0.03)
+                feed(session, "SMSG_PLAYER_INVENTORY_ADD", {"ioff2": 98, "name id": other["item"], "amount": 1})
+                session.until("the notice of %s, which came while a purchase of %s waited" % (other["name"], item["name"]),
+                              lambda: any(other["name"] in n for n in session.read("notices()")), 2)
+            finally:
+                feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": 98, "amount": 1})
+                session.js("window.webClient.loseMapPackets()")
+                feed(session, "SMSG_NPC_BUY_RESPONSE", {"fail": 1})
+                session.until("the button plain again", lambda: not answer().get("kind") and not (shop().get("confirm") or {}).get("busy"), 6)
+            said.append("%s given while a purchase of %s waited: its notice" % (other["name"], item["name"]))
         # A sale: a coin from the button onto the coins.
         session.tap_control("shopSellTab")
         offers = session.until("the sell list", lambda: shop().get("mode") == "sell" and shop().get("items"), 6)
