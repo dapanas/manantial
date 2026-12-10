@@ -9025,11 +9025,11 @@ function showHudTip(button) {
   const box = button.getBoundingClientRect();
   const screen = $('game-screen').getBoundingClientRect();
   const width = tip.offsetWidth, height = tip.offsetHeight;
-  const above = box.top + box.height / 2 > innerHeight / 2;
+  const above = box.top + box.height / 2 > screenHeight() / 2;
   const top = above ? box.top - height - HUD_TIP_GAP : box.bottom + HUD_TIP_GAP;
   const left = Math.min(Math.max(HUD_TIP_MARGIN, box.left + box.width / 2 - width / 2), innerWidth - width - HUD_TIP_MARGIN);
   tip.style.left = `${left - screen.left}px`;
-  tip.style.top = `${Math.min(Math.max(HUD_TIP_MARGIN, top), innerHeight - height - HUD_TIP_MARGIN) - screen.top}px`;
+  tip.style.top = `${Math.min(Math.max(HUD_TIP_MARGIN, top), screenHeight() - height - HUD_TIP_MARGIN) - screen.top}px`;
 }
 
 function setUpHudTips() {
@@ -10323,7 +10323,7 @@ window.webClient = {
     if (!testVisible(element)) return null;
     const box = element.getBoundingClientRect();
     let left = Math.max(0, box.left), top = Math.max(0, box.top);
-    let right = Math.min(innerWidth, box.right), bottom = Math.min(innerHeight, box.bottom);
+    let right = Math.min(innerWidth, box.right), bottom = Math.min(screenHeight(), box.bottom);
     for (let up = element.parentElement; up && up !== document.body; up = up.parentElement) {
       const style = getComputedStyle(up);
       if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
