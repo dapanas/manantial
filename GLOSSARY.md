@@ -755,9 +755,10 @@ _Avoid_: notice (that is the short message that goes by itself), error, warning,
 
 **Announcement**:
 A message the server sends to every player of the server or of one map: an administrator's broadcast or a
-script's `announce`. The chat history keeps it with a look of its own, and it shows over the map for a moment,
-also with the chat closed.
-_Avoid_: broadcast, server notice, notice (a notice is the client's own)
+script's `announce`. The chat history keeps it with a look of its own, and it shows over the map for a few
+seconds, longer the longer it is, also with the chat open: small, low on the screen, over the chat log (over the
+chat window while it is open), the newest lowest, never over the local player nor over the fight around it.
+_Avoid_: broadcast, server notice, notice (a notice is the client's own), banner, band
 
 **Message of the day**:
 What the server tells each player once on entering the game; in tmwAthena, that the server is free software
