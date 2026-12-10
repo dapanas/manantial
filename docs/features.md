@@ -1319,6 +1319,13 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   notices go, with a dot that breathes (still where the device asks for reduced motion), until the new map shows.
 - A window never scrolls sideways: what is wider than it wraps, anywhere if it must (a long name, a word of a
   game's text); the keys window keeps the keys to half a row, their caps wrapping between them.
+- A window taller than the screen scrolls up and down under its title bar (its name, its ✕ and what a window keeps
+  beside them: the shop's bag count and coins, the storage's search), which stays at its top on the window's own
+  background, so the ✕ is always in reach: every window that opens over the map (bag, equipment, outfits, status,
+  skills, quests, keys, settings, party, player menu, shop, trade, storage, item card). The bag too, which grew
+  past the top of a short screen before, and the skills window, which keeps its points, raise and spells in view
+  and scrolls as a whole only where even that does not fit. What is scrolled into view (a field that takes the
+  focus) comes under the title bar, never behind it. The dialog has no title bar: its text scrolls inside it.
 - Minimap: at the top right it shows the surroundings, with one dot per being (the local player in white, NPCs in
   yellow, monsters in red, other players in blue), a portal sign on every portal (a diamond, `--minimap-portal`:
   the map's objects of type `WARP`) and a landmark sign on every landmark the game file names for the map (its

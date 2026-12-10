@@ -241,8 +241,10 @@ step measures them); a theme that changes the surface should look at these too.
 | `--shadow` | The shadow of windows and forms | `0 6px 24px rgb(0 0 0 / 35%)` |
 
 The variables `--panel-fill`, `--raised-fill` and `--hud-fill` are each role's color with its texture over it,
-and `--panel-padding` a window's padding less its border picture, made of the variables above; a theme leaves
-them alone. `--thumb-size`, `--ring-button-width` and `--ring-button-height` are the thumb button's and the ring
+and `--panel-padding` a window's padding less its border picture, made of the variables above, as are
+`--window-padding-top` and `--window-padding-side`, a window's padding at its top and sides, which its title bar
+spans to stay at the very top of the window while the rest scrolls (a window that differs sets its own); a theme
+leaves them alone. `--thumb-size`, `--ring-button-width` and `--ring-button-height` are the thumb button's and the ring
 buttons' sizes, part of the layout (the code places the ring buttons by them). The variables `--safe-top`, `--safe-bottom`, `--safe-left` and `--safe-right` (the phone's safe areas) and `--cards-top` (where the trade
 request and the party invitation go, which the code sets as the party list grows) are part of the layout, not of
 a theme.

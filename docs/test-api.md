@@ -308,9 +308,12 @@ enlarged one's canvas), `closeMinimap`, `minimapZoomIn`, `minimapZoomOut`, `mini
 `controlOnTop(name)` says whether a touch anywhere on a control would reach it (a grid of points over it, each
 with the control or something inside it on top; `null` when it does not show); `stacksOver(name, other)` whether
 the first control is drawn over the second where both are, shown or not; `stretchWindows(px)` makes every window
-at least that tall, as a game's longer texts do (`null` puts their own height back). The windows themselves are
-the controls `bagWindow`, `statusWindow`, `questsWindow`, `settingsWindow`, `partyWindow`, `chatWindow`,
-`dialogWindow`, `shopWindow`, `tradeWindow` and `storageWindow`, and `cards` is what holds the death card, the
+at least that tall, as a game's longer texts do (`null` puts their own height back); `lengthenWindows(px)` adds
+that much to what every window holds (a spacer at its end), so that each one scrolls (`null` takes it away), and
+`scrollControlTo(name, 'top' or 'bottom')` scrolls a control that scrolls (a window) to that end, as a finger
+would, and says whether it moved. The windows themselves are the controls `bagWindow`, `statusWindow`,
+`questsWindow`, `settingsWindow`, `partyWindow`, `playerMenuWindow`, `chatWindow`, `dialogWindow`, `shopWindow`,
+`tradeWindow` and `storageWindow`, and `cards` is what holds the death card, the
 trade request and the party invitation.
 `controlOpacity(name)` gives how opaque a control is drawn, with what holds it (1: fully; `null` when it does
 not show): what the client dims cannot be used now, as the sit button and the shortcuts of a dead player.
