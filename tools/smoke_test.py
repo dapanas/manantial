@@ -2747,9 +2747,26 @@ def step_collision_tiles(session, args):
     here = position(session)
     target = min(tiles, key=lambda t: max(abs(t[0] - here[0]), abs(t[1] - here[1])))
     walk_next_to(session, {"x": target[0], "y": target[1]}, reach=3)
-    session.tap(session.read("tilePoint(%d, %d)" % target))
-    session.until("the player on %s" % (target,), lambda: position(session) == target
-                  and not session.read("player()")["moving"], 5)
+    # A monster that wandered onto the tile takes the tap (an attack) instead of the ground: tapped again once it
+    # has gone, as a player would, and said on a WARN line.
+    for attempt in range(3):
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+        session.until("the tile %s clear of beings" % (target,), lambda: not any(
+            abs(b["x"] - target[0]) <= 1 and 0 <= b["y"] - target[1] <= 2 for b in session.read("beings()")
+            if not b["dead"]), 6)
+        session.tap(session.read("tilePoint(%d, %d)" % target))
+        try:
+            session.until("the player on %s" % (target,), lambda: position(session) == target
+                          and not session.read("player()")["moving"], 5)
+        except Failure:
+            press(session, "Shift")      # whatever the tap started on someone
+            clear_windows(session)
+            if attempt == 2:
+                raise
+            continue
+        if attempt:
+            RETRIED_TAPS.append("the tap on the collision tile %s took %d tries" % (target, attempt + 1))
+        break
     session.wait(1.0)                    # a server that refused it would have put the player back by now
     if position(session) != target:
         raise Failure("the server did not let the player stand on %s: it is on %s" % (target, position(session)))
