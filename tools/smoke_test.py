@@ -4182,8 +4182,9 @@ def step_pinch(session, args):
         session.read("scrollToControl('settingEffects')")
         slider = session.read("controlBox('settingEffects')")
         start, end = 60, min(box["width"] - 20, 220)
-        # The first finger a quarter along the slider, far from the volume it holds; the second to its right.
-        first = slider["x"] + slider["width"] / 4
+        # The first finger a quarter along the slider, or three quarters for a volume under half: far from the
+        # volume it holds; the second to its right.
+        first = slider["x"] + slider["width"] * (0.25 if kept_settings["effects"] >= 50 else 0.75)
         inside = {"x": min(first + start / 2, box["x"] + box["width"] - 10 - end / 2), "y": slider["y"] + slider["height"] / 2}
         inside["x"] = max(inside["x"], box["x"] + 10 + end / 2)
         middle = pinch(session, inside, start, end, middle=lambda: zoom_of(session))
@@ -4202,6 +4203,31 @@ def step_pinch(session, args):
         session.tap({"x": first, "y": inside["y"]})
         one = session.until("one finger on the slider to change the effects volume", lambda: (lambda v: v if v !=
                             kept_settings["effects"] else None)(settings(session).get("effects")), 3)
+        # Two fingers that land together, the first on the slider: no setting changes either.
+        session.wait(0.6)
+        land = slider["x"] + slider["width"] * (0.75 if one < 50 else 0.25)
+        both = {1: (land, inside["y"]), 2: (land + 40, inside["y"])}
+        session.cdp.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=touch_points(both))
+        session.wait(0.15)
+        session.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        session.wait(0.6)
+        if settings(session) != dict(kept_settings, effects=one):
+            raise Failure("two fingers landing together over the settings window, the first on the effects volume, "
+                          "changed the settings: effects %r to %r" % (one, settings(session).get("effects")))
+        # A gesture whose fingers are never told lifted (a phone's own gesture took them): the mouse still works
+        # the window. Its touches are made by the page, the end never comes.
+        session.js("""(() => {
+          const slider = document.getElementById('setting-effects-input');
+          const t = (id) => new Touch({ identifier: id, target: slider, clientX: 1, clientY: 1 });
+          slider.dispatchEvent(new TouchEvent('touchstart', { touches: [t(91)], targetTouches: [t(91)], changedTouches: [t(91)], bubbles: true }));
+          slider.dispatchEvent(new TouchEvent('touchstart', { touches: [t(91), t(92)], targetTouches: [t(91), t(92)], changedTouches: [t(92)], bubbles: true }));
+        })()""")
+        session.wait(0.6)
+        names = settings(session)["names"]
+        session.read("scrollToControl('settingNames')")
+        session.click(session.read("controlPoint('settingNames')"))
+        session.until("a click of the mouse on the names switch after touches never lifted", lambda:
+                      settings(session)["names"] != names, 3)
     finally:
         for name, value in kept_settings.items():
             if settings(session).get(name) != value:
@@ -4209,7 +4235,8 @@ def step_pinch(session, args):
         session.tap_control("closeSettings")
         session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
     result.append("a pinch over a window, a finger on a volume's slider, changed neither the map nor a setting "
-                  "(one finger alone there set the volume to %r)" % one)
+                  "(one finger alone there set the volume to %r); nor two landing together; after touches never "
+                  "told lifted the mouse still worked it" % one)
 
     # The browser's own pinch, through its input (its fingers move past the touch slop that the browser's own
     # zoom of the page would not count, so the map may zoom a step more than the scale asked): the map zooms in
