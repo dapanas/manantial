@@ -1853,22 +1853,51 @@ def submit_login(session, call, user, password, news=False):
     session.js("window.webClient.%s(%s, %s, {news: %s})" % (call, json.dumps(user), secret("login"), json.dumps(news)))
 
 
+def paced(session, busy_seen=False):
+    """What to add to a failed login's words when the login server may have paced it: it answers a login from an
+    address outside its lan_subnet within 5 s of the one before "busy" (the client says so and tries again, and
+    gives up with "refused" after a few)."""
+    status = (session.read("loginStatus()") or {}).get("text")
+    said_busy = busy_seen or status == session.read("text('session.busy')")
+    if not said_busy and not (status == session.read("text('error.rejected')") and LOGIN_EVERY[0] < 5):
+        return ""
+    return ("; %s: if this test's address is outside the login server's lan_subnet, it takes one login every 5 s "
+            "from it, so leave that between the test's logins: --login-every 6 (SMOKE_LOGIN_EVERY=6 for "
+            "test-world/smoke.sh)" % ("the login server said it was busy" if said_busy else
+                                      "the login server may have paced this address's logins"))
+
+
 def log_in(session, user, password, character=None):
     """Logs in. With a character name, an account the server does not know is created through the login
     screen's "new account" form, and an account without a character gets one with that name through the
     character creation screen. Returns True if the account was created."""
-    done = lambda: in_game(session) or at_creation(session) or login_refused(session)
+    busy = [None, False]                 # the busy text, and whether the login status said it
+
+    def done():
+        if busy[0] is None:
+            busy[0] = session.read("text('session.busy')")
+        if (session.read("loginStatus()") or {}).get("text") == busy[0]:
+            busy[1] = True
+        return in_game(session) or at_creation(session) or login_refused(session)
+
+    def finish(what):
+        try:
+            session.until(what, done, 60)
+        except Failure as error:
+            raise Failure("%s%s" % (error, paced(session, busy[1]))) from None
+
     submit_login(session, "login", user, password)
-    session.until("the login to finish", done, 60)
+    finish("the login to finish")
     created = False
     if not in_game(session) and not at_creation(session):
         if not character:
-            raise Failure("login did not reach the game: %r" % session.read("loginStatus()")["text"])
+            raise Failure("login did not reach the game: %r%s" % (session.read("loginStatus()")["text"], paced(session, busy[1])))
         login_slot(session)
         submit_login(session, "createAccount", user, password)
-        session.until("the new account to be taken", done, 60)
+        finish("the new account to be taken")
         if not in_game(session) and not at_creation(session):
-            raise Failure("could neither log in nor create the account: %r" % session.read("loginStatus()")["text"])
+            raise Failure("could neither log in nor create the account: %r%s" % (
+                session.read("loginStatus()")["text"], paced(session, busy[1])))
         created = True
     if at_creation(session):
         if not character:
@@ -23481,7 +23510,7 @@ def step_news(session, args):
             other.until("the news notice or the game (%s)" % what,
                         lambda: news_of(other)["open"] or in_game(other) or login_refused(other), timeout, step=0.05)
             if login_refused(other):
-                raise Failure("%s: the login was refused: %r" % (what, other.read("loginStatus()")["text"]))
+                raise Failure("%s: the login was refused: %r%s" % (what, other.read("loginStatus()")["text"], paced(other)))
 
         def entered(what, timeout=40):
             other.until("the game (%s)" % what, lambda: in_game(other), timeout)
