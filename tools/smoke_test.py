@@ -24533,6 +24533,8 @@ STEPS = [
     Step("hud bars", step_hud_bars, "windows party connection"),
     Step("windows over cards", step_windows_over_cards, "windows party trade"),
     Step("screen changes", step_screen_changes, "windows theme"),
+    # The second player's tab draws its frames too, which makes every step played while it is open slower (a third
+    # slower on a Raspberry Pi): the steps it takes part in come together, and it closes after the last of them.
     Step("second player", step_second_player, "players", wants=("second_user",)),
     Step("players meet", step_players_meet, "players", needs=SECOND),
     Step("chat", step_chat, "chat", needs=SECOND),
@@ -24561,6 +24563,7 @@ STEPS = [
     Step("equipment glows", step_equipment_glows, "equipment effects players", needs=SECOND, option="outfitter"),
     Step("light items", step_light_items, "night equipment players", needs=SECOND, option="outfitter"),
     Step("gender", step_gender, "gender players connection", needs=SECOND, option="gender_npc"),
+    Step("spell on a player", step_spell_on_player, "skills players", needs=SECOND, option="teacher"),
     Step("party answers", step_party_answers, "party"),
     Step("party members", step_party_members, "party chat connection"),
     Step("party on the minimap", step_party_minimap, "party map"),
@@ -24594,7 +24597,6 @@ STEPS = [
     Step("storage fed", step_storage_fed, "storage windows connection", wants=("storage_chest",)),
     Step("skills window", step_skills_window, "skills windows", option="teacher"),
     Step("spells", step_spells, "skills attacking chat items", option="teacher", wants=("summoner",)),
-    Step("spell on a player", step_spell_on_player, "skills players", needs=SECOND, option="teacher"),
     Step("skill failures", step_skill_failures, "skills notices"),
     Step("skill damage", step_skill_damage, "skills attacking effects"),
     Step("keys fight", step_keys_fight, "attacking keys", option="summoner"),
