@@ -5776,8 +5776,8 @@ def step_server_notices(session, args):
 
 
 # A long announcement: two or three lines on a phone held upright, as a script's call to arms may be.
-LONG_ANNOUNCEMENT = ("The king of the pigeons calls his flock: every pigeon of the square comes flying to defend "
-                     "him, so mind your back and keep a potion at hand")
+LONG_ANNOUNCEMENT = ("A storm rolls in over the hills tonight: every guard of the old walls is called to the gate "
+                     "at once, so stay indoors and keep a lantern lit")
 
 
 def step_announcement_place(session, args):
