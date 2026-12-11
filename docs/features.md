@@ -1635,17 +1635,20 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   as it was); one with neither stands, and the attack is over at once. The Mana client turns the attack effect to where the monster faced before the blow and
   faces the victim after it; here the monster faces the victim first, so the effect goes towards it. Mana turns
   it in 8 directions; this client draws 4. `miss-effect-id` (the Ball Lightning's) is read by neither.
-- Distance attacks, which the Mana client does not have: a monster attack of another id than 1 that has
+- Distance attacks, which the Mana client does not have: a monster attack of an id other than 1 and 0 that has
   `min-distance` (a whole number of tiles, 1 or more) is drawn instead of attack 1 for a blow whose attacker
   stands at least that many tiles from the one struck, so that a monster with a blow up close and a throw from
   afar shows each as it is, though the server never says which one a blow was. The distance is the larger of the
   two distances between their tiles, the way tmwAthena measures attack range (`battle_check_range`; `distance`
-  in `mob.cpp`), on the tiles the client has the two beings on when the blow is told (a being walking is on the
-  tile its step started from, so a blow during a walk may be measured one tile off). Of several that fit, the one
+  in `mob.cpp`), as the client sees it when the blow is told: on the tiles it has the two beings on then, not the
+  server's (a being walking is on the tile its step started from, and the local player's walk runs ahead of the
+  server's, so a blow while either walks may be measured one tile off, and drawn as the other attack when it
+  stands right at a `min-distance`; a game keeps its attacks' distances apart by more than a tile). Of several that fit, the one
   with the largest `min-distance` (of two alike, the one written later); none fits, attack 1. A hit and a miss
   alike, and a skill's blow too: the distance attack gives the blow its attack action, missile, attack effect
   and hit effects, with the same defaults as attack 1; the monster's sounds stay its own. One attack per id, the
-  last written, as the Mana client keeps them; one without an id (attack 0) may be one. The Mana client reads
+  last written, as the Mana client keeps them; one without an id is attack 0, which the Mana client never plays,
+  and is never a distance attack, whatever its `min-distance`. The Mana client reads
   the attribute as nothing and keeps drawing attack 1, so data written for both stays right in each:
 
   ```xml

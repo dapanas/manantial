@@ -251,7 +251,8 @@ for an attack action it lacks, whatever its name; `stand` for anything else it l
 when the class is not known yet. `setMonsterData(text)` reads a `<monsters>` file given as text (its `offset`,
 its `<monster>` elements, with all their `<attack>`s) into the client data as a catalog file would, over the
 classes it names, and returns their ids (`null` when the text is no such file); `setMonsterData(null)` puts
-back what those classes had.
+back what those classes had, only where the test's data is still there (a file of the data read since wins),
+and forgets again a class that was not known, so that it is looked for anew.
 The `adding` list's `equipment` is read from the inventory itself. `useLanguage(code)` shows the page in `es` or
 `en` (`null` puts back the one it started in).
 For the keys: each entry of `beings()` says whether it is the `target` and whether the local player is attacking

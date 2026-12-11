@@ -1139,10 +1139,11 @@ attack's.
 _Avoid_: attack type, attack id (except for the attribute), skill, move
 
 **Distance attack**:
-A monster attack whose `min-distance` says how many tiles from the one struck its attacker must stand for a blow
-to be drawn as it (the tile distance: the larger of the two distances, as tmwAthena measures attack range),
-instead of attack 1. Of several that fit, the one with the largest `min-distance`; a hit and a miss alike. The
-Mana client ignores the attribute and never plays it.
+A monster attack of an id other than 1 and 0 whose `min-distance` says how many tiles from the one struck its
+attacker must stand for a blow to be drawn as it (the tile distance: the larger of the two distances, as
+tmwAthena measures attack range, between the tiles the client has the two on when the blow is told), instead of
+attack 1. Of several that fit, the one with the largest `min-distance`, and of two alike the one written later;
+a hit and a miss alike. The Mana client ignores the attribute and never plays it.
 _Avoid_: ranged attack (any attack that fires a missile is one, and a distance attack need not fire any),
 second attack, special attack, alternate attack
 
