@@ -5808,18 +5808,22 @@ function setUpSettings() {
 /** A gesture of two fingers or more (a pinch) over the settings window changes no setting. Its first finger may
  *  land on a control, and a volume's slider takes a single finger where it lands, as a browser's does: once a
  *  second finger is down, what the settings were when the first one landed comes back, and no control of the
- *  window takes anything more until every finger is lifted (and a moment after, for the events of the lifting). */
+ *  window takes anything more until every finger is lifted (and a moment after, for the events of the lifting), the
+ *  page goes away or a mouse or a pen is used. */
 function guardSettingsFromGestures() {
   const names = [...Object.keys(SETTING_INPUTS), ...SETTING_CHOICES.map(([, name]) => name)];
   let gesture = null;            // while fingers are down from one that landed on the settings window: {before, many}
   let releasing = 0;             // a timer: the moment after the fingers of a gesture of several were lifted
   const inWindow = (target) => target instanceof Element && !!target.closest('#settings');
+  const snapshot = () => Object.fromEntries(names.map((name) => [name, settings.get(name)]));
   window.addEventListener('touchstart', (e) => {
     if (e.touches.length === 1) {
       clearTimeout(releasing);
-      gesture = inWindow(e.target) ? { before: Object.fromEntries(names.map((name) => [name, settings.get(name)])), many: false } : null;
+      gesture = inWindow(e.target) ? { before: snapshot(), many: false } : null;
       return;
     }
+    // Fingers that land together come in one touchstart of two or more.
+    if (!gesture && inWindow(e.target)) gesture = { before: snapshot(), many: false };
     if (!gesture || gesture.many) return;
     gesture.many = true;
     for (const name of names) {
@@ -5835,6 +5839,12 @@ function guardSettingsFromGestures() {
   };
   window.addEventListener('touchend', ended, { capture: true, passive: true });
   window.addEventListener('touchcancel', ended, { capture: true, passive: true });
+  // The end of a gesture may never be told (the system took the fingers, the page lost the focus): a gesture
+  // left so blocks nothing once the page goes away or a mouse or a pen is used.
+  const forget = () => { clearTimeout(releasing); gesture = null; };
+  window.addEventListener('blur', forget);
+  document.addEventListener('visibilitychange', forget);
+  window.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch') forget(); }, { capture: true, passive: true });
   for (const kind of ['input', 'change', 'click']) {
     window.addEventListener(kind, (e) => {
       if (!gesture || !gesture.many || !inWindow(e.target)) return;
