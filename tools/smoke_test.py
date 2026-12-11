@@ -595,7 +595,7 @@ def me_ring_offers(session):
 def tap_in_me_ring(session, name):
     """Taps the me ring's button for a control the HUD no longer shows."""
     open_me_ring(session)
-    session.wait(RING_DEAF_S)
+    ring_takes_taps(session)
     offered = [b["does"] for b in ring(session)["buttons"]]
     does = next((d for d in ME_RING_CONTROLS[name] if d in offered), None)
     if does is None:
@@ -618,7 +618,7 @@ def open_window_by_thumb(session, does, window):
     session.until("the thumb button's action to be the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
     session.tap_control("thumb")
     opened = session.until("the me ring from the thumb button", lambda: (lambda r: r["open"] and r)(ring(session)), 3)
-    session.wait(RING_DEAF_S)
+    ring_takes_taps(session)
     offered = [b["does"] for b in opened["buttons"]]
     if does not in offered:
         raise Failure("the me ring offers %r, without %s" % (offered, does))
@@ -673,7 +673,7 @@ def tap_being(session, being_id, opened, what, does=None):
                 tap_point_settled(session, point_of)
             else:
                 open_ring_on(session, kind, being_id, point_of)
-                session.wait(RING_DEAF_S)    # a ring slid inside the screen may have a button under the finger, deaf a moment
+                ring_takes_taps(session)     # a ring slid inside the screen may have a button under the finger, deaf a moment
                 session.tap_control("ringButton:%d" % ring_button(session, does))
         except Failure:
             close_ring(session)
@@ -17098,6 +17098,12 @@ RING_OF = {"monster": ["attack", "look"], "npc": ["talk"], "floorItem": ["pickUp
 
 def ring(session):
     return session.read("ring()")
+
+
+def ring_takes_taps(session):
+    """Waits until the open ring's buttons take taps: one the ring put under the finger that opened it (slid inside
+    the screen) takes none for a moment (ring().deaf); the others take one from the first frame."""
+    session.until("the ring's buttons to take taps", lambda: ring(session).get("deaf") is False, 1, step=0.03)
 
 
 def touch_target(session):
