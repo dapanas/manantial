@@ -1807,8 +1807,9 @@ def creation_refused(session):
 # tmwa's login.cpp, emptied every conn_limit_interval); the client then waits 6 s and tries again by itself. So
 # the test leaves 6 s between the logins it knows of: the ones it asks for, the ones it makes itself through
 # the login server, and those the client makes on its own (a reconnection, a change of character), noted when
-# the test sees them done. Only what is left of those 6 s is waited.
-LOGIN_EVERY = 6.0
+# the test sees them done. Only what is left of those 6 s is waited. A login server that does not pace this
+# address (it is inside its lan_subnet, as the test world's own address is) needs none: --login-every 0.
+LOGIN_EVERY = [6.0]
 last_login = [0.0]
 
 
@@ -1819,7 +1820,7 @@ def login_made():
 
 def login_slot(session):
     """Waits until the login server takes another login from this address."""
-    left = LOGIN_EVERY - (time.time() - last_login[0])
+    left = LOGIN_EVERY[0] - (time.time() - last_login[0])
     if left > 0:
         session.wait(left)
 
@@ -24843,6 +24844,10 @@ def main():
     parser.add_argument("--server", metavar="NAME", help="in that list, the name of this world's server")
     parser.add_argument("--silent-server", metavar="NAME",
                         help="in that list, the name of a server where nothing listens (listed first)")
+    parser.add_argument("--login-every", type=float, default=LOGIN_EVERY[0], metavar="SECONDS",
+                        help="the seconds the test leaves between two logins of its own, for a login server that "
+                        "takes one every 5 s from an address (default %(default)s); 0 where the login server does "
+                        "not pace the test's address (inside its lan_subnet, as in the test world)")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--client-folder", type=Path,
                         help="the client folder the page at --url is served from, whose js/main.js the new version "
@@ -24859,6 +24864,7 @@ def main():
     parser.add_argument("--log", type=Path, metavar="FILE",
                         help="also write the run to this file: when it started, its options, every line, the result")
     args = parser.parse_args()
+    LOGIN_EVERY[0] = max(0.0, args.login_every)
     if args.teacher_texts:
         texts = json.loads(args.teacher_texts.read_text(encoding="utf-8"))
         TEACHER_TEXTS["tabs"].update(texts.pop("tabs", {}))

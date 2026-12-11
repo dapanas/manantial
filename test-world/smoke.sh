@@ -20,6 +20,9 @@
 #   SMOKE_UPDATE_HOST  the update host install.sh --update-host made the login server announce, which the news
 #                    step then requires the client to read; by default SMOKE_SERVERS_URL's game/updates, and
 #                    empty for a login server that announces none (the step then feeds the client one)
+#   SMOKE_LOGIN_EVERY  the seconds the test leaves between two of its logins (smoke_test.py --login-every): 0 by
+#                    default, since install.sh puts the world's address in the login server's lan_subnet, which it
+#                    does not pace; 6 for a login server that bridge reaches from another address
 #   SMOKE_PASSWORD   the password of the three test accounts; without it one is made up on the first run and
 #                    kept outside the repository, in ${XDG_STATE_HOME:-~/.local/state}/manantial/smoke-password.
 #                    The first run creates the accounts.
@@ -86,4 +89,5 @@ several+=(--test-news)
 # The page is served from this repository (test-world/README.md): the new version step may change its files'
 # times of change, and only when the folder is named.
 exec python3 "$HERE/../tools/smoke_test.py" --url "${SMOKE_URL:-http://127.0.0.1:8093/}" \
-  --cdp-port "${SMOKE_CDP_PORT:-9333}" "${world[@]}" "${several[@]}" --client-folder "$HERE/.." --fight "$@"
+  --cdp-port "${SMOKE_CDP_PORT:-9333}" --login-every "${SMOKE_LOGIN_EVERY:-0}" "${world[@]}" "${several[@]}" \
+  --client-folder "$HERE/.." --fight "$@"
