@@ -5145,9 +5145,7 @@ function openRing(target, centreAt = null, tapPoint = null, byKeyboard = false, 
       if (e.detail > 0 && button.dataset.pressed !== '1') return;
       // A ring slid inside the screen may have put a button under the finger that opened it: right after, the
       // other half of a double tap there presses nothing.
-      const at = actionRing.tapPoint, box = button.getBoundingClientRect();
-      if (e.detail > 0 && at && performance.now() - actionRing.openedAt < RING_DEAF_MS
-        && at.x >= box.left && at.x <= box.right && at.y >= box.top && at.y <= box.bottom) return;
+      if (e.detail > 0 && deafRingButton(button)) return;
       pressRing(what);
     });
     return button;
@@ -5259,6 +5257,14 @@ function pressRing(what) {
   else if (what === 'trade') world.trade.request(being);
   else if (what === 'partyInvite') world.party.invite(being);
   else if (what === 'ignore' || what === 'unignore') { if (ignored) setIgnored(being.name, what === 'ignore'); }
+}
+
+/** Whether a ring button lies under the point that opened its ring, soon enough after to press nothing yet. */
+function deafRingButton(button) {
+  const at = actionRing.tapPoint;
+  if (!at || performance.now() - actionRing.openedAt >= RING_DEAF_MS) return false;
+  const box = button.getBoundingClientRect();
+  return at.x >= box.left && at.x <= box.right && at.y >= box.top && at.y <= box.bottom;
 }
 
 /** How a ring button opens, from the style sheet: {duration (ms), from: {opacity, transform}} of its animation, or
@@ -11990,6 +11996,8 @@ window.webClient = {
       centre: actionRing.open ? actionRing.placedAt : null,
       targetPoint: actionRing.open ? actionRing.anchor || ringCentre(actionRing.target) : null,
       readyAtOpen: actionRing.open ? actionRing.readyAtOpen : null, opening: first ? testOpening(first) : null,
+      // Whether a button still takes no tap: one under the point that opened the ring, for RING_DEAF_MS.
+      deaf: actionRing.open && actionRing.buttons.some(deafRingButton),
       searches: actionRing.open ? actionRing.searches : 0,
       // How it was laid out last: whole around its target, slid inside the screen, on an arc, or pushed over it.
       placement: actionRing.open && actionRing.mode === 'ring' ? actionRing.placement ?? null : null,
