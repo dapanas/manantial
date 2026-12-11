@@ -1682,7 +1682,10 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   "Keep fighting", on by default), "Keys over the icons" (see "Key badges") and "Keep whispers on this device"
   (see "Kept whispers"). A setting's choices go onto another row rather than cut a word in two. It
   takes effect at once and is kept in the browser's storage (`js/settings.js`), for whoever uses that browser;
-  where storage is blocked it lasts for the page. The smooth camera, while the person has not touched its
+  where storage is blocked it lasts for the page. A gesture of two fingers or more over the window (a pinch)
+  changes no setting: a volume's slider takes a single finger where it lands, so once a second finger lands the
+  settings come back to what they were when the first one did, and the window's controls take nothing more until
+  every finger is lifted. The smooth camera, while the person has not touched its
   switch, follows the device: off where it asks for reduced motion (`prefers-reduced-motion: reduce`).
 - Turning without walking, on a computer: Alt + an arrow, as in the Mana client; the others see the turn. A phone
   has no control for it (the character faces where it walks).

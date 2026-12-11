@@ -96,6 +96,8 @@ test-world/smoke.sh --group map --log /tmp/map.log
   every step one of them needs: a step the second player takes part in brings the `second player` step with it,
   and a `NOTE` line says so. The second player's tab closes after the last step of the run that it takes part in.
 - `--skip` refuses to leave out a step that another step of the run needs, and `page` and `login`.
+- A login that fails where the login server may have paced it (it said it was busy, or refused while the test
+  leaves no time between logins) says to give `--login-every 6` (`SMOKE_LOGIN_EVERY=6`).
 - `--quick` leaves out the group `slow` (walks timed tile by tile, frame costs and map sweeps, reconnections,
   logins of their own, pages loaded again), with `--group` too, unless `--only` names one of its steps or another
   step of the run needs it; a `NOTE` line names what it left out. It is for trying a change while working on it:
