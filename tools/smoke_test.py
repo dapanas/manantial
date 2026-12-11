@@ -4134,31 +4134,47 @@ def step_pinch(session, args):
                   "with a view range of 40 (simulated)" % (cost_least, least, cost_automatic, cost_most, cost_wide, wide))
     set_zoom_step(session, 0)
 
-    # Over a window: nothing happens to the map, and the page does not zoom. A finger of it may land on a control
-    # of the window, a volume's slider, which takes it as a browser does: what it changed is put back, so that
-    # no later step (nor the next run: the settings are kept in the browser) plays with another volume.
+    # Over a window: nothing happens to the map, the page does not zoom, and no setting changes. The first finger
+    # lands on the effects volume's slider (which takes a single finger where it lands, as a browser's does): a
+    # gesture of two fingers changes no setting. What it changed all the same is put back before failing, so
+    # that no later step (nor the next run: the settings are kept in the browser) plays with another volume.
     kept_settings = settings(session)
     moved = {}
     session.tap_control("settings")
     session.until("the settings window", lambda: window_open(session, "settings"), 4)
     try:
         box = session.read("controlBox('settingsWindow')")
-        inside = {"x": box["x"] + box["width"] / 2, "y": box["y"] + min(box["height"] / 2, 200)}
-        middle = pinch(session, inside, 60, min(box["width"] - 20, 220), middle=lambda: zoom_of(session))
+        session.read("scrollToControl('settingEffects')")
+        slider = session.read("controlBox('settingEffects')")
+        start, end = 60, min(box["width"] - 20, 220)
+        # The first finger a quarter along the slider, far from the volume it holds; the second to its right.
+        first = slider["x"] + slider["width"] / 4
+        inside = {"x": min(first + start / 2, box["x"] + box["width"] - 10 - end / 2), "y": slider["y"] + slider["height"] / 2}
+        inside["x"] = max(inside["x"], box["x"] + 10 + end / 2)
+        middle = pinch(session, inside, start, end, middle=lambda: zoom_of(session))
         session.wait(0.3)
         if middle["gesture"] or zoom_of(session)["shown"] != automatic:
             raise Failure("a pinch over the settings window zoomed the map: %r" % zoom_of(session))
         if zoom_of(session)["pageScale"] != 1:
             raise Failure("a pinch over the settings window zoomed the page: scale %r" % zoom_of(session)["pageScale"])
-    finally:
         moved = {name: (value, settings(session).get(name)) for name, value in kept_settings.items()
                  if settings(session).get(name) != value}
-        for name, (value, _) in moved.items():
-            session.js("window.webClient.setSetting(%s, %s)" % (json.dumps(name), json.dumps(value)))
+        if moved:
+            raise Failure("a pinch over the settings window, its first finger on the effects volume, changed the "
+                          "settings: %s" % ", ".join("%s %r to %r" % (n, a, b) for n, (a, b) in moved.items()))
+        # One finger alone there still moves the volume.
+        session.wait(0.5)
+        session.tap({"x": first, "y": inside["y"]})
+        one = session.until("one finger on the slider to change the effects volume", lambda: (lambda v: v if v !=
+                            kept_settings["effects"] else None)(settings(session).get("effects")), 3)
+    finally:
+        for name, value in kept_settings.items():
+            if settings(session).get(name) != value:
+                session.js("window.webClient.setSetting(%s, %s)" % (json.dumps(name), json.dumps(value)))
         session.tap_control("closeSettings")
         session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
-    result.append("a pinch over a window did nothing%s" % ("" if not moved else " to the map (a finger moved %s, put back)"
-                                                          % ", ".join("%s %r to %r" % (n, a, b) for n, (a, b) in moved.items())))
+    result.append("a pinch over a window, a finger on a volume's slider, changed neither the map nor a setting "
+                  "(one finger alone there set the volume to %r)" % one)
 
     # The browser's own pinch, through its input (its fingers move past the touch slop that the browser's own
     # zoom of the page would not count, so the map may zoom a step more than the scale asked): the map zooms in
