@@ -2756,25 +2756,31 @@ def step_collision_tiles(session, args):
     here = position(session)
     target = min(tiles, key=lambda t: max(abs(t[0] - here[0]), abs(t[1] - here[1])))
     walk_next_to(session, {"x": target[0], "y": target[1]}, reach=3)
-    # A monster that wandered onto the tile takes the tap (an attack) instead of the ground: tapped again once it
-    # has gone, as a player would, and said on a WARN line.
+    # A monster that wanders onto the tile takes the tap (it is attacked, or made the target) instead of the
+    # ground: then the tile is tapped again once it is clear, up to three times, and a WARN line says so. A tap
+    # that brought nobody into it and still did not bring the player there fails at once.
     for attempt in range(3):
         session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
         session.until("the tile %s clear of beings" % (target,), lambda: not any(
             abs(b["x"] - target[0]) <= 1 and 0 <= b["y"] - target[1] <= 2 for b in session.read("beings()")
             if not b["dead"]), 6)
+        press(session, "Shift")                      # no attack under way
+        session.read("pickTouchTarget(null)")        # and no target: what the tap makes of them is its own
         session.tap(session.read("tilePoint(%d, %d)" % target))
         try:
             session.until("the player on %s" % (target,), lambda: position(session) == target
                           and not session.read("player()")["moving"], 5)
         except Failure:
-            press(session, "Shift")      # whatever the tap started on someone
-            clear_windows(session)
-            if attempt == 2:
+            me = session.read("player()")
+            taken = me.get("pendingAction") == "attack" or me.get("attackingId") or touch_target(session)
+            if not taken or attempt == 2:
                 raise
+            press(session, "Shift")
+            session.read("pickTouchTarget(null)")
+            clear_windows(session)
             continue
         if attempt:
-            RETRIED_TAPS.append("the tap on the collision tile %s took %d tries" % (target, attempt + 1))
+            RETRIED_TAPS.append("the tap on the collision tile %s was taken by a being %d time(s)" % (target, attempt))
         break
     session.wait(1.0)                    # a server that refused it would have put the player back by now
     if position(session) != target:
