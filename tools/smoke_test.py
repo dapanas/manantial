@@ -4108,7 +4108,11 @@ def step_pinch(session, args):
                   "with a view range of 40 (simulated)" % (cost_least, least, cost_automatic, cost_most, cost_wide, wide))
     set_zoom_step(session, 0)
 
-    # Over a window: nothing happens to the map, and the page does not zoom.
+    # Over a window: nothing happens to the map, and the page does not zoom. A finger of it may land on a control
+    # of the window, a volume's slider, which takes it as a browser does: what it changed is put back, so that
+    # no later step (nor the next run: the settings are kept in the browser) plays with another volume.
+    kept_settings = settings(session)
+    moved = {}
     session.tap_control("settings")
     session.until("the settings window", lambda: window_open(session, "settings"), 4)
     try:
@@ -4121,9 +4125,14 @@ def step_pinch(session, args):
         if zoom_of(session)["pageScale"] != 1:
             raise Failure("a pinch over the settings window zoomed the page: scale %r" % zoom_of(session)["pageScale"])
     finally:
+        moved = {name: (value, settings(session).get(name)) for name, value in kept_settings.items()
+                 if settings(session).get(name) != value}
+        for name, (value, _) in moved.items():
+            session.js("window.webClient.setSetting(%s, %s)" % (json.dumps(name), json.dumps(value)))
         session.tap_control("closeSettings")
         session.until("the settings window to close", lambda: not window_open(session, "settings"), 3)
-    result.append("a pinch over a window did nothing")
+    result.append("a pinch over a window did nothing%s" % ("" if not moved else " to the map (a finger moved %s, put back)"
+                                                          % ", ".join("%s %r to %r" % (n, a, b) for n, (a, b) in moved.items())))
 
     # The browser's own pinch, through its input (its fingers move past the touch slop that the browser's own
     # zoom of the page would not count, so the map may zoom a step more than the scale asked): the map zooms in
