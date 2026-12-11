@@ -61,8 +61,9 @@ let viewedMap = null;            // while the test API's viewMap draws another m
 // has no end of its own: it is switched off when its being leaves the world.
 const attachedEffects = [];
 const testEffectsStarted = [];    // for the test API: the last effects started on beings, {n, being, file, rotation}
-let testEffectsCount = 0;
-const testAttackOriginals = new Map();   // for the test API: what setMonsterAttack changed, as the data had it         // how many were started: the n of the next one
+let testEffectsCount = 0;         // how many were started: the n of the next one
+const testAttackOriginals = new Map();   // for the test API: what setMonsterAttack changed, as the data had it
+const testMonsterOriginals = new Map();  // for the test API: the classes setMonsterData wrote over, as they were (or null)
 const testSpriteOrders = new Map();       // for the test API: the sprites of the monster classes setMonsterSpriteOrder changed
 let canvas = null;
 let ctx = null;
@@ -2511,8 +2512,9 @@ function playSoundAt(files, being) {
 }
 
 const testBlows = [];             // for the test API: the last blows told
-function onBlow(attacker, struck, damage) {
-  testBlows.push({ from: attacker ? attacker.id : null, to: struck.id, damage });
+function onBlow(attacker, struck, damage, drawn = null) {
+  testBlows.push({ from: attacker ? attacker.id : null, to: struck.id, damage, attack: drawn?.attack ?? null,
+    distance: drawn?.distance ?? null });
   if (testBlows.length > 16) testBlows.shift();
   if (attacker && attacker.type === 'player') {
     const weapon = attacker.look.weapon ? data.item(attacker.look.weapon).sounds : null;
@@ -10658,7 +10660,9 @@ window.webClient = {
       x: Math.round(m.missile.x), y: Math.round(m.missile.y), z: Math.round(m.missile.z),
       frame: m.missile.rotationFrame() })),
     arrived: missilesArrived, lost: missilesLost, fired: missilesFired.slice() }),
-  /** The last blows the client was told of (up to 16): who struck (null when unknown), whom, and the damage. */
+  /** The last blows the client was told of (up to 16): who struck (null when unknown), whom, and the damage; of
+   *  a monster's, also the id of the monster attack it was drawn as (`attack`: 1, or a distance attack's) and the
+   *  tiles between the two (`distance`); both null for another's. */
   blows: () => testBlows.slice(),
   /** The local player's status icons by the player card, in order: the effect's id and name, and whether its
    *  sprite is drawn (its pixels are not blank). */
@@ -10677,6 +10681,26 @@ window.webClient = {
       monster.attack[name] = value === null ? testAttackOriginals.get(key) : value;
     }
     return true;
+  },
+  /** Reads a <monsters> file given as text (its offset, its <monster> elements) into the client data as if a
+   *  catalog file said it, over the classes it names; returns their ids, or null when it is no such file. null
+   *  puts back what each class written over had. */
+  setMonsterData: (text) => {
+    if (text === null) {
+      for (const [id, own] of testMonsterOriginals) {
+        if (own) data.monsters.set(id, own); else data.monsters.delete(id);
+      }
+      testMonsterOriginals.clear();
+      return [];
+    }
+    const root = new DOMParser().parseFromString(String(text), 'application/xml').documentElement;
+    if (!root || root.tagName !== 'monsters') return null;
+    const offset = parseInt(root.getAttribute('offset') || '0', 10) || 0;
+    const ids = [...root.children].filter((n) => n.tagName === 'monster')
+      .map((n) => parseInt(n.getAttribute('id'), 10) + offset).filter(Number.isInteger);
+    for (const id of ids) if (!testMonsterOriginals.has(id)) testMonsterOriginals.set(id, data.monsters.get(id) || null);
+    data._readCatalog(root, offset);
+    return ids;
   },
   setMonsterSpriteOrder: (species, order) => {
     const monster = data.monster(species);

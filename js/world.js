@@ -165,6 +165,13 @@ export const TYPED_KINDS = new Set(['player', 'local', 'whisper', 'whisperSent',
  *  tab of a player, 'whisper:' and its name in lower case (names are compared without regard to case). */
 export function whisperTab(name) { return `whisper:${String(name).toLowerCase()}`; }
 
+/** The tiles between two beings as tmwAthena measures attack range (the larger of the two distances, the steps of
+ *  a walk across open ground), on the tiles the client has them on; null when either is unknown. */
+function tileDistance(a, b) {
+  if (!a || !b) return null;
+  return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+}
+
 function direction(dx, dy, current) {
   if (dy > 0 && dx === 0) return 'down';
   if (dy < 0 && dx === 0) return 'up';
@@ -1013,10 +1020,17 @@ export class World {
 
   /** What a being's blow carries: {missile, hitEffect, criticalHitEffect}; a player's from the weapon it wears,
    *  a monster's from its attack in the data, which also has its action and its attack effect (being.cpp,
-   *  handleAttack, setAction and takeDamage). */
-  _attackOf(attacker) {
+   *  handleAttack, setAction and takeDamage). A monster's is attack 1, as in the Mana client, unless it has a
+   *  distance attack whose min-distance fits the tiles between it and the one struck: then the one with the
+   *  largest. */
+  _attackOf(attacker, struck = null) {
     if (attacker && attacker.type === 'player' && attacker.look.weapon) return this.data.item(attacker.look.weapon);
-    if (attacker && attacker.type === 'monster') return this.data.monster(attacker.species)?.attack || {};
+    if (attacker && attacker.type === 'monster') {
+      const monster = this.data.monster(attacker.species);
+      const distance = tileDistance(attacker, struck);
+      return (distance !== null && monster?.distanceAttacks?.find((a) => distance >= a.minDistance))
+        || monster?.attack || {};
+    }
     return {};
   }
 
@@ -2160,10 +2174,12 @@ export class World {
   /** A blow told (an attack's, or a skill's): the attacker's attack and missile, the hit effect, the damage over
    *  the one struck. type: the server's DamageType. */
   _blowTold(attacker, struck, damage, type) {
+    // The weapon's, or the monster attack this blow is drawn as (attack 1, or a distance attack that fits it).
+    const attack = this._attackOf(attacker, struck);
     if (attacker && struck && attacker.sprite) {
       attacker.dir = direction(struck.x - attacker.x, struck.y - attacker.y, attacker.dir);
       // Its attack action (being.cpp, setAction): the weapon's, a monster attack's, or the plain attack.
-      const action = attacker.type === 'monster' ? this._attackOf(attacker).action
+      const action = attacker.type === 'monster' ? attack.action
         : this.data.item(attacker.look.weapon).attackAction;
       attacker.playAttack(action || 'attack');
     }
@@ -2171,7 +2187,7 @@ export class World {
     // down 0 degrees, left 90, up 180, right 270). The Mana client turns it first and faces the victim after
     // (handleAttack); here it faces the victim first, so a monster that turns to strike breathes towards it.
     if (attacker && attacker.type === 'monster') {
-      const effect = this._attackOf(attacker).effect;
+      const effect = attack.effect;
       if (effect !== null && effect !== undefined) {
         this.events.effect(attacker, effect, true, ATTACK_EFFECT_ROTATION[attacker.dir] ?? 0);
       }
@@ -2179,7 +2195,7 @@ export class World {
     // A ranged attack's missile, on a hit or a miss alike (being.cpp, handleAttack): a player's from its weapon,
     // a monster's from its attack in the data.
     if (attacker && struck) {
-      const missile = this._attackOf(attacker).missile;
+      const missile = attack.missile;
       if (missile) this.events.missile(attacker, struck, missile);
     }
     if (struck) {
@@ -2196,11 +2212,11 @@ export class World {
       // The hit effect plays as the blow lands, as the Mana client times it (takeDamage, at the blow), also
       // when a missile is still on its way: the attacker's weapon's or attack's, or else 26 and 28.
       if (damage > 0) {
-        const attack = this._attackOf(attacker);
         this.events.effect(struck, type === CRITICAL ? attack.criticalHitEffect ?? EFFECT_CRITICAL
           : attack.hitEffect ?? EFFECT_HIT, true);
       }
-      this.events.blow(attacker || null, struck, damage);
+      this.events.blow(attacker || null, struck, damage, attacker && attacker.type === 'monster'
+        ? { attack: attack.id ?? 1, distance: tileDistance(attacker, struck) } : null);
       const kind = damageKind(type, damage, attacker === this.localPlayer, struck.type === 'monster');
       this.floatingTexts.push({
         x: struck.px, y: struck.py - 40, age: 0, kind,

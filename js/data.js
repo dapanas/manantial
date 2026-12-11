@@ -70,6 +70,23 @@ const NO_DATA = { description: '', type: '', icon: null, sprites: null, attackAc
   sounds: {}, replacements: [], missile: null, hitEffect: null, criticalHitEffect: null, particles: [] };
 
 /** An effect number of the data, or null when there is none (the Mana client then uses paths.xml's). */
+/** What a monster's <attack> says of its blows (none: the plain attack, with the default hit effects). */
+function readAttack(node) {
+  return {
+    action: node?.getAttribute('action') || 'attack',
+    missile: node?.getAttribute('missile-particle') || null,
+    effect: effectNumber(node?.getAttribute('effect-id')),
+    hitEffect: effectNumber(node?.getAttribute('hit-effect-id')),
+    criticalHitEffect: effectNumber(node?.getAttribute('critical-hit-effect-id')),
+  };
+}
+
+/** An attack's min-distance, in tiles: a whole number from 1, or null (none, or not one). */
+function minDistance(node) {
+  const text = (node.getAttribute('min-distance') || '').trim();
+  return /^\d+$/.test(text) && parseInt(text, 10) >= 1 ? parseInt(text, 10) : null;
+}
+
 function effectNumber(value) {
   const n = typeof value === 'number' ? value : parseInt(value ?? '', 10);
   return Number.isInteger(n) && n >= 0 ? n : null;
@@ -127,7 +144,9 @@ export class GameData {
     this.filesRead = new Set();  // every catalog file read or set aside: none is read twice, whatever includes it
     this.monsterOffset = DEFAULT_MONSTER_OFFSET;   // of the last <monsters offset> read at the start
     // class -> {name, sprites, sounds: {hit, miss, hurt, die: [file…]}, attack: {action, missile, effect,
-    // hitEffect, criticalHitEffect}} (its <attack id="1">, the one the Mana client plays for tmwAthena's blows)
+    // hitEffect, criticalHitEffect} (its <attack id="1">, the one the Mana client plays for tmwAthena's blows),
+    // distanceAttacks: [the same, with id and minDistance…] (the others with min-distance), largest minDistance
+    // first, the one written later first of two alike}
     this.monsters = new Map();
     this.quests = new Map();     // variable id -> {id, states, markers} (quest log)
     this.effects = new Map();    // effect number -> particle file (effects.xml)
@@ -245,14 +264,18 @@ export class GameData {
         if (kept?.has(id + offset)) continue;
         // tmwAthena never says which attack a blow is: the Mana client plays attack 1 (being.cpp handleAttack), the
         // last <attack> of that id (monsterdb.cpp keeps them by id; one without an id is attack 0, never played).
-        const attack = [...node.children].filter((n) => n.tagName === 'attack'
-          && parseInt(n.getAttribute('id') || '0', 10) === 1).pop();
-        this.monsters.set(id + offset, { name: node.getAttribute('name'), sprites, sounds: readSounds(node), attack: {
-          action: attack?.getAttribute('action') || 'attack',
-          missile: attack?.getAttribute('missile-particle') || null,
-          effect: effectNumber(attack?.getAttribute('effect-id')),
-          hitEffect: effectNumber(attack?.getAttribute('hit-effect-id')),
-          criticalHitEffect: effectNumber(attack?.getAttribute('critical-hit-effect-id')) } });
+        // An attack of another id with min-distance is a distance attack, drawn instead when the attacker stands
+        // that far (World._attackOf); the Mana client ignores the attribute.
+        const attacks = [...node.children].filter((n) => n.tagName === 'attack');
+        const byId = new Map(attacks.map((n) => [parseInt(n.getAttribute('id') || '0', 10) || 0, n]));
+        // Largest min-distance first; of two alike, the one written later.
+        const distanceAttacks = [...byId].filter(([attackId]) => attackId !== 1)
+          .map(([attackId, n]) => ({ ...readAttack(n), id: attackId, minDistance: minDistance(n), at: attacks.indexOf(n) }))
+          .filter((a) => a.minDistance !== null)
+          .sort((a, b) => b.minDistance - a.minDistance || b.at - a.at)
+          .map(({ at, ...a }) => a);
+        this.monsters.set(id + offset, { name: node.getAttribute('name'), sprites, sounds: readSounds(node),
+          attack: readAttack(byId.get(1)), distanceAttacks });
       } else if (node.tagName === 'item') {
         // Fallback in case there is no index: the items written in the file itself (the game's own).
         const image = node.getAttribute('image');
