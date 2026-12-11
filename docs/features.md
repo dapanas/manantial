@@ -1619,7 +1619,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
 - Monster attacks, as the Mana client (`resources/monsterdb.cpp` reads each `<attack>` of a monster; `being.cpp`
   `handleAttack`, `setAction` and `takeDamage` play it): tmwAthena's blow (`SMSG_BEING_ACTION`, and a skill's
   `SMSG_SKILL_DAMAGE`) never says which attack it was, so every blow is attack 1, the last `<attack id="1">` of
-  the monster; an attack of another id and one without an id (attack 0) are never played (the base data's 51
+  the monster, but for a distance attack (below); an attack of another id and one without an id (attack 0) are
+  otherwise never played (the base data's 51
   attacks are all attack 1). Attack 1 gives the attack action its sprites play
   (`action`, else `attack`: in the base data `attack_bow` for the V0id Soldier, Koyntety and the Enchanter, drawn
   with a player's sprites, and `attack_2hand` for Flashmob; Mister Prickel's sprite has an `attack_distance` its
@@ -1634,9 +1635,29 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   as it was); one with neither stands, and the attack is over at once. The Mana client turns the attack effect to where the monster faced before the blow and
   faces the victim after it; here the monster faces the victim first, so the effect goes towards it. Mana turns
   it in 8 directions; this client draws 4. `miss-effect-id` (the Ball Lightning's) is read by neither.
-  A game whose monster has two attacks (a peck and a throw) shows only the one its attack 1 names: the server
-  cannot tell them apart. For both, it makes two monster classes, each with its own attack 1, and lets its
-  scripts put one or the other in the fight.
+- Distance attacks, which the Mana client does not have: a monster attack of another id than 1 that has
+  `min-distance` (a whole number of tiles, 1 or more) is drawn instead of attack 1 for a blow whose attacker
+  stands at least that many tiles from the one struck, so that a monster with a blow up close and a throw from
+  afar shows each as it is, though the server never says which one a blow was. The distance is the larger of the
+  two distances between their tiles, the way tmwAthena measures attack range (`battle_check_range`; `distance`
+  in `mob.cpp`), on the tiles the client has the two beings on when the blow is told (a being walking is on the
+  tile its step started from, so a blow during a walk may be measured one tile off). Of several that fit, the one
+  with the largest `min-distance` (of two alike, the one written later); none fits, attack 1. A hit and a miss
+  alike, and a skill's blow too: the distance attack gives the blow its attack action, missile, attack effect
+  and hit effects, with the same defaults as attack 1; the monster's sounds stay its own. One attack per id, the
+  last written, as the Mana client keeps them; one without an id (attack 0) may be one. The Mana client reads
+  the attribute as nothing and keeps drawing attack 1, so data written for both stays right in each:
+
+  ```xml
+  <monster id="1200" name="Thrower">
+      <sprite>monsters/thrower.xml</sprite>
+      <attack id="1" action="attack"/>
+      <attack id="2" min-distance="2" action="attack_throw" missile-particle="graphics/particles/stone.particle.xml" hit-effect-id="30"/>
+  </monster>
+  ```
+
+  A monster whose attacks are told apart by something else than distance still needs two monster classes,
+  each with its own attack 1, which the game's scripts put in the fight in turn.
 - Status effects, as the Mana client (`beinghandler.cpp` `applyStatusEffects`, `resources/statuseffectdb.cpp`,
   `gui/ministatuswindow.cpp`), from the data's `status-effects.xml` (read through `settings.xml`; 34 effects in
   the base). They come from `SMSG_BEING_STATUS_CHANGE` (an effect by number starting or ending) and from the

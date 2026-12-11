@@ -248,7 +248,10 @@ asked of that sprite (`stand`, `walk`, an attack action…), and `actionShown`, 
 for an attack action it lacks, whatever its name; `stand` for anything else it lacks).
 `setMonsterAttack(species, changes)` changes what a monster class's attack 1 says (`action`, `missile`,
 `effect`, `hitEffect`, `criticalHitEffect`) as if its data said so, `null` putting back the data's own; `false`
-when the class is not known yet.
+when the class is not known yet. `setMonsterData(text)` reads a `<monsters>` file given as text (its `offset`,
+its `<monster>` elements, with all their `<attack>`s) into the client data as a catalog file would, over the
+classes it names, and returns their ids (`null` when the text is no such file); `setMonsterData(null)` puts
+back what those classes had.
 The `adding` list's `equipment` is read from the inventory itself. `useLanguage(code)` shows the page in `es` or
 `en` (`null` puts back the one it started in).
 For the keys: each entry of `beings()` says whether it is the `target` and whether the local player is attacking
@@ -442,7 +445,9 @@ skill with a spell) and `spellShortcut` (the button that takes a spell shortcut 
 data kept in that folder of the data, read as entering a game with it would (one without `skills.xml` gives the
 fallback), in place of the game's; `null` gives back the game's. `shortcuts()` gives a spell shortcut as `{spell, skill, name}`.
 `player()` carries `jobLevel`, `jobExperience`, `nextJobExperience`, `skillPoints` and `attackRange`. `missiles()` also gives the last 16 missiles `fired` (`from`, `to`, `file`), and `blows()`
-the last 16 blows the client was told of (`from`, or `null`; `to`; `damage`).
+the last 16 blows the client was told of (`from`, or `null`; `to`; `damage`; and for a monster's, `attack`, the
+id of the monster attack it was drawn as, 1 or a distance attack's, and `distance`, the tiles between the two;
+both `null` for another's).
 
 For the client version: `version()` gives the version the page was served with (`own`, `null` without one), the
 one the last version check was answered with (`served`), how many answers came (`checks`) and whether the new
