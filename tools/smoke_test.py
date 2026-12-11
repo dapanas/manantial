@@ -24366,7 +24366,9 @@ def step_night_cost(session, args):
     def measure(label, time_of_day, value):
         set_clock(session, time_of_day)
         mask(value)
-        session.wait(3.0)                # the weather eases in over 2.5 s
+        # The weather eases in over 2.5 s: measured once it is all there (the same weather as before is at once).
+        session.until("the weather of mask %d eased in" % value, lambda: (lambda w: w["wanted"] and all(
+            abs(w[kind] - w["wanted"][kind]) < 1e-6 for kind in ("rain", "fog")))(weather_of(session)), 6)
         runs = []
         for _ in range(3):
             frame = frame_cost(session, 1.2)[0]
