@@ -24448,6 +24448,8 @@ GROUPS = {
     "servers": "the server list: one server, several, server checks, the pass-through, the game world choice",
     "version": "the client version: versioned addresses, the version check, the login screen reloading itself, the new version card",
     "night": "the night by the game clock, the minimap at night, indoor maps, map lights, light items, the weather by the map's mask, the address's overrides, their settings and their cost",
+    "slow": "steps that take long and that few changes touch (walks timed tile by tile, frame costs and map sweeps, "
+            "reconnections, logins of their own and pages loaded again): --quick leaves them out, a full run keeps them",
 }
 
 SECOND = ("second player",)        # for the steps the second player takes part in
@@ -24458,7 +24460,7 @@ STEPS = [
     Step("login", step_login, "core"),
     Step("walk by touch", step_touch_walk, "walking"),
     Step("walk by keyboard", step_keyboard_walk, "walking keys"),
-    Step("keys release", step_keys_release, "walking keys"),
+    Step("keys release", step_keys_release, "walking keys slow"),
     Step("windows", step_windows, "windows"),
     Step("sit", step_sit, "walking"),
     Step("title bars", step_title_bars, "windows items storage", wants=("shopkeeper", "storage_chest")),
@@ -24481,19 +24483,19 @@ STEPS = [
     Step("enlarged minimap", step_enlarged_minimap, "map windows"),
     Step("covered beings", step_covered_beings, "map beings"),
     Step("viewed map", step_viewed_map, "map connection"),
-    Step("map memory", step_map_memory, "map"),
+    Step("map memory", step_map_memory, "map slow"),
     Step("ambient layers", step_ambient_layers, "map"),
     Step("night", step_night, "night map windows"),
     Step("map lights", step_map_lights, "night map"),
     Step("weather", step_weather, "night map"),
     Step("night and weather in the address", step_sky_address, "night"),
-    Step("night cost", step_night_cost, "night map"),
+    Step("night cost", step_night_cost, "night map slow"),
     Step("fighting between players", step_player_fight, "attacking"),
     Step("map change", step_map_change, "map", wants=("portal", "portal_back")),
     Step("map loading", step_map_loading, "map"),
     Step("portal prefetch", step_portal_prefetch, "map", wants=("portal",)),
     Step("kept layers", step_kept_layers, "map"),
-    Step("kept map races", step_kept_map_races, "map"),
+    Step("kept map races", step_kept_map_races, "map slow"),
     Step("catalog includes", step_catalog_includes, "beings map"),
     Step("administrator name", step_administrator_name, "beings"),
     Step("name overlap", step_name_overlap, "beings"),
@@ -24523,13 +24525,13 @@ STEPS = [
     Step("own updates", step_own_updates, "gender beings"),
     Step("stall", step_stall, "walking"),
     Step("server's path", step_server_path, "walking"),
-    Step("no way", step_no_way, "walking"),
+    Step("no way", step_no_way, "walking slow"),
     Step("collision tiles", step_collision_tiles, "walking map"),
     Step("smooth camera", step_smooth_camera, "walking map windows"),
     Step("pinch", step_pinch, "map walking windows"),
     Step("zoom keys", step_zoom_keys, "map keys windows"),
     Step("zoom setting", step_zoom_setting, "map windows"),
-    Step("view range from the game file", step_game_view_range, "map"),
+    Step("view range from the game file", step_game_view_range, "map slow"),
     Step("camera shake", step_camera_shake, "map effects"),
     Step("death", step_death, "windows chat party items connection"),
     Step("hud bars", step_hud_bars, "windows party connection"),
@@ -24611,17 +24613,17 @@ STEPS = [
     Step("settings", step_settings, "windows sound"),
     Step("license notice", step_license, "windows"),
     Step("install card", step_install_card, "account windows"),
-    Step("connection lost", step_connection_lost, "connection", wants=("shopkeeper",)),
-    Step("cancelled login", step_cancelled_login, "connection account", wants=("second_user",), apart=True),
-    Step("held connections", step_held_connections, "connection account", wants=("second_user",), apart=True),
-    Step("news", step_news, "news account connection", wants=("second_user", "servers_url", "update_host"), apart=True),
+    Step("connection lost", step_connection_lost, "connection slow", wants=("shopkeeper",)),
+    Step("cancelled login", step_cancelled_login, "connection account slow", wants=("second_user",), apart=True),
+    Step("held connections", step_held_connections, "connection account slow", wants=("second_user",), apart=True),
+    Step("news", step_news, "news account connection slow", wants=("second_user", "servers_url", "update_host"), apart=True),
     Step("one server", step_one_server, "servers account"),
     Step("server list", step_server_list, "servers account connection", wants=("servers_url", "second_user"),
          apart=True),
     Step("game worlds", step_game_worlds, "servers account connection", wants=("second_user",), apart=True),
-    Step("password change", step_password_change, "account connection"),
+    Step("password change", step_password_change, "account connection slow"),
     Step("data version", step_data_version, "version"),
-    Step("new version", step_new_version, "version account", wants=("client_folder", "creation_user")),
+    Step("new version", step_new_version, "version account slow", wants=("client_folder", "creation_user")),
     Step("health", step_health, "core"),
 ]
 
@@ -24647,11 +24649,12 @@ class Refused(Exception):
     """The steps asked for cannot be run as asked."""
 
 
-def choose_steps(steps, only, groups, skip):
+def choose_steps(steps, only, groups, skip, quick=False):
     """The steps to run, in their order, out of `steps` (the ones this run's options allow): those named by
     --only and those of the groups of --group (every one when neither is given), the steps of the group core,
-    and every step one of them needs; less those of --skip. Returns them with what there is to tell: the steps
-    that were added because another needs them."""
+    and every step one of them needs; less those of --skip, and with quick (--quick) less those of the group
+    slow that --only does not name (unless --group slow is given, or another step needs them). Returns them
+    with what there is to tell: the steps that were added because another needs them."""
     known = {step.name for step in STEPS}
     here = {step.name: step for step in steps}
     for name in only + skip:
@@ -24672,6 +24675,10 @@ def choose_steps(steps, only, groups, skip):
     else:
         chosen = set(here)
     chosen = (chosen | set(ALWAYS) & set(here)) - set(skip)
+    quickly = set()
+    if quick and "slow" not in groups:
+        quickly = {step.name for step in steps if "slow" in step.groups and step.name not in only} & chosen
+        chosen -= quickly
     added = {}
     for step in reversed(steps):           # a need comes before what needs it: one pass from the end finds all
         if step.name in chosen:
@@ -24687,6 +24694,9 @@ def choose_steps(steps, only, groups, skip):
                 name, ", ".join(by), "s" if len(by) == 1 else "", "it" if len(by) == 1 else "them"))
     notes = ["%s runs too: %s need%s it" % (name, ", ".join(by), "s" if len(by) == 1 else "")
              for name, by in reversed(list(added.items()))]
+    left = [step.name for step in steps if step.name in quickly - chosen]
+    if left:
+        notes.append("--quick leaves out the group slow: %s" % ", ".join(left))
     return [step for step in steps if step.name in chosen], notes
 
 
@@ -24869,6 +24879,9 @@ def main():
                         "be repeated, and added to --only")
     parser.add_argument("--skip", action="append", default=[], metavar="STEP",
                         help="leave this step out; may be repeated")
+    parser.add_argument("--quick", action="store_true",
+                        help="leave out the steps of the group slow (long, and seldom touched by a change), unless "
+                        "--only names them or another step of the run needs them; a full run keeps them")
     parser.add_argument("--list", action="store_true",
                         help="print the steps with their groups and what each needs, and the groups; runs nothing")
     parser.add_argument("--log", type=Path, metavar="FILE",
@@ -24906,7 +24919,7 @@ def main():
         return 1
     try:
         steps, notes = choose_steps([step for step in STEPS if not step.option or getattr(args, step.option)],
-                                    args.only, args.group, args.skip)
+                                    args.only, args.group, args.skip, args.quick)
     except Refused as refusal:
         print("FAIL: %s" % refusal)
         return 2
