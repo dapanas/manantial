@@ -14796,7 +14796,11 @@ def step_monster_distance_attacks(session, args):
         """Puts the Maggot dx tiles right of the player, feeds its blow, and returns what was drawn: {attack, distance,
         action, missile (its file, or None), hit (the hit effect files started on the player)}."""
         put(dx)
-        fired = session.read("missiles()")["fired"]
+        shot = session.read("missiles()")
+        # How many missiles were started: the last fired keep 16, which a volley of another step may have filled
+        # with ones that read the same.
+        started_missiles = lambda m: m["arrived"] + m["lost"] + len(m["flying"])
+        before_missiles = started_missiles(shot)
         before = count()
         feed(session, "SMSG_BEING_ACTION", {"src id": FAKE_MONSTER, "dst id": me["id"], "damage": damage,
                                             "damage type": 0})
@@ -14805,8 +14809,9 @@ def step_monster_distance_attacks(session, args):
         playing = session.until("the Maggot's attack", lambda: (fake() or {}).get("action") != "stand" and fake(),
                                 2, step=0.03)
         session.wait(0.3)                  # a missile starts once its file is there
-        now = session.read("missiles()")["fired"]
-        missile = now[-1]["file"] if now != fired and now[-1]["from"] == FAKE_MONSTER else None
+        now = session.read("missiles()")
+        missile = (now["fired"][-1]["file"] if started_missiles(now) > before_missiles
+                   and now["fired"][-1]["from"] == FAKE_MONSTER else None)
         hits = [e["file"] for e in started() if e["n"] >= before and e["being"] == me["id"]]
         session.until("the Maggot back to standing", lambda: (fake() or {}).get("action") == "stand", 3)
         session.until("its missile to end", lambda: not any(m["from"] == FAKE_MONSTER
