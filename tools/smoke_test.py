@@ -27,7 +27,8 @@ Usage:
                 [--second-user USER [--second-character NAME]]
                 [--creation-user USER [--creation-character NAME]] [--screenshots DIR]
                 [--servers-url URL --server NAME --silent-server NAME]
-                [--only STEP]... [--group NAME]... [--skip STEP]... [--log FILE]
+                [--only STEP]... [--group NAME]... [--skip STEP]... [--quick] [--log FILE]
+                [--login-every SECONDS]
   smoke_test.py --list
   The password is read from the SMOKE_PASSWORD environment variable, never from the command line. The
   password change step changes that account's password and changes it back; if it fails in between it tries to
@@ -61,6 +62,14 @@ Usage:
                       step the second player takes part in): a NOTE line names what was added. A step that
                       another one of the run needs cannot be skipped, nor can page and login. The second
                       player's tab closes after the last step of the run that it takes part in.
+  --quick             leave out the steps of the group slow (long, and touched by few changes: walks timed tile by
+                      tile, frame costs and map sweeps, reconnections, logins of their own, pages loaded again),
+                      unless --only names one or another step of the run needs it; a NOTE line names them. A full
+                      run keeps them
+  --login-every SECONDS
+                      how long the test leaves between two logins of its own (default 6): tmwAthena's login server
+                      takes one login every 5 s from an address outside its lan_subnet (conn_limit_enable). 0 where
+                      the test's address is inside it, as test-world/smoke.sh has it
   --log FILE          also write the run to FILE (written anew): the address, when it started, its options
                       (never a password: they are not options), the steps chosen, every line said, when it ended
   --fight [X,Y]       attack the nearest monster until it loses health, then pick up anything it drops;
@@ -144,12 +153,12 @@ Usage:
 
 One run at a time: a run locks the browser (its DevTools port) and the world (its login server) through two
 files in the system's temporary folder, and a second run against either says so and ends at once (status 2).
-The locks go with the process, however it ends. A full run against the test world takes about 15
-minutes on a Raspberry Pi 5; each line says how many seconds its step took.
+The locks go with the process, however it ends. A full run against the test world takes about 39
+minutes on a Raspberry Pi 5, and about 30 with --quick; each line says how many seconds its step took.
 
 The waits: a step waits for what it can observe (a window open, the player standing still, the server's answer)
 and polls it ten times a second. What is left as seconds is there for a reason: a pace the server enforces and
-answers with silence (one login every 5 s per address, a trade request, a party creation or a party invitation
+answers with silence (one login every 5 s per address, --login-every, a trade request, a party creation or a party invitation
 every 2 s, sit or stand and an emote every
 second, @pvp every 5 s, a click on an NPC every 500 ms, a chat line every 300 ms, and its ban for many chat lines
 in a row), the proof that something does not happen (nothing walks, opens or is sent for a while), a time the

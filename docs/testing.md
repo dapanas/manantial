@@ -57,11 +57,28 @@ step needs nothing more: the test world has one char server, so the step feeds t
 What it supposes, and the commands to start the three servers, the bridge and the file server, are in
 [`test-world/README.md`](../test-world/README.md).
 
-The full test takes about 15 minutes on a Raspberry Pi 5 (109 steps against the test world). It waits
-for what it can observe; the seconds it still counts are a pace the server enforces without a word (one login
-every 5 s per address, a trade request, a party creation or a party invitation every 2 s, a chat line, a click on an NPC, sitting, an emote, `@pvp`), the
+The full test takes about 39 minutes on a Raspberry Pi 5 (166 steps against the test world), and about 30
+with `--quick`. It waits for what it can observe; the seconds it still counts are a pace the server enforces
+without a word (one login every 5 s per address, a trade request, a party creation or a party invitation every 2 s, a chat line, a click on an NPC, sitting, an emote, `@pvp`), the
 proof that something does not happen, a time the client itself takes, or the measure of a frame's cost. The
 docstring of `tools/smoke_test.py` has the list.
+
+The login server's pace holds only for an address outside its `lan_subnet` (tmwAthena's `conn_limit_enable`):
+`install.sh` makes the world's own address its `lan_subnet`, so `test-world/smoke.sh` gives the test
+`--login-every 0` and it leaves no time between its logins. Against a login server that paces the test's
+address, `SMOKE_LOGIN_EVERY=6` (the test's own default, `--login-every`) puts the 6 s back.
+
+### Where the time goes
+
+Measured on a Raspberry Pi 5 over a whole run (each `PASS` line says its step's seconds): about two fifths is
+fixed waits (frame costs measured over a second or two, a finger held for a hold, the moments a control or a
+ring takes no tap, the server's paces, the proof that nothing happens), under a third waits on what the test
+observes (walks, reconnections, the client's own timers: an announcement's time on screen, the 6 s the client
+leaves between two logins of a password change), and the rest the page's own work driven through DevTools
+(map sweeps, frames, layouts). The page draws its frames all the time, and a second tab drawing too makes every
+step a third slower or more on a Pi: the steps the second player takes part in come together, so that its tab closes
+before the steps of one player. A step that waits a fixed moment for something the test API can tell waits on
+that instead (a ring's buttons taking taps: `ring().deaf`).
 
 ### Running a part of it
 
@@ -71,6 +88,7 @@ test-world/smoke.sh --group chat                  # the steps of a group
 test-world/smoke.sh --group trade --group items   # of several
 test-world/smoke.sh --only whisper --only sit     # steps by name
 test-world/smoke.sh --skip "password change"      # everything but one step
+test-world/smoke.sh --quick                       # everything but the group slow
 test-world/smoke.sh --group map --log /tmp/map.log
 ```
 
@@ -78,6 +96,10 @@ test-world/smoke.sh --group map --log /tmp/map.log
   every step one of them needs: a step the second player takes part in brings the `second player` step with it,
   and a `NOTE` line says so. The second player's tab closes after the last step of the run that it takes part in.
 - `--skip` refuses to leave out a step that another step of the run needs, and `page` and `login`.
+- `--quick` leaves out the group `slow` (walks timed tile by tile, frame costs and map sweeps, reconnections,
+  logins of their own, pages loaded again), with `--group` too, unless `--only` names one of its steps or another
+  step of the run needs it; a `NOTE` line names what it left out. It is for trying a change while working on it:
+  a change is handed over after a full run, which keeps them.
 - A step belongs to one or more groups:
 
 | Group | What it covers | Run it after changing |
@@ -109,6 +131,7 @@ test-world/smoke.sh --group map --log /tmp/map.log
 | `news` | The news notice at a login (new, read already, changed), the link question, reading it again from the settings and the character selection, news files that fail (not there, without end, another kind of file, never coming, markup), the update host's `news.txt` from another origin, a reconnection, the three screens | `js/news.js`, the news notice, the login's steps in `js/session.js`, links in `js/text-codes.js`, `serve.py`'s headers |
 | `servers` | One server, the server list and its server checks, the pass-through, the game world choice | `/config.json`'s reading, the server choice, `serve.py`'s server list, the login's choice of a game world |
 | `night` | The night by the game clock (its time zone, dusk, dawn and twilights; the minimap and the enlarged minimap; an indoor map; its setting), map lights and their flicker on the lamp field, light items on both players, the weather by the map's weather bits (fed, as a server script sets them), `?time=` and `?weather=`, and what they cost a phone's frame | `night.js`, `weather.js`, the map's lights and `indoor`, the minimap's drawing, `dayNight` and `weather` in the game file |
+| `slow` | Steps that take long and that few changes touch: keys release, no way, map memory, night cost, kept map races, view range from the game file, connection lost, cancelled login, held connections, news, password change, new version (each also in its own groups); `--quick` leaves them out | Their own groups' changes; every full run plays them |
 
   A change to the file server, to the packet table or to something every screen uses asks for the whole test.
 

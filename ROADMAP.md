@@ -111,11 +111,13 @@ Without these a game built on the base data cannot be played whole.
   started by hand, as `test-world/README.md` describes; a script, or containers, would do it.
 - **A sound converter.** `soundFallback` lets a game serve its sounds in a second format for browsers without
   Ogg Vorbis, but the conversion is left to the game.
-- **A shorter smoke test.** It takes about 13 minutes on a small machine, and a group of steps
-  (`--group`) one or two. What is left: the password change and the lost connections wait out times of the
-  client's own (some 100 s), and with a tab in the game every question to the browser waits for a frame of it
-  (15 to 50 ms each: some 6000 of them, 140 s in all), so asking once for what a step now asks in several questions
-  would shorten it further.
+- **A shorter smoke test.** A full run takes about 39 minutes on a Raspberry Pi 5 (166 steps), about 30
+  with `--quick`, and a group of steps (`--group`) one or two. What is left: the page's own work driven through
+  DevTools (a question to a page in the game waits some 2 to 10 ms for its frame: some 50 000 of them, so asking
+  once for what a step now asks in several questions would shorten it), the client's own waits (the 6 s it leaves
+  between two logins of a password change, which a test API to shorten them where the login server does not pace
+  would cut), and the settling pauses of a third of a second between taps, each of which wants its reason found
+  before it goes.
 - **A build step for other web servers.** `serve.py` gives the client versioned addresses as it serves it; a
   deployment behind another web server gets none, and a device that keeps files without asking again (an
   iPhone's home screen app) may keep running the old client. A tool that writes the versioned page, the
