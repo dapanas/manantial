@@ -5802,6 +5802,47 @@ function setUpSettings() {
   }
   $('change-character').addEventListener('click', changeCharacter);
   $('log-out').addEventListener('click', logOut);
+  guardSettingsFromGestures();
+}
+
+/** A gesture of two fingers or more (a pinch) over the settings window changes no setting. Its first finger may
+ *  land on a control, and a volume's slider takes a single finger where it lands, as a browser's does: once a
+ *  second finger is down, what the settings were when the first one landed comes back, and no control of the
+ *  window takes anything more until every finger is lifted (and a moment after, for the events of the lifting). */
+function guardSettingsFromGestures() {
+  const names = [...Object.keys(SETTING_INPUTS), ...SETTING_CHOICES.map(([, name]) => name)];
+  let gesture = null;            // while fingers are down from one that landed on the settings window: {before, many}
+  let releasing = 0;             // a timer: the moment after the fingers of a gesture of several were lifted
+  const inWindow = (target) => target instanceof Element && !!target.closest('#settings');
+  window.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) {
+      clearTimeout(releasing);
+      gesture = inWindow(e.target) ? { before: Object.fromEntries(names.map((name) => [name, settings.get(name)])), many: false } : null;
+      return;
+    }
+    if (!gesture || gesture.many) return;
+    gesture.many = true;
+    for (const name of names) {
+      if (settings.get(name) !== gesture.before[name]) changeSetting(name, gesture.before[name]);
+    }
+    drawSettings();
+  }, { capture: true, passive: true });
+  const ended = (e) => {
+    if (e.touches.length || !gesture) return;
+    if (!gesture.many) { gesture = null; return; }
+    clearTimeout(releasing);
+    releasing = setTimeout(() => { gesture = null; }, 400);
+  };
+  window.addEventListener('touchend', ended, { capture: true, passive: true });
+  window.addEventListener('touchcancel', ended, { capture: true, passive: true });
+  for (const kind of ['input', 'change', 'click']) {
+    window.addEventListener(kind, (e) => {
+      if (!gesture || !gesture.many || !inWindow(e.target)) return;
+      e.stopImmediatePropagation();
+      if (kind === 'click') e.preventDefault();
+      drawSettings();              // the control shows the setting again, not where the finger left it
+    }, { capture: true });
+  }
 }
 
 // --- license notice ------------------------------------------------------------------------------------
