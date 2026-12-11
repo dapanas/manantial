@@ -63,7 +63,7 @@ const attachedEffects = [];
 const testEffectsStarted = [];    // for the test API: the last effects started on beings, {n, being, file, rotation}
 let testEffectsCount = 0;         // how many were started: the n of the next one
 const testAttackOriginals = new Map();   // for the test API: what setMonsterAttack changed, as the data had it
-const testMonsterOriginals = new Map();  // for the test API: the classes setMonsterData wrote over, as they were (or null)
+const testMonsterOriginals = new Map();  // for the test API: class -> {own: what setMonsterData wrote over, or null; written}
 const testSpriteOrders = new Map();       // for the test API: the sprites of the monster classes setMonsterSpriteOrder changed
 let canvas = null;
 let ctx = null;
@@ -10684,11 +10684,19 @@ window.webClient = {
   },
   /** Reads a <monsters> file given as text (its offset, its <monster> elements) into the client data as if a
    *  catalog file said it, over the classes it names; returns their ids, or null when it is no such file. null
-   *  puts back what each class written over had. */
+   *  puts back what each class written over had: only where the test's is still there (a file of the data read
+   *  since, which wins, is kept), and a class that was not known is forgotten again, to be looked for anew. */
   setMonsterData: (text) => {
     if (text === null) {
-      for (const [id, own] of testMonsterOriginals) {
-        if (own) data.monsters.set(id, own); else data.monsters.delete(id);
+      for (const [id, { own, written }] of testMonsterOriginals) {
+        if (data.monsters.get(id) !== written) continue;
+        if (own) {
+          data.monsters.set(id, own);
+        } else {
+          data.monsters.delete(id);
+          data.deferred.monster.reading.delete(id);
+          data.deferred.monster.missing.delete(id);
+        }
       }
       testMonsterOriginals.clear();
       return [];
@@ -10698,8 +10706,10 @@ window.webClient = {
     const offset = parseInt(root.getAttribute('offset') || '0', 10) || 0;
     const ids = [...root.children].filter((n) => n.tagName === 'monster')
       .map((n) => parseInt(n.getAttribute('id'), 10) + offset).filter(Number.isInteger);
-    for (const id of ids) if (!testMonsterOriginals.has(id)) testMonsterOriginals.set(id, data.monsters.get(id) || null);
+    const own = new Map(ids.map((id) => [id, testMonsterOriginals.has(id) ? testMonsterOriginals.get(id).own
+      : data.monsters.get(id) ?? null]));
     data._readCatalog(root, offset);
+    for (const id of ids) testMonsterOriginals.set(id, { own: own.get(id), written: data.monsters.get(id) });
     return ids;
   },
   setMonsterSpriteOrder: (species, order) => {

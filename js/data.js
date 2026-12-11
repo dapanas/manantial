@@ -145,7 +145,7 @@ export class GameData {
     this.monsterOffset = DEFAULT_MONSTER_OFFSET;   // of the last <monsters offset> read at the start
     // class -> {name, sprites, sounds: {hit, miss, hurt, die: [file…]}, attack: {action, missile, effect,
     // hitEffect, criticalHitEffect} (its <attack id="1">, the one the Mana client plays for tmwAthena's blows),
-    // distanceAttacks: [the same, with id and minDistance…] (the others with min-distance), largest minDistance
+    // distanceAttacks: [the same, with id and minDistance…] (those of other ids but 0 with min-distance), largest minDistance
     // first, the one written later first of two alike}
     this.monsters = new Map();
     this.quests = new Map();     // variable id -> {id, states, markers} (quest log)
@@ -264,12 +264,12 @@ export class GameData {
         if (kept?.has(id + offset)) continue;
         // tmwAthena never says which attack a blow is: the Mana client plays attack 1 (being.cpp handleAttack), the
         // last <attack> of that id (monsterdb.cpp keeps them by id; one without an id is attack 0, never played).
-        // An attack of another id with min-distance is a distance attack, drawn instead when the attacker stands
-        // that far (World._attackOf); the Mana client ignores the attribute.
+        // An attack of another id but 0 with min-distance is a distance attack, drawn instead when the attacker
+        // stands that far (World._attackOf); the Mana client ignores the attribute.
         const attacks = [...node.children].filter((n) => n.tagName === 'attack');
         const byId = new Map(attacks.map((n) => [parseInt(n.getAttribute('id') || '0', 10) || 0, n]));
         // Largest min-distance first; of two alike, the one written later.
-        const distanceAttacks = [...byId].filter(([attackId]) => attackId !== 1)
+        const distanceAttacks = [...byId].filter(([attackId]) => attackId !== 1 && attackId !== 0)
           .map(([attackId, n]) => ({ ...readAttack(n), id: attackId, minDistance: minDistance(n), at: attacks.indexOf(n) }))
           .filter((a) => a.minDistance !== null)
           .sort((a, b) => b.minDistance - a.minDistance || b.at - a.at)
