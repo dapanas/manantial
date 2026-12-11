@@ -14744,9 +14744,12 @@ def step_monster_attacks(session, args):
 
 
 # A monster with distance attacks, written by the test over the fake monster's class as a catalog file would: attack
-# 1 plain; attack 2 drawn from 2 tiles on, with an action the sprite lacks, a missile and a hit effect of its own;
-# attack 3 from 5 tiles on, with another missile. The missiles and the hit effect are files of the base data.
-DISTANCE_MISSILES = ("graphics/particles/arrow.particle.xml", "graphics/particles/fire-burst.xml")
+# 1 plain; one without an id (attack 0, which the Mana client never plays) with min-distance 1 and a missile, never
+# drawn; attack 2 drawn from 2 tiles on, with an action the sprite lacks, a missile and a hit effect of its own;
+# attacks 4 and 3, written in that order, both from 5 tiles on, each with another missile: 3, written later, wins.
+# The missiles and the hit effect are files of the base data.
+DISTANCE_MISSILES = ("graphics/particles/arrow.particle.xml", "graphics/particles/fire-burst.xml",
+                     "graphics/particles/undead-witch-attack.particle.xml")
 DISTANCE_HIT_EFFECT = HIT_EFFECTS[0]          # 72, the rainbow hit
 DEFAULT_HIT_EFFECT = 26                       # the hit effect of an attack that names none
 
@@ -14756,10 +14759,12 @@ def distance_attacks_xml(element):
     attacks of the step instead of its own."""
     kept = re.sub(r'\s*<attack\b[^>]*/>', '', element)
     attacks = ('<attack id="1"/>'
+               '<attack min-distance="1" missile-particle="%s"/>'
                '<attack id="2" min-distance="2" action="%s" missile-particle="%s" hit-effect-id="%d"/>'
+               '<attack id="4" min-distance="5" action="%s" missile-particle="%s"/>'
                '<attack id="3" min-distance="5" action="%s" missile-particle="%s"/>'
-               % (MISSING_ATTACK_ACTION, DISTANCE_MISSILES[0], DISTANCE_HIT_EFFECT[0],
-                  MISSING_ATTACK_ACTION, DISTANCE_MISSILES[1]))
+               % (DISTANCE_MISSILES[2], MISSING_ATTACK_ACTION, DISTANCE_MISSILES[0], DISTANCE_HIT_EFFECT[0],
+                  MISSING_ATTACK_ACTION, DISTANCE_MISSILES[2], MISSING_ATTACK_ACTION, DISTANCE_MISSILES[1]))
     return '<monsters offset="0">%s</monsters>' % kept.replace("</monster>", attacks + "</monster>", 1)
 
 
@@ -14767,11 +14772,13 @@ def step_monster_distance_attacks(session, args):
     """tmwAthena never says which attack a blow is: a monster's blow is drawn as its attack 1, unless one of its
     attacks has min-distance (a distance attack) and the attacker stands at least that many tiles from the one
     struck (the larger of the two distances, as the server measures attack range); of several, the one with the
-    largest min-distance that fits. A hit and a miss alike: its attack action, its missile, its hit effect. The
-    test writes three attacks over the fake monster's class (a Maggot) through the test API, as a catalog file
-    would say them, puts it 1, 3 and 6 tiles from the player and feeds its blows as the server's
-    SMSG_BEING_ACTION; then the Maggot's own data (one attack) is put back, and its blow from 3 tiles is attack
-    1 again, with no missile. The test API's blows() says which attack each blow was drawn as."""
+    largest min-distance that fits, and of two alike the one written later; an attack without an id never. A hit
+    and a miss alike, and a skill's blow: its attack action, its missile, its hit effect. The test writes five
+    attacks over the fake monster's class (a Maggot) through the test API, as a catalog file would say them, puts
+    it beside the player, 3 tiles away on a slant (1 across, 3 down), 3 the other side and 6 away, and feeds its
+    blows as the server's SMSG_BEING_ACTION, and one as SMSG_SKILL_DAMAGE; then the Maggot's own data (one
+    attack) is put back, and its blow from 3 tiles is attack 1 again, with no missile. The test API's blows()
+    says which attack each blow was drawn as."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
@@ -14783,27 +14790,33 @@ def step_monster_distance_attacks(session, args):
     hit_files = {"default": effect_file_of(session, DEFAULT_HIT_EFFECT),
                  "distance": effect_file_of(session, DISTANCE_HIT_EFFECT[0])}
 
-    def put(dx):
+    def put(dx, dy=0):
         feed(session, "SMSG_BEING_REMOVE", {"block id": FAKE_MONSTER, "type": 0})
         session.until("the fake monster to go", lambda: fake() is None, 3)
         feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": FAKE_MONSTER_SPECIES, "speed": 150,
-                                             "pos": pos1(me["x"] + dx, me["y"]), "hp": 50, "max hp": 50})
-        session.until("the Maggot %d tiles away drawn" % abs(dx),
+                                             "pos": pos1(me["x"] + dx, me["y"] + dy), "hp": 50, "max hp": 50})
+        session.until("the Maggot at %+d,%+d drawn" % (dx, dy),
                       lambda: (fake() or {}).get("actionShown") and fake(), 5)
         session.until("the Maggot standing", lambda: (fake() or {}).get("action") == "stand", 3)
 
-    def blow(dx, damage):
-        """Puts the Maggot dx tiles right of the player, feeds its blow, and returns what was drawn: {attack, distance,
-        action, missile (its file, or None), hit (the hit effect files started on the player)}."""
-        put(dx)
+    def blow(dx, damage, dy=0, skill=False):
+        """Puts the Maggot dx tiles right of the player and dy down, feeds its blow (a skill's, SMSG_SKILL_DAMAGE, if
+        skill), and returns what was drawn: {attack, distance, action, missile (its file, or None), hit (the hit
+        effect files started on the player)}."""
+        put(dx, dy)
         shot = session.read("missiles()")
         # How many missiles were started: the last fired keep 16, which a volley of another step may have filled
         # with ones that read the same.
         started_missiles = lambda m: m["arrived"] + m["lost"] + len(m["flying"])
         before_missiles = started_missiles(shot)
         before = count()
-        feed(session, "SMSG_BEING_ACTION", {"src id": FAKE_MONSTER, "dst id": me["id"], "damage": damage,
-                                            "damage type": 0})
+        if skill:
+            feed(session, "SMSG_SKILL_DAMAGE", {"skill id": 175, "src id": FAKE_MONSTER, "dst id": me["id"], "tick": 0,
+                                                "sdelay": 0, "ddelay": 0, "damage": damage, "skill level": 1, "div": 1,
+                                                "type or hit": 5})
+        else:
+            feed(session, "SMSG_BEING_ACTION", {"src id": FAKE_MONSTER, "dst id": me["id"], "damage": damage,
+                                                "damage type": 0})
         told = session.until("the blow told", lambda: next((b for b in reversed(session.read("blows()"))
                                                             if b["from"] == FAKE_MONSTER), None), 2, step=0.03)
         playing = session.until("the Maggot's attack", lambda: (fake() or {}).get("action") != "stand" and fake(),
@@ -14847,24 +14860,30 @@ def step_monster_distance_attacks(session, args):
         if read != [FAKE_MONSTER_SPECIES]:
             raise Failure("the test's monster data read as classes %r, not [%d]" % (read, FAKE_MONSTER_SPECIES))
         got = blow(1, 3)
-        expect("a hit from 1 tile", got, 1, "attack", None, "default")
+        expect("a hit from 1 tile (an attack without an id has min-distance 1)", got, 1, "attack", None, "default")
         if got["distance"] != 1:
             raise Failure("a blow from 1 tile away is told %r tiles away" % got["distance"])
-        said.append("from 1 tile: attack 1, plain")
-        got = blow(3, 3)
-        expect("a hit from 3 tiles", got, 2, MISSING_ATTACK_ACTION, DISTANCE_MISSILES[0], "distance")
+        said.append("from 1 tile: attack 1, plain, not the attack without an id")
+        got = blow(1, 3, dy=3)
+        expect("a hit from 1 across and 3 down", got, 2, MISSING_ATTACK_ACTION, DISTANCE_MISSILES[0], "distance")
         if got["distance"] != 3:
-            raise Failure("a blow from 3 tiles away is told %r tiles away" % got["distance"])
-        said.append("from 3: attack 2 (%s, %s, %s)" % (MISSING_ATTACK_ACTION, DISTANCE_MISSILES[0].split("/")[-1],
-                                                       (hit_files["distance"] or "its hit effect").split("/")[-1]))
+            raise Failure("a blow from 1 across and 3 down is told %r tiles away, not 3" % got["distance"])
+        said.append("from 1 across and 3 down (3 tiles): attack 2 (%s, %s, %s)" % (
+            MISSING_ATTACK_ACTION, DISTANCE_MISSILES[0].split("/")[-1],
+            (hit_files["distance"] or "its hit effect").split("/")[-1]))
         got = blow(-3, 0)
         expect("a miss from 3 tiles", got, 2, MISSING_ATTACK_ACTION, DISTANCE_MISSILES[0], None)
         if got["hit"]:
             raise Failure("a miss started %r on the player" % got["hit"])
         said.append("a miss from 3 the other side: attack 2 with its missile, no hit effect")
         got = blow(6, 3)
-        expect("a hit from 6 tiles", got, 3, MISSING_ATTACK_ACTION, DISTANCE_MISSILES[1], "default")
-        said.append("from 6: attack 3 (%s; the default hit effect, it names none)" % DISTANCE_MISSILES[1].split("/")[-1])
+        expect("a hit from 6 tiles (attacks 4 and 3 both from 5, 3 written later)", got, 3, MISSING_ATTACK_ACTION,
+               DISTANCE_MISSILES[1], "default")
+        said.append("from 6: attack 3, written after attack 4 of the same min-distance (%s; the default hit effect, "
+                    "it names none)" % DISTANCE_MISSILES[1].split("/")[-1])
+        got = blow(3, 6, skill=True)
+        expect("a skill's blow from 3 tiles", got, 2, MISSING_ATTACK_ACTION, DISTANCE_MISSILES[0], "distance")
+        said.append("a skill's blow from 3: attack 2")
         if args.screenshots:
             args.screenshots.mkdir(parents=True, exist_ok=True)
             put(4)
