@@ -549,7 +549,9 @@ _Avoid_: monster tag, mob link
 A link of an NPC's text that leads to a companion page, `@@/path|label@@`: a path under a companion prefix, with
 its query and its fragment if any (`@@/board/write?topic=3#r=123|the notice board@@`), shown by its label in the
 link's own color; tapped, it opens the companion panel. A path under no companion prefix is no link: only its
-label shows. Only a dialog has them: not the chat, a quest's text or the news.
+label shows. Only the lines of an NPC's dialog are read for them: the chat, a quest's text and the news show the
+label alone. A script that says a player's text back in a dialog takes `@@` out of it first, or that player
+wrote the link.
 _Avoid_: web link, URL link, hyperlink, external link (it never leaves the game's address)
 
 **Item card**:
@@ -1613,8 +1615,17 @@ _Avoid_: allowed path, allow list, route, mount point
 **Companion panel**:
 The panel that shows a companion page over the game, which goes on under it: nearly the whole screen on a phone,
 a window in the middle of a wide one, with the companion link's label as its title and a ✕. While it shows, the
-keys are not the game's; closed, the dialog it was opened from is as it was.
-_Avoid_: browser, web view, frame (a frame is a sprite's), popup, modal
+keys are not the game's; closed, the NPC's dialog it was opened from is as it was. The page may ask it to close,
+and nothing else.
+_Avoid_: browser, web view, popup, modal, dialog (that is an NPC's; the element it is made of is written
+`<dialog>`)
+
+**Page frame**:
+The part of the companion panel a companion page is shown in, the browser's `<iframe>`: it keeps the page apart
+from the client (an origin of its own, scripts and forms and nothing else) and shows only pages of the client's
+address.
+_Avoid_: frame alone (a frame is a sprite's, or one drawing of the screen), iframe (the element's name, not the
+word), embed, web view
 
 **Companion service**:
 The HTTP server a game runs beside the file server to answer under a companion prefix. The file server hands the
