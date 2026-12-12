@@ -1662,7 +1662,9 @@ _Avoid_: frame (a frame is a sprite's), nine-patch, nine-slice, border (that is 
 
 **Focus ring**:
 The line around the control a keyboard reached (with Tab), in a theme variable of its own, so that it shows on
-whatever surface the theme gives.
+whatever surface the theme gives. A control the client itself gives the focus to (the ✕ of a panel that opens,
+the link a panel goes back to) shows it only when the person's last input was a key; after a tap or a click it
+has the focus without the ring, until a key is pressed.
 _Avoid_: outline (any CSS outline), focus highlight, selection (that is what was chosen)
 
 **Neutral look**:
