@@ -737,7 +737,7 @@ function openNews(mode, reading, opener = null, done = null) {
   drawNewsQuestion();
   if (mode === 'again') drawNews(news.text); else drawNews(null, t('news.loading'));
   $('news').showModal();
-  $('news-continue').focus();
+  giveFocus($('news-continue'));
   reading.promise.then((text) => {
     if (news.reading !== reading) return;
     takeNews(text);
@@ -755,7 +755,7 @@ function closeNews() {
   if (shown !== null && config) newsRead.set(config.name, newsMark(shown));
   if ($('news').open) $('news').close();
   $('news-body').replaceChildren();
-  if (opener && opener.isConnected && !opener.closest('[hidden]')) opener.focus();
+  if (opener && opener.isConnected && !opener.closest('[hidden]')) giveFocus(opener);
   if (done) done();
 }
 
@@ -779,7 +779,7 @@ function askNewsLink(address) {
   news.asking = address;
   news.deafSince = performance.now();
   drawNewsQuestion();
-  $('news-cancel').focus();
+  giveFocus($('news-cancel'));
 }
 
 function answerNewsLink(open) {
@@ -787,7 +787,7 @@ function answerNewsLink(open) {
   if (!asking) return;
   news.asking = null;
   drawNewsQuestion();
-  $('news-continue').focus();
+  giveFocus($('news-continue'));
   // A new tab that cannot reach this page nor learn where it came from.
   if (open) window.open(asking.href, '_blank', 'noopener,noreferrer');
 }
@@ -6000,7 +6000,7 @@ async function openLicense(opener) {
   licenseOpener = opener;
   $('license').showModal();
   $('license-body').scrollTop = 0;
-  $('close-license').focus();
+  giveFocus($('close-license'));
   await fillLicense();
 }
 
@@ -6010,7 +6010,7 @@ function setUpLicense() {
   $('close-license').addEventListener('click', () => $('license').close());
   // Escape closes it (the browser's own "cancel" of a dialog); however it closes, the focus goes back.
   $('license').addEventListener('close', () => {
-    if (licenseOpener && licenseOpener.isConnected && !licenseOpener.closest('[hidden]')) licenseOpener.focus();
+    if (licenseOpener && licenseOpener.isConnected && !licenseOpener.closest('[hidden]')) giveFocus(licenseOpener);
     licenseOpener = null;
   });
 }
@@ -6116,7 +6116,7 @@ function openCompanion(target, title, opener = null) {
   Object.assign(companion, { address, title: label && label !== target ? label : t('companion.title'), opener, tries: 0 });
   $('companion-title').textContent = companion.title;
   if (!$('companion').open) $('companion').showModal();
-  $('companion-close').focus();
+  giveFocus($('companion-close'));
   loadCompanion();
   return true;
 }
@@ -6126,7 +6126,7 @@ function companionClosed() {
   if ($('companion').open || companion.address === null) return;
   const opener = companion.opener;
   endCompanion();
-  if (opener && opener.isConnected && !opener.closest('[hidden]')) opener.focus();
+  if (opener && opener.isConnected && !opener.closest('[hidden]')) giveFocus(opener);
 }
 
 function closeCompanion() {
@@ -6140,7 +6140,7 @@ function setUpCompanion() {
   $('companion-close').addEventListener('click', closeCompanion);
   $('companion-retry').addEventListener('click', () => {
     if (companion.phase !== 'failed') return;
-    $('companion-close').focus();              // "Try again" goes while the page loads: the focus stays in the panel
+    giveFocus($('companion-close'));           // "Try again" goes while the page loads: the focus stays in the panel
     loadCompanion();
   });
   // The one thing a companion page may tell the client: that its panel can close ({type: 'companion-close'},
@@ -6237,7 +6237,7 @@ function openInstallSteps(opener) {
   install.opener = opener;
   $('install-steps').showModal();
   $('install-step-list').scrollTop = 0;
-  $('install-steps-done').focus();
+  giveFocus($('install-steps-done'));
 }
 
 function setUpInstall() {
@@ -6264,7 +6264,7 @@ function setUpInstall() {
   $('install-steps').addEventListener('close', () => {
     const opener = install.opener;
     install.opener = null;
-    if (opener && opener.isConnected && !opener.closest('[hidden]')) opener.focus();
+    if (opener && opener.isConnected && !opener.closest('[hidden]')) giveFocus(opener);
   });
   drawInstallCard();
 }
@@ -10044,6 +10044,28 @@ function usePointer(mode) {
   if (world) updateButtons();
 }
 
+// The focus the client gives a control (the ✕ of a panel that opens, the link a panel goes back to) shows the
+// focus ring only when the person's last input was a key. A browser decides by itself what a script's focus
+// shows, and some show the ring after a tap once any key was pressed before (a name typed in the chat).
+let lastInputKey = false;
+
+/** Gives a control the focus: with the focus ring when the last input was a key, else without it until a key is
+ *  pressed or the focus leaves. */
+function giveFocus(element) {
+  element.focus();
+  if (lastInputKey || document.activeElement !== element) return;
+  element.dataset.quietFocus = '';
+  element.addEventListener('blur', () => { delete element.dataset.quietFocus; }, { once: true });
+}
+
+function setUpGivenFocus() {
+  window.addEventListener('keydown', () => {
+    lastInputKey = true;
+    for (const quiet of document.querySelectorAll('[data-quiet-focus]')) delete quiet.dataset.quietFocus;
+  }, { capture: true, passive: true });
+  window.addEventListener('pointerdown', () => { lastInputKey = false; }, { capture: true, passive: true });
+}
+
 function setUpPointerMode() {
   document.body.dataset.pointer = pointerMode;
   document.body.dataset.keyBadges = settings.get('keyBadges');
@@ -10324,6 +10346,7 @@ function init() {
   FINE_POINTER.addEventListener('change', markKeyboardFirst);
   TOUCH_POINTER.addEventListener('change', markKeyboardFirst);
   setUpPointerMode();
+  setUpGivenFocus();
   setUpHudTips();
   setUpItemTip();
   setUpChat();

@@ -291,6 +291,8 @@ button:active { background: var(--accent-strong); }
 button:disabled { opacity: 0.6; }
 /* What a keyboard reached shows a ring in the theme's color, whatever the surface under it. */
 :focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+/* The focus the client gave after a tap or a click (main.js, giveFocus): no ring until a key is pressed. */
+[data-quiet-focus]:focus-visible { outline: none; }
 
 /* --- login --- */
 #login-screen {
