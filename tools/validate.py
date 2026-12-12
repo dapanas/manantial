@@ -46,6 +46,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -390,6 +391,20 @@ def game_companion_problems(game_file):
             if not isinstance(prefix, str) or len(prefix) > 100 or not COMPANION_PREFIX.fullmatch(prefix)]
 
 
+def game_companion_warnings(game_file):
+    """The companion prefixes of a game file that are the file server's own folders (/game/, /data/…): serve.py
+    hands none of them on to a companion service, and what it serves there itself is not sandboxed."""
+    try:
+        prefixes = json.loads(Path(game_file).read_text(encoding="utf-8")).get("companionPages")
+    except (OSError, ValueError, AttributeError):
+        return []
+    reserved = load_serve().COMPANION_RESERVED
+    return ["%s is a folder of the file server's own: tools/serve.py hands it on to no companion service, and a "
+            "page served there is not kept apart from the client (docs/deploying.md, \"Companion pages\")" % prefix
+            for prefix in prefixes if isinstance(prefix, str) and COMPANION_PREFIX.fullmatch(prefix)
+            and prefix.split("/")[1] in reserved] if isinstance(prefixes, list) else []
+
+
 def validate_game_fonts(game_files):
     """The fonts and the companion prefixes of the game files given (--game FILE), and the test world's, whose
     fonts have their two problems on purpose."""
@@ -401,6 +416,8 @@ def validate_game_fonts(game_files):
         for problem in game_companion_problems(game_file):
             failures += 1
             print("FAIL: %s: companionPages: %s" % (game_file, problem))
+        for warning in game_companion_warnings(game_file):
+            print("validate: WARNING: %s: companionPages: %s" % (game_file, warning))
     test_world = CLIENT / "test-world" / "game" / "game.json"
     for problem in game_companion_problems(test_world):
         failures += 1
@@ -1152,7 +1169,7 @@ class FakeCompanionService:
                 if last == "slow":
                     time.sleep(3)
                 body = b"x" * (3 * 1024 * 1024) if last == "large" else b"<p>page</p>"
-                self.send_response({"moved": 302, "missing": 404}.get(last, 200))
+                self.send_response({"moved": 302, "away": 302, "missing": 404, "broken": 500}.get(last, 200))
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 if last != "unsized":
                     self.send_header("Content-Length", str(len(body)))
@@ -1161,6 +1178,8 @@ class FakeCompanionService:
                 self.send_header("Access-Control-Allow-Origin", "*")
                 if last == "moved":
                     self.send_header("Location", "/board/elsewhere")
+                if last == "away":
+                    self.send_header("Location", "http://elsewhere.example/board/")
                 self.end_headers()
                 self.wfile.write(body)
             do_GET = do_POST = do_OPTIONS = do_PUT = do_DELETE = do_HEAD = _answer
@@ -1225,9 +1244,27 @@ def validate_companion_service():
         problems.append(text)
         print("FAIL: tools/serve.py --companion: %s" % text)
 
-    if not hasattr(serve, "COMPANION_TIMEOUT"):
-        fail("serve.py has no companion service (COMPANION_TIMEOUT)")
+    if not hasattr(serve, "forwarded_address"):
+        fail("serve.py does not say whose address a companion service is told (forwarded_address)")
         return 1
+    # The player's address a companion service is told: what a proxy in front reports is believed only from
+    # this machine or from a proxy named with --trusted-proxy, never because the server has a public name.
+    def told(peer, reported, public="play.example", trusted=()):
+        handler = types.SimpleNamespace(
+            client_address=(peer, 4000), headers={"CF-Connecting-IP": reported} if reported else {},
+            server=types.SimpleNamespace(public=public, trusted_proxies=set(trusted)))
+        return serve.forwarded_address(handler)
+    for peer, reported, trusted, wanted in (
+            ("198.51.100.7", "203.0.113.9", (), "198.51.100.7"),            # anyone, with --public: not believed
+            ("198.51.100.7", "203.0.113.9", ("198.51.100.7",), "203.0.113.9"),
+            ("198.51.100.8", "203.0.113.9", ("198.51.100.7",), "198.51.100.8"),
+            ("127.0.0.1", "203.0.113.9", (), "203.0.113.9"), ("::1", "2001:db8::9", (), "2001:db8::9"),
+            ("127.0.0.1", "1.1.1.1, evil", (), "127.0.0.1"), ("127.0.0.1", "", (), "127.0.0.1"),
+            ("198.51.100.7", "x" * 60, ("198.51.100.7",), "198.51.100.7")):
+        got = told(peer, reported, trusted=trusted)
+        if got != wanted:
+            fail("a request from %s that reports %r (trusted proxies: %r) tells the service %r, not %r"
+                 % (peer, reported[:20], trusted, got, wanted))
     with tempfile.TemporaryDirectory() as temp:
         data = Path(temp) / "data"
         data.mkdir()
@@ -1238,10 +1275,19 @@ def validate_companion_service():
                 fail("it starts with --companion %s" % bad)
             except SystemExit:
                 pass
+        for bad in (["--trusted-proxy", "nowhere"], ["--trusted-proxy", "10.0.0.0/8"], ["--companion-wait", "0"],
+                    ["--companion-wait", "1000"], ["--companion-wait", "soon"]):
+            try:
+                with open(os.devnull, "w") as quiet, contextlib.redirect_stderr(quiet):
+                    args = serve.parse_args(["--port", "0", "--data", str(data), *bad])
+                    serve.build_server(args, [data], b"{}").server_close()
+                fail("it starts with %s" % " ".join(bad))
+            except SystemExit:
+                pass
         service = FakeCompanionService()
         closed = free_port()
-        serve.COMPANION_TIMEOUT = 1
-        args = serve.parse_args(["--port", "0", "--data", str(data),
+        args = serve.parse_args(["--port", "0", "--data", str(data), "--companion-wait", "1",
+                                 "--trusted-proxy", "198.51.100.7",
                                  "--companion", "/board/=127.0.0.1:%d" % service.port,
                                  "--companion", "/deep/er/=127.0.0.1:%d" % service.port,
                                  "--companion", "/down/=127.0.0.1:%d" % closed])
@@ -1297,9 +1343,23 @@ def validate_companion_service():
                 status, headers, _ = exchange(port, ("GET /board/moved HTTP/1.1\r\n%s\r\n" % browser).encode())
                 if status != 302 or headers.get("location") != "/board/elsewhere":
                     fail("the service's redirect comes back as %s to %r" % (status, headers.get("location")))
-                status, _, _ = exchange(port, ("GET /board/missing HTTP/1.1\r\n%s\r\n" % browser).encode())
-                if status != 404:
-                    fail("the service's 404 comes back as %s" % status)
+                # Whatever the status, an answer with a body is sandboxed: an error page runs scripts too.
+                for last, wanted in (("missing", 404), ("moved", 302), ("broken", 500)):
+                    status, headers, body = exchange(port, ("GET /board/%s HTTP/1.1\r\n%s\r\n" % (last, browser)).encode())
+                    if status != wanted or not body:
+                        fail("the service's %d comes back as %s with %d bytes" % (wanted, status, len(body)))
+                    if "sandbox" not in headers.get("content-security-policy", ""):
+                        fail("the service's %d comes back without the sandbox" % wanted)
+                # A redirect to another site is not handed back: a companion page stays under the client's address.
+                status, headers, _ = exchange(port, ("GET /board/away HTTP/1.1\r\n%s\r\n" % browser).encode())
+                if status != 502 or "location" in headers:
+                    fail("the service's redirect to another site comes back as %s to %r" % (status, headers.get("location")))
+                # The client's own page lets its frames show this site alone: a companion page cannot take its
+                # frame elsewhere.
+                status, headers, _ = exchange(port, ("GET / HTTP/1.1\r\n%s\r\n" % browser).encode())
+                if status != 200 or "frame-src 'self'" not in headers.get("content-security-policy", ""):
+                    fail("the page is served (%s) with the Content-Security-Policy %r, not frame-src 'self'"
+                         % (status, headers.get("content-security-policy")))
                 status, _, body = exchange(port, ("GET /board/unsized HTTP/1.1\r\n%s\r\n" % browser).encode())
                 if status != 200 or body != b"<p>page</p>":
                     fail("an answer of the service without a length comes back as %s %r" % (status, body[:40]))

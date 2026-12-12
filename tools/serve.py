@@ -39,7 +39,8 @@ gets 400. A connection silent or stalled for TIMEOUT seconds is dropped.
 
 Usage: tools/serve.py [--host 127.0.0.1] [--port 8093] [--client DIR] [--data DIR ...] [--game DIR]
          [--game-port 6901] [--bridge-port 8092] [--game-host IP] [--bridge IP:PORT] | [--servers FILE]
-         [--public NAME] [--log FILE] [--no-trade] [--companion PREFIX=HOST:PORT ...] [--verbose]
+         [--public NAME] [--log FILE] [--no-trade] [--verbose]
+         [--companion PREFIX=HOST:PORT ...] [--companion-wait SECONDS] [--trusted-proxy ADDRESS ...]
        tools/serve.py --index [--data DIR ...]    writes the item index to the output and exits
 
 It listens on this machine only (127.0.0.1); --host 0.0.0.0 serves the whole network, and whoever reaches the
@@ -85,17 +86,25 @@ the player under the client's address (docs/features.md, "Companion pages"; the 
 prefix in "companionPages"). The service is asked for the same path and query. Only GET, POST and OPTIONS are
 handed on, a POST with a body of at most 64 KiB and its length said. Of the request's headers only Accept,
 Accept-Language, Content-Type, Origin, User-Agent, If-None-Match, If-Modified-Since and Access-Control-Request-*
-travel: no cookie, no credential, no Referer, nothing a proxy in front added. The service learns the player's
-address from X-Forwarded-For, which this server writes itself: the connection's own, or the one a proxy in front
-reports (CF-Connecting-IP), believed as for the log (from this machine, or with --public). A path that climbs
+travel: no cookie, no credential, no Referer, no header of the page's own (what a page has to say goes in the
+body or the address), nothing a proxy in front added. The service learns the player's address from
+X-Forwarded-For, which this server writes itself: the connection's own, or the one a proxy in front reports
+(CF-Connecting-IP) when the connection comes from this machine or from a proxy named with --trusted-proxy
+ADDRESS (repeatable). --public does not make it believed here, as it does for the log: a service may act on the
+address, and whoever reaches the port directly could write any. A path that climbs
 out of the prefix, or would for a service that decodes it once more ("..", "//", an encoded slash, backslash or percent sign),
 gets 400 and is never handed on. The answer is handed back whole, at most 2 MiB (else 502), when the service
-starts it within 10 s and ends it within 30 (else 504; 502 when the service cannot be reached), with its status and of its headers only the type, the caching
+starts it within 10 s and ends it within three times that (else 504; 502 when the service cannot be reached;
+--companion-wait SECONDS gives another wait, 1 to 300). A request the service was slow to answer may still have
+been carried out: a POST that got 504 is not one that did nothing. A redirect is handed back only to a path
+(Location: /board/…), never to another site (502), with its status and of its headers only the type, the caching
 ones, Location, Vary, Retry-After, its Content-Security-Policy and Access-Control-* (but never
 Access-Control-Allow-Credentials): no cookie is ever set. Every answer also carries "Content-Security-Policy:
 sandbox allow-scripts allow-forms": the page runs apart from the client's origin however it is opened, in the
-companion panel or in a tab of its own, so that it never reads what the client keeps in the browser. A web
-server in front of a public game must do the same for the prefix (docs/deploying.md).
+companion panel or in a tab of its own, so that it never reads what the client keeps in the browser. The
+client's own pages are served with "Content-Security-Policy: frame-src 'self'": the companion panel's frame
+shows this site alone, whatever its page does. A web server in front of a public game must do the same for the
+prefix and for the page (docs/deploying.md).
 /index/particles.json lists the common --data folders only, not a listed server's own.
 --data is required: the game's data folders, in order of priority (the game's before the base).
 To try it with the test world: test-world/README.md.
@@ -106,6 +115,7 @@ import email.utils
 import gzip
 import hashlib
 import http.client
+import ipaddress
 import json
 import mimetypes
 import os
@@ -191,7 +201,11 @@ COMPANION_RESERVED = {"data", "game", "icons", "index", "servers", "v", "js", "l
 COMPANION_TARGET = 2048               # characters of a target handed on to a companion service
 COMPANION_BODY = 64 * 1024            # bytes of a POST's body handed on
 COMPANION_ANSWER = 2 * 1024 * 1024    # bytes of an answer handed back
-COMPANION_TIMEOUT = 10                # seconds a companion service has to answer, and each read of its answer
+COMPANION_WAIT = 10                   # seconds a companion service has to start its answer, unless
+                                      # --companion-wait says otherwise; the whole answer has three times that
+# What the client's own pages are served with: their frames show this site alone, so a companion page cannot take
+# its frame (the companion panel's) to another site.
+PAGE_POLICY = "frame-src 'self'"
 # The request headers a companion service gets, besides the ones this server writes (Host, X-Forwarded-For,
 # Accept-Encoding, Connection, Content-Length), and the headers of its answer the browser gets.
 COMPANION_HEADERS = ("accept", "accept-language", "content-type", "origin", "user-agent", "if-none-match",
@@ -394,6 +408,20 @@ def companion_target(target, companions):
         if any(c in "/\\%" or ord(c) < 32 or ord(c) == 127 for c in name):
             return "refused"
     return service
+
+
+def forwarded_address(handler):
+    """The player's address a companion service is told (X-Forwarded-For). What a proxy in front reports
+    (CF-Connecting-IP) is believed only when the connection comes from this machine or from a proxy named with
+    --trusted-proxy; from anyone else the connection's own address is told. Stricter than player_address: a
+    service may act on the address (a limit, a ban), and under a public name anyone who reaches the port
+    directly could otherwise write whichever one."""
+    own = handler.client_address[0]
+    trusted = own == "::1" or own.startswith("127.") or own in handler.server.trusted_proxies
+    reported = (handler.headers.get("CF-Connecting-IP") or "") if trusted else ""
+    if reported and len(reported) <= 45 and all(c in "0123456789abcdefABCDEF.:" for c in reported):
+        return reported
+    return own
 
 
 def inside(root, path):
@@ -702,16 +730,17 @@ class Handler(BaseHTTPRequestHandler):
         passed = {name: self.headers[name] for name in COMPANION_HEADERS if self.headers.get(name) is not None}
         # Written here, never taken from the request: whom the service answers, who asked, and an answer whose
         # size is the one counted.
-        passed.update({"Host": "%s:%d" % service, "X-Forwarded-For": player_address(self),
+        passed.update({"Host": "%s:%d" % service, "X-Forwarded-For": forwarded_address(self),
                        "Accept-Encoding": "identity", "Connection": "close"})
-        link = http.client.HTTPConnection(service[0], service[1], timeout=COMPANION_TIMEOUT)
+        wait = self.server.companion_wait
+        link = http.client.HTTPConnection(service[0], service[1], timeout=wait)
         try:
             link.request(method, self.path, body=body, headers=passed)
             answer = link.getresponse()
             status = answer.status
             told = [(name, value) for name, value in answer.getheaders() if name.lower() in COMPANION_ANSWER_HEADERS]
             # Read as it comes, so that a service which drips its answer is given up on too.
-            content, deadline = b"", time.monotonic() + 3 * COMPANION_TIMEOUT
+            content, deadline = b"", time.monotonic() + 3 * wait
             while len(content) <= COMPANION_ANSWER:
                 chunk = answer.read1(CHUNK)
                 if not chunk:
@@ -726,6 +755,9 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             link.close()
         if len(content) > COMPANION_ANSWER or not 200 <= status <= 599:
+            return refuse(502)
+        # A redirect stays under this address: only a path is handed back.
+        if any(name.lower() == "location" and not re.fullmatch(r"/(?:[^/\\].*)?", value) for name, value in told):
             return refuse(502)
         self.send_response(status)
         for name, value in told:
@@ -1009,19 +1041,19 @@ class Handler(BaseHTTPRequestHandler):
         version = self.server.client_version()
         tag = '"%s"' % version
         if tag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
-            self._headers(304, "text/html; charset=utf-8", 0, tag=tag)
+            self._headers(304, "text/html; charset=utf-8", 0, tag=tag, policy=PAGE_POLICY)
             return
         try:
             body = versioned_page(file.read_text(encoding="utf-8"), version).encode()
         except (OSError, UnicodeDecodeError):
             self._headers(404, "text/plain; charset=utf-8", 0)
             return
-        self._headers(200, "text/html; charset=utf-8", len(body), tag=tag)
+        self._headers(200, "text/html; charset=utf-8", len(body), tag=tag, policy=PAGE_POLICY)
         if with_body:
             self._send(body)
 
     def _headers(self, status, kind, length, encoding=None, modified=None, content_range=None, shared=False,
-                 cache="no-cache", tag=None):
+                 cache="no-cache", tag=None, policy=None):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         if status != 304:
@@ -1035,6 +1067,8 @@ class Handler(BaseHTTPRequestHandler):
         if tag:
             self.send_header("ETag", tag)
         self.send_header("X-Content-Type-Options", "nosniff")
+        if policy:
+            self.send_header("Content-Security-Policy", policy)
         if shared:
             self.send_header("Access-Control-Allow-Origin", "*")
         if encoding:
@@ -1078,6 +1112,13 @@ def parse_args(argv=None):
     ap.add_argument("--companion", action="append", default=[], metavar="PREFIX=HOST:PORT",
                     help="hand the GET, POST and OPTIONS requests under the companion prefix PREFIX (as /board/) "
                     "on to the companion service at HOST:PORT; repeatable")
+    ap.add_argument("--companion-wait", type=int, default=COMPANION_WAIT, metavar="SECONDS",
+                    help="how long a companion service has to start its answer (1 to 300; default %d); the "
+                    "whole answer has three times that" % COMPANION_WAIT)
+    ap.add_argument("--trusted-proxy", action="append", default=[], metavar="ADDRESS",
+                    help="the address of a proxy in front whose report of the player's address "
+                    "(CF-Connecting-IP) is believed for what a companion service is told; repeatable. This "
+                    "machine's own is always believed")
     ap.add_argument("--no-trade", action="store_true",
                     help="turn trading between players off in the client: no trade in the player menu, requests declined")
     args = ap.parse_args(argv)
@@ -1217,6 +1258,15 @@ def configure(server, args, data, index):
             raise SystemExit("FAIL: --companion %s: the prefix is given twice" % option)
         server.companions.append(read)
     server.companions.sort(key=lambda entry: -len(entry[0]))
+    server.companion_wait = getattr(args, "companion_wait", COMPANION_WAIT)
+    if not 1 <= server.companion_wait <= 300:
+        raise SystemExit("FAIL: --companion-wait %s: not 1 to 300 seconds" % server.companion_wait)
+    server.trusted_proxies = set()
+    for address in getattr(args, "trusted_proxy", None) or []:
+        try:
+            server.trusted_proxies.add(str(ipaddress.ip_address(address)))
+        except ValueError:
+            raise SystemExit("FAIL: --trusted-proxy %s: not an IP address" % address) from None
     server.passes_made = 0        # WebSocket connections passed on so far: each one's number in the log
     if args.log:
         server.config["log"] = server.public_config["log"] = "log"
