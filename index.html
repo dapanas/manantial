@@ -4,6 +4,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- The page's frames show this site alone: a companion page cannot take the companion panel's frame elsewhere.
+     Said here too, for a web server that does not send the header (tools/serve.py does). -->
+<meta http-equiv="Content-Security-Policy" content="frame-src 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#1c2027">
 <!-- To "install" it: Add to Home Screen (iPhone) or Install app (Android).

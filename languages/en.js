@@ -677,6 +677,7 @@ export default {
   'news.linkCancel': 'Cancel',
   'license.open': 'License and source',
   'license.title': 'License and source',
+  'companion.title': 'Page',
   'companion.close': 'Close the page',
   'companion.loading': 'Loading the page…',
   'companion.failed': 'The page did not load.',

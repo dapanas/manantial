@@ -946,6 +946,7 @@ function showScreen(id) {
     $(screen).hidden = screen !== id;
   }
   if (id === 'login-screen') loginFilled = loginFields();    // as the page leaves it: what a reload would not lose
+  if (id !== 'game-screen') closeCompanion();                // a companion page is the game's: it goes with it
   drawNewVersion();
 }
 
@@ -6015,11 +6016,11 @@ function setUpLicense() {
 }
 
 // --- companion panel -------------------------------------------------------------------------------------
-// A companion page (js/companion.js) shown over the game, which goes on under it: a dialog of the browser's own,
-// so that Escape (and a phone's back, where the browser gives it to a dialog) closes it and nothing under it
-// takes a tap or a key. The page lives in a frame that may run scripts and send forms and nothing else: an
-// origin of its own, no referrer, no permission. A frame never says that its page failed, so the address is
-// asked for first; only a page that answered is given to the frame.
+// A companion page (js/companion.js) shown over the game, which goes on under it: a modal <dialog> element, so
+// that Escape (and a phone's back, where the browser gives it to one) closes it and nothing under it takes a
+// tap or a key. The page lives in a page frame (an <iframe>) that may run scripts and send forms and nothing
+// else: an origin of its own, no referrer, none of the page's permissions handed on. A page frame never says
+// that its page failed, so the address is asked for first; only a page that answered is given to it.
 
 const COMPANION_ANSWER_MS = 12000;   // a companion page has this long to answer
 const COMPANION_LOAD_MS = 20000;     // and its frame this long to load it
@@ -6110,7 +6111,9 @@ function openCompanion(target, title, opener = null) {
   const address = companionPage(target);
   if (!address) return false;
   if ($('companion').open) endCompanion();     // another page in the panel that shows
-  Object.assign(companion, { address, title: title.trim() || address, opener, tries: 0 });
+  // A link without a label shows what it leads to (text-codes.js): an address is no title.
+  const label = title.trim();
+  Object.assign(companion, { address, title: label && label !== target ? label : t('companion.title'), opener, tries: 0 });
   $('companion-title').textContent = companion.title;
   if (!$('companion').open) $('companion').showModal();
   $('companion-close').focus();
@@ -6135,7 +6138,18 @@ function closeCompanion() {
 
 function setUpCompanion() {
   $('companion-close').addEventListener('click', closeCompanion);
-  $('companion-retry').addEventListener('click', () => { if (companion.phase === 'failed') loadCompanion(); });
+  $('companion-retry').addEventListener('click', () => {
+    if (companion.phase !== 'failed') return;
+    $('companion-close').focus();              // "Try again" goes while the page loads: the focus stays in the panel
+    loadCompanion();
+  });
+  // The one thing a companion page may tell the client: that its panel can close ({type: 'companion-close'},
+  // posted to the page around it), as after a form went, or on Escape while the focus is in the page, where no
+  // key reaches the client. Only from the panel's own frame; nothing in the message is read but its type.
+  window.addEventListener('message', (e) => {
+    if (!companion.frame || e.source !== companion.frame.contentWindow) return;
+    if (e.data !== null && typeof e.data === 'object' && e.data.type === 'companion-close') closeCompanion();
+  });
   // However else it closes (Escape, a phone's back), the browser tells of it a moment later: nothing then if
   // the panel shows again by that time.
   $('companion').addEventListener('close', companionClosed);

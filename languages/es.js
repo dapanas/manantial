@@ -678,6 +678,7 @@ export default {
   'news.linkCancel': 'Cancelar',
   'license.open': 'Licencia y código fuente',
   'license.title': 'Licencia y código fuente',
+  'companion.title': 'Página',
   'companion.close': 'Cerrar la página',
   'companion.loading': 'Cargando la página…',
   'companion.failed': 'La página no cargó.',
