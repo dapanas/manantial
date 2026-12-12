@@ -10239,6 +10239,16 @@ def step_companion_pages(session, args):
         raise Failure("the companion panel's title is %r, not the link's label" % opened["title"])
     if opened["address"] != page:
         raise Failure("the companion panel shows %r, not %r" % (opened["address"], page))
+    # Opened by a finger, the ✕ has the focus without the focus ring, which is a keyboard's.
+    def ring(when, wanted):
+        look = session.read("controlLook('companionClose')")
+        if not session.js("document.activeElement === document.getElementById('companion-close')"):
+            raise Failure("%s the focus is not on the panel's ✕" % when)
+        drawn = look["outline"]["style"] != "none" and look["outline"]["width"] > 0
+        if drawn != wanted:
+            raise Failure("%s the panel's ✕ %s (outline %r, focus from a keyboard: %r)"
+                          % (when, "shows no focus ring" if wanted else "shows the focus ring", look["outline"], look["focusVisible"]))
+    ring("opened by a tap,", False)
     frame = opened["frame"]
     if not frame or sorted(frame["sandbox"].split()) != ["allow-forms", "allow-scripts"]:
         raise Failure("the companion page's frame is sandboxed as %r, not allow-scripts allow-forms" % (frame and frame["sandbox"]))
@@ -10333,6 +10343,26 @@ def step_companion_pages(session, args):
     if not after["open"] or after["text"] != shown["text"] or after["links"] != links:
         raise Failure("the dialog is not as it was after the companion panel closed: %r" % after["text"])
     said.append("F3 and S did nothing under it; Escape closed it and the dialog was as before")
+    # By keyboard: Enter on the link (the focus is back on it) opens the panel with the focus ring on its ✕, and
+    # Enter there closes it. Opened by a tap again, the first key that moves the focus brings the ring back.
+    def enter():                                   # Enter as a keyboard types it, which presses a focused button
+        for kind in ("keyDown", "keyUp"):
+            session.cdp.call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13,
+                             **({"text": "\r"} if kind == "keyDown" else {}))
+    enter()
+    session.until("Enter on the companion link to open the panel", lambda: panel()["open"], 4)
+    ring("opened with Enter,", True)
+    enter()
+    session.until("Enter on the ✕ to close the companion panel", lambda: not panel()["open"], 3)
+    session.tap_control("dialogLink:0")
+    session.until("the companion panel by a tap again", lambda: panel()["open"], 4)
+    ring("opened by a tap after a key,", False)
+    press(session, "Tab")
+    press(session, "Tab", MODIFIERS["Shift"])
+    ring("after Tab and Shift+Tab, with one control in the panel,", True)
+    press(session, "Escape")
+    session.until("Escape to close the companion panel once more", lambda: not panel()["open"], 3)
+    said.append("the ✕ focused without a focus ring when a tap opened the panel, with it when Enter did and after Tab")
 
     # A long title stays on one line beside the ✕, on the three screens; the ✕ closes.
     long_title = "The notice board of the old town hall and everything pinned to it since the last fair"
@@ -10357,6 +10387,7 @@ def step_companion_pages(session, args):
     session.until("the page tried again", lambda: panel()["tries"] >= 2 and panel()["phase"] == "failed", 15)
     if not session.js("document.activeElement === document.getElementById('companion-close')"):
         raise Failure("after \"Try again\", which goes while the page loads, the focus is not on the panel's ✕")
+    ring("after \"Try again\" was tapped,", False)
     # What is no companion page is never opened, whoever asks.
     refused = ("/elsewhere/page.html", "//example.org/companion/", "/companion/../config.json",
                "https://example.org/companion/", "/companion/%2e%2e/config.json", "/companion\\x", "companion/x",
