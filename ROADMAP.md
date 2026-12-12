@@ -96,6 +96,12 @@ Without these a game built on the base data cannot be played whole.
   come, in English, whatever the language of the game file.
 - **Chat history kept between visits.** Only the whisper tabs come back (the kept whispers); the general and
   party tabs are lost with the page.
+- **Companion pages, what is left.** Done (features.md, "Companion pages"): a link of an NPC's line opens a page
+  of the game's in the companion panel, apart from the client. Still to come: trying the panel on real phones
+  (the phone's keyboard over a page's field, a phone's back); Escape while the focus is inside the page, which
+  the page takes and the client never sees; a way for the page to ask the panel to close; the game's look
+  handed to the page; companion links in a quest's text and in the news; an `http` address in an NPC's line
+  opened through the link question, as the news does.
 - **Ambient sound per map**, if a game wants it: neither client has it.
 - **Night, lights and weather, what is left.** Done (features.md, "Night, lights and weather"); still to come:
   trying them on real phones; lights for a map's fire effects and glowing particles; weather that does more than

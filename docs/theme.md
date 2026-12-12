@@ -315,7 +315,7 @@ controls, its colors and its layout; the pictures only dress them.
   `--…-border-width` wide: the slice times the scale (a picture of 18 x 18 cut at 6, at twice: `12px`). On a
   panel it takes the place of the panel's padding (12 to 24 px) down to a gap of 6 px (8 on the forms of the
   first screens) left between it and what the panel holds, so a narrow phone loses little width; past that the
-  panel grows (the license notice, the news and the install steps have no padding and grow by it). A HUD piece draws it over its own edge, so the HUD's places do not move; what a piece holds (the minimap's map, the player card's bars, a shortcut's icon) keeps clear of it, inside a padding at least as wide (a shortcut's icon of 32 px fits up to 7 px). The panels'
+  panel grows (the license notice, the news and the install steps have no padding and grow by it; the companion panel keeps its size and leaves its page that much less). A HUD piece draws it over its own edge, so the HUD's places do not move; what a piece holds (the minimap's map, the player card's bars, a shortcut's icon) keeps clear of it, inside a padding at least as wide (a shortcut's icon of 32 px fits up to 7 px). The panels'
   `--radius-large` and `--radius-panel` round only the texture, never the picture: a theme with a border
   picture sets them to its corners (`0px` for square ones).
 - **Readability.** Every color written on a texture keeps **4.5:1 with the texture's average color and 3:1 with

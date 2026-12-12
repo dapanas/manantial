@@ -1421,7 +1421,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   shows its label, or without one the name of the item (or, with `m` before the id, of the monster) it stands
   for, underlined in the link's color (`--text-link`; the Mana client's `##<`) unless its label sets a color of
   its own; tapped, it opens the item card or the monster card (see "Item links"). Any other link (an address)
-  is text, in the color around it. `###keyTalk;` shows the key this
+  is text, in the color around it, unless it is a companion link (below). `###keyTalk;` shows the key this
   client has for that action of the Mana client (the arrows, `T`, `N`, `F3`…); for an action it has no key for,
   the action's name without the marks, where the Mana client would leave `keyName;`. The marks themselves
   never show. What a script or a player wrote reaches the page only as text nodes and as spans the client
@@ -1441,6 +1441,34 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   speech bubble shows the same without the codes. The client's own lines show as written. Not done: the Mana
   client's chat colors by letter (`##H`, `##C`, `##G`…), which no script of the base data uses; each ends the
   color.
+- <a id="companion-pages"></a>Companion pages: pages of the game's own, outside the client (a notice board, a
+  form), that the client shows inside the game. The Mana client has nothing like them. The game file declares
+  its companion prefixes (`"companionPages": ["/board/"]`, see [the game file](game-file.md)); a game that
+  declares none has none. In an NPC's lines, a link whose target is a path under one of them is a companion
+  link, `@@/board/write?topic=3#r=123-456-789|the notice board@@`: a path of the client's own address that
+  starts with one `/`, with its query and its fragment if any, shown by its label, underlined in the link's color
+  as an item link. The path must be a plain one below the prefix (`js/companion.js`): printable ASCII, no
+  backslash, and each of its segments, decoded once, a name (none empty but the last, no `.` or `..`, no encoded
+  slash, backslash or percent sign), at most 2,000 characters in all. Anything else (a path under no companion
+  prefix, another site's `//host/…`, an `http` address, a path that climbs out) is no link: its label shows as
+  text. Only a dialog has companion links: in the chat, a quest's text and the news the same text shows its label
+  alone, so no player can send one. A tap opens the companion panel: a dialog of the browser over the game, with
+  the link's label as its title (one line, cut with an ellipsis) and a ✕; nearly the whole screen on a phone,
+  upright or sideways, and a window of 720 x 760 CSS px at most in the middle of a screen at least 760 px wide
+  and 600 high. The game goes on under it, dimmed, and takes no tap and no key while it shows; the dialog it was
+  opened from waits as it was, and takes the focus back on its link when the panel closes: by the ✕, by Escape,
+  or by a phone's back where the browser gives it to a dialog (Chromium on Android). Leaving the account closes
+  it too. The page lives in a frame with `sandbox="allow-scripts allow-forms"`, `referrerpolicy="no-referrer"`
+  and no permission (`allow=""`): it runs its scripts and sends its forms in an origin of its own, so it cannot
+  read the client's storage (where a kept password lives), its cookies, or the page around it, nor open
+  windows, nor take the whole tab elsewhere. The client tells it nothing, not even who plays: what the page
+  must know, a script writes into the link (a fragment never reaches a server's log). A frame never says that
+  its page failed, so the client asks for the address first (without credentials; the fragment is not sent):
+  while it waits the panel says "Loading the page…", and when no answer comes in 12 s, the answer is not a 2xx
+  one, a redirect leaves the companion prefixes, or the frame has not loaded 20 s later, "The page did not
+  load." with "Try again". The page is asked for twice at each opening (once by the client, once by the frame),
+  so a `GET` of a companion page must change nothing. How a page gets under the client's address, and what its
+  server must and must not do, is in [Deploying](deploying.md#companion-pages).
 - Item links, as the Mana client's (`gui/widgets/itemlinkhandler.cpp`, `chattab.cpp`). Tapping a link to an
   item, in a chat line of the history, a dialog or a quest's text, opens the **item card**: the item's icon,
   name, description and facts, as the bag shows them, with nothing to do with the item (the Mana client's item

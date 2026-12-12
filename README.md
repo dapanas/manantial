@@ -15,7 +15,7 @@ file server takes with `--game`: a name, texts, icons and a theme (see [the game
 
 It plays: login and account creation, several characters, walking by touch and by keyboard, zooming the map by a pinch, keys or the wheel, NPC dialogs and
 shops, storage, quests, the equipment window and outfits, skills and spells (typed or on the shortcut bar), fighting monsters and other players, dying with the game still in view, trade, parties
-(with their members on the minimap), chat with tabs, whispers, item links and emotes, sound, a night by the game's clock with lamps and lanterns, rain and fog, and coming back by itself after a
+(with their members on the minimap), a game's own companion pages opened from an NPC's line, chat with tabs, whispers, item links and emotes, sound, a night by the game's clock with lamps and lanterns, rain and fog, and coming back by itself after a
 lost connection (also opening again by itself a connection whose handshake is held on the way), and it offers
 to be installed as an app from the login screen. [docs/features.md](docs/features.md) describes each feature.
 
@@ -62,7 +62,9 @@ python3 tools/serve.py --data YOUR_CLIENT_DATA --data BASE_CLIENT_DATA --game YO
 ```
 
 - [docs/game-file.md](docs/game-file.md): `game.json`, where the game gives its name, language, texts, icons,
-  theme, credits and the address of its source.
+  theme, credits and the address of its source, and the companion prefixes under which pages of its own are
+  shown inside the game (a notice board, a form), handed on to its companion service with
+  `serve.py --companion /board/=HOST:PORT`.
 - [docs/theme.md](docs/theme.md): the theme variables, which are all a theme may change, the pictures among them
   (textures and border pictures over the panels and the HUD pieces).
 - [docs/deploying.md](docs/deploying.md): what to put in front of players, what the license asks of you, how
@@ -108,6 +110,7 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/texts.js`, `languages/` | Texts by language and the ones each game changes |
 | `js/particles.js` | Particle engine |
 | `js/news.js` | The news: where it is read from, reading it within limits, its rows, which links may be opened, and what the browser remembers of it |
+| `js/companion.js` | Companion pages: the companion prefixes a game file declares, and which link of a text leads to a companion page |
 | `js/text-codes.js` | The text codes of a script's text or a chat line (colors, bold, links, key names), read into runs |
 | `js/hud-actions.js` | What the HUD offers: a target's ring buttons (by finger or a right click) and what the thumb button does now |
 | `js/hud-icons.js` | The client's own HUD icons (line drawings: the ring's and the thumb button's, the coins, the shop's), which a game's pictures replace |

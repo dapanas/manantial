@@ -169,6 +169,19 @@ data has no such class. `setMonsterSpriteOrder(species, order)` draws a monster
 class with its sprites in another order, `order` being their places in the data's list (`[1, 0]` puts the second
 first), for the beings it dresses from then on; `null` puts back the data's order; `false` when the class is not
 known yet or `order` does not name each of its sprites.
+For companion pages: a companion link of a dialog is a `dialogLink:N` as any other, its target in
+`dialog().links` and in the `link` of its runs. `companion()` gives the companion panel: whether it shows
+(`open`), its `title`, the `address` of its page (path, query and fragment), its `phase` (`loading`, `shown`,
+`failed`; `null` when closed), how many `tries` the page took since the panel opened, what the panel says in the
+page's place (`status`) and whether "Try again" shows (`retry`); where the panel, its title and its ✕ are
+(`rect`, `titleRect`, `closeRect`: `left`, `top`, `right`, `bottom`, `width`, `height` in CSS px); its `frame`
+(`sandbox`, `referrerPolicy` and `allow` as its attributes say, `src`, the address it was given, and its `rect`),
+`null` while there is none; and the companion `prefixes` the game file declares. `openCompanion(address, title)`
+opens the panel as a tap on a companion link does and gives `false`, opening nothing, when the address is under
+no companion prefix. The controls are `companionPanel`, `companionClose` and `companionRetry`, and
+`windows().companion` says whether the panel shows. What the page itself can reach is not the test API's to
+say: the frame's page is of another origin; the test world's companion page reports it to its own service
+(`test-world/companion.py`).
 For the dialog: `dialog()` gives whether it is `open`, whether it waits out of sight while the local player
 is dead (`covered`), whether its buttons take no tap yet (`deaf`: for a moment after they come without the
 player's doing), the `speaker`, the `text`, the `buttons` (their texts,

@@ -229,6 +229,58 @@ a record to rely on. In front of players it belongs behind a web
 server or a proxy that gives it `https://`, and that web server may as well serve the files itself (see
 [License](#license) for what it must then serve too).
 
+## Companion pages
+
+A game may have pages of its own that the client shows inside the game, in the companion panel (see
+[features](features.md#companion-pages)): the game file declares a companion prefix (`"companionPages":
+["/board/"]`) and an NPC's line links to a path under it. The pages must answer under the same address as the
+client. With the development file server, a companion service (any HTTP server of the game's) gets the prefix
+handed on:
+
+```
+python3 tools/serve.py … --companion /board/=127.0.0.1:8096
+```
+
+`--companion PREFIX=HOST:PORT` may be given several times, a prefix each (not one of the file server's own, as
+`/data/` or `/game/`). The service is asked for the same path and query. What the file server does, a web
+server in front of a public game must do too for that prefix:
+
+- **Only `GET`, `POST` and `OPTIONS`**, a `POST` with its length said and a body of at most 64 KiB; an answer of
+  at most 2 MiB, started within 10 s and ended within 30 (`502` and `504` otherwise).
+- **No cookie and no credential travels**, either way: of the request only `Accept`, `Accept-Language`,
+  `Content-Type`, `Origin`, `User-Agent`, `If-None-Match`, `If-Modified-Since` and `Access-Control-Request-*` are
+  handed on, and of the answer only its type, the caching headers, `Location`, `Vary`, `Retry-After`, its
+  `Content-Security-Policy` and `Access-Control-*` (never `Access-Control-Allow-Credentials`, never `Set-Cookie`).
+- **The player's address** reaches the service in `X-Forwarded-For`, written by the file server itself: the
+  connection's own, or the one a proxy in front reports in `CF-Connecting-IP`, believed as for the log (from the
+  machine itself, or with `--public`). Whatever `X-Forwarded-For` the request carried is dropped.
+- **Nothing climbs out of the prefix**: a path with `..`, `//`, a backslash, or an encoded slash, backslash or
+  percent sign gets `400` and is never handed on.
+- **Every answer is sandboxed**: it carries `Content-Security-Policy: sandbox allow-scripts allow-forms`, with
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The companion panel already shows the
+  page in a sandboxed frame, but the page has the client's address: opened in a tab of its own (somebody pastes
+  the link, another page links to it) it would otherwise run in the client's origin and could read what the
+  client keeps in the browser, a kept password among it. With the header it runs apart wherever it is shown.
+  **A companion page served without that header is as trusted as the client itself**: a static page of the
+  game's folder named as a companion prefix (`/game/pages/`) is such a one, and so is whatever a web server in
+  front serves for the prefix unless it adds the header.
+
+What that means for whoever writes the pages:
+
+- The page runs in an origin of its own (`null`): no `localStorage`, no cookies, no session of the browser's. It
+  keeps what it must remember in its address, or asks its service again.
+- Its own requests to its service are cross-origin ones, with `Origin: null`: a form's `POST` and a page's
+  navigation need nothing; a `fetch()` whose answer the page reads needs `Access-Control-Allow-Origin: *` (or
+  `null`) from the service, and a preflight answered for anything but a simple request.
+- The client tells the page nothing. A script that wants the page to know something (who asks, a receipt)
+  writes it into the link: `mes "@@/board/write#r=" + @receipt$ + "|Write on the board@@";`. The fragment stays
+  in the browser; the query reaches the service and the logs on the way. Anybody can write such an address by
+  hand: what it carries proves nothing unless the service can check it against the game server.
+- A `GET` must change nothing: the client asks for the page once before the frame does.
+- It cannot open windows, start downloads, ask for the camera or the place, or take the tab elsewhere; a link
+  with `target="_blank"` does nothing.
+- The client's theme does not reach it: the page brings its own look.
+
 ## News
 
 The news is a text file in the Mana client's `news.txt` format ([the game file](game-file.md), `news`). The
