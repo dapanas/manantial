@@ -15,6 +15,7 @@ import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS, TYPED_
 import { parseTextCodes, chatRuns } from './text-codes.js';
 import { linkItemNames } from './item-links.js';
 import { KeptWhispers } from './whispers.js';
+import { companionPrefixes, companionAddress } from './companion.js';
 import { NewsRead, fetchNews, gameNewsFile, ownNewsFile, hostNewsFile, linkAddress, newsRows, newsMark } from './news.js';
 import { build, heldConnections, tellHeldConnections } from './net.js';
 import { Particles } from './particles.js';
@@ -408,6 +409,9 @@ async function loadGame() {
   news.gameFile = gameNewsFile(game.news);
   news.fromUpdateHost = game.updateHostNews !== false;
   if (game.news !== undefined && !news.gameFile) console.warn('game.json: news must be a path inside the game\'s folder');
+  const declared = companionPrefixes(game.companionPages);
+  companion.prefixes = declared.prefixes;
+  for (const problem of declared.problems) console.warn(`game.json: ${problem}`);
   const withTheme = new URLSearchParams(location.search).get('theme') !== 'none';
   if (withTheme && game.style && /^[\w./-]+\.css$/.test(game.style) && !game.style.includes('..')) {
     const sheet = document.createElement('link');
@@ -2193,6 +2197,7 @@ function leaveGame() {
 /** Forgets the account of the session: its password, what was typed, who it ignores, its characters. */
 function forgetAccount() {
   if ($('news').open) closeNews();
+  closeCompanion();
   if (news.early) { news.early.stop(); news.early = null; }
   news.text = null;              // the next login reads its own server's news
   news.source = null;
@@ -3886,7 +3891,8 @@ function onKeyDown(e) {
   if (!e.ctrlKey) { attackHeld = false; macCtrlWaiting = false; }   // a release that was missed (the page had lost the focus)
   if (!e.ctrlKey) rightCtrlHeld = false;    // the same for Right Ctrl
   // The license notice, the news notice and the install steps take the keys (Tab, Escape) while they show.
-  if ($('license').open || $('news').open || $('install-steps').open) return;
+  // So does the companion panel: while it shows, no key is the game's.
+  if ($('license').open || $('news').open || $('install-steps').open || $('companion').open) return;
   // F11 is the party window's key and, in a browser, full screen; F5 the skills window's and a reload: while
   // playing neither is the browser's, also where the key does nothing (in a text field, over a dialog or a shop).
   if ((e.key === 'F11' || e.key === 'F5') && world && !$('game-screen').hidden && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -6006,6 +6012,133 @@ function setUpLicense() {
     if (licenseOpener && licenseOpener.isConnected && !licenseOpener.closest('[hidden]')) licenseOpener.focus();
     licenseOpener = null;
   });
+}
+
+// --- companion panel -------------------------------------------------------------------------------------
+// A companion page (js/companion.js) shown over the game, which goes on under it: a dialog of the browser's own,
+// so that Escape (and a phone's back, where the browser gives it to a dialog) closes it and nothing under it
+// takes a tap or a key. The page lives in a frame that may run scripts and send forms and nothing else: an
+// origin of its own, no referrer, no permission. A frame never says that its page failed, so the address is
+// asked for first; only a page that answered is given to the frame.
+
+const COMPANION_ANSWER_MS = 12000;   // a companion page has this long to answer
+const COMPANION_LOAD_MS = 20000;     // and its frame this long to load it
+const COMPANION_SANDBOX = 'allow-scripts allow-forms';
+
+const companion = {
+  prefixes: [],                    // the companion prefixes the game file declares
+  address: null,                   // the page the panel shows: its path, query and fragment
+  title: '',
+  opener: null,                    // the link it was opened from, which takes the focus back
+  phase: null,                     // 'loading', 'shown' or 'failed'
+  tries: 0,                        // how many times the page was asked for since the panel opened
+  ticket: 0,                       // a load under way that is no longer the panel's ends without a word
+  frame: null,
+  timer: 0,
+};
+
+/** The address of the companion page a link's target leads to, or null when it leads to none. */
+function companionPage(target) { return companionAddress(target, companion.prefixes); }
+
+function dropCompanionFrame() {
+  clearTimeout(companion.timer);
+  if (companion.frame) companion.frame.remove();
+  companion.frame = null;
+}
+
+function setCompanionPhase(phase) {
+  companion.phase = phase;
+  $('companion-status').hidden = phase === 'shown';
+  $('companion-status-text').textContent = phase === 'loading' ? t('companion.loading') : phase === 'failed' ? t('companion.failed') : '';
+  $('companion-retry').hidden = phase !== 'failed';
+}
+
+/** Asks for the panel's page and, once it answers, gives it to a new frame. */
+async function loadCompanion() {
+  const ticket = ++companion.ticket;
+  const address = companion.address;
+  companion.tries++;
+  dropCompanionFrame();
+  setCompanionPhase('loading');
+  let answered = false;
+  const giveUp = new AbortController();
+  const waiting = setTimeout(() => giveUp.abort(), COMPANION_ANSWER_MS);
+  try {
+    // Without credentials or a referrer, as the frame will ask. A redirect must stay a companion page.
+    const answer = await fetch(address.split('#', 1)[0], { cache: 'no-store', credentials: 'omit',
+      referrerPolicy: 'no-referrer', signal: giveUp.signal });
+    const reached = new URL(answer.url);
+    answered = answer.ok && reached.origin === location.origin && !!companionPage(reached.pathname + reached.search);
+    if (answer.body) answer.body.cancel().catch(() => {});
+  } catch { /* no answer */ }
+  clearTimeout(waiting);
+  if (ticket !== companion.ticket) return;
+  if (!answered) { setCompanionPhase('failed'); return; }
+  const frame = document.createElement('iframe');
+  frame.id = 'companion-frame';
+  // Before the address: what the frame's page may do is settled when it starts to load.
+  frame.setAttribute('sandbox', COMPANION_SANDBOX);
+  frame.setAttribute('referrerpolicy', 'no-referrer');
+  frame.setAttribute('allow', '');
+  frame.title = companion.title;
+  frame.addEventListener('load', () => {
+    if (ticket !== companion.ticket || companion.phase !== 'loading') return;
+    clearTimeout(companion.timer);
+    setCompanionPhase('shown');
+  });
+  companion.timer = setTimeout(() => {
+    if (ticket !== companion.ticket || companion.phase !== 'loading') return;
+    dropCompanionFrame();
+    setCompanionPhase('failed');
+  }, COMPANION_LOAD_MS);
+  companion.frame = frame;
+  frame.src = address;
+  $('companion-body').append(frame);
+}
+
+/** The panel's page ends with its frame, and a load under way with it. */
+function endCompanion() {
+  companion.ticket++;
+  dropCompanionFrame();
+  Object.assign(companion, { address: null, title: '', opener: null, phase: null });
+  $('companion-title').textContent = '';
+}
+
+/** Opens the companion panel on the page a companion link leads to, with the link's label as its title. False
+ *  when the target is no companion page's: nothing opens. */
+function openCompanion(target, title, opener = null) {
+  const address = companionPage(target);
+  if (!address) return false;
+  if ($('companion').open) endCompanion();     // another page in the panel that shows
+  Object.assign(companion, { address, title: title.trim() || address, opener, tries: 0 });
+  $('companion-title').textContent = companion.title;
+  if (!$('companion').open) $('companion').showModal();
+  $('companion-close').focus();
+  loadCompanion();
+  return true;
+}
+
+/** The panel closed: its page ends, and the focus goes back to the link it was opened from. */
+function companionClosed() {
+  if ($('companion').open || companion.address === null) return;
+  const opener = companion.opener;
+  endCompanion();
+  if (opener && opener.isConnected && !opener.closest('[hidden]')) opener.focus();
+}
+
+function closeCompanion() {
+  if (!$('companion').open) return false;
+  $('companion').close();
+  companionClosed();
+  return true;
+}
+
+function setUpCompanion() {
+  $('companion-close').addEventListener('click', closeCompanion);
+  $('companion-retry').addEventListener('click', () => { if (companion.phase === 'failed') loadCompanion(); });
+  // However else it closes (Escape, a phone's back), the browser tells of it a moment later: nothing then if
+  // the panel shows again by that time.
+  $('companion').addEventListener('close', companionClosed);
 }
 
 // --- install card --------------------------------------------------------------------------------------
@@ -8972,13 +9105,17 @@ function markedLine(line) {
 /** What a link of a text leads to, when the client follows it: an item's id, or a monster's after "m". */
 function followedLink(target) { return /^m?\d+$/.test(target) && Number(target.replace('m', '')) > 0; }
 
+/** The same where companion links are read too (a dialog): also a companion page's address. */
+function followedDialogLink(target) { return followedLink(target) || !!companionPage(target); }
+
 /**
  * Nodes for runs of painted text (text-codes.js): a text node per plain run, a span per run with a color
  * (text-code-N) or bold (text-bold), and the runs of a link the client follows inside one element of class
  * text-link: a button to tap where `tap` says so (the item card or the monster card opens), a span elsewhere.
- * What a script or a player wrote is only ever text, never markup.
+ * With `companions` (a dialog), a companion link is one too, marked as such (data-companion): its tap opens
+ * the companion panel. What a script or a player wrote is only ever text, never markup.
  */
-function paintRuns(runs, tap = true) {
+function paintRuns(runs, tap = true, companions = false) {
   const nodes = [];
   let holder = null;
   for (const run of runs) {
@@ -8988,13 +9125,15 @@ function paintRuns(runs, tap = true) {
       node.className = [run.color === null ? '' : `text-code-${run.color}`, run.bold ? 'text-bold' : ''].filter(Boolean).join(' ');
       node.textContent = run.text;
     }
-    const link = run.link && followedLink(run.link) ? run.link : null;
+    const page = companions && run.link ? companionPage(run.link) : null;
+    const link = run.link && (page || followedLink(run.link)) ? run.link : null;
     if (!link) { holder = null; nodes.push(node); continue; }
     if (!holder || holder.dataset.link !== link) {
       holder = document.createElement(tap ? 'button' : 'span');
       if (tap) holder.type = 'button';
       holder.className = 'text-link';
       holder.dataset.link = link;
+      if (page) holder.dataset.companion = '';
       nodes.push(holder);
     }
     holder.append(node);
@@ -9284,7 +9423,8 @@ function onLinkTap(e) {
   if (!link || !world) return;
   e.stopPropagation();
   e.preventDefault();
-  openLinkCard(link.dataset.link);
+  if ('companion' in link.dataset) openCompanion(link.dataset.link, link.textContent, link);
+  else openLinkCard(link.dataset.link);
 }
 
 // --- emotes ---------------------------------------------------------------------------------------------
@@ -9965,13 +10105,13 @@ const codeNames = {
  * does in a dialog and not in a quest's text. The nodes are made by paintRuns: text nodes, a span per run that
  * has a color (class text-code-N, whose color is the theme variable --text-code-N) or is bold (text-bold), and a
  * button per link to an item or a monster, which opens its card: what a script or a player wrote is only ever
- * text, never markup.
+ * text, never markup. companions: whether a companion link is read as one (a dialog's text; not a quest's).
  */
-function paintedText(text, keys = true) {
-  const names = { link: codeNames.link, links: true, follows: followedLink };
+function paintedText(text, keys = true, companions = false) {
+  const names = { link: codeNames.link, links: true, follows: companions ? followedDialogLink : followedLink };
   if (keys) names.key = codeNames.key;
   const { separator, runs } = parseTextCodes(text, names);
-  return { separator, text: runs.map((run) => run.text).join(''), nodes: paintRuns(runs) };
+  return { separator, text: runs.map((run) => run.text).join(''), nodes: paintRuns(runs, true, companions) };
 }
 
 /** Empties the dialog's text. */
@@ -10001,7 +10141,7 @@ function onDialog(event) {
   if (event.type === 'text') {
     if (talk.clearOnNext) { clearDialogText(); talk.clearOnNext = false; }
     // The line is painted once and added under those already drawn: a long run of lines is not made again.
-    const painted = paintedText(event.text.trim());
+    const painted = paintedText(event.text.trim(), true, true);
     const speaker = painted.separator ? null : /^\[(.+)\]$/.exec(painted.text.trim());   // the "[Name]" line that the script's mesn command writes
     if (speaker) $('dialog-speaker').textContent = speaker[1];
     else if (painted.separator || painted.text.trim()) {
@@ -10163,6 +10303,7 @@ function init() {
   setUpSound();
   setUpSettings();
   setUpLicense();
+  setUpCompanion();
   setUpInstall();
   setUpNews();
   markKeyboardFirst();
@@ -10227,6 +10368,7 @@ const TEST_CONTROLS = {
   noticeButton: 'notice-button', closeKeys: 'close-keys', overlaySecondButton: 'overlay-second-button',
   changeCharacter: 'change-character', logOut: 'log-out', loginLicense: 'login-license',
   settingsLicense: 'settings-license', closeLicense: 'close-license', licenseBody: 'license-body',
+  companionPanel: 'companion', companionClose: 'companion-close', companionRetry: 'companion-retry',
   installCard: 'install-card', installButton: 'install-button', installNotNow: 'install-not-now',
   installSteps: 'install-steps', installStepsClose: 'install-steps-close', installStepsDone: 'install-steps-done',
   installStepList: 'install-step-list',
@@ -11064,6 +11206,7 @@ window.webClient = {
     settings: !$('settings').hidden, characterSelection: !$('selection-screen').hidden, trade: !$('trade').hidden,
     gameWorldChoice: !$('game-world-screen').hidden,
     tradeRequest: !$('trade-request').hidden, playerMenu: !$('player-menu').hidden, license: $('license').open, news: $('news').open,
+    companion: $('companion').open,
     party: !$('party').hidden, partyInvitation: !$('party-invitation').hidden, deathCard: !$('death-card').hidden,
     storage: !$('storage').hidden, skills: !$('skills').hidden, equipment: !$('equipment').hidden,
     outfits: !$('outfits').hidden, newVersion: !$('new-version').hidden, installSteps: $('install-steps').open }),
@@ -11240,6 +11383,27 @@ window.webClient = {
   /** The license notice: whether it is filled (`ready`), all its text, the copyright, the address of the full
    *  license, those of the other licenses' texts (`otherLicenses`), the source address it links to, the
    *  titles of the credits' boxes and the game's credit lines ({text, url}). */
+  /** The companion panel: whether it shows (`open`), its `title`, the `address` of its page, its `phase`
+   *  (loading, shown, failed; null when closed), how many `tries` the page took, what it says in the page's
+   *  place (`status`) and whether "Try again" shows (`retry`); where the panel, its title and its ✕ are
+   *  (`rect`, `titleRect`, `closeRect`); its `frame` (what the page may do, `sandbox`, `referrerPolicy` and
+   *  `allow`, the address it was given, `src`, and its `rect`), or null while there is none; and the companion
+   *  `prefixes` the game file declares. */
+  companion: () => {
+    const rect = (element) => { const b = element.getBoundingClientRect(); return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height }; };
+    const frame = companion.frame;
+    return {
+      open: $('companion').open, title: $('companion-title').textContent, address: companion.address, phase: companion.phase,
+      tries: companion.tries, status: $('companion-status').hidden ? '' : $('companion-status-text').textContent,
+      retry: testVisible($('companion-retry')), rect: rect($('companion')), titleRect: rect($('companion-title')),
+      closeRect: rect($('companion-close')), prefixes: companion.prefixes.slice(),
+      frame: frame ? { sandbox: frame.getAttribute('sandbox'), referrerPolicy: frame.getAttribute('referrerpolicy'),
+        allow: frame.getAttribute('allow'), src: frame.getAttribute('src'), rect: rect(frame) } : null,
+    };
+  },
+  /** Opens the companion panel on an address with a title, as a tap on a companion link does; false when the
+   *  address is under no companion prefix (nothing opens). */
+  openCompanion: (target, title) => openCompanion(String(target), String(title)),
   license: () => ({
     ready: !!licenseReady && $('license-credits').childElementCount > 0, text: $('license-body').textContent,
     copyright: $('license-copyright').textContent, license: $('license-text').href,

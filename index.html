@@ -731,6 +731,19 @@
   </div>
 </dialog>
 
+<dialog id="companion" aria-labelledby="companion-title">
+  <header>
+    <h2 id="companion-title"></h2>
+    <button id="companion-close" class="close" type="button" data-t-aria="companion.close">✕</button>
+  </header>
+  <div id="companion-body">
+    <div id="companion-status" role="status" aria-live="polite" hidden>
+      <p id="companion-status-text"></p>
+      <button id="companion-retry" type="button" class="secondary" data-t="companion.retry" hidden>Try again</button>
+    </div>
+  </div>
+</dialog>
+
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

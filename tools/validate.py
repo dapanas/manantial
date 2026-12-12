@@ -370,7 +370,7 @@ def game_fonts_problems(game_file):
     return problems
 
 
-COMPANION_PREFIX = re.compile(r"/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)+")     # as tools/serve.py
+COMPANION_PREFIX = re.compile(r"/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)+")     # as js/companion.js and tools/serve.py
 
 
 def game_companion_problems(game_file):
@@ -405,9 +405,10 @@ def validate_game_fonts(game_files):
     for problem in game_companion_problems(test_world):
         failures += 1
         print("FAIL: test-world/game/game.json: companionPages: %s" % problem)
-    if COMPANION_PREFIX.pattern != load_serve().COMPANION_PREFIX.pattern:
+    module = (CLIENT / "js" / "companion.js").read_text(encoding="utf-8").replace("\\/", "/")
+    if COMPANION_PREFIX.pattern != load_serve().COMPANION_PREFIX.pattern or "/^%s$/" % COMPANION_PREFIX.pattern not in module:
         failures += 1
-        print("FAIL: a companion prefix is not the same in tools/validate.py and tools/serve.py")
+        print("FAIL: a companion prefix is not the same in tools/validate.py, tools/serve.py and js/companion.js")
     found = game_fonts_problems(test_world)
     if found != TEST_WORLD_FONT_PROBLEMS:
         failures += 1

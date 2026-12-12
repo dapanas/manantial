@@ -2224,6 +2224,36 @@ button.link:active { background: var(--surface-pressed); }
 
 /* --- news notice: over the login screen, the character selection or the game; its text scrolls inside it and
    its button stays in sight --- */
+/* --- companion panel: a companion page over the game. Nearly the whole screen on a phone, upright or sideways;
+   a window in the middle of a wide screen. The page is the frame's; the panel gives it its title bar. --- */
+#companion {
+  width: calc(100% - 16px - var(--safe-left) - var(--safe-right));
+  max-width: none;
+  height: calc(100% - 16px - var(--safe-top) - var(--safe-bottom));
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-large);
+  background: var(--panel-fill);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-family: var(--font-body);
+  overflow: hidden;
+}
+@media (min-width: 760px) and (min-height: 600px) {
+  #companion { width: 720px; height: min(100% - 48px, 760px); }
+}
+#companion[open] { display: flex; flex-direction: column; }
+#companion::backdrop { background: var(--overlay-cover); }
+#companion header { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 0 0 0 16px; border-bottom: 1px solid var(--border); }
+#companion h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 17px; color: var(--accent-strong); text-overflow: ellipsis; white-space: nowrap; }
+#companion .close { flex: none; min-width: 44px; min-height: 44px; padding: 0 14px; background: none; color: var(--text); }
+#companion-body { position: relative; flex: 1; min-height: 0; background: var(--surface); }
+#companion-frame { display: block; width: 100%; height: 100%; border: 0; }
+#companion-status { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 16px; background: var(--panel-fill); text-align: center; }
+#companion-status[hidden], #companion-retry[hidden] { display: none; }
+#companion-status p { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+
 #news {
   width: min(100% - 16px, 640px);
   max-width: none;
@@ -2454,7 +2484,7 @@ button.link:active { background: var(--surface-pressed); }
    picture; a HUD piece draws it over its own edge (its border stays 0 wide), so that the HUD's places, worked out
    for the pieces as they are, do not move. --- */
 :is(#login-form, #game-world-form, #creation-form, #selection-form, #minimap-window, #dialog, #bag, #shop, #trade,
-  #storage, .window, #item-card, #license, #install-steps, #news) {
+  #storage, .window, #item-card, #license, #install-steps, #news, #companion) {
   border: var(--panel-border-width) solid transparent;
   border-image: var(--panel-border-picture) var(--panel-border-slice) / var(--panel-border-width) / 0 var(--panel-border-repeat);
   image-rendering: var(--texture-rendering);
