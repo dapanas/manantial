@@ -545,6 +545,13 @@ A link of a text that stands for a monster, `@@m` and the monster's id: shown by
 name; tapped, it opens the monster card.
 _Avoid_: monster tag, mob link
 
+**Companion link**:
+A link of an NPC's text that leads to a companion page, `@@/path|label@@`: a path under a companion prefix, with
+its query and its fragment if any (`@@/board/write?topic=3#r=123|the notice board@@`), shown by its label in the
+link's own color; tapped, it opens the companion panel. A path under no companion prefix is no link: only its
+label shows. Only a dialog has them: not the chat, a quest's text or the news.
+_Avoid_: web link, URL link, hyperlink, external link (it never leaves the game's address)
+
 **Item card**:
 The small window that shows one item: the item's icon, name, description and item facts, the same as the bag
 shows for it. Opened by an item link, it is to read only; by an item of the outfits window, it offers "Take out
@@ -830,7 +837,8 @@ _Avoid_: updater window (the Mana client's, which also downloads data), news win
 
 **Link question**:
 What the news notice asks before it opens a link: the whole address the link leads to and its site, with "Open"
-and "Cancel". Only `http` and `https` addresses can be opened, in a new tab.
+and "Cancel". Only `http` and `https` addresses can be opened, in a new tab. Only the news asks: an `http` or
+`https` link in an NPC's text is no link, and shows its label alone.
 _Avoid_: link dialog, URL prompt, redirect warning
 
 **Typed lines**:
@@ -1563,8 +1571,8 @@ _Avoid_: project, app, product
 
 **Game file**:
 Where a game introduces itself to the client: its name, language, theme color, icons, the texts it wants
-changed, its theme, the sound format it also serves, its news file, its credit lines and the address of its
-source.
+changed, its theme, the sound format it also serves, its news file, its credit lines, the address of its
+source and its companion prefixes.
 _Avoid_: branding, theme (that is only the look), config
 
 **Theme**:
@@ -1590,6 +1598,31 @@ A font file in the game's folder that the game file names (`fonts`) under a fami
 screen shows so that no text changes its size once shown; a theme gives the family to a font role.
 _Avoid_: web font, custom font, embedded font
 
+**Companion page**:
+A page of the game's own, outside the client (a notice board, a form, a town's timetable), served under the same
+address as the client and shown inside the game, in the companion panel, without leaving it. The client gives it
+nothing: it cannot read the client's storage, its credentials or who plays; what it must know comes in its
+address.
+_Avoid_: web view, embedded page, external page, mini app, plugin
+
+**Companion prefix**:
+A path the game file declares (`companionPages`) under which every address is a companion page: it starts and
+ends with `/` (`/board/`). A game that declares none has no companion pages.
+_Avoid_: allowed path, allow list, route, mount point
+
+**Companion panel**:
+The panel that shows a companion page over the game, which goes on under it: nearly the whole screen on a phone,
+a window in the middle of a wide one, with the companion link's label as its title and a ✕. While it shows, the
+keys are not the game's; closed, the dialog it was opened from is as it was.
+_Avoid_: browser, web view, frame (a frame is a sprite's), popup, modal
+
+**Companion service**:
+The HTTP server a game runs beside the file server to answer under a companion prefix. The file server hands the
+requests under that prefix on to it (`--companion`), so that its pages reach the player under the client's
+address.
+_Avoid_: backend, API, proxy (the avoided word for the bridge too), upstream, pass-through (that is a WebSocket
+passed on to a bridge)
+
 **Section title**:
 The heading of a part of a window (a settings group, the storage's two lists, a trade offer, a quests list), smaller
 than the window's title.
@@ -1597,8 +1630,8 @@ _Avoid_: subheading, header (that is the window's top), caption
 
 **Panel**:
 A light surface the client lays text and controls on: the forms of the first screens, an NPC's dialog, every
-window but the chat (which is dark, over the map), the enlarged minimap, the license notice, the news and the
-install steps. What sits on a panel (a secondary button, a card, an item slot)
+window but the chat (which is dark, over the map), the enlarged minimap, the license notice, the news, the
+install steps and the companion panel. What sits on a panel (a secondary button, a card, an item slot)
 is raised on it.
 _Avoid_: card (a card is the death card, the trade request, an item's or a monster's), box, sheet, dialog (that
 is an NPC's)
