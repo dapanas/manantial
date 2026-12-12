@@ -9,7 +9,7 @@ link opens its page in the client's companion panel.
 
   GET  /companion/page.html   the page. Its script tells this service what it could reach from inside the
                               companion panel (its address's query and fragment; the storage, the cookies and
-                              the page around it, each read or refused) with a POST to /companion/report, and
+                              the page around it, each read or refused; whether it is framed) with a POST to /companion/report, and
                               writes the same on the page
   POST /companion/report      keeps what was sent (at most 4 KiB), with the request's headers as they arrived
   GET  /companion/report      {"reports": [{"body": ..., "headers": {...}}, ...]}: the last ones kept, oldest
@@ -17,7 +17,14 @@ link opens its page in the client's companion panel.
   POST /companion/reset       forgets them
   POST /companion/echo        answers with the form's fields as text (the page's own form, to try by hand)
   GET  /companion/large       3 MiB of text: more than the file server hands back
-  GET  /companion/slow        answers after 3 s
+  GET  /companion/moved       a redirect out of the companion prefix (to /config.json)
+  GET  /companion/left        keeps a report whose body is "left": where the page tries to take its frame when
+                              asked to leave, through another name of the same machine
+
+The page does more when its address asks: with ?leave=ADDRESS it tries to take its frame to that address once
+it has reported; with ?ancestors=self it is served with "Content-Security-Policy: frame-ancestors 'self'", the
+one a companion page may have; with ?close it asks the companion panel to close ({type: "companion-close"} posted to the page
+around it), as it does on Escape and from its "Close" button.
 
 It knows nothing of the game and keeps nothing on disk. It listens on this machine only.
 
@@ -27,7 +34,6 @@ Uses only the Python 3 standard library.
 import argparse
 import json
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KEPT = 20                 # reports kept
@@ -55,6 +61,7 @@ PAGE = """<!doctype html>
   <label>A line <input name="line" maxlength="80"></label>
   <button>Send</button>
 </form>
+<p><button id="close" type="button">Close</button></p>
 <script>
   // What the page reaches from where it is shown: each read, or the error that refused it.
   const tried = (read) => { try { return 'read: ' + String(read()); } catch (error) { return 'refused: ' + error.name; } };
@@ -77,7 +84,15 @@ PAGE = """<!doctype html>
     told.textContent = String(value);
     seen.append(term, told);
   }
-  fetch('/companion/report', { method: 'POST', mode: 'no-cors', body: JSON.stringify(report) }).catch(() => {});
+  // The one thing the page may tell the client: that its panel can close.
+  const close = () => parent.postMessage({ type: 'companion-close' }, '*');
+  document.getElementById('close').addEventListener('click', close);
+  addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
+  const asked = new URLSearchParams(location.search);
+  fetch('/companion/report', { method: 'POST', mode: 'no-cors', body: JSON.stringify(report) }).catch(() => {}).then(() => {
+    if (asked.has('close')) close();
+    if (asked.get('leave')) location.href = asked.get('leave');
+  });
 </script>
 </body>
 </html>
@@ -88,8 +103,18 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "TestCompanion/0"
     timeout = 30
 
-    def _answer(self, status, body=b"", kind="text/plain; charset=utf-8"):
+    def _keep(self, body):
+        with self.server.lock:
+            self.server.reports.append({"body": body, "path": self.path,
+                                        "headers": {name.lower(): value for name, value in self.headers.items()}})
+            del self.server.reports[:-KEPT]
+
+    def _answer(self, status, body=b"", kind="text/plain; charset=utf-8", location=None, policy=None):
         self.send_response(status)
+        if policy:
+            self.send_header("Content-Security-Policy", policy)
+        if location:
+            self.send_header("Location", location)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         # A cookie the file server must not hand back to the browser.
@@ -100,16 +125,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path == "/companion/page.html":
-            self._answer(200, PAGE, "text/html; charset=utf-8")
+            # ?ancestors=self: with a policy of its own that lets the client's address show it.
+            self._answer(200, PAGE, "text/html; charset=utf-8",
+                         policy="frame-ancestors 'self'" if "ancestors=self" in self.path else None)
         elif path == "/companion/report":
             with self.server.lock:
                 body = json.dumps({"reports": self.server.reports}).encode()
             self._answer(200, body, "application/json")
         elif path == "/companion/large":
             self._answer(200, b"x" * (3 * 1024 * 1024))
-        elif path == "/companion/slow":
-            time.sleep(3)
-            self._answer(200, b"slow\n")
+        elif path == "/companion/moved":
+            self._answer(302, location="/config.json")
+        elif path == "/companion/left":
+            self._keep("left")
+            self._answer(200, b"left\n")
         else:
             self._answer(404, b"no such page\n")
 
@@ -124,10 +153,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         body = self.rfile.read(length).decode("utf-8", "replace")
         if path == "/companion/report":
-            with self.server.lock:
-                self.server.reports.append({"body": body, "path": self.path,
-                                            "headers": {name.lower(): value for name, value in self.headers.items()}})
-                del self.server.reports[:-KEPT]
+            self._keep(body)
             self._answer(204)
         elif path == "/companion/reset":
             with self.server.lock:

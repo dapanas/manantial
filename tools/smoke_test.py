@@ -10142,8 +10142,12 @@ def step_companion_pages(session, args):
     query and fragment whole, and cannot read the client's storage, its cookies or the page around it. While
     the panel shows, the keys are not the game's and the dialog waits under it; Escape closes it, and so does
     its ✕, and the dialog is as it was. A page the service does not have shows the panel's failure with "Try
-    again". The panel fits a phone, a phone held sideways and a computer's screen, with a long title too. SKIP
-    where the file server hands the prefix on to no companion service."""
+    again", after which the focus is on the ✕. The panel fits a phone, a phone held sideways and a computer's
+    screen, with a long title too. Opened in a tab of its own the page is as far from the client's origin as in
+    the panel; the same link in a chat line or a quest's text is no link; a redirect out of the prefix is no
+    companion page; a link without a label gets a title of the client's; the page closes its panel by its one
+    message, which nothing else can send; it cannot take its frame to another site; and logging out closes the
+    panel. SKIP where the file server hands the prefix on to no companion service."""
     status, body, _ = companion_service(args, "companion/report")
     if status == 404:
         raise Skip("the file server hands /companion/ on to no companion service (serve.py --companion, "
@@ -10179,6 +10183,23 @@ def step_companion_pages(session, args):
         climbed = raw.recv(200).split(b"\r\n")[0]
     if b" 400 " not in climbed + b" ":
         raise Failure("a path that climbs out of the companion prefix is answered %r, not 400" % climbed)
+    status, body, _ = companion_service(args, "companion/large")
+    if status != 502 or len(body) > 1024:
+        raise Failure("an answer of 3 MiB from the companion service comes back as %d with %d bytes, not 502" % (status, len(body)))
+    companion_service(args, "companion/reset", b"")
+    # The page opened in a tab of its own, as from a pasted address: the file server's sandbox header keeps it
+    # apart from the client's origin there too.
+    def page_report(query):
+        return next((json.loads(r["body"]) for r in json.loads(companion_service(args, "companion/report")[1])["reports"]
+                     if r["body"].startswith("{") and json.loads(r["body"])["query"] == query), None)
+    alone = Session(args.cdp_port, urllib.parse.urljoin(args.url, "companion/page.html?direct=1"))
+    try:
+        direct = session.until("the companion page in a tab of its own to report", lambda: page_report("?direct=1"), 15)
+    finally:
+        alone.close()
+    if direct["framed"] or direct["origin"] != "null" or not direct["storage"].startswith("refused") \
+            or not direct["cookies"].startswith("refused") or not direct["sessionStorage"].startswith("refused"):
+        raise Failure("opened in a tab of its own, the companion page runs in the client's origin: %r" % direct)
     companion_service(args, "companion/reset", b"")
 
     npc = find_being(session, args.companion_npc)
@@ -10334,20 +10355,110 @@ def step_companion_pages(session, args):
         session.screenshot(args.screenshots / "phone-companion-failed.png")
     session.tap_control("companionRetry")
     session.until("the page tried again", lambda: panel()["tries"] >= 2 and panel()["phase"] == "failed", 15)
+    if not session.js("document.activeElement === document.getElementById('companion-close')"):
+        raise Failure("after \"Try again\", which goes while the page loads, the focus is not on the panel's ✕")
     # What is no companion page is never opened, whoever asks.
-    for address in ("/elsewhere/page.html", "//example.org/companion/", "/companion/../config.json",
-                    "https://example.org/companion/", "/companion/%2e%2e/config.json", "/companion\\x", "companion/x"):
+    refused = ("/elsewhere/page.html", "//example.org/companion/", "/companion/../config.json",
+               "https://example.org/companion/", "/companion/%2e%2e/config.json", "/companion\\x", "companion/x",
+               "/companion-x/page.html", "/Companion/page.html", "/companionx", "/companion", "/companion/a%2fb",
+               "/companion/a%2Fb", "/companion/%252e%252e/x", "/companion//page.html", "/companion/a/./b",
+               "/companion/page.html?" + "a" * 2000, "/companion/a b", "/companion/a%5cb", "")
+    for address in refused:
         if session.js("window.webClient.openCompanion(%s, 'x')" % json.dumps(address)):
-            raise Failure("the companion panel took %r, which is under no companion prefix" % address)
+            raise Failure("the companion panel took %r, which is under no companion prefix" % address[:60])
     press(session, "Escape")
     session.until("Escape to close the failed panel", lambda: not panel()["open"], 3)
-    said.append("a missing page said %r with a try again that tried; seven addresses under no prefix refused" % failed["status"])
+    said.append("a missing page said %r with a try again that tried and left the focus on the ✕; %d addresses "
+                "under no prefix refused" % (failed["status"], len(refused)))
+    # A redirect that leaves the companion prefix is no companion page.
+    base = page.split("?", 1)[0]
+    session.js("window.webClient.openCompanion('/companion/moved', 'moved')")
+    session.until("a page that redirects out of the prefix to fail", lambda: panel()["phase"] == "failed", 15)
+    # A link without a label has no address for a title.
+    session.js("window.webClient.openCompanion(%s, %s)" % (json.dumps(base), json.dumps(base)))
+    session.until("the page under a link without a label", lambda: panel()["phase"] == "shown", 20)
+    if "/" in panel()["title"] or not panel()["title"]:
+        raise Failure("a companion link without a label gives the panel the title %r" % panel()["title"])
+    # A page whose own policy lets only its own address show it (frame-ancestors 'self') still shows in the panel.
+    companion_service(args, "companion/reset", b"")
+    session.js("window.webClient.openCompanion(%s, 'own policy')" % json.dumps(base + "?ancestors=self"))
+    session.until("a page served with frame-ancestors 'self' to run in the panel", lambda: page_report("?ancestors=self"), 20)
+    # Only the panel's own page closes it, by the one message it may send: not a message of anything else.
+    session.js("window.postMessage({ type: 'companion-close' }, '*')")
+    session.wait(0.5)
+    if not panel()["open"]:
+        raise Failure("a message that did not come from the companion page closed the panel")
+    session.js("window.webClient.openCompanion(%s, 'closes')" % json.dumps(base + "?close"))
+    session.until("the companion page to close its panel", lambda: not panel()["open"], 20)
+    said.append("a redirect out of the prefix failed; a link without a label titled by the client; the page closed "
+                "its panel by a message, and the page around it could not")
+    # The page cannot take its frame to another site: asked to leave for another name of this machine, whose
+    # address the companion service would see asked for, it stays.
+    here = urllib.parse.urlparse(args.url)
+    other = {"127.0.0.1": "localhost", "localhost": "127.0.0.1"}.get(here.hostname)
+    if other:
+        away = "%s://%s:%d/companion/left" % (here.scheme, other, here.port)
+        companion_service(args, "companion/reset", b"")
+        leaving = "?leave=" + urllib.parse.quote(away, safe="")
+        session.js("window.webClient.openCompanion(%s, 'leaves')" % json.dumps(base + leaving))
+        session.until("the page that leaves to report first", lambda: page_report(leaving), 20)
+        session.wait(2.5)
+        bodies = [r["body"] for r in json.loads(companion_service(args, "companion/report")[1])["reports"]]
+        if "left" in bodies:
+            raise Failure("the companion page took its frame to another site (%s)" % away)
+        if not panel()["open"]:
+            raise Failure("the panel closed when its page tried to leave")
+        press(session, "Escape")
+        session.until("Escape to close the panel", lambda: not panel()["open"], 3)
+        said.append("asked to take its frame to %s, the page stayed" % other)
+    else:
+        said.append("SKIP a page that leaves: the page is opened by neither 127.0.0.1 nor localhost")
     close_dialog(session)
     if not session.read("state()")["canAct"]:
         raise Failure("the player is still locked after the dialog closed")
     errors = session.read("errors()")
     if errors:
         raise Failure("JavaScript errors: %s" % "; ".join(errors[:3]))
+    # The same text where no companion link is read: a line of the chat and a quest's text show the label alone.
+    stray = "[...document.querySelectorAll('.text-link')].filter((e) => (e.dataset.link || '').startsWith('/')).length"
+    session.js("window.webClient.setQuestData(%d, %s)" % (QUEST_VARIABLE, json.dumps({
+        "name": "Board quest", "text": ["Read the @@%s|quest board@@ too" % page]})))
+    try:
+        feed(session, "SMSG_QUEST_SET_VAR", {"variable": QUEST_VARIABLE, "value": 1})
+        feed(session, "SMSG_BEING_CHAT", {"block id": npc["id"]}, "%s : Cb1 see the @@%s|chat board@@" % (npc["name"], page))
+        heard = session.until("the NPC's line in the chat", lambda: next(
+            (l for l in reversed(chat_lines(session)) if l["text"].startswith("Cb1")), None), 3)
+        if heard["text"] != "Cb1 see the chat board" or heard.get("links"):
+            raise Failure("a companion link in a chat line is kept as %r with the links %r" % (heard["text"], heard.get("links")))
+        open_chat(session)
+        if session.js(stray):
+            raise Failure("the chat history draws a link to a path")
+        close_chat(session)
+        session.tap_control("quests")
+        session.until("the quests window", lambda: window_open(session, "quests"), 4)
+        quest = session.until("the fed quest", lambda: next(
+            (q for q in session.read("questsWindow()")["quests"] if q["name"] == "Board quest"), None), 3)
+        if quest["lines"][0]["text"] != "Read the quest board too" or any(run["link"] for run in quest["lines"][0]["runs"]) \
+                or session.js(stray):
+            raise Failure("a companion link in a quest's text is drawn as %r" % quest["lines"][0])
+    finally:
+        session.js("window.webClient.setQuestData(%d, null)" % QUEST_VARIABLE)
+        feed(session, "SMSG_QUEST_SET_VAR", {"variable": QUEST_VARIABLE, "value": 0})
+        if window_open(session, "quests"):
+            session.tap_control("closeQuests")
+        close_chat(session)
+    said.append("the same link in a chat line and in a quest's text showed its label alone")
+    # Leaving the game closes the panel, whatever shows in it.
+    session.js("window.webClient.openCompanion(%s, 'left open')" % json.dumps(base))
+    session.until("the panel before logging out", lambda: panel()["open"], 4)
+    session.js("document.getElementById('log-out').click()")
+    session.until("the login screen", lambda: session.read("windows()")["login"], 5)
+    if panel()["open"] or panel()["frame"] is not None:
+        raise Failure("the companion panel still shows on the login screen")
+    login_slot(session)
+    log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
+    in_view(session)
+    said.append("logging out closed the panel")
     return "; ".join(said)
 
 
