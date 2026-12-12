@@ -24,14 +24,18 @@
      CREDITS.md, and each file CREDITS.md lists as derived from another project points to CREDITS.md there;
   7. the file server, tools/serve.py: byte_range against a table of Range headers; a server started on a free
      local port answers a table of request targets (what is served, what is not however it is written, what is
-     refused), crafted Range and Content-Length headers, always and without raising; its connections time out.
-
-  8. the jobs test-world/ci.sh splits the smoke test into (to run side by side)
+     refused), crafted Range and Content-Length headers, always and without raising; its connections time out;
+  8. the file server's companion service (--companion): what is handed on and how (the path and query, the
+     player's address, no cookie or credential), what never is (a path that climbs out of the companion prefix,
+     other methods, a body too large), what is handed back (no cookie, always sandboxed) and its bounds; and the
+     companion prefixes of the test world's game file and of each --game FILE;
+  9. the jobs test-world/ci.sh splits the smoke test into (to run side by side)
      name only groups that exist and leave no step out.
 
 Whatever the machine lacks is warned about and skipped: Node for step 1, the server's protocol.py for step 2.
 Usage: tools/validate.py [--forbid WORD ...] [--forbid-file FILE ...] [--theme FILE ...]. Uses only the standard library.
 """
+import contextlib
 import json
 import os
 import re
@@ -366,14 +370,44 @@ def game_fonts_problems(game_file):
     return problems
 
 
+COMPANION_PREFIX = re.compile(r"/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)+")     # as tools/serve.py
+
+
+def game_companion_problems(game_file):
+    """What is wrong with the companion prefixes a game file declares (companionPages, as js/companion.js takes
+    them): a list of paths that start and end with "/", made of whole names of letters, digits, ".", "-" and "_",
+    none starting with a dot, at most 100 characters each."""
+    try:
+        game = json.loads(Path(game_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return ["%s: %s" % (game_file, error)]
+    prefixes = game.get("companionPages")
+    if prefixes is None:
+        return []
+    if not isinstance(prefixes, list):
+        return ["companionPages is not a list"]
+    return ["%r is not a companion prefix like /board/" % (prefix,) for prefix in prefixes
+            if not isinstance(prefix, str) or len(prefix) > 100 or not COMPANION_PREFIX.fullmatch(prefix)]
+
+
 def validate_game_fonts(game_files):
-    """The fonts of the game files given (--game FILE), and the test world's, which has its two on purpose."""
+    """The fonts and the companion prefixes of the game files given (--game FILE), and the test world's, whose
+    fonts have their two problems on purpose."""
     failures = 0
     for game_file in game_files:
         for problem in game_fonts_problems(game_file):
             failures += 1
             print("FAIL: %s: fonts: %s" % (game_file, problem))
+        for problem in game_companion_problems(game_file):
+            failures += 1
+            print("FAIL: %s: companionPages: %s" % (game_file, problem))
     test_world = CLIENT / "test-world" / "game" / "game.json"
+    for problem in game_companion_problems(test_world):
+        failures += 1
+        print("FAIL: test-world/game/game.json: companionPages: %s" % problem)
+    if COMPANION_PREFIX.pattern != load_serve().COMPANION_PREFIX.pattern:
+        failures += 1
+        print("FAIL: a companion prefix is not the same in tools/validate.py and tools/serve.py")
     found = game_fonts_problems(test_world)
     if found != TEST_WORLD_FONT_PROBLEMS:
         failures += 1
@@ -1100,6 +1134,216 @@ def validate_server_list():
 
 
 # A line of the pass-through log (serve.py, with --log or --verbose): what follows the time and the address.
+class FakeCompanionService:
+    """A stand-in for a game's companion service: notes what each request asked (its line, its headers in lower
+    case, its body) and answers by the path's last part."""
+
+    def __init__(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        asked = self.asked = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def _answer(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                asked.append({"line": self.requestline, "headers": {k.lower(): v for k, v in self.headers.items()},
+                              "body": self.rfile.read(length)})
+                last = self.path.split("?")[0].rsplit("/", 1)[-1]
+                if last == "slow":
+                    time.sleep(3)
+                body = b"x" * (3 * 1024 * 1024) if last == "large" else b"<p>page</p>"
+                self.send_response({"moved": 302, "missing": 404}.get(last, 200))
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                if last != "unsized":
+                    self.send_header("Content-Length", str(len(body)))
+                self.send_header("Set-Cookie", "kept=no")
+                self.send_header("X-Own", "private")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                if last == "moved":
+                    self.send_header("Location", "/board/elsewhere")
+                self.end_headers()
+                self.wfile.write(body)
+            do_GET = do_POST = do_OPTIONS = do_PUT = do_DELETE = do_HEAD = _answer
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def exchange(port, request):
+    """Sends raw bytes to a server: (status, headers in lower case, body), or (None, {}, b"")."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=15) as s:
+            s.sendall(request)
+            answer = b""
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                answer += chunk
+    except OSError:
+        return None, {}, b""
+    head, _, body = answer.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    parts = lines[0].split()
+    headers = {}
+    for line in lines[1:]:
+        name, _, value = line.partition(":")
+        headers.setdefault(name.strip().lower(), value.strip())
+    return (int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else None), headers, body
+
+
+# Options of --companion that serve.py must refuse to start with.
+BAD_COMPANIONS = ["board=127.0.0.1:1", "/board=127.0.0.1:1", "/=127.0.0.1:1", "/board/", "/board/=nowhere",
+                  "/board/=127.0.0.1:0", "/a/../b/=127.0.0.1:1", "//a/=127.0.0.1:1", "/.git/=127.0.0.1:1",
+                  "/a b/=127.0.0.1:1", "/data/=127.0.0.1:1", "/game/x/=127.0.0.1:1", "/js/=127.0.0.1:1",
+                  "/bridge/=127.0.0.1:1", "/v/=127.0.0.1:1", "/servers/=127.0.0.1:1", "/index/=127.0.0.1:1",
+                  "/icons/=127.0.0.1:1", "/languages/=127.0.0.1:1", "/LICENSES/=127.0.0.1:1"]
+# Targets under a companion prefix that are refused with 400, the service never asked: they climb out of the
+# prefix, or would for a service that decodes them again.
+CLIMBING = ["/board/../config.json", "/board/%2e%2e/config.json", "/board/%2E%2E/x", "/board/a/../../x",
+            "/board/a%2fb", "/board/a%5cb", "/board//x", "/board/./x", "/board/%252e%252e/x", "/board/a\\b",
+            "/board/a%00b", "/board/x?a=\x7f", "/board/" + "a" * 3000]
+
+
+def validate_companion_service():
+    """tools/serve.py --companion: the requests under a companion prefix are handed on to its companion service
+    as asked (GET, POST and OPTIONS; query whole), with the player's address and without cookies, credentials or
+    anything else of the browser's; what comes back loses its cookies and gains the sandbox; nothing climbs out
+    of the prefix; bodies and answers are bounded, and a service that is slow or down gets an answer."""
+    serve = load_serve()
+    problems = []
+
+    def fail(text):
+        problems.append(text)
+        print("FAIL: tools/serve.py --companion: %s" % text)
+
+    if not hasattr(serve, "COMPANION_TIMEOUT"):
+        fail("serve.py has no companion service (COMPANION_TIMEOUT)")
+        return 1
+    with tempfile.TemporaryDirectory() as temp:
+        data = Path(temp) / "data"
+        data.mkdir()
+        for bad in BAD_COMPANIONS:
+            try:
+                args = serve.parse_args(["--port", "0", "--data", str(data), "--companion", bad])
+                serve.build_server(args, [data], b"{}").server_close()
+                fail("it starts with --companion %s" % bad)
+            except SystemExit:
+                pass
+        service = FakeCompanionService()
+        closed = free_port()
+        serve.COMPANION_TIMEOUT = 1
+        args = serve.parse_args(["--port", "0", "--data", str(data),
+                                 "--companion", "/board/=127.0.0.1:%d" % service.port,
+                                 "--companion", "/deep/er/=127.0.0.1:%d" % service.port,
+                                 "--companion", "/down/=127.0.0.1:%d" % closed])
+        with open(os.devnull, "w") as quiet, contextlib.redirect_stderr(quiet):
+            server = serve.build_server(args, [data], b"{}")
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                browser = ("Host: play.example\r\nCookie: session=secret\r\nAuthorization: Basic c2VjcmV0\r\n"
+                           "Referer: http://play.example/\r\nX-Forwarded-For: 198.51.100.7\r\nX-Anything: else\r\n"
+                           "Accept: text/html\r\nAccept-Encoding: gzip\r\nOrigin: null\r\nConnection: close\r\n")
+                # A GET, its query whole; the player's address as a proxy in front of this machine reports it.
+                status, headers, body = exchange(port, (
+                    "GET /board/page?x=1&y=%%2F&z=a+b HTTP/1.1\r\n%sCF-Connecting-IP: 203.0.113.9\r\n\r\n" % browser).encode())
+                seen = service.asked[-1] if service.asked else {"line": "", "headers": {}, "body": b""}
+                if status != 200 or body != b"<p>page</p>":
+                    fail("a GET under the prefix answers %s %r" % (status, body[:40]))
+                if seen["line"] != "GET /board/page?x=1&y=%2F&z=a+b HTTP/1.1":
+                    fail("the service was asked %r" % seen["line"])
+                wanted = {"accept": "text/html", "origin": "null", "x-forwarded-for": "203.0.113.9"}
+                got = {k: v for k, v in seen["headers"].items()
+                       if k not in ("host", "connection", "accept-encoding", "user-agent", "content-length")}
+                if got != wanted:
+                    fail("the service got the headers %r, not %r" % (got, wanted))
+                if seen["headers"].get("accept-encoding", "identity") != "identity":
+                    fail("the service was asked for a compressed answer, which is then not bounded")
+                if "set-cookie" in headers or "x-own" in headers:
+                    fail("the service's cookie or a header of its own was handed back: %r" % sorted(headers))
+                if "sandbox" not in headers.get("content-security-policy", "") \
+                        or "allow-same-origin" in headers.get("content-security-policy", ""):
+                    fail("the answer's Content-Security-Policy is %r, not a sandbox without allow-same-origin"
+                         % headers.get("content-security-policy"))
+                if headers.get("x-content-type-options") != "nosniff" or not headers.get("content-type", "").startswith("text/html"):
+                    fail("the answer's type is %r, sniffing %r" % (headers.get("content-type"), headers.get("x-content-type-options")))
+                if headers.get("access-control-allow-origin") != "*":
+                    fail("the service's Access-Control-Allow-Origin was not handed back")
+                # An address a proxy could not have written is not believed: the connection's own.
+                exchange(port, ("GET /board/page HTTP/1.1\r\n%sCF-Connecting-IP: 1.1.1.1, evil\r\n\r\n" % browser).encode())
+                if service.asked[-1]["headers"].get("x-forwarded-for") != "127.0.0.1":
+                    fail("the service was told the player's address is %r" % service.asked[-1]["headers"].get("x-forwarded-for"))
+                # A POST with its body and type; OPTIONS; a deeper prefix; a redirect and a 404 as they are.
+                status, _, _ = exchange(port, ("POST /board/write HTTP/1.1\r\n%sContent-Type: application/json\r\n"
+                                               "Content-Length: 7\r\n\r\n{\"a\":1}" % browser).encode())
+                seen = service.asked[-1]
+                if status != 200 or not seen["line"].startswith("POST /board/write ") or seen["body"] != b'{"a":1}' \
+                        or seen["headers"].get("content-type") != "application/json" or "cookie" in seen["headers"]:
+                    fail("a POST answers %s; the service got %r %r %r" % (status, seen["line"], seen["body"], sorted(seen["headers"])))
+                status, _, _ = exchange(port, ("OPTIONS /deep/er/x HTTP/1.1\r\n%sAccess-Control-Request-Method: POST\r\n\r\n" % browser).encode())
+                seen = service.asked[-1]
+                if status != 200 or not seen["line"].startswith("OPTIONS /deep/er/x ") \
+                        or seen["headers"].get("access-control-request-method") != "POST":
+                    fail("an OPTIONS under a deeper prefix answers %s; the service got %r" % (status, seen["line"]))
+                status, headers, _ = exchange(port, ("GET /board/moved HTTP/1.1\r\n%s\r\n" % browser).encode())
+                if status != 302 or headers.get("location") != "/board/elsewhere":
+                    fail("the service's redirect comes back as %s to %r" % (status, headers.get("location")))
+                status, _, _ = exchange(port, ("GET /board/missing HTTP/1.1\r\n%s\r\n" % browser).encode())
+                if status != 404:
+                    fail("the service's 404 comes back as %s" % status)
+                status, _, body = exchange(port, ("GET /board/unsized HTTP/1.1\r\n%s\r\n" % browser).encode())
+                if status != 200 or body != b"<p>page</p>":
+                    fail("an answer of the service without a length comes back as %s %r" % (status, body[:40]))
+                # What is never handed on.
+                count = len(service.asked)
+                for target in CLIMBING:
+                    status, _, _ = exchange(port, ("GET %s HTTP/1.1\r\n%s\r\n" % (target, browser)).encode("latin-1"))
+                    if status != 400:
+                        fail("GET %s answers %s, not 400" % (target[:40], status))
+                for method in ("PUT", "DELETE", "PATCH", "HEAD", "TRACE", "CONNECT"):
+                    status, _, _ = exchange(port, ("%s /board/page HTTP/1.1\r\n%sContent-Length: 0\r\n\r\n" % (method, browser)).encode())
+                    if status not in (405, 501):
+                        fail("%s under the prefix answers %s, not 405" % (method, status))
+                for what, lines, wanted in (
+                        ("without a length", "", 411), ("with a chunked body", "Transfer-Encoding: chunked\r\n", 411),
+                        ("of 70000 bytes", "Content-Length: 70000\r\n", 413), ("of a length that is no number", "Content-Length: 0x5\r\n", 400),
+                        ("with two lengths", "Content-Length: 1\r\nContent-Length: 2\r\n", 400)):
+                    status, _, _ = exchange(port, ("POST /board/write HTTP/1.1\r\n%s%s\r\n" % (browser, lines)).encode())
+                    if status != wanted:
+                        fail("a POST %s answers %s, not %d" % (what, status, wanted))
+                status, _, _ = exchange(port, ("GET /board/page HTTP/1.1\r\n%sContent-Length: 3\r\n\r\nabc" % browser).encode())
+                if status != 400:
+                    fail("a GET with a body answers %s, not 400" % status)
+                for target in ("/board", "/boardx/page", "/deep/page", "/Board/page"):
+                    status, _, _ = exchange(port, ("GET %s HTTP/1.1\r\n%s\r\n" % (target, browser)).encode())
+                    if status != 404:
+                        fail("GET %s, under no companion prefix, answers %s" % (target, status))
+                if len(service.asked) != count:
+                    fail("the service was asked what should never reach it: %r" % [a["line"][:60] for a in service.asked[count:]])
+                # Bounds: an answer too large, a service too slow, a service that is down.
+                for target, wanted in (("/board/large", 502), ("/board/slow", 504), ("/down/page", 502)):
+                    status, _, body = exchange(port, ("GET %s HTTP/1.1\r\n%s\r\n" % (target, browser)).encode())
+                    if status != wanted or len(body) > 1024:
+                        fail("GET %s answers %s with %d bytes, not %d" % (target, status, len(body), wanted))
+                # The server's own rules are as they were.
+                status, _, _ = exchange(port, ("GET /config.json HTTP/1.1\r\n%s\r\n" % browser).encode())
+                if status != 200:
+                    fail("/config.json answers %s beside companion prefixes" % status)
+            finally:
+                server.shutdown()
+                server.server_close()
+                service.close()
+    return len(problems)
+
+
 PASS_ASKED = re.compile(r"pass-through (\d+) (/[0-9.]+/[0-9]+) asked at \d\d:\d\d:\d\d\.\d{3}: request (\d+) of its "
                         r"connection, made ([0-9.]+) s before; bridge reached in (\d+) ms$")
 PASS_CLOSED = re.compile(r"pass-through (\d+) closed by the (browser|bridge) at \d\d:\d\d:\d\d\.\d{3}, after "
@@ -1214,6 +1458,7 @@ def main():
     failures += validate_versions()
     failures += validate_server_list()
     failures += validate_pass_through_log()
+    failures += validate_companion_service()
     failures += validate_ci_jobs()
     if failures:
         return 1

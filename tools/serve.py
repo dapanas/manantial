@@ -12,6 +12,9 @@
   /servers/N/data/PATH, /servers/N/index/items.json
                  -> only with --servers: the client data and the item index of the server N of the list, when
                     it names data folders of its own
+  PREFIX…        -> only with --companion PREFIX=HOST:PORT: every GET, POST and OPTIONS under that companion
+                    prefix is handed on to the game's companion service at HOST:PORT, and its answer handed back
+                    (see below)
   POST /log      -> only with --log FILE: appends to that file a diagnostics line sent by the client
                     (browser errors on a phone, where no console is in sight)
   /index/particles.json -> list of the particle effect files (for the particles.html gallery)
@@ -36,7 +39,7 @@ gets 400. A connection silent or stalled for TIMEOUT seconds is dropped.
 
 Usage: tools/serve.py [--host 127.0.0.1] [--port 8093] [--client DIR] [--data DIR ...] [--game DIR]
          [--game-port 6901] [--bridge-port 8092] [--game-host IP] [--bridge IP:PORT] | [--servers FILE]
-         [--public NAME] [--log FILE] [--no-trade] [--verbose]
+         [--public NAME] [--log FILE] [--no-trade] [--companion PREFIX=HOST:PORT ...] [--verbose]
        tools/serve.py --index [--data DIR ...]    writes the item index to the output and exits
 
 It listens on this machine only (127.0.0.1); --host 0.0.0.0 serves the whole network, and whoever reaches the
@@ -75,6 +78,24 @@ for the log. With --servers it changes only the latter: the bridges of the list 
 hold under any name.
 Of a request passed on to a bridge only the WebSocket handshake's headers travel (Host, Upgrade, Connection,
 Origin, Sec-WebSocket-*): no cookie, no credential, nothing a proxy in front added.
+With --companion PREFIX=HOST:PORT (repeatable: a prefix each), the requests under the companion prefix PREFIX
+(a path that starts and ends with "/", as /board/; not one of this server's own, as /data/ or /game/) are handed
+on to the companion service at HOST:PORT (an IPv4 address or a host name), so that a game's companion pages reach
+the player under the client's address (docs/features.md, "Companion pages"; the game file declares the same
+prefix in "companionPages"). The service is asked for the same path and query. Only GET, POST and OPTIONS are
+handed on, a POST with a body of at most 64 KiB and its length said. Of the request's headers only Accept,
+Accept-Language, Content-Type, Origin, User-Agent, If-None-Match, If-Modified-Since and Access-Control-Request-*
+travel: no cookie, no credential, no Referer, nothing a proxy in front added. The service learns the player's
+address from X-Forwarded-For, which this server writes itself: the connection's own, or the one a proxy in front
+reports (CF-Connecting-IP), believed as for the log (from this machine, or with --public). A path that climbs
+out of the prefix, or would for a service that decodes it once more ("..", "//", an encoded slash, backslash or percent sign),
+gets 400 and is never handed on. The answer is handed back whole, at most 2 MiB (else 502), when the service
+starts it within 10 s and ends it within 30 (else 504; 502 when the service cannot be reached), with its status and of its headers only the type, the caching
+ones, Location, Vary, Retry-After, its Content-Security-Policy and Access-Control-* (but never
+Access-Control-Allow-Credentials): no cookie is ever set. Every answer also carries "Content-Security-Policy:
+sandbox allow-scripts allow-forms": the page runs apart from the client's origin however it is opened, in the
+companion panel or in a tab of its own, so that it never reads what the client keeps in the browser. A web
+server in front of a public game must do the same for the prefix (docs/deploying.md).
 /index/particles.json lists the common --data folders only, not a listed server's own.
 --data is required: the game's data folders, in order of priority (the game's before the base).
 To try it with the test world: test-world/README.md.
@@ -84,6 +105,7 @@ import argparse
 import email.utils
 import gzip
 import hashlib
+import http.client
 import json
 import mimetypes
 import os
@@ -161,6 +183,26 @@ TIMEOUT = 60
 CHUNK = 65536
 PASS_SILENCE = 600            # seconds a WebSocket passed on to a bridge may stay silent before it is dropped
 LOG_LIMIT = 2 * 1024 * 1024   # bytes the --log file may reach; past them nothing more is written
+# A companion prefix: whole segments of letters, digits, ".", "-" and "_", none starting with a dot, between
+# slashes. Not under a folder this server answers itself.
+COMPANION_PREFIX = re.compile(r"/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)+")
+COMPANION_RESERVED = {"data", "game", "icons", "index", "servers", "v", "js", "languages", "bridge", "LICENSES",
+                      "log"}
+COMPANION_TARGET = 2048               # characters of a target handed on to a companion service
+COMPANION_BODY = 64 * 1024            # bytes of a POST's body handed on
+COMPANION_ANSWER = 2 * 1024 * 1024    # bytes of an answer handed back
+COMPANION_TIMEOUT = 10                # seconds a companion service has to answer, and each read of its answer
+# The request headers a companion service gets, besides the ones this server writes (Host, X-Forwarded-For,
+# Accept-Encoding, Connection, Content-Length), and the headers of its answer the browser gets.
+COMPANION_HEADERS = ("accept", "accept-language", "content-type", "origin", "user-agent", "if-none-match",
+                     "if-modified-since", "access-control-request-method", "access-control-request-headers")
+COMPANION_ANSWER_HEADERS = ("content-type", "cache-control", "etag", "last-modified", "location", "vary",
+                            "retry-after", "content-language", "content-security-policy",
+                            "access-control-allow-origin", "access-control-allow-methods",
+                            "access-control-allow-headers", "access-control-max-age",
+                            "access-control-expose-headers")
+# What a companion page may do wherever it is shown: run scripts and send forms, in an origin of its own.
+COMPANION_SANDBOX = "sandbox allow-scripts allow-forms"
 MAX_DIGITS = 18                                       # a number read from a request: below 2**63
 
 
@@ -314,6 +356,44 @@ def player_address(handler):
     if reported and len(reported) <= 45 and all(c in "0123456789abcdefABCDEF.:" for c in reported):
         return reported
     return handler.client_address[0]
+
+
+def companion_option(text):
+    """What a --companion option says: (prefix, (host, port)), or None when it is not PREFIX=HOST:PORT with a
+    companion prefix that is not this server's own."""
+    prefix, mark, address = text.partition("=")
+    where = bridge_address(address) if mark else None
+    if where is None or not COMPANION_PREFIX.fullmatch(prefix) or len(prefix) > 100:
+        return None
+    if prefix.split("/")[1] in COMPANION_RESERVED:
+        return None
+    return prefix, where
+
+
+def companion_target(target, companions):
+    """Which companion service a request target is handed on to: None when it is under no companion prefix (as
+    written: this server's other rules then look at it), "refused" when it is under one but not a plain path
+    below it, else the service's (host, port). Plain: printable ASCII, at most COMPANION_TARGET characters, no
+    fragment, and every segment of its path, decoded once, a name: not empty (but the last), not "." or "..",
+    and without a slash, a backslash, a percent sign or a control character. So neither this server nor a
+    service that decodes the path again ever sees one that leaves the prefix."""
+    path = target.split("?", 1)[0]
+    service = next((where for prefix, where in companions if path.startswith(prefix)), None)
+    if service is None:
+        return None
+    if len(target) > COMPANION_TARGET or "#" in target or any(not 0x21 <= ord(c) <= 0x7e for c in target):
+        return "refused"
+    segments = path.split("/")[1:]
+    for at, segment in enumerate(segments):
+        try:
+            name = urllib.parse.unquote(segment, errors="strict")
+        except UnicodeDecodeError:
+            return "refused"
+        if name in (".", "..") or (not name and at < len(segments) - 1):
+            return "refused"
+        if any(c in "/\\%" or ord(c) < 32 or ord(c) == 127 for c in name):
+            return "refused"
+    return service
 
 
 def inside(root, path):
@@ -576,13 +656,97 @@ class Handler(BaseHTTPRequestHandler):
     timeout = TIMEOUT          # set on the connection's socket (socketserver.StreamRequestHandler.setup)
 
     def do_GET(self):
-        self._respond(True)
+        if not self._companion("GET"):
+            self._respond(True)
 
     def do_HEAD(self):
-        self._respond(False)
+        if not self._companion("HEAD"):
+            self._respond(False)
+
+    def do_OPTIONS(self):
+        """Only under a companion prefix: a page's preflight for its companion service."""
+        if not self._companion("OPTIONS"):
+            self._headers(405, "text/plain; charset=utf-8", 0)
+
+    def _companion(self, method):
+        """Hands the request on to a companion service when its target is under a companion prefix (see
+        companion_target and the module's notes); False when it is not, and nothing was answered."""
+        service = companion_target(self.path, self.server.companions) if self.server.companions else None
+        if service is None:
+            return False
+        if (self.headers.get("Upgrade") or "").lower() == "websocket" and BRIDGE_PATH.fullmatch(self.path):
+            return False                                    # a bridge's path: never a companion page
+        self.close_connection = True
+        refuse = lambda status: self._headers(status, "text/plain; charset=utf-8", 0, cache="no-store") or True
+        if service == "refused":
+            return refuse(400)
+        if method == "HEAD":
+            return refuse(405)
+        lengths = self.headers.get_all("Content-Length") or []
+        if self.headers.get("Transfer-Encoding"):
+            return refuse(411)
+        body = None
+        if method == "POST":
+            if not lengths:
+                return refuse(411)
+            length = ascii_number(lengths[0].strip()) if len(lengths) == 1 else None
+            if length is None:
+                return refuse(400)
+            if length > COMPANION_BODY:
+                return refuse(413)
+            body = self.rfile.read(length)
+            if len(body) != length:
+                return refuse(400)
+        elif any(length.strip() != "0" for length in lengths):
+            return refuse(400)                              # a GET or an OPTIONS carries no body
+        passed = {name: self.headers[name] for name in COMPANION_HEADERS if self.headers.get(name) is not None}
+        # Written here, never taken from the request: whom the service answers, who asked, and an answer whose
+        # size is the one counted.
+        passed.update({"Host": "%s:%d" % service, "X-Forwarded-For": player_address(self),
+                       "Accept-Encoding": "identity", "Connection": "close"})
+        link = http.client.HTTPConnection(service[0], service[1], timeout=COMPANION_TIMEOUT)
+        try:
+            link.request(method, self.path, body=body, headers=passed)
+            answer = link.getresponse()
+            status = answer.status
+            told = [(name, value) for name, value in answer.getheaders() if name.lower() in COMPANION_ANSWER_HEADERS]
+            # Read as it comes, so that a service which drips its answer is given up on too.
+            content, deadline = b"", time.monotonic() + 3 * COMPANION_TIMEOUT
+            while len(content) <= COMPANION_ANSWER:
+                chunk = answer.read1(CHUNK)
+                if not chunk:
+                    break
+                content += chunk
+                if time.monotonic() > deadline:
+                    raise TimeoutError
+        except TimeoutError:
+            return refuse(504)
+        except (OSError, http.client.HTTPException, ValueError):   # down, no HTTP, or a header that is none
+            return refuse(502)
+        finally:
+            link.close()
+        if len(content) > COMPANION_ANSWER or not 200 <= status <= 599:
+            return refuse(502)
+        self.send_response(status)
+        for name, value in told:
+            self.send_header(name, value)
+        if not any(name.lower() == "cache-control" for name, _ in told):
+            self.send_header("Cache-Control", "no-store")
+        if status != 304:
+            self.send_header("Content-Length", str(len(content)))
+        self.send_header("Content-Security-Policy", COMPANION_SANDBOX)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        if status != 304:
+            self._send(content)
+        return True
 
     def do_POST(self):
-        """Only /log, and only if started with --log: short lines to a file of bounded size."""
+        """A companion prefix's; else only /log, and only if started with --log: short lines to a file of
+        bounded size."""
+        if self._companion("POST"):
+            return
         length = ascii_number((self.headers.get("Content-Length") or "").strip())
         file = self.server.log
         if request_path(self.path) != "/log" or file is None or length is None or not 0 < length <= 2048:
@@ -911,6 +1075,9 @@ def parse_args(argv=None):
     ap.add_argument("--index", action="store_true", help="write the item index and exit")
     ap.add_argument("--log", type=Path, help="file where the diagnostics the client sends are written, with the "
                     "pass-through log")
+    ap.add_argument("--companion", action="append", default=[], metavar="PREFIX=HOST:PORT",
+                    help="hand the GET, POST and OPTIONS requests under the companion prefix PREFIX (as /board/) "
+                    "on to the companion service at HOST:PORT; repeatable")
     ap.add_argument("--no-trade", action="store_true",
                     help="turn trading between players off in the client: no trade in the player menu, requests declined")
     args = ap.parse_args(argv)
@@ -1038,6 +1205,18 @@ def configure(server, args, data, index):
     server.log = args.log
     server.lock = threading.Lock()          # the --log file
     server.stderr_lock = threading.Lock()   # the lines of --verbose to the errors
+    # The companion prefixes handed on, each with its companion service; the longest first, so that a prefix
+    # under another has its own service.
+    server.companions = []
+    for option in getattr(args, "companion", None) or []:
+        read = companion_option(option)
+        if read is None:
+            raise SystemExit("FAIL: --companion %s: not PREFIX=HOST:PORT with a prefix like /board/ that is none "
+                             "of this server's own (/%s/)" % (option, "/, /".join(sorted(COMPANION_RESERVED))))
+        if any(prefix == read[0] for prefix, _ in server.companions):
+            raise SystemExit("FAIL: --companion %s: the prefix is given twice" % option)
+        server.companions.append(read)
+    server.companions.sort(key=lambda entry: -len(entry[0]))
     server.passes_made = 0        # WebSocket connections passed on so far: each one's number in the log
     if args.log:
         server.config["log"] = server.public_config["log"] = "log"
