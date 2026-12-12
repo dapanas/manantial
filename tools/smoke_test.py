@@ -10305,8 +10305,9 @@ def step_companion_pages(session, args):
     session.js("document.getElementById('companion-close').focus()")
     press(session, "Escape")
     session.until("Escape to close the companion panel", lambda: not panel()["open"], 3)
-    if panel()["frame"] is not None:
-        raise Failure("the companion page lives on after its panel closed")
+    session.until("the companion page to end with its panel", lambda: panel()["frame"] is None and panel()["phase"] is None, 2)
+    if not session.js("document.activeElement === document.querySelector('#dialog-text .text-link')"):
+        raise Failure("the focus did not go back to the companion link when the panel closed")
     after = dialog()
     if not after["open"] or after["text"] != shown["text"] or after["links"] != links:
         raise Failure("the dialog is not as it was after the companion panel closed: %r" % after["text"])
