@@ -65,6 +65,7 @@ print("\n".join([
     "--prompt-npc", at("asker"), "--shopkeeper", at("shopkeeper"),
     "--summoner", at("summoner"), "--announcer", at("crier"),
     "--painter", at("painter"), "--painter-item", str(npcs["painter"]["linkItem"]),
+    "--companion-npc", at("clerk"),
     "--banker", at("banker"), "--unstorable-item", str(npcs["banker"]["lends"]["id"]),
     "--storage-chest", at("chest"),
     "--unnamed-npc", at("unnamed"), "--suffixed-npc", at("suffixed"),

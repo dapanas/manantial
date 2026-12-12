@@ -10,7 +10,8 @@
 #   build          the tmwAthena server and the WebSocket bridge, built into CI_ROOT; nothing already built at
 #                  the fixed commit is built again. It leaves the server's protocol.py at CI_ROOT/tmwa/protocol.py
 #   data           The Mana World's server data and client data, fetched into CI_ROOT at their fixed commits
-#   up             assembles the test world and starts its servers, the bridge, two file servers and the browser
+#   up             assembles the test world and starts its servers, the bridge, its companion service, two file
+#                  servers and the browser
 #   smoke [ARGS]   test-world/smoke.sh against what `up` started; ARGS go on to tools/smoke_test.py
 #   job NAME [ARGS]  the steps of one job of the table below: those of its groups that no job before it runs
 #   jobs           the names of the jobs, as a JSON list
@@ -30,7 +31,7 @@
 #                  already listens for the DevTools protocol on CI_CDP_PORT
 #   CI_BROWSER_NAME  the browser container's name (default manantial-ci-browser)
 #   CI_LOGIN_PORT 6901, CI_CHAR_PORT 6122, CI_MAP_PORT 5122, CI_SILENT_PORT 6909, CI_BRIDGE_PORT 8092,
-#   CI_WEB_PORT 8093, CI_WEB2_PORT 8094, CI_CDP_PORT 9333
+#   CI_WEB_PORT 8093, CI_WEB2_PORT 8094, CI_CDP_PORT 9333, CI_COMPANION_PORT 8096
 # Needs: bash 4, GNU coreutils, git, Python 3, g++ 13 or later with CMake (the server), cargo (the bridge), and docker or a
 # Chromium (the browser). Everything listens on 127.0.0.1 only.
 set -euo pipefail
@@ -63,6 +64,7 @@ ROOT="${CI_ROOT:-$HOME/.cache/manantial-ci}"
 LOGIN_PORT="${CI_LOGIN_PORT:-6901}" CHAR_PORT="${CI_CHAR_PORT:-6122}" MAP_PORT="${CI_MAP_PORT:-5122}"
 SILENT_PORT="${CI_SILENT_PORT:-6909}" BRIDGE_PORT="${CI_BRIDGE_PORT:-8092}"
 WEB_PORT="${CI_WEB_PORT:-8093}" WEB2_PORT="${CI_WEB2_PORT:-8094}" CDP_PORT="${CI_CDP_PORT:-9333}"
+COMPANION_PORT="${CI_COMPANION_PORT:-8096}"
 BROWSER="${CI_BROWSER:-docker}" BROWSER_NAME="${CI_BROWSER_NAME:-manantial-ci-browser}"
 export GIT_TERMINAL_PROMPT=0
 
@@ -130,7 +132,7 @@ start() { # name, folder, program and arguments...
 down() {
   local file pid
   # The map server first, the login server last: each saves as it ends.
-  for name in browser web2 web bridge tmwa-map tmwa-char tmwa-login; do
+  for name in browser web2 web companion bridge tmwa-map tmwa-char tmwa-login; do
     file="$ROOT/run/$name.pid"
     [ -f "$file" ] || continue
     pid="$(cat "$file")"
@@ -171,7 +173,10 @@ up() {
   start bridge "$ROOT" "$ROOT/bridge/ws-tcp-proxy" --listen "127.0.0.1:$BRIDGE_PORT" --allow "127.0.0.1:$LOGIN_PORT" \
     --allow "127.0.0.1:$CHAR_PORT" --allow "127.0.0.1:$MAP_PORT" --allow "127.0.0.1:$SILENT_PORT"
   local serve=(python3 "$REPO/tools/serve.py" --host 127.0.0.1 --data "$HERE/client" --data "$clientdata" --game "$HERE/game")
-  start web "$REPO" "${serve[@]}" --port "$WEB_PORT" --game-host 127.0.0.1 --game-port "$LOGIN_PORT" --bridge "127.0.0.1:$BRIDGE_PORT"
+  # The world's companion service, and the first file server handing its companion prefix on to it.
+  start companion "$REPO" python3 "$HERE/companion.py" --port "$COMPANION_PORT"
+  start web "$REPO" "${serve[@]}" --port "$WEB_PORT" --game-host 127.0.0.1 --game-port "$LOGIN_PORT" --bridge "127.0.0.1:$BRIDGE_PORT" \
+    --companion "/companion/=127.0.0.1:$COMPANION_PORT"
   start web2 "$REPO" "${serve[@]}" --port "$WEB2_PORT" --servers "$world/servers.json"
   local flags=(--no-sandbox --use-gl=angle --use-angle=swiftshader --remote-debugging-address=127.0.0.1
                "--remote-debugging-port=$CDP_PORT" --disable-gpu --window-size=390,844)

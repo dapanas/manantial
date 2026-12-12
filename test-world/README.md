@@ -35,6 +35,7 @@ the field (and a tile walled in on its eight sides, `pocket` in `world.json`, wh
 | Summoner | `--summoner` | Puts a Maggot on the tile of whoever talks to it |
 | Crier | `--announcer` | Makes the server send an announcement, signed or unsigned, to whoever asks |
 | Painter | `--painter`, `--painter-item` | Lines with text codes (colors, bold, links to an item the character carries, a key's name, a separator), codes that are none and text that would be markup in a page; then a prompt whose answer it says back, and a choice whose options carry codes |
+| Clerk | `--companion-npc` | A line with a companion link to the world's companion page (`/companion/page.html`, with a query and a fragment), a line with one to a page that is missing, and a line of links that are none: a path under no companion prefix, another site's, one that climbs out of the prefix and an `http` address |
 | Banker | `--banker`, `--unstorable-item` | Opens the storage from its dialog: with the dialog waiting behind, which goes on when the storage closes, or after closing it; lends the one item of the base that no storage takes, and takes it back, with whatever the character carries of its supplies beyond what the world gives (a test that failed with a supply stored makes the next login hand out another) |
 | Chest | `--storage-chest` | Opens the storage with no dialog |
 | Changer | `--gender-npc`, `--gendered-item` | Gives whoever asks the gender chosen: female, male or neutral (`set Sex`); the item is the supplies' shirt, which the base draws differently on a female character |
@@ -88,6 +89,21 @@ tools/serve.py --data test-world/client --data CLIENTDATA --game test-world/game
 ```
 
 Open http://127.0.0.1:8093/ and make an account from the login screen.
+
+### The companion page
+
+The game file declares the companion prefix `/companion/`, and the Clerk's companion link leads to a page under
+it. `test-world/companion.py` is the world's companion service: one page, which tells what it can reach from
+inside the companion panel. Start it, and give the file server its address:
+
+```sh
+test-world/companion.py --port 8096
+tools/serve.py --data test-world/client --data CLIENTDATA --game test-world/game \
+  --game-host 127.0.0.1 --bridge 127.0.0.1:8092 --companion /companion/=127.0.0.1:8096
+```
+
+Without them the Clerk's link opens a companion panel that says the page did not load, and the smoke test's
+`companion pages` step says SKIP.
 
 ### A page with two servers
 

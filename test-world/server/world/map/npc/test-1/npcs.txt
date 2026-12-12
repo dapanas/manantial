@@ -101,6 +101,22 @@ L_Close:
     close;
 }
 
+// --companion-npc: a line with a companion link (a path under the companion prefix of game/game.json,
+// with a query and a fragment), a line with one to a page the companion service does not have, and
+// a line of links that are none: a path under no companion prefix, another site's, one that climbs
+// out of the prefix, an http address.
+test-1,28,24,0|script|Clerk|200
+{
+    mesn;
+    mes "Read the [@@/companion/page.html?from=npc#r=123-456-789|notice board@@] before you go.";
+    mes "Not there: [@@/companion/missing.html|a page that is missing@@].";
+    mes "No links: [@@/elsewhere/page.html|outside@@] [@@//example.org/companion/|another site@@] [@@/companion/../config.json|climbs out@@] [@@https://example.org/companion/|the web@@].";
+    next;
+    mesn;
+    mes "That is all.";
+    close;
+}
+
 // --summoner: puts a monster on the tile of whoever talks to it, after removing the one of the last
 // time (killmonster with the event touches only its own). Monsters wander, so a tile alone finds none.
 test-1,36,22,0|script|Summoner|200

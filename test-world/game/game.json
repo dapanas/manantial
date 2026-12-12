@@ -15,6 +15,7 @@
     }
   },
   "news": "news.txt",
+  "companionPages": ["/companion/"],
   "dayNight": {
     "timeZone": "Asia/Tokyo",
     "dusk": "18:00",

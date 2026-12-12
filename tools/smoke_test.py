@@ -18,6 +18,7 @@ Usage:
   smoke_test.py --url URL --account-prefix PREFIX --user USER [--character NAME] [--cdp-port 9333] [--npc NAME] [--prompt-npc NAME] [--shopkeeper NAME]
                 [--layered-npc NAME --layered-npc-sprites N --layered-npc-color RRGGBB]
                 [--summoner NAME] [--announcer NAME] [--painter NAME --painter-item ID]
+                [--companion-npc NAME]
                 [--test-news]
                 [--storage-chest NAME] [--banker NAME --unstorable-item ID]
                 [--unnamed-npc NAME --suffixed-npc NAME]
@@ -87,6 +88,13 @@ Usage:
                       label) and a lone @@; ##1, a link whose label sets ##2, and text after it; text that would be markup in a page; a separator; ###keyTalk; and a
                       key nobody has. Then a text prompt whose answer it says back, and a choice whose options
                       carry codes
+  --companion-npc NAME  an NPC whose lines carry companion links, as the test world's Clerk, with that world's
+                      companion service (test-world/companion.py) behind the file server (serve.py --companion
+                      /companion/=HOST:PORT) and /companion/ declared in the game file: a link to
+                      /companion/page.html with a query and a fragment, labelled "notice board"; a link to a
+                      page the service does not have; and four that are no companion links, labelled "outside",
+                      "another site", "climbs out" and "the web". Where the file server hands /companion/ on to
+                      nothing, the companion pages step says SKIP
   --unnamed-npc NAME, --suffixed-npc NAME
                       two NPCs whose names start with # (#Sign) and carry one (Guard#2), each as NAME@x,y with its
                       whole name: each says a line around it (npctalk) and opens a dialog. The npc names step checks
@@ -10109,6 +10117,237 @@ def step_text_codes(session, args):
     return ("%d lines drawn run by run in the colors of --text-code-0 to 9 (%s … %s), bold, a separator, the item's name "
             "%r and a key's for their codes; a variable changed repainted its run; a prompt's answer with a code and a "
             "tag said back as text; no element but the client's own" % (len(wanted), colors[0], colors[9], item))
+
+
+def companion_service(args, path, body=None, headers=None):
+    """Asks the file server for a path under the test world's companion prefix, which it hands on to the test
+    world's companion service: (status, body, headers). body: sent with a POST."""
+    request = urllib.request.Request(urllib.parse.urljoin(args.url, path), data=body, headers=headers or {},
+                                     method="POST" if body is not None else "GET")
+    try:
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            return answer.status, answer.read(), answer.headers
+    except urllib.error.HTTPError as error:
+        return error.code, error.read(), error.headers
+
+
+def step_companion_pages(session, args):
+    """A companion page, with the test world's Clerk and its companion service (test-world/companion.py) behind
+    the file server. The file server hands a GET and a POST under the companion prefix on to the service, with
+    the player's address and without the cookies and credentials sent, and hands back no cookie; a path that
+    climbs out of the prefix is refused. In the Clerk's lines a path under the companion prefix, with its query
+    and its fragment, is a companion link in the link's color; a path under no prefix, another site's, one that
+    climbs out and an http address show their label alone. Tapped, the link opens the companion panel with the
+    label as its title: the page loads in a frame that may run scripts and send forms and nothing else, gets its
+    query and fragment whole, and cannot read the client's storage, its cookies or the page around it. While
+    the panel shows, the keys are not the game's and the dialog waits under it; Escape closes it, and so does
+    its ✕, and the dialog is as it was. A page the service does not have shows the panel's failure with "Try
+    again". The panel fits a phone, a phone held sideways and a computer's screen, with a long title too. SKIP
+    where the file server hands the prefix on to no companion service."""
+    status, body, _ = companion_service(args, "companion/report")
+    if status == 404:
+        raise Skip("the file server hands /companion/ on to no companion service (serve.py --companion, "
+                   "test-world/companion.py)")
+    if status != 200:
+        raise Failure("the companion service's reports answer %d through the file server" % status)
+    # The file server hands on a POST and a GET; the service never sees a cookie or a credential, and learns the
+    # player's address from the file server alone.
+    status, _, _ = companion_service(args, "companion/reset", b"")
+    if status != 204:
+        raise Failure("a POST handed on to the companion service answers %d, not 204" % status)
+    status, _, headers = companion_service(args, "companion/report", b"from the smoke test", {
+        "Cookie": "session=secret", "Authorization": "Basic c2VjcmV0", "X-Forwarded-For": "203.0.113.9",
+        "Content-Type": "text/plain"})
+    if status != 204:
+        raise Failure("a POST with a body handed on to the companion service answers %d, not 204" % status)
+    if headers.get("Set-Cookie"):
+        raise Failure("the file server handed back the companion service's cookie: %r" % headers.get("Set-Cookie"))
+    if "sandbox" not in (headers.get("Content-Security-Policy") or ""):
+        raise Failure("what the file server hands back from the companion service does not say it is to be "
+                      "sandboxed (Content-Security-Policy: %r)" % headers.get("Content-Security-Policy"))
+    reports = json.loads(companion_service(args, "companion/report")[1])["reports"]
+    if len(reports) != 1 or reports[0]["body"] != "from the smoke test":
+        raise Failure("the companion service did not get the POST's body: %r" % reports)
+    seen = reports[0]["headers"]
+    if "cookie" in seen or "authorization" in seen:
+        raise Failure("the file server handed the companion service a cookie or a credential: %r" % sorted(seen))
+    if seen.get("x-forwarded-for") != "127.0.0.1":
+        raise Failure("the companion service was told the player's address is %r, not 127.0.0.1"
+                      % seen.get("x-forwarded-for"))
+    with socket.create_connection((urllib.parse.urlparse(args.url).hostname, urllib.parse.urlparse(args.url).port), timeout=10) as raw:
+        raw.sendall(b"GET /companion/../config.json HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        climbed = raw.recv(200).split(b"\r\n")[0]
+    if b" 400 " not in climbed + b" ":
+        raise Failure("a path that climbs out of the companion prefix is answered %r, not 400" % climbed)
+    companion_service(args, "companion/reset", b"")
+
+    npc = find_being(session, args.companion_npc)
+    dialog = lambda: session.read("dialog()")
+    panel = lambda: session.read("companion()")
+    tap_being(session, npc["id"], lambda: dialog()["open"] and "notice board" in dialog()["text"], "the clerk's lines")
+    shown = dialog()
+    links = shown.get("links", [])
+    if len(links) != 2:
+        raise Failure("the clerk's lines have %d links to tap, not the two under the companion prefix: %r (text %r)"
+                      % (len(links), links, shown["text"]))
+    page, missing = links
+    if "#" not in page or "?" not in page:
+        raise Failure("the companion link %r lost its query or its fragment" % page)
+    link_color = session.read("themeColor('--text-link')")
+    runs = [run for line in shown["lines"] for run in line["runs"]]
+    board = [run for run in runs if run["text"] == "notice board"]
+    if len(board) != 1 or board[0]["link"] != page or board[0]["color"] != link_color:
+        raise Failure("the companion link's label is drawn as %r, not as a link to %s in %s" % (board, page, link_color))
+    for label in ("outside", "another site", "climbs out", "the web"):
+        if not any(label in run["text"] and not run["link"] and run["color"] != link_color for run in runs):
+            raise Failure("%r, which leads to no companion page, is not plain text: %r" % (label, runs))
+    if "@@" in shown["text"] or "/companion/" in shown["text"] or "example.org" in shown["text"]:
+        raise Failure("the dialog shows a link's address: %r" % shown["text"])
+    if panel() is None:
+        raise Failure("the test API has no companion()")
+    if not session.js("localStorage.length > 0"):
+        raise Failure("the client keeps nothing in the browser's storage, so the page not reading it proves nothing")
+    if panel()["open"]:
+        raise Failure("the companion panel shows before its link is tapped")
+
+    # Tapped: the panel, with the label as its title, and the page in its frame.
+    session.tap_control("dialogLink:0")
+    session.until("the companion panel", lambda: panel()["open"], 4)
+    opened = session.until("the companion page shown", lambda: panel()["phase"] == "shown" and panel(), 20)
+    if opened["title"] != "notice board":
+        raise Failure("the companion panel's title is %r, not the link's label" % opened["title"])
+    if opened["address"] != page:
+        raise Failure("the companion panel shows %r, not %r" % (opened["address"], page))
+    frame = opened["frame"]
+    if not frame or sorted(frame["sandbox"].split()) != ["allow-forms", "allow-scripts"]:
+        raise Failure("the companion page's frame is sandboxed as %r, not allow-scripts allow-forms" % (frame and frame["sandbox"]))
+    if frame["referrerPolicy"] != "no-referrer" or frame["allow"] != "":
+        raise Failure("the frame's referrer policy is %r and its permissions %r" % (frame["referrerPolicy"], frame["allow"]))
+    if not frame["src"].endswith(page):
+        raise Failure("the frame was given %r, not the link's whole address %r" % (frame["src"], page))
+    told = session.until("the companion page to report to its service", lambda: json.loads(
+        companion_service(args, "companion/report")[1])["reports"], 10)
+    report = json.loads(told[-1]["body"])
+    fragment, query = "#" + page.split("#", 1)[1], "?" + page.split("?", 1)[1].split("#", 1)[0]
+    if report["fragment"] != fragment or report["query"] != query:
+        raise Failure("the page got the query %r and the fragment %r, not %r and %r"
+                      % (report["query"], report["fragment"], query, fragment))
+    for what in ("storage", "sessionStorage", "cookies", "parent", "top"):
+        if not report[what].startswith("refused"):
+            raise Failure("the companion page reached the client's %s: %r" % (what, report[what]))
+    if report["origin"] != "null" or report["referrer"] or not report["framed"]:
+        raise Failure("the page ran with the origin %r and the referrer %r (framed: %r)"
+                      % (report["origin"], report["referrer"], report["framed"]))
+    if "cookie" in told[-1]["headers"]:
+        raise Failure("the page's own request reached the service with a cookie")
+    if not dialog()["open"] or dialog()["text"] != shown["text"]:
+        raise Failure("the dialog under the companion panel changed: %r" % dialog()["text"])
+    if not window_open(session, "companion"):
+        raise Failure("windows() does not say the companion panel shows")
+    said = ["a GET and a POST handed on to the companion service with the player's address and no cookie; the "
+            "link %s drawn as a link and four others as plain labels; the page in a frame of %s, with its query "
+            "and fragment, refused the storage, the cookies and the page around it" % (page, frame["sandbox"])]
+
+    def fits(screen, title):
+        """The panel inside the screen, its frame filling it under the title bar, the ✕ a finger's size."""
+        at = panel()
+        width, height = session.js("innerWidth"), session.js("innerHeight")
+        box, inner, close = at["rect"], at["frame"]["rect"], at["closeRect"]
+        if box["left"] < 0 or box["top"] < 0 or box["right"] > width + 0.5 or box["bottom"] > height + 0.5:
+            raise Failure("on %s the companion panel leaves the screen: %r of %d x %d" % (screen, box, width, height))
+        if close["width"] < 44 or close["height"] < 44 or close["right"] > box["right"] + 0.5 or close["top"] < box["top"] - 0.5:
+            raise Failure("on %s the panel's ✕ is %r, in a panel at %r" % (screen, close, box))
+        if at["titleRect"]["right"] > close["left"] + 0.5 or at["titleRect"]["height"] > close["height"] + 0.5:
+            raise Failure("on %s the title %r runs under the ✕ or over a second line: %r" % (screen, title, at["titleRect"]))
+        if inner["width"] < box["width"] - 24 or inner["height"] < box["height"] - 90 or inner["bottom"] > box["bottom"] + 0.5:
+            raise Failure("on %s the frame %r does not fill the panel %r" % (screen, inner, box))
+        return box, width, height
+
+    def screens(title):
+        box, width, height = fits("a phone", title)
+        if box["width"] < width * 0.9 or box["height"] < height * 0.8:
+            raise Failure("on a phone the companion panel takes %d x %d of %d x %d" % (box["width"], box["height"], width, height))
+        session.cdp.call("Emulation.setDeviceMetricsOverride", **SIDEWAYS)
+        try:
+            session.until("the screen turned", lambda: session.js("innerWidth") == SIDEWAYS["width"], 3)
+            session.frames(3)
+            box, width, height = fits("a phone held sideways", title)
+            if box["height"] < height * 0.8:
+                raise Failure("on a phone held sideways the panel is %d px high of %d" % (box["height"], height))
+            if args.screenshots and title == "notice board":
+                session.screenshot(args.screenshots / "sideways-companion.png")
+        finally:
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+            session.until("the screen turned back", lambda: session.js("innerWidth") == PHONE["width"], 3)
+            session.frames(3)
+        session.desktop(True)
+        try:
+            box, width, height = fits("a computer's screen", title)
+            if box["width"] > width * 0.7 or abs((box["left"] + box["right"]) / 2 - width / 2) > 2 \
+                    or abs((box["top"] + box["bottom"]) / 2 - height / 2) > 2 or box["width"] < 480:
+                raise Failure("on a computer's screen the panel is no window in the middle: %r of %d x %d" % (box, width, height))
+            if args.screenshots and title == "notice board":
+                session.screenshot(args.screenshots / "desktop-companion.png")
+        finally:
+            session.desktop(False)
+
+    if args.screenshots:
+        session.screenshot(args.screenshots / "phone-companion.png")
+    screens("notice board")
+
+    # The keys are not the game's while the panel shows, wherever the focus is.
+    for key in ("F3", "s"):
+        press(session, key)
+    session.wait(0.4)
+    if window_open(session, "bag") or session.read("player()")["sitting"]:
+        raise Failure("a key of the game acted under the companion panel")
+    # Escape closes it; the dialog is as it was, and takes the focus back on its link.
+    session.js("document.getElementById('companion-close').focus()")
+    press(session, "Escape")
+    session.until("Escape to close the companion panel", lambda: not panel()["open"], 3)
+    if panel()["frame"] is not None:
+        raise Failure("the companion page lives on after its panel closed")
+    after = dialog()
+    if not after["open"] or after["text"] != shown["text"] or after["links"] != links:
+        raise Failure("the dialog is not as it was after the companion panel closed: %r" % after["text"])
+    said.append("F3 and S did nothing under it; Escape closed it and the dialog was as before")
+
+    # A long title stays on one line beside the ✕, on the three screens; the ✕ closes.
+    long_title = "The notice board of the old town hall and everything pinned to it since the last fair"
+    session.js("window.webClient.openCompanion(%s, %s)" % (json.dumps(page), json.dumps(long_title)))
+    session.until("the companion panel again", lambda: panel()["open"] and panel()["phase"] == "shown", 20)
+    if panel()["title"] != long_title:
+        raise Failure("the panel's title is %r" % panel()["title"])
+    screens(long_title)
+    session.tap_control("companionClose")
+    session.until("the ✕ to close the companion panel", lambda: not panel()["open"], 3)
+    said.append("a title of %d letters on one line beside the ✕ on a phone, sideways and on a computer; the ✕ closed it" % len(long_title))
+
+    # A page the service does not have: the panel says so, and offers to try again.
+    session.tap_control("dialogLink:1")
+    failed = session.until("the panel to say the page did not load", lambda: panel()["phase"] == "failed" and panel(), 15)
+    if not failed["status"] or not failed["retry"] or failed["frame"] is not None:
+        raise Failure("a companion page that is missing shows %r (try again: %r, frame: %r)"
+                      % (failed["status"], failed["retry"], failed["frame"]))
+    if args.screenshots:
+        session.screenshot(args.screenshots / "phone-companion-failed.png")
+    session.tap_control("companionRetry")
+    session.until("the page tried again", lambda: panel()["tries"] >= 2 and panel()["phase"] == "failed", 15)
+    # What is no companion page is never opened, whoever asks.
+    for address in ("/elsewhere/page.html", "//example.org/companion/", "/companion/../config.json",
+                    "https://example.org/companion/", "/companion/%2e%2e/config.json", "/companion\\x", "companion/x"):
+        if session.js("window.webClient.openCompanion(%s, 'x')" % json.dumps(address)):
+            raise Failure("the companion panel took %r, which is under no companion prefix" % address)
+    press(session, "Escape")
+    session.until("Escape to close the failed panel", lambda: not panel()["open"], 3)
+    said.append("a missing page said %r with a try again that tried; seven addresses under no prefix refused" % failed["status"])
+    close_dialog(session)
+    if not session.read("state()")["canAct"]:
+        raise Failure("the player is still locked after the dialog closed")
+    errors = session.read("errors()")
+    if errors:
+        raise Failure("JavaScript errors: %s" % "; ".join(errors[:3]))
+    return "; ".join(said)
 
 
 QUEST_VARIABLE = 30000             # a quest variable no game's data uses
@@ -24853,6 +25092,7 @@ STEPS = [
     Step("npc dialog", step_npc, "dialog", option="npc"),
     Step("keys talk", step_keys_talk, "dialog keys", option="npc"),
     Step("text codes", step_text_codes, "dialog theme", option="painter"),
+    Step("companion pages", step_companion_pages, "dialog windows", option="companion_npc"),
     Step("text codes elsewhere", step_text_codes_elsewhere, "dialog chat notices windows", option="npc"),
     Step("layered npc", step_layered_npc, "beings", option="layered_npc"),
     Step("npc names", step_npc_names, "beings dialog chat", option="suffixed_npc", wants=("unnamed_npc",)),
@@ -25109,6 +25349,7 @@ def main():
     parser.add_argument("--announcer")
     parser.add_argument("--painter")
     parser.add_argument("--painter-item", type=int)
+    parser.add_argument("--companion-npc")
     parser.add_argument("--test-news", action="store_true",
                         help="the game's news file is the test world's (test-world/game/news.txt): play the news step")
     parser.add_argument("--update-host", metavar="URL",

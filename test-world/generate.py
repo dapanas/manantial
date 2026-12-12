@@ -345,6 +345,24 @@ L_Close:
 
 """ % (place(n["painter"]), n["painter"]["name"], n["painter"]["class"], n["painter"]["linkItem"],
        n["painter"]["linkItem"], n["painter"]["linkItem"])
+    text += ("// --companion-npc: a line with a companion link (a path under the companion prefix of game/game.json,\n"
+             "// with a query and a fragment), a line with one to a page the companion service does not have, and\n"
+             "// a line of links that are none: a path under no companion prefix, another site's, one that climbs\n"
+             "// out of the prefix, an http address.\n")
+    clerk = n["clerk"]
+    text += """%s|script|%s|%d
+{
+    mesn;
+    mes "Read the [@@%s|notice board@@] before you go.";
+    mes "Not there: [@@%s|a page that is missing@@].";
+    mes "No links: [@@/elsewhere/page.html|outside@@] [@@//example.org/companion/|another site@@] [@@%s|climbs out@@] [@@https://example.org/companion/|the web@@].";
+    next;
+    mesn;
+    mes "That is all.";
+    close;
+}
+
+""" % (place(clerk), clerk["name"], clerk["class"], clerk["page"], clerk["missing"], clerk["climbs"])
     text += ("// --summoner: puts a monster on the tile of whoever talks to it, after removing the one of the last\n"
              "// time (killmonster with the event touches only its own). Monsters wander, so a tile alone finds none.\n")
     text += """%s|script|%s|%d
