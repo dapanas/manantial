@@ -176,7 +176,7 @@ For companion pages: a companion link of a dialog is a `dialogLink:N` as any oth
 page's place (`status`) and whether "Try again" shows (`retry`); where the panel, its title and its ✕ are
 (`rect`, `titleRect`, `closeRect`: `left`, `top`, `right`, `bottom`, `width`, `height` in CSS px); its `frame`
 (`sandbox`, `referrerPolicy` and `allow` as its attributes say, `src`, the address it was given, and its `rect`),
-`null` while there is none; and the companion `prefixes` the game file declares. `openCompanion(address, title)`
+`null` while there is none (the page frame); and the companion `prefixes` the game file declares. `openCompanion(address, title)`
 opens the panel as a tap on a companion link does and gives `false`, opening nothing, when the address is under
 no companion prefix. The controls are `companionPanel`, `companionClose` and `companionRetry`, and
 `windows().companion` says whether the panel shows. What the page itself can reach is not the test API's to

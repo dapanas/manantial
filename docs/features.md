@@ -1451,24 +1451,42 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   backslash, and each of its segments, decoded once, a name (none empty but the last, no `.` or `..`, no encoded
   slash, backslash or percent sign), at most 2,000 characters in all. Anything else (a path under no companion
   prefix, another site's `//host/…`, an `http` address, a path that climbs out) is no link: its label shows as
-  text. Only a dialog has companion links: in the chat, a quest's text and the news the same text shows its label
-  alone, so no player can send one. A tap opens the companion panel: a dialog of the browser over the game, with
-  the link's label as its title (one line, cut with an ellipsis) and a ✕; nearly the whole screen on a phone,
-  upright or sideways, and a window of 720 x 760 CSS px at most in the middle of a screen at least 760 px wide
-  and 600 high. The game goes on under it, dimmed, and takes no tap and no key while it shows; the dialog it was
-  opened from waits as it was, and takes the focus back on its link when the panel closes: by the ✕, by Escape,
-  or by a phone's back where the browser gives it to a dialog (Chromium on Android). Leaving the account closes
-  it too. The page lives in a frame with `sandbox="allow-scripts allow-forms"`, `referrerpolicy="no-referrer"`
-  and no permission (`allow=""`): it runs its scripts and sends its forms in an origin of its own, so it cannot
-  read the client's storage (where a kept password lives), its cookies, or the page around it, nor open
-  windows, nor take the whole tab elsewhere. The client tells it nothing, not even who plays: what the page
-  must know, a script writes into the link (a fragment never reaches a server's log). A frame never says that
-  its page failed, so the client asks for the address first (without credentials; the fragment is not sent):
-  while it waits the panel says "Loading the page…", and when no answer comes in 12 s, the answer is not a 2xx
-  one, a redirect leaves the companion prefixes, or the frame has not loaded 20 s later, "The page did not
-  load." with "Try again". The page is asked for twice at each opening (once by the client, once by the frame),
-  so a `GET` of a companion page must change nothing. How a page gets under the client's address, and what its
-  server must and must not do, is in [Deploying](deploying.md#companion-pages).
+  text. Always give the link a label: one without shows its address, and the panel then gets the title "Page".
+  The address is written as it is asked for: a character outside printable ASCII, a space, a `|` (which ends the
+  address in a link) or an `@@` goes percent-encoded (`%7C`). Only a dialog's lines are read for companion
+  links: the chat (a line said, a whisper, a party line, an announcement, an NPC's line said around it), a
+  quest's text and the news show the same text by its label alone, so nothing a player types reaches anyone as a
+  companion link by itself. **A script can still make one of a player's text**: a `mes` that says back what a
+  player wrote (a prompt's answer, a name, a note left for others) is a dialog's line, and an `@@/board/…|…@@`
+  inside it becomes a link for whoever reads it. A script that says a player's text takes `@@` out of it first;
+  and a companion service never takes the address a page was opened with as proof of who opened it, or that an
+  NPC sent them (see [Deploying](deploying.md#companion-pages)). A tap opens the companion panel: a modal
+  `<dialog>` element over the game, with the link's label as its title (one line, cut with an ellipsis) and a ✕;
+  nearly the whole screen on a phone, upright or sideways, and a window of 720 x 760 CSS px at most in the
+  middle of a screen at least 760 px wide and 600 high. The game goes on under it, dimmed, and takes no tap and
+  no key while it shows; the NPC's dialog it was opened from waits as it was, and takes the focus back on its
+  link when the panel closes: by the ✕, by Escape, or by a phone's back where the browser gives it to a
+  `<dialog>` (Chromium on Android). Leaving the game (logging out, the character selection, a session that
+  ends on the login screen) closes it too. The page lives in a page frame (an `<iframe>`) with
+  `sandbox="allow-scripts allow-forms"` and `referrerpolicy="no-referrer"`: it runs its scripts and sends its
+  forms in an origin of its own, so it cannot read the client's storage (where a kept password lives), its
+  cookies, or the page around it, nor open windows, nor take the whole tab elsewhere. Its `allow=""` hands the
+  page frame none of the permissions the client's page could pass on (the camera, the microphone, the place,
+  full screen): what a browser gives every page without asking stays. The client's own page is served with
+  `Content-Security-Policy: frame-src 'self'` (and says so in a `<meta>` too): whatever the companion page
+  does, its page frame shows only pages of the client's address, so it cannot put another site inside the
+  game. The client tells the page nothing, not even who plays: what the page must know, a script writes into
+  the link (a fragment never reaches a server's log). The page may tell the client one thing, that its panel
+  can close: `parent.postMessage({type: "companion-close"}, "*")`, as after its form went. The client takes
+  that message from the panel's own page frame alone and reads nothing else of it. While the focus is inside
+  the page no key reaches the client, Escape neither: a page that wants Escape to close the panel listens for
+  it and sends that message. A page frame never says that its page failed, so the client asks for the address
+  first (without credentials; the fragment is not sent): while it waits the panel says "Loading the page…", and
+  when no answer comes in 12 s, the answer is not a 2xx one, a redirect leaves the companion prefixes, or the
+  page frame has not loaded 20 s later, "The page did not load." with "Try again" (after which the focus is on
+  the ✕). The page is asked for twice at each opening (once by the client, once by the page frame), so a `GET`
+  of a companion page must change nothing. How a page gets under the client's address, and what its server
+  must and must not do, is in [Deploying](deploying.md#companion-pages).
 - Item links, as the Mana client's (`gui/widgets/itemlinkhandler.cpp`, `chattab.cpp`). Tapping a link to an
   item, in a chat line of the history, a dialog or a quest's text, opens the **item card**: the item's icon,
   name, description and facts, as the bag shows them, with nothing to do with the item (the Mana client's item

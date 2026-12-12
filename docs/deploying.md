@@ -246,14 +246,26 @@ python3 tools/serve.py … --companion /board/=127.0.0.1:8096
 server in front of a public game must do too for that prefix:
 
 - **Only `GET`, `POST` and `OPTIONS`**, a `POST` with its length said and a body of at most 64 KiB; an answer of
-  at most 2 MiB, started within 10 s and ended within 30 (`502` and `504` otherwise).
+  at most 2 MiB, started within 10 s and ended within three times that (`502` and `504` otherwise;
+  `--companion-wait SECONDS`, 1 to 300, gives a slower service longer). A request that got `504` may still
+  have been carried out by the service: a `POST` that is not safe to send twice says so to the player itself
+  (a receipt the page can ask about), since "it failed" may not be true.
 - **No cookie and no credential travels**, either way: of the request only `Accept`, `Accept-Language`,
   `Content-Type`, `Origin`, `User-Agent`, `If-None-Match`, `If-Modified-Since` and `Access-Control-Request-*` are
   handed on, and of the answer only its type, the caching headers, `Location`, `Vary`, `Retry-After`, its
   `Content-Security-Policy` and `Access-Control-*` (never `Access-Control-Allow-Credentials`, never `Set-Cookie`).
+  A header of the page's own (`X-Receipt: …`, `Authorization`) does not travel either: what a page has to say
+  goes in the body or in the address.
+- **A redirect only to a path** (`Location: /board/done`): one to another site, or written with a host, is
+  answered `502`.
 - **The player's address** reaches the service in `X-Forwarded-For`, written by the file server itself: the
-  connection's own, or the one a proxy in front reports in `CF-Connecting-IP`, believed as for the log (from the
-  machine itself, or with `--public`). Whatever `X-Forwarded-For` the request carried is dropped.
+  connection's own, or the one a proxy in front reports in `CF-Connecting-IP` when the connection comes from
+  the machine itself (a tunnel that runs beside the file server) or from a proxy named with
+  `--trusted-proxy ADDRESS` (an IP address; repeatable). `--public` alone does not make the report believed
+  here, as it does for the log: a service may limit or ban by the address, and whoever reaches the port without
+  passing the proxy could write any. Whatever `X-Forwarded-For` the request carried is dropped. A file server
+  that listens on the network behind a proxy on another machine therefore needs `--trusted-proxy` with that
+  proxy's address, or every player has the proxy's.
 - **Nothing climbs out of the prefix**: a path with `..`, `//`, a backslash, or an encoded slash, backslash or
   percent sign gets `400` and is never handed on.
 - **Every answer is sandboxed**: it carries `Content-Security-Policy: sandbox allow-scripts allow-forms`, with
@@ -265,6 +277,12 @@ server in front of a public game must do too for that prefix:
   game's folder named as a companion prefix (`/game/pages/`) is such a one, and so is whatever a web server in
   front serves for the prefix unless it adds the header.
 
+- **The client's page keeps its page frame at home**: `serve.py` serves the client's pages with
+  `Content-Security-Policy: frame-src 'self'`, so the companion panel shows only pages of the client's address,
+  whatever a companion page tries (a script that sends it elsewhere, a link, a form). `index.html` says the
+  same in a `<meta>`, which holds behind any web server; one in front may send the header as well, and must not
+  send a `frame-src` or `default-src` that leaves the client's own address out.
+
 What that means for whoever writes the pages:
 
 - The page runs in an origin of its own (`null`): no `localStorage`, no cookies, no session of the browser's. It
@@ -275,7 +293,19 @@ What that means for whoever writes the pages:
 - The client tells the page nothing. A script that wants the page to know something (who asks, a receipt)
   writes it into the link: `mes "@@/board/write#r=" + @receipt$ + "|Write on the board@@";`. The fragment stays
   in the browser; the query reaches the service and the logs on the way. Anybody can write such an address by
-  hand: what it carries proves nothing unless the service can check it against the game server.
+  hand, and send it to somebody else: what it carries proves neither who opened the page nor that an NPC gave
+  it, unless the service can check it against the game server (a receipt the server wrote down, spent once).
+- Always a label in the link, and the address as it is asked for: printable ASCII, anything else
+  percent-encoded, a `|` (`%7C`) and an `@@` too, since they end the address in a link.
+- **A script that says a player's text in a dialog takes `@@` out of it** (a prompt's answer, a name, a note
+  for others): a dialog's lines are where companion links are read, so a player's `@@/board/…|…@@` said back
+  by a `mes` is a link for whoever reads it. The chat, whispers, the party chat, a quest's text and the news
+  never make one.
+- The page may ask its panel to close, `parent.postMessage({type: "companion-close"}, "*")`, and nothing else;
+  it does so itself on Escape if it wants the key to close the panel while the focus is in the page.
+- The page must let itself be shown in the panel: no `X-Frame-Options` (the file server hands none back) and,
+  in a `Content-Security-Policy` of its own, no `frame-ancestors` but `'self'` (`frame-ancestors 'none'`
+  leaves the panel blank after "Loading the page…").
 - A `GET` must change nothing: the client asks for the page once before the frame does.
 - It cannot open windows, start downloads, ask for the camera or the place, or take the tab elsewhere; a link
   with `target="_blank"` does nothing.
