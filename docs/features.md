@@ -1466,7 +1466,12 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   middle of a screen at least 760 px wide and 600 high. The game goes on under it, dimmed, and takes no tap and
   no key while it shows; the NPC's dialog it was opened from waits as it was, and takes the focus back on its
   link when the panel closes: by the ✕, by Escape, or by a phone's back where the browser gives it to a
-  `<dialog>` (Chromium on Android). Leaving the game (logging out, the character selection, a session that
+  `<dialog>` (Chromium on Android). The ✕ has the focus when the panel opens, and shows the focus ring only
+  when a key opened it: opened by a tap or a click, it has the focus without the ring until a key is pressed,
+  and so has the link when the panel closes. The same holds for every control the client itself gives the
+  focus to in its other modal panels (the license notice, the news notice, the install steps); a browser left
+  to decide shows the ring after a tap once any key was pressed before, as after a line typed in the chat.
+  Leaving the game (logging out, the character selection, a session that
   ends on the login screen) closes it too. The page lives in a page frame (an `<iframe>`) with
   `sandbox="allow-scripts allow-forms"` and `referrerpolicy="no-referrer"`: it runs its scripts and sends its
   forms in an origin of its own, so it cannot read the client's storage (where a kept password lives), its
