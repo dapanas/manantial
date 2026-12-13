@@ -12450,7 +12450,8 @@ def step_equipment_window(session, args):
     """The equipment window, as the Mana client's: a box per equipment slot around the local player; an empty box
     lists what fits it and equips the row selected with its Put on; a filled one lists what it holds first, with
     Take off, also the ammunition's; a two-handed weapon shows in the shield's box too; it fits a phone, a phone held sideways and a
-    computer, with long names; on a computer F4 opens it, the bag stays open beside it and an item dragged from the
+    computer, with long names; the local player is drawn whole, sharp and as large as its room allows, also under a
+    tall hat with a weapon in its hand (fed as changes of look); on a computer F4 opens it, the bag stays open beside it and an item dragged from the
     bag onto it is equipped, and one dragged out of a box is unequipped."""
     items = outfitter_items(args)
     dress(session, args, items)
@@ -18589,7 +18590,7 @@ def step_clean_hud(session, args):
     top right corner as far from the edge as the player card from the left one, level with it; the coins under the
     player card, nothing covering anything. The thumb
     button pressed again closes the me ring it opened. Its face looks at the camera whichever way the local player
-    faces. With a mouse there is no thumb button: a right click on the local player opens the me ring, which offers
+    faces, and is framed on the head, also under a tall hat (fed as a change of look). With a mouse there is no thumb button: a right click on the local player opens the me ring, which offers
     the keys window."""
     hud_free(session)
     into_the_open(session)
