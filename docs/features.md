@@ -1888,18 +1888,22 @@ device's "reduce motion" until the person chooses: off on a device that asks for
   lay to the HUD's **bag count**, in an arc, in a little over half a second; the bag count shows beside the coins
   for it (the bag's icon and how many slots are taken, as the shop writes it: "12/100"), bumps as the icon lands,
   and how many came floats up beside it ("+3"); it goes a second and a half after the last icon landed. That
-  takes the place of the notice "+3 name"; a screen reader is told the notice's words. On a narrow screen the
-  notices go a row lower while the bag count shows, so neither covers the other. The notice shows as ever where
-  there is no flight: the setting is off, the game has no lively floor items, or the bag count has no place in
-  sight (a window covers that corner of the HUD, or the coins leave it no room before the minimap). What comes
+  takes the place of the notice "+3 name"; a screen reader is told the notice's words, those of several
+  pick-ups one after another. On a narrow screen the notices go under the bag count while it shows (wherever
+  the theme's borders put its foot), so neither covers the other. The notice shows as ever where there is no
+  flight: the setting is off, the game has no lively floor items, or the bag count has no place in sight (a
+  window covers that corner of the HUD, or the coins leave it and what floats beside it no room before the
+  minimap or the screen's edge). What comes
   without a pick-up (a script's gift, a monster's drop given straight to the player) keeps its notice, and so
   does every refusal.
 - **How the client knows a pick-up was granted.** The server tells what the pick-up brought
   (`SMSG_PLAYER_INVENTORY_ADD`, from `pc_additem`) just before its yes to the pick-up (`SMSG_BEING_ACTION` with
   the action 1, from `clif_takeitem`), and only then takes the item off the floor (`pc.cpp`, `pc_takeitem`). So
   the notice of what came into the bag is held when it is what a pick-up asked for and not answered yet would
-  bring (the same item and amount as its floor item, still lying): the yes turns it into the flight, and without
-  a yes within 400 ms the notice shows after all.
+  bring (the same item and amount as its floor item, still lying, asked for within the 5 s the server takes to
+  answer at most): the yes turns it into the flight, and without a yes within 400 ms the notice shows after all.
+  A gift of the same item that comes while that pick-up waits is told too: two things came, and one is said by
+  the flight and one by its notice.
 - **Another player's pick-up.** The server tells everyone in sight of a pick-up (`clif_takeitem` goes to the
   area): the item's icon makes a short flight (300 ms) to that player, growing smaller, and nothing more: no
   notice, no bag count.
@@ -1907,7 +1911,8 @@ device's "reduce motion" until the person chooses: off on a device that asks for
   its own), how many butterflies flutter near the view: each wanders slowly round a spot, wings beating, in one
   of two colors (`--butterfly`, `--butterfly-other`, with `--butterfly-body`), a few pixels of the art. They are
   in the map's coordinates (they stay where they are while the camera moves) and only near the view: one that
-  strays from it comes back at an edge, and nothing is kept for the rest of the map. Twelve at most on a map,
+  strays from it comes back beside an edge (never in the middle of the screen: only the first ones of a map
+  start anywhere in the view), and nothing is kept for the rest of the map. Twelve at most on a map,
   whatever the game file asks for. None in the rain (they go as it eases in) nor at night, and none on an indoor
   map unless the game file names that map. They are drawn over the map, its beings and its ambient layers, under
   the weather and the night.
