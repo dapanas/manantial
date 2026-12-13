@@ -25149,9 +25149,10 @@ def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
     if not count["shown"] or not count["box"]:
         raise Failure("%s: the bag count does not show during the pick-up flight: %r" % (what, count))
     landed(session, ends, count["box"], "%s: the pick-up flight" % what)
+    # The camera may still follow the step the player took towards the item: within a tile and a half of it.
     lay = tile_middle(session, lying["x"], lying["y"])
     off = math.hypot(start[0]["x"] - lay["x"], start[0]["y"] - lay["y"])
-    if off > 40:
+    if off > 1.5 * (tile_middle(session, lying["x"] + 1, lying["y"])["x"] - lay["x"]):
         raise Failure("%s: the pick-up flight starts at (%.0f, %.0f), %.0f px from where the item lay (%.0f, %.0f)" % (
             what, start[0]["x"], start[0]["y"], off, lay["x"], lay["y"]))
     box, coins, minimap = count["box"], session.read("controlBox('coins')"), session.read("controlBox('minimap')")
@@ -25248,10 +25249,31 @@ def step_lively_items(session, args):
             session.desktop(True)
             session.frames(5)
             said.append(flown_pick_up(session, args, item, "on a computer", keyboard=True, shot="computer"))
+            # With the bag window open a pick-up is said once: by its flight where the bag count is in sight, by
+            # its notice where the window covers that corner.
+            held = sum(e["amount"] for e in session.read("inventory()") if e["item"] == item["item"])
+            select_in_bag(session, item["item"])
+            words = page_text(session, "bag.drop")
+            session.tap_control("bagButton:%d" % next(i for i, b in enumerate(session.read("bag()")["selected"]["buttons"]) if b["text"] == words))
+            session.until("the item on the floor, the bag open", lambda: sum(
+                e["amount"] for e in session.read("inventory()") if e["item"] == item["item"]) == held - 1, 5)
+            session.wait(0.6)
+            flights, before = lively_of(session)["flights"], len(session.read("notices()"))
+            press_key(session, "z")
+            session.until("the item back in the bag, the bag open", lambda: sum(
+                e["amount"] for e in session.read("inventory()") if e["item"] == item["item"]) == held, 6)
+            session.wait(0.8)
+            flew = lively_of(session)["flights"] - flights
+            told = len([n for n in session.read("notices()")[before:] if n == "+1 %s" % item["name"]])
+            close_bag(session)
+            if flew + told != 1:
+                raise Failure("with the bag window open on a computer a pick-up showed %d flights and %d notices" % (flew, told))
+            said.append("with the bag window open on a computer a pick-up is said once (%s)" % ("its flight" if flew else "its notice"))
         finally:
             session.desktop(False)
             session.frames(5)
         # What comes without a pick-up keeps its notice; so does a pick-up refused.
+        session.until("the bag count to go", lambda: not session.read("bagCount()")["shown"], 5)
         gift = feed_for_notice(session, "the notice of an item given", "SMSG_PLAYER_INVENTORY_ADD",
                                {"ioff2": 97, "name id": item["item"], "amount": 2})
         feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": 97, "amount": 2})
