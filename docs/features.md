@@ -20,8 +20,8 @@ narrow phone does without:
 - Dragging: with a finger only where the bag has room beside the equipment window (a tablet); there is nothing
   to drag onto on a phone, where taps do all of it and a finger that moves scrolls.
 
-What is basic stays on the phone, laid out to fit: the equipment window is a compact grid beside a small figure
-there, smaller still on the narrowest phones (under 360 px: boxes of 44 px and a 72 px figure, so it fits 320 px).
+What is basic stays on the phone, laid out to fit: the equipment window is a compact grid beside the local player
+there, smaller still on the narrowest phones (under 360 px: boxes of 44 px and a column of 72 px for it, so it fits 320 px).
 The character creation screen keeps its preview pinned at the top while the choices scroll under it, and its hair
 style samples in two rows that scroll sideways; a wide screen puts the preview beside the choices and the samples
 in a grid.
@@ -233,7 +233,7 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   code as the beings of the map, with what it wears, whole and sharp: a preview holds 64 map pixels square, more where a
   tall hat, tall hair or a wide piece reaches farther in any frame of the being, so its size holds while it moves,
   enlarged by the most whole pixels of the screen that fit (a canvas pixel to each of the screen's), as in the
-  character creation and the equipment window; a selection's preview is 128 CSS px), "Enter", "New character" (the character creation screen,
+  character creation; a selection's preview is 128 CSS px), "Enter", "New character" (the character creation screen,
   in the lowest free character number; its "Back" returns to the selection) and "Delete". Deleting asks for the
   character's name, typed exactly as it is, before the button works. tmwAthena's `CMSG_CHAR_DELETE` carries an
   e-mail that the server no longer reads (`tmwa/src/char/char.cpp`, case `0x68`: it deletes any character of the
@@ -717,7 +717,10 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   label: stand up while sitting; else act on the target (attack a monster, talk to an NPC, open a player's action
   ring, pick up a floor item); else attack the monster (or the player, where PvP allows it) that hit the local player
   in the last 8 s, before anything lying at its feet; else pick up the nearest floor item (4 tiles at most); else
-  talk to an NPC next to the local player (2 tiles at most); else open the me ring (showing the local player's face, drawn from its sprites with its hair, unless the game
+  talk to an NPC next to the local player (2 tiles at most); else open the me ring (showing the local player's face, drawn from its sprites as it stands facing the camera: 32 map pixels square
+  from just over its hair down to the shoulders; under a hat the picture moves up to show it, by 10 map pixels at
+  most, and a taller hat is cut at its top, so the face always shows (where the head is, is told by what the local
+  player paints without its hat: it was once cut from the drawing top, and a tall hat pushed the face out); unless the game
   gives a picture for "Me"). It looks again four
   times a second; pressed again while its me ring shows, it closes it. While the local player is dead it opens the
   me ring still (the windows stay within reach; its sit is refused). A being that leaves the sight, or another one the server tells of under its id, is no longer
@@ -1233,8 +1236,13 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   player drawn as it stands among a box per equipment slot, eleven by the Mana client's names (head, necklace,
   torso, gloves, weapon, shield, ring 1, ring 2, legs, feet, ammunition: `js/equipment.js`, by the bits of the
   server's positions; an item goes in the box of its lowest bit, as the Mana client's `getSlot`). On a narrow
-  phone and a phone held sideways the boxes are a compact grid beside a small figure; on a wide screen of some
-  height they stand around a larger one, where the Mana client places them. A filled box shows the item's icon
+  phone and a phone held sideways the boxes are a compact grid beside the local player; on a wide screen of some
+  height they stand around it, where the Mana client places them. The local player takes all the room the boxes
+  leave it (a column 96 px wide and three boxes high on a phone, 160 by 232 px on a wide screen) and is drawn there
+  as large as whole pixels of the screen allow, sharp: sized for what it paints standing, walking or sitting, its
+  hat and the weapon in its hand included, so the size holds while it moves and a tall hat makes it smaller, never
+  cut (bare-headed with the base data, 2.3 CSS px per map pixel on a phone and 3 on a computer; under a top hat, 2
+  and 3). What an attack swings farther has the rest of that room. A filled box shows the item's icon
   (the ammunition's with its amount); an empty one, a short name of its place on the body (`equipment.short.*`,
   which a game's texts may change for its language; the full name is what a screen reader hears). A two-handed weapon also shows, faded, in
   the shield's box, as there. Tapping any box, filled (the faded one too) or empty, opens its equipment choice
@@ -1885,13 +1893,18 @@ device's "reduce motion" until the person chooses: off on a device that asks for
   `--item-sparkle`, about half a second, every two to five seconds, each item at its own times), so it is not
   missed in the grass.
 - **The pick-up flight.** When the server grants the local player's pick-up, the item's icon flies from where it
-  lay to the HUD's **bag count**, in an arc, in a little over half a second; the bag count shows beside the coins
-  for it (the bag's icon and how many slots are taken, as the shop writes it: "12/100"), bumps as the icon lands,
-  and how many came floats up beside it ("+3"); it goes a second and a half after the last icon landed. That
+  lay to the HUD's **carried count**, in an arc, in a little over half a second; the carried count shows beside
+  the coins for it: the item's icon, its name and how many of that item the local player carries in all its
+  slots ("Acorn ×7"), as many as before while the icon flies and as many as now when it lands, with a bump, and
+  how many came floats up beside it ("+3"); it goes a second and a half after the last icon landed. It counts
+  the item and not the slots taken, as the shop's bag count does: an item that stacks takes no new slot, and a
+  count of slots would stay as it was through its pick-up. Where the name leaves no room before the minimap
+  (a narrow phone, many coins, a long name) the icon and the figure show without it. While an icon is on its
+  way, a pick-up of another item leaves the count as it is until its own icon lands. That
   takes the place of the notice "+3 name"; a screen reader is told the notice's words, those of several
-  pick-ups one after another. On a narrow screen the notices go under the bag count while it shows (wherever
-  the theme's borders put its foot), so neither covers the other. The notice shows as ever where there is no
-  flight: the setting is off, the game has no lively floor items, or the bag count has no place in sight (a
+  pick-ups one after another. On a narrow screen the notices go under the carried count while it shows (wherever
+  the theme's borders put its foot, and 10 px lower: a notice rises 8 as it goes), so neither covers the other. The notice shows as ever where there is no
+  flight: the setting is off, the game has no lively floor items, or the carried count has no place in sight (a
   window covers that corner of the HUD, or the coins leave it and what floats beside it no room before the
   minimap or the screen's edge). What comes
   without a pick-up (a script's gift, a monster's drop given straight to the player) keeps its notice, and so
@@ -1906,7 +1919,7 @@ device's "reduce motion" until the person chooses: off on a device that asks for
   the flight and one by its notice.
 - **Another player's pick-up.** The server tells everyone in sight of a pick-up (`clif_takeitem` goes to the
   area): the item's icon makes a short flight (300 ms) to that player, growing smaller, and nothing more: no
-  notice, no bag count.
+  notice, no carried count.
 - **Ambient life: butterflies.** `ambientLife` names, per map (or `*` for every outdoor map without an entry of
   its own), how many butterflies flutter near the view: each wanders slowly round a spot, wings beating, in one
   of two colors (`--butterfly`, `--butterfly-other`, with `--butterfly-body`), a few pixels of the art. They are

@@ -212,7 +212,7 @@ How to read it:
 - **Night, lights and weather.** The map darkens by the game's clock, lamps, windows, fires and lanterns light it,
   and rain and fog follow a server script through the map's mask; the Mana client has none of it.
 - **Lively floor items and ambient life.** Where a game asks for them: an item just dropped hops to its tile,
-  floor items twinkle, a pick-up flies the icon to the HUD's bag count instead of a line of text, and butterflies
+  floor items twinkle, a pick-up flies the icon to the HUD's carried count (how many of that item are carried now) instead of a line of text, and butterflies
   flutter over the maps the game names; the Mana client has none of it.
 - **Minimap without prepared art.** It draws it from the map itself; the Mana client needs an image per map.
 - **The whole party on the minimap.** Also the members out of sight, from the places the server sends and the
