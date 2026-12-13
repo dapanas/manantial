@@ -889,6 +889,9 @@ function setUpGameWorldChoice() {
 const PREVIEW_SIZE = 64;           // what a preview holds: 64 x 64 map pixels, more where a being is drawn taller
 const PREVIEW_FOOT_ROOM = 6;       // map pixels under a previewed being's feet
 const PREVIEW_TOP_ROOM = 2;        // and over the highest pixel it paints
+const FIGURE_ACTIONS = ['stand', 'walk', 'sit'];   // what the equipment window's figure is sized for
+const FIGURE_ROOM = 2;             // map pixels left around what the equipment window's figure paints in them
+let equipmentFigure = null;        // how the equipment window's figure was last drawn: {scale, box, room}
 const PREVIEW_CONTEXT = { willReadFrequently: true };   // a small canvas kept in memory: reading it back is cheap
 const CREATION_DIRECTIONS = ['down', 'left', 'up', 'right'];   // the direction views, in their order
 const CREATION_ACTIONS = ['stand', 'walk'];   // what the preview plays: the box a figure is drawn in holds both
@@ -7204,9 +7207,32 @@ function equipmentChoiceKeys(e) {
   rows[Math.min(rows.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)))].focus();
 }
 
-/** The local player in the window's figure, as it stands and faces now (the Mana client's PlayerBox). */
+/** The local player in the equipment window, as it stands and faces now (the Mana client's PlayerBox), as large
+ *  as whole pixels allow: the canvas takes the room the equipment boxes leave it, with a pixel for each of the
+ *  screen's, and what the local player paints standing, walking or sitting (its hat, the weapon in its hand),
+ *  with FIGURE_ROOM around, is drawn in its middle enlarged by the most whole pixels that fit. One size while it
+ *  moves; what an attack swings past that has the rest of the canvas. */
 function drawEquipmentPreview() {
-  drawPreviewOf(world.localPlayer, $('equipment-preview'));
+  const preview = $('equipment-preview'), me = world.localPlayer;
+  const dpr = window.devicePixelRatio || 1;
+  const width = Math.max(1, Math.round(preview.clientWidth * dpr)), height = Math.max(1, Math.round(preview.clientHeight * dpr));
+  if (preview.width !== width || preview.height !== height) { preview.width = width; preview.height = height; }
+  const c = preview.getContext('2d', PREVIEW_CONTEXT);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, width, height);
+  equipmentFigure = null;
+  const painted = me.sprite ? me.paintedBox(FIGURE_ACTIONS) : null;
+  if (!painted) return;
+  const box = { left: painted.left - FIGURE_ROOM, top: painted.top - FIGURE_ROOM, right: painted.right + FIGURE_ROOM, bottom: painted.bottom + FIGURE_ROOM };
+  const boxWidth = box.right - box.left, boxHeight = box.bottom - box.top;
+  const scale = Math.max(1, Math.floor(Math.min(width / boxWidth, height / boxHeight)));
+  c.imageSmoothingEnabled = false;
+  const x = Math.floor((width - boxWidth * scale) / 2) - (box.left + Math.round(me.px)) * scale;
+  const y = Math.floor((height - boxHeight * scale) / 2) - (box.top + Math.round(me.py)) * scale;
+  c.setTransform(scale, 0, 0, scale, x, y);
+  me.draw(c);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  equipmentFigure = { scale, box: { width: boxWidth, height: boxHeight }, room: { width, height } };
 }
 
 function setUpEquipment() {
@@ -10990,6 +11016,24 @@ function testCanvasBox(box) {
   return { x: screen.left + box.x * sx, y: screen.top + box.y * sy, width: box.width * sx, height: box.height * sy };
 }
 
+/** How the equipment window draws the local player: `scale`, the screen's pixels a map pixel takes; `box`, the map
+ *  pixels it is sized for (what it paints standing, walking or sitting, with a little room); `room`, the canvas
+ *  in the screen's pixels; `clipped`, whether something is painted on the canvas's outer rows or columns;
+ *  `smoothed`, whether the page scales the canvas or the drawing is smoothed. */
+function testEquipmentFigure() {
+  const preview = $('equipment-preview');
+  if (!equipmentFigure || $('equipment').hidden) return {};
+  const { width, height } = preview;
+  const c = preview.getContext('2d', PREVIEW_CONTEXT);
+  const pixels = c.getImageData(0, 0, width, height).data;
+  let clipped = false;
+  for (let x = 0; x < width && !clipped; x++) clipped = pixels[x * 4 + 3] > 0 || pixels[((height - 1) * width + x) * 4 + 3] > 0;
+  for (let y = 0; y < height && !clipped; y++) clipped = pixels[y * width * 4 + 3] > 0 || pixels[(y * width + width - 1) * 4 + 3] > 0;
+  const box = preview.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const smoothed = c.imageSmoothingEnabled || Math.abs(box.width * dpr - width) > 0.5 || Math.abs(box.height * dpr - height) > 0.5;
+  return { ...equipmentFigure, clipped, smoothed };
+}
+
 /** The box of the pixels a being's sprites paint now, drawn alone and read back, in CSS pixels on screen; with
  *  `every`, of those they paint in any frame of any of their actions but dead, each sprite drawn frame by frame
  *  on its own. null for a being that is not there, has no sprite or paints nothing. */
@@ -11681,7 +11725,8 @@ window.webClient = {
         action: { open: !!action, row: action ? shown.indexOf(action.previousElementSibling) : null,
           text: action ? action.textContent : null, disabled: !!action && action.disabled } },
       // Drawn: its pixels are not those of an empty canvas (whose checksum is 0).
-      preview: { drawn: open && testCanvasChecksum($('equipment-preview')) !== 0, checksum: testCanvasChecksum($('equipment-preview')) },
+      preview: { drawn: open && testCanvasChecksum($('equipment-preview')) !== 0, checksum: testCanvasChecksum($('equipment-preview')),
+        ...testEquipmentFigure() },
       beside: $('game-screen').classList.contains('beside-bag'),
     };
   },

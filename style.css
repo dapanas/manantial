@@ -2369,7 +2369,8 @@ button.link:active { background: var(--surface-pressed); }
   justify-content: center;
   margin-top: 6px;
 }
-#equipment-preview { grid-area: player; align-self: center; justify-self: center; width: 96px; height: 96px;
+/* The local player: all the room the boxes leave it (main.js draws it as large as whole pixels allow there). */
+#equipment-preview { grid-area: player; align-self: stretch; justify-self: stretch; width: 100%; height: 100%; min-width: 0; min-height: 0;
   image-rendering: pixelated; }
 .equipment-box {
   position: relative;
@@ -2404,7 +2405,6 @@ button.link:active { background: var(--surface-pressed); }
 @media (max-width: 359px) {
   #equipment-boxes { grid-template-columns: 72px repeat(4, 44px); grid-template-rows: repeat(3, 44px); gap: 5px; }
   #equipment-boxes .equipment-box { width: 44px; height: 44px; }
-  #equipment-preview { width: 72px; height: 72px; }
 }
 #equipment-choice { margin-top: 10px; padding-top: 8px; border-top: 2px solid var(--border); }
 #equipment-choice-title, #equipment-choice-none { margin: 0 0 6px; font-size: 14px; color: var(--text-secondary); }
@@ -2439,8 +2439,9 @@ button.link:active { background: var(--surface-pressed); }
 .difference.unclear { background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-strong); }
 @media (min-width: 700px) {
   #equipment-boxes {
-    grid-template-columns: 52px 64px 64px 52px;
-    grid-template-rows: repeat(6, 52px);
+    /* The rows and columns of the local player are larger than a box, so that it is drawn large between them. */
+    grid-template-columns: 52px 76px 76px 52px;
+    grid-template-rows: 52px 52px repeat(3, 72px) 52px;
     grid-template-areas:
       ".      head     head   ."
       ".      necklace torso  ."
@@ -2450,8 +2451,7 @@ button.link:active { background: var(--surface-pressed); }
       ".      legs     feet   .";
     gap: 8px;
   }
-  #equipment-boxes .equipment-box { width: 52px; height: 52px; justify-self: center; }
-  #equipment-preview { width: 128px; height: 128px; }
+  #equipment-boxes .equipment-box { width: 52px; height: 52px; justify-self: center; align-self: center; }
 }
 @media (max-height: 500px) and (min-width: 700px) {
   #equipment { max-width: 700px; }
@@ -2466,7 +2466,6 @@ button.link:active { background: var(--surface-pressed); }
     gap: 6px;
   }
   #equipment-boxes .equipment-box { width: 48px; height: 48px; }
-  #equipment-preview { width: 96px; height: 96px; }
   #equipment-choice { margin-top: 6px; padding: 0 0 0 12px; border-top: 0; border-left: 2px solid var(--border);
     max-height: calc(78vh - 80px); overflow: auto; }
 }
