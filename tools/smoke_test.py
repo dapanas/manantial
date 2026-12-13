@@ -731,13 +731,6 @@ def clear_windows(session):
             pass
     if windows["dialog"]:
         close_dialog(session)
-        # The choice that ended the dialog may have opened a shop (an NPC that offers its wares after its lines).
-        try:
-            session.until("a shop the dialog's choice opened", lambda: session.read("windows()")["shop"], 0.6, step=0.05)
-            session.tap_control("closeShop")
-            session.until("that shop to close", lambda: not session.read("windows()")["shop"], 2, step=0.05)
-        except Failure:
-            pass
 
 
 def find_being(session, spec):
@@ -18102,6 +18095,9 @@ def step_action_ring(session, args):
                 session.until("the NPC's dialog", lambda: session.read("dialog()")["open"], 5)
                 clear_windows(session)
                 session.wait(0.6)
+                # The choice that ended the dialog may have opened a shop (an NPC that offers its wares after its
+                # lines): closed too, or the hold that follows would find a window in its way.
+                clear_windows(session)
             result.append("a tap or a hold on an NPC talked")
             # Back where nothing else lies near for the floor item.
             spot = quiet_spot(session)
