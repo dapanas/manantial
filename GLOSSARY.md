@@ -300,12 +300,20 @@ _Avoid_: glint, shine, glow (an equipment glow is another thing)
 
 **Pick-up flight**:
 What shows a pick-up the server granted. The local player's: the item's icon flies from where it lay to the HUD's
-bag count, which shows for the pick-up beside the coins and bumps as the icon lands, with how many came floating
+carried count, which shows for the pick-up beside the coins and bumps as the icon lands, with how many came floating
 beside it ("+3"); it takes the place of the notice of what came into the bag, which shows as ever where there is
 no flight (the game has no lively floor items, their setting is off, a window covers that corner of the HUD).
 Another player's, in sight: the icon makes a short flight to that player, and nothing more. A pick-up refused
 keeps its notice.
 _Avoid_: loot animation, fly-to-bag, collect effect, flight alone (that is the shop's)
+
+**Carried count**:
+What the HUD shows beside the coins for a pick-up flight, and only then: the icon of the item picked up, its name
+where there is room for it, and how many of that item the local player carries now, in all its slots ("Acorn
+×7"). It counts the item, not the slots taken (that is the shop's bag count): an item that stacks takes no new
+slot, and its pick-up would leave a count of slots as it was. While the icon flies it says how many were carried
+before; as the icon lands it bumps and says how many are carried now. It takes no tap.
+_Avoid_: bag count (that is the shop's, of slots), item count, stack count, total, pick-up counter
 
 **Dead**:
 The state of a being whose HP reached zero. A dead player lies where it fell, with its name and its speech
@@ -703,9 +711,15 @@ The local player's own action ring: sit or stand, the emote picker, the bag, the
 status, the quests, the party window and the settings (and the keys window where there is a keyboard or a mouse).
 By finger it goes around the local player, an ellipse as tight as its buttons allow, and opens on tapping the local
 player, or from the thumb button when there is nothing else to do, which then shows "Me" with the local player's
-face, drawn from its sprites, hair included. With a mouse a right click on the local player opens it around the
-point clicked.
+face. With a mouse a right click on the local player opens it around the point clicked.
 _Avoid_: self menu, character menu, profile, avatar menu
+
+**Face**:
+The picture of the local player the thumb button shows over "Me": its head as it stands facing the camera, drawn
+from its sprites, with its hair and what it wears on its head, down to the shoulders. It is framed on the head,
+not on the drawing top: under a hat too tall for the picture the shoulders go first, and then the hat is cut at
+its top; the head, from its crown to its chin, always shows.
+_Avoid_: avatar, portrait, head shot, me marker
 
 **Thumb button**:
 The round button in a bottom corner of the touch HUD (the right one, or the left for the left-handed: a setting
@@ -1257,9 +1271,9 @@ _Avoid_: enable, activate, start
 **HUD**:
 What stays on screen over the map while playing: the local player's name and bars (HP, MP and experience),
 the coins under them, the minimap in the top right corner, the party list, the shortcut bar, the chat button and,
-in the touch HUD, the thumb button. What the me ring offers is not a button of the HUD. The **bag count** (the
-bag's icon and how many slots are taken, as the shop writes it) shows beside the coins only for a pick-up flight,
-and takes no tap.
+in the touch HUD, the thumb button. What the me ring offers is not a button of the HUD. The **carried count** (the
+icon of an item just picked up and how many of it are carried now) shows beside the coins only for a pick-up
+flight, and takes no tap.
 _Avoid_: toolbar, top bar, dashboard
 
 **Pointer mode**:
@@ -1420,7 +1434,8 @@ The window that shows the inventory.
 
 **Equipment window**:
 The window of the local player's equipment, as the Mana client's: the local player drawn in the middle and an
-equipment box per equipment slot around it. `F4` and the HUD's button open it. A box tapped, filled or empty,
+equipment box per equipment slot around it. The local player is drawn as large as whole pixels allow in the room
+the boxes leave it, sharp, with the tallest hat and the weapon in its hand whole. `F4` and the HUD's button open it. A box tapped, filled or empty,
 opens its equipment choice. On a wide screen with room for both (not a phone held sideways, unless it has a
 mouse) the bag can stay open beside it, and an item dragged from the bag onto it is equipped.
 _Avoid_: character window, paper doll, gear window, inventory (that is the items carried)
