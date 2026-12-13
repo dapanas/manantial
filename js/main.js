@@ -2156,7 +2156,7 @@ function drawReconnection() {
 /** Leaves the game: the world, its windows and what shows over the map go. */
 function leaveGame() {
   reconnection.stop();
-  hideBagCount();
+  hideCarriedCount();
   takenOver = null;
   faceBeing = null;               // the next character's face is its own
   // A shared device: the next account sees nothing of this one's tabs, nor whispers to its partners.
@@ -4758,11 +4758,11 @@ const FAN_RADII = [104, 184, 264, 344, 424, 504];   // the arcs the action fan f
 const FAN_FROM = 33;             // degrees above the horizontal the action fan starts, clear of the bottom row
 const THUMB_EVERY_MS = 250;      // how often the thumb button looks again at what it would do
 const FACE_SIZE = 32;            // map pixels of the local player's drawing the face shows, square
+const FACE_HAT_ROWS = 10;        // map pixels the face moves up at most to show a hat, giving up the shoulders
+const FACE_TOP_ROOM = 2;         // map pixels left over the highest pixel the face shows, where it shows it
 
 let touchItem = null;            // the floor item that is the target (its id), or null: the server knows nothing of it
 let touchItemEntry = null;       // that floor item as it was picked: a block id told again later is another item
-const FACE_HAT_ROWS = 10;        // map pixels the face moves up at most to show a hat, giving up the shoulders
-const FACE_TOP_ROOM = 2;         // map pixels left over the highest pixel the face shows, where it shows it
 let touchMe = false;             // the local player was tapped once: a second tap opens the me ring
 let hudIcons = {};               // the game's HUD icons: {name: address}
 let hudPictures = {};            // the game's HUD icons read ahead and decoded: {name: img}, so a ring shows them drawn
@@ -5346,10 +5346,10 @@ function doForMe(what) {
  *  player's look changes (gender, hair, what it wears), whichever way the local player itself faces. */
 let faceBeing = null;
 let faceLook = '';
+let faceShown = null;            // the rows the face last drawn shows and the hat it was dressed with, for the test API
 
 function faceOfLocalPlayer() {
   const me = world && world.localPlayer;
-let faceShown = null;            // the rows the face last drawn shows and the hat it was dressed with, for the test API
   if (!me) return null;
   const look = JSON.stringify([me.gender, me.hairStyle, me.hairColor, me.look]);
   if (!faceBeing || look !== faceLook) {
@@ -5400,10 +5400,10 @@ function drawFace(canvasElement) {
   g.setTransform(scale, 0, 0, scale, scale * (FACE_SIZE / 2 - me.px), -scale * (me.py + rows.from));
   me.draw(g);
   g.setTransform(1, 0, 0, 1, 0, 0);
+  faceShown = { ...rows, hat: me.dressedHat ?? null };
   return true;
 }
 
-  faceShown = { ...rows, hat: me.dressedHat ?? null };
 /** The thumb button: what it does now, its icon and its label, looked at a few times a second. */
 function drawThumb(now) {
   if (now < thumbNextTime) return;
@@ -7592,14 +7592,16 @@ const livelyStats = { arcs: 0, sparkles: 0, flights: 0, highest: 0, shortFlights
 const itemFlights = [];          // the short flights to another player under way: {item, icon, x, y, being, start}
 let pickUpEffects = [];          // the parts of pick-up flights shown, for the test API (as shopEffects)
 let pickUpEffectCount = 0;
-let bagCountTimer = 0;
+let carriedCountTimer = 0;
+let carriedFlying = 0;           // the icons on their way to the carried count
 
 const DROP_ARC_MS = 380;
 const DROP_ARC_HEIGHT = 10;      // map pixels the item rises at the top of its hop
 const SPARKLE_MS = 460;
 const SHORT_FLIGHT_MS = 300;     // another player's pick-up: the icon's flight to that player
-const BAG_COUNT_STAYS_MS = 1500; // how long the HUD's bag count stays after the last icon landed on it
-const BAG_COUNT_GAP = 6;         // CSS px between the coins and the bag count, and between it and what floats
+const CARRIED_COUNT_STAYS_MS = 1500; // how long the HUD's carried count stays after the last icon landed on it
+const CARRIED_COUNT_GAP = 6;         // CSS px between the coins and the carried count, and between it and what floats
+const CARRIED_COUNT_FOOT = 10;       // CSS px between it and the notices under it: a notice rises 8 as it goes (style.css)
 
 function readLively(game) {
   if (game.livelyItems !== undefined && typeof game.livelyItems !== 'boolean') console.warn('game.json: livelyItems must be true or false');
@@ -7669,44 +7671,71 @@ function drawItemSparkle(item, x, y, now) {
 }
 
 /** Records a part of a pick-up flight for the test API. */
-function pickUpEffect(kind, to, text, duration, being = null) {
-  pickUpEffects.push({ n: ++pickUpEffectCount, kind, to, text, duration, being, at: Math.round(performance.now()),
-    blocks: getComputedStyle($('pick-up-effects')).pointerEvents !== 'none' || getComputedStyle($('bag-count')).pointerEvents !== 'none' });
+function pickUpEffect(kind, to, text, duration, being = null, item = null) {
+  pickUpEffects.push({ n: ++pickUpEffectCount, kind, to, text, duration, being, item, at: Math.round(performance.now()),
+    blocks: getComputedStyle($('pick-up-effects')).pointerEvents !== 'none' || getComputedStyle($('carried-count')).pointerEvents !== 'none' });
   if (pickUpEffects.length > SHOP_EFFECTS_KEPT) pickUpEffects.shift();
 }
 
-/** Shows the HUD's bag count beside the coins, as the shop writes it, and returns it; null where it has no place
- *  in sight: a window or a card covers that corner of the HUD, or the coins leave it no room before the minimap. */
-function showBagCount(floating = '') {
-  const chip = $('bag-count'), coinsBox = $('coins');
-  const was = chip.hidden;
-  chip.hidden = false;
-  if (chip.dataset.icon !== (hudIcons.bag || 'client') || !chip.firstChild) {
-    const figure = document.createElement('span');
+/** How many of an item the local player carries, in all its slots. */
+function carriedAmount(item) {
+  let amount = 0;
+  for (const entry of world.inventory.values()) if (entry.item === item) amount += entry.amount;
+  return amount;
+}
+
+/** Writes the carried count: the item's icon, its name and how many of it are carried. Returns whether it has
+ *  room before the minimap or the screen's edge, with what floats beside it: with the name, else without it. */
+function writeCarriedCount(chip, item, amount, floating) {
+  if (Number(chip.dataset.item) !== item || !chip.firstChild) {
+    const name = document.createElement('span'), figure = document.createElement('span');
+    name.className = 'carried-name';
+    name.textContent = data.item(item).name;
     figure.className = 'money-figure';
-    chip.replaceChildren(hudIcon('bag'), figure);
-    chip.dataset.icon = hudIcons.bag || 'client';
+    chip.replaceChildren(createIcon(item), name, figure);
+    chip.dataset.item = String(item);
   }
-  chip.querySelector('.money-figure').textContent = `${world.inventory.size}/${INVENTORY_SLOTS}`;
-  chip.style.left = `${coinsBox.offsetLeft + coinsBox.offsetWidth + BAG_COUNT_GAP}px`;
+  chip.dataset.amount = String(amount);
+  chip.querySelector('.money-figure').textContent = `×${amount}`;
+  const name = chip.querySelector('.carried-name'), minimap = $('minimap').getBoundingClientRect();
+  const most = () => (minimap.width && minimap.bottom > chip.getBoundingClientRect().top ? minimap.left : window.innerWidth);
+  for (const named of [true, false]) {
+    name.hidden = !named;
+    const box = chip.getBoundingClientRect();
+    if (box.width && box.right + CARRIED_COUNT_GAP + floatWidth(floating) <= most()) return true;
+  }
+  return false;
+}
+
+/** Shows the HUD's carried count beside the coins, saying that many of that item, and returns it; null where it
+ *  has no place in sight: a window or a card covers that corner of the HUD, or the coins leave it no room before
+ *  the minimap. While an icon flies to it, what it says stays until that icon lands. */
+function showCarriedCount(item, amount, floating = '') {
+  const chip = $('carried-count'), coinsBox = $('coins');
+  const was = chip.hidden;
+  const waited = !was && carriedFlying > 0;
+  chip.hidden = false;
+  chip.style.left = `${coinsBox.offsetLeft + coinsBox.offsetWidth + CARRIED_COUNT_GAP}px`;
   chip.style.top = `${coinsBox.offsetTop}px`;
   chip.style.height = `${coinsBox.offsetHeight}px`;
-  const box = chip.getBoundingClientRect(), minimap = $('minimap').getBoundingClientRect();
+  const fits = waited || writeCarriedCount(chip, item, amount, floating);
+  const box = chip.getBoundingClientRect();
   const under = box.width ? document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) : null;
   const clear = under === canvas || (!!under && $('hud').contains(under));
-  // Room for what floats beside it too, before the minimap or the screen's edge.
-  const fits = box.right + BAG_COUNT_GAP + floatWidth(floating) <= (minimap.width && minimap.bottom > box.top ? minimap.left : window.innerWidth);
-  if (!box.width || !clear || !fits) { chip.hidden = was; return null; }
+  if (!box.width || !clear || !fits) {
+    if (!waited) { chip.hidden = true; chip.classList.remove('shown'); $('game-screen').classList.remove('carried-count-shown'); }
+    return null;
+  }
   chip.classList.add('shown');
   // The notices go under it meanwhile (style.css), wherever the theme's borders put its foot.
   const screen = $('game-screen');
-  screen.style.setProperty('--bag-count-foot', `${Math.ceil(box.bottom - screen.getBoundingClientRect().top + BAG_COUNT_GAP)}px`);
-  screen.classList.add('bag-count-shown');
-  clearTimeout(bagCountTimer);
+  screen.style.setProperty('--carried-count-foot', `${Math.ceil(box.bottom - screen.getBoundingClientRect().top + CARRIED_COUNT_FOOT)}px`);
+  screen.classList.add('carried-count-shown');
+  clearTimeout(carriedCountTimer);
   return chip;
 }
 
-/** How wide a text floats beside the bag count (CSS px), measured as it is written. */
+/** How wide a text floats beside the carried count (CSS px), measured as it is written. */
 function floatWidth(text) {
   if (!text) return 0;
   const probe = document.createElement('span');
@@ -7716,7 +7745,7 @@ function floatWidth(text) {
   $('pick-up-effects').append(probe);
   const width = probe.offsetWidth;
   probe.remove();
-  return width + BAG_COUNT_GAP;
+  return width + CARRIED_COUNT_GAP;
 }
 
 /** What a screen reader is told of pick-up flights, one after another: the words their notices would have said. */
@@ -7736,22 +7765,23 @@ function sayPickUp(text) {
   next();
 }
 
-/** The bag count goes a while after the last icon landed on it. */
-function hideBagCountLater() {
-  clearTimeout(bagCountTimer);
-  bagCountTimer = setTimeout(() => {
-    const chip = $('bag-count');
+/** The carried count goes a while after the last icon landed on it. */
+function hideCarriedCountLater() {
+  clearTimeout(carriedCountTimer);
+  carriedCountTimer = setTimeout(() => {
+    const chip = $('carried-count');
     chip.classList.remove('shown');
-    $('game-screen').classList.remove('bag-count-shown');
-    bagCountTimer = setTimeout(() => { chip.hidden = true; }, 200);
-  }, BAG_COUNT_STAYS_MS);
+    $('game-screen').classList.remove('carried-count-shown');
+    carriedCountTimer = setTimeout(() => { chip.hidden = true; }, 200);
+  }, CARRIED_COUNT_STAYS_MS);
 }
 
-function hideBagCount() {
-  clearTimeout(bagCountTimer);
-  $('bag-count').classList.remove('shown');
-  $('game-screen').classList.remove('bag-count-shown');
-  $('bag-count').hidden = true;
+function hideCarriedCount() {
+  clearTimeout(carriedCountTimer);
+  $('carried-count').classList.remove('shown');
+  $('game-screen').classList.remove('carried-count-shown');
+  $('carried-count').hidden = true;
+  carriedFlying = 0;
   $('pick-up-effects').replaceChildren();
   itemFlights.length = 0;
   clearTimeout(pickUpWordsTimer);
@@ -7761,11 +7791,13 @@ function hideBagCount() {
 }
 
 /** The server granted the local player's pick-up of a floor item, which brought `amount` (text: what its notice
- *  would say). The pick-up flight: the icon flies from where the item lay to the HUD's bag count, which bumps as it
+ *  would say). The pick-up flight: the icon flies from where the item lay to the HUD's carried count, which bumps as it
  *  lands, and how many came floats beside it. Returns whether it showed: without it the notice says it. */
 function onPickedUp(item, amount, text) {
   if (!livelyItemsOn() || !$('overlay').hidden) return false;
-  const chip = showBagCount(`+${amount}`);
+  // While the icon flies the carried count says how many there were; as it lands, how many there are.
+  const carried = carriedAmount(item.item);
+  const chip = showCarriedCount(item.item, Math.max(0, carried - amount), `+${amount}`);
   if (!chip) return false;
   const layer = $('pick-up-effects');
   const dpr = window.devicePixelRatio || 1;
@@ -7776,7 +7808,8 @@ function onPickedUp(item, amount, text) {
   flying.dataset.piece = 'item';
   layer.append(flying);
   livelyStats.flights++;
-  pickUpEffect('flight', 'bagCount', '', FLIGHT_MS);
+  carriedFlying++;
+  pickUpEffect('flight', 'carriedCount', `×${chip.dataset.amount}`, FLIGHT_MS, null, Number(chip.dataset.item));
   const lies = zoom / dpr;         // the icon as large as it lay on the map
   const place = (p, scale) => `translate(${p.x - 16}px, ${p.y - 16}px) scale(${scale})`;
   const top = { x: (from.x + to.x) / 2, y: Math.min(from.y, to.y) - FLIGHT_ARC / 2 };
@@ -7787,21 +7820,23 @@ function onPickedUp(item, amount, text) {
   ], { duration: FLIGHT_MS, easing: 'cubic-bezier(.4,0,.6,1)' });
   const landed = () => {
     flying.remove();
+    carriedFlying = Math.max(0, carriedFlying - 1);
     if (chip.hidden) return;
+    writeCarriedCount(chip, item.item, carried, `+${amount}`);
     chip.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }],
       { duration: BUMP_MS, easing: 'ease-out' });
-    pickUpEffect('bump', 'bagCount', '', BUMP_MS);
+    pickUpEffect('bump', 'carriedCount', `×${carried}`, BUMP_MS, null, item.item);
     pickUpFloat(layer, chip, `+${amount}`);
-    hideBagCountLater();
+    hideCarriedCountLater();
   };
   flight.onfinish = landed;
-  flight.oncancel = () => flying.remove();
+  flight.oncancel = () => { flying.remove(); carriedFlying = Math.max(0, carriedFlying - 1); };
   // A screen reader is told what the notice would have said.
   sayPickUp(text);
   return true;
 }
 
-/** How many came, floating up beside the bag count. */
+/** How many came, floating up beside the carried count. */
 function pickUpFloat(layer, chip, text) {
   const float = document.createElement('span');
   float.className = 'shop-float pick-up-float';
@@ -7809,7 +7844,7 @@ function pickUpFloat(layer, chip, text) {
   float.textContent = text;
   layer.append(float);
   const box = chip.getBoundingClientRect(), l = layer.getBoundingClientRect();
-  const x = box.right - l.left + BAG_COUNT_GAP;
+  const x = box.right - l.left + CARRIED_COUNT_GAP;
   const y = box.top - l.top + box.height / 2 - float.offsetHeight / 2;
   float.style.transform = `translate(${x}px, ${y - 12}px)`;   // where it ends, should a frame show it without its animation
   float.style.opacity = '0';
@@ -7819,7 +7854,7 @@ function pickUpFloat(layer, chip, text) {
     { transform: `translate(${x}px, ${y - 6}px)`, opacity: 1, offset: 0.7 },
     { transform: `translate(${x}px, ${y - 12}px)`, opacity: 0 },
   ], { duration: FLOAT_MS, easing: 'ease-out' }).onfinish = () => float.remove();
-  pickUpEffect('float', 'bagCount', text, FLOAT_MS);
+  pickUpEffect('float', 'carriedCount', text, FLOAT_MS);
 }
 
 /** Another player in sight picked a floor item up: its icon makes a short flight to that player. */
@@ -10770,7 +10805,7 @@ const TEST_CONTROLS = {
   settings: 'open-settings', closeSettings: 'close-settings', settingSound: 'setting-sound',
   settingMusic: 'setting-music-input', settingEffects: 'setting-effects-input', settingNames: 'setting-names',
   settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', settingNight: 'setting-night', settingWeather: 'setting-weather',
-  settingAmbientLife: 'setting-ambient-life', settingLivelyItems: 'setting-lively-items', bagCount: 'bag-count', settingsWindow: 'settings', settingZoomIn: 'setting-zoom-in',
+  settingAmbientLife: 'setting-ambient-life', settingLivelyItems: 'setting-lively-items', carriedCount: 'carried-count', settingsWindow: 'settings', settingZoomIn: 'setting-zoom-in',
   settingZoomOut: 'setting-zoom-out', settingZoomReset: 'setting-zoom-reset', settingZoomValue: 'setting-zoom-value', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs', chatNote: 'chat-note',
   chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
   creationName: 'creation-name', creationWalk: 'creation-walk', creationSurprise: 'creation-surprise', creationBigView: 'creation-preview',
@@ -10981,6 +11016,24 @@ function testPreviewFit(preview, card) {
   return { clipped, top, height, inCard, scale, side: width };
 }
 
+/** How the equipment window draws the local player: `scale`, the screen's pixels a map pixel takes; `box`, the map
+ *  pixels it is sized for (what it paints standing, walking or sitting, with a little room); `room`, the canvas
+ *  in the screen's pixels; `clipped`, whether something is painted on the canvas's outer rows or columns;
+ *  `smoothed`, whether the page scales the canvas or the drawing is smoothed. */
+function testEquipmentFigure() {
+  const preview = $('equipment-preview');
+  if (!equipmentFigure || $('equipment').hidden) return {};
+  const { width, height } = preview;
+  const c = preview.getContext('2d', PREVIEW_CONTEXT);
+  const pixels = c.getImageData(0, 0, width, height).data;
+  let clipped = false;
+  for (let x = 0; x < width && !clipped; x++) clipped = pixels[x * 4 + 3] > 0 || pixels[((height - 1) * width + x) * 4 + 3] > 0;
+  for (let y = 0; y < height && !clipped; y++) clipped = pixels[y * width * 4 + 3] > 0 || pixels[(y * width + width - 1) * 4 + 3] > 0;
+  const box = preview.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const smoothed = c.imageSmoothingEnabled || Math.abs(box.width * dpr - width) > 0.5 || Math.abs(box.height * dpr - height) > 0.5;
+  return { ...equipmentFigure, clipped, smoothed };
+}
+
 /** A number that changes when the pixels of the preview change. */
 function testPreviewChecksum() { return testCanvasChecksum($('creation-preview')); }
 
@@ -11014,24 +11067,6 @@ function testCanvasBox(box) {
   const screen = canvas.getBoundingClientRect();
   const sx = screen.width / canvas.width, sy = screen.height / canvas.height;
   return { x: screen.left + box.x * sx, y: screen.top + box.y * sy, width: box.width * sx, height: box.height * sy };
-}
-
-/** How the equipment window draws the local player: `scale`, the screen's pixels a map pixel takes; `box`, the map
- *  pixels it is sized for (what it paints standing, walking or sitting, with a little room); `room`, the canvas
- *  in the screen's pixels; `clipped`, whether something is painted on the canvas's outer rows or columns;
- *  `smoothed`, whether the page scales the canvas or the drawing is smoothed. */
-function testEquipmentFigure() {
-  const preview = $('equipment-preview');
-  if (!equipmentFigure || $('equipment').hidden) return {};
-  const { width, height } = preview;
-  const c = preview.getContext('2d', PREVIEW_CONTEXT);
-  const pixels = c.getImageData(0, 0, width, height).data;
-  let clipped = false;
-  for (let x = 0; x < width && !clipped; x++) clipped = pixels[x * 4 + 3] > 0 || pixels[((height - 1) * width + x) * 4 + 3] > 0;
-  for (let y = 0; y < height && !clipped; y++) clipped = pixels[y * width * 4 + 3] > 0 || pixels[(y * width + width - 1) * 4 + 3] > 0;
-  const box = preview.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-  const smoothed = c.imageSmoothingEnabled || Math.abs(box.width * dpr - width) > 0.5 || Math.abs(box.height * dpr - height) > 0.5;
-  return { ...equipmentFigure, clipped, smoothed };
 }
 
 /** The box of the pixels a being's sprites paint now, drawn alone and read back, in CSS pixels on screen; with
@@ -11523,17 +11558,23 @@ window.webClient = {
    *  height, onTop: whether nothing covers it there}. The animations are put back where they were. */
   shopLayer: (at = 'now') => testLayerPieces($('shop-effects'), at),
   /** The parts of the pick-up flights shown lately, oldest first, as shopEffects: kind ('flight', 'bump', 'float',
-   *  or 'shortFlight', another player's), to ('bagCount' or 'player'), text (what floated), being (the player a
+   *  or 'shortFlight', another player's), to ('carriedCount' or 'player'), text (what floated), being (the player a
    *  short flight went to, or null), duration, at, blocks. */
   pickUpEffects: () => pickUpEffects.map((e) => ({ ...e })),
   /** What a pick-up flight shows over the screen now, as shopLayer: pieces `item` and `float`. */
   pickUpLayer: (at = 'now') => testLayerPieces($('pick-up-effects'), at),
-  /** The HUD's bag count: whether it shows, what it says and its box (CSS px), or null. */
-  bagCount: () => {
-    const chip = $('bag-count');
+  /** The HUD's carried count: whether it shows, what it says (text: the item's name, where it has room, and
+   *  "×N"), the item it is of and how many of it it says (amount), whether it shows the item's icon and its name
+   *  (named), and its box (CSS px), or null. */
+  carriedCount: () => {
+    const chip = $('carried-count');
     const shown = testVisible(chip) && chip.classList.contains('shown');
     const box = shown ? chip.getBoundingClientRect() : null;
-    return { shown, text: chip.textContent, box: box && { x: box.left, y: box.top, width: box.width, height: box.height } };
+    const name = chip.querySelector('.carried-name');
+    const named = !!name && !name.hidden;
+    return { shown, text: `${named ? `${name.textContent} ` : ''}${chip.querySelector('.money-figure')?.textContent ?? ''}`,
+      item: chip.dataset.item ? Number(chip.dataset.item) : null, amount: chip.dataset.amount ? Number(chip.dataset.amount) : null,
+      icon: !!chip.querySelector('canvas'), named, box: box && { x: box.left, y: box.top, width: box.width, height: box.height } };
   },
   /** The lively floor items: whether the game file has them, the tab holds them, their setting, whether they show
    *  now (on), how many drop arcs and sparkles the frames drew and pick-up flights started since the page loaded, the
@@ -11560,7 +11601,7 @@ window.webClient = {
   holdLively: (on) => {
     livelyHeld = !!on;
     try { sessionStorage.setItem(HELD_LIVELY_KEY, livelyHeld ? '1' : '0'); } catch { /* storage blocked */ }
-    if (livelyHeld) hideBagCount();
+    if (livelyHeld) hideCarriedCount();
   },
   /** The chat: whether its window is open, who the next line goes to (null: everyone nearby; toParty: the party),
    *  the history of every tab (oldest first) and, while the window lists who is online, that list (in the order
@@ -12775,6 +12816,7 @@ window.webClient = {
     return { does: thumbChoiceNow.does, label: $('thumb-label').textContent, side: settings.get('thumbSide'),
       icon: !picture ? null : picture.tagName === 'IMG' ? picture.src : picture.tagName === 'CANVAS' ? 'face' : 'client',
       faceFacing: picture && picture.tagName === 'CANVAS' && faceBeing ? faceBeing.dir : null,
+      face: picture && picture.tagName === 'CANVAS' && faceShown ? { ...faceShown } : null,
       count: document.querySelectorAll('#thumb-button').length };
   },
   /** The key badges of the named controls on the page (of controlPoint: status, minimap, chat, partyList, chatSend,
@@ -12861,6 +12903,5 @@ window.webClient = {
   },
   /** Starts effect number N (effects.xml) on the player: lets a test see the particle engine work. */
   playEffect: (number) => onEffect(world.localPlayer, number),
-      face: picture && picture.tagName === 'CANVAS' && faceShown ? { ...faceShown } : null,
   errors: () => testErrors.slice(),
 };

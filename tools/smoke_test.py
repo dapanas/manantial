@@ -18652,7 +18652,7 @@ def step_clean_hud(session, args):
                 raise Failure("facing %s, the thumb button shows %r facing %r" % (key[5:].lower(), thumb["icon"], thumb.get("faceFacing")))
         result.append("the face looking at the camera whichever way the player faced")
         # The face is framed on the head: whole with its hair, and under a tall hat (fed as a change of look) the
-        # head still shows from its crown to its chin, the hat whole where the picture has room for it.
+        # head still shows, the hat whole where giving up the shoulders makes room for it.
         framed = []
         worn_hat = session.read("player()")["shown"].get("hat") or 0
         for hat in (0,) + TALL_HATS:
