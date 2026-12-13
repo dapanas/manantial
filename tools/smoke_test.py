@@ -731,6 +731,13 @@ def clear_windows(session):
             pass
     if windows["dialog"]:
         close_dialog(session)
+        # The choice that ended the dialog may have opened a shop (an NPC that offers its wares after its lines).
+        try:
+            session.until("a shop the dialog's choice opened", lambda: session.read("windows()")["shop"], 0.6, step=0.05)
+            session.tap_control("closeShop")
+            session.until("that shop to close", lambda: not session.read("windows()")["shop"], 2, step=0.05)
+        except Failure:
+            pass
 
 
 def find_being(session, spec):
@@ -11178,6 +11185,8 @@ def step_shop_answer_looks(session, args):
         notices_before = len(session.read("notices()"))
         session.tap_control("shopConfirm:0")
         flying = shop_pieces(session, "item")
+        # The sparks last under half a second: counted before the screenshot, which on a large map takes longer.
+        sparks = shop_pieces(session, "spark", timeout=1.5)
         if args.screenshots:
             args.screenshots.mkdir(parents=True, exist_ok=True)
             session.screenshot(args.screenshots / "shop-answer-flight.png")
@@ -11197,7 +11206,6 @@ def step_shop_answer_looks(session, args):
         paid_coins = [p for p in session.read("shopLayer('now')") if p["piece"] == "coin"]
         if not paid_coins:
             raise Failure("a purchase flew no coin from the coins to the button")
-        sparks = shop_pieces(session, "spark", timeout=1.5)
         if args.screenshots:
             session.screenshot(args.screenshots / "shop-answer-float.png")
         if len(sparks) < 10:
