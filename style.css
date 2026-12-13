@@ -19,6 +19,11 @@
   --rain: rgb(214 226 242 / 0.6);
   --rain-shade: rgb(16 26 44 / 0.18);
   --fog: #e2e8ee;
+  /* the lively floor items and the ambient life a game may switch on (main.js, js/ambient-life.js) */
+  --item-sparkle: #fffbe3;
+  --butterfly: #f6f1c9;
+  --butterfly-other: #f0a55c;
+  --butterfly-body: #3a3026;
   --surface: #f6f7f9;
   --surface-raised: #ffffff;
   --surface-input: #ffffff;
@@ -802,6 +807,21 @@ button.danger:active { background: var(--danger-strong); }
   font-weight: 600; font-size: 14px; font-variant-numeric: tabular-nums; }
 #coins .hud-icon { width: 18px; height: 18px; color: var(--highlight); flex: 0 0 auto; }
 #coins img.hud-icon { width: 24px; height: 24px; margin: -3px 0; image-rendering: auto; }
+/* The bag count: beside the coins and drawn as they are, only while a pick-up flight lands on it (main.js places
+   it, showBagCount); it takes no tap. */
+#bag-count { position: absolute; left: 0; top: 0; box-sizing: border-box; display: flex; align-items: center; gap: 4px;
+  padding: max(4px, var(--hud-border-width)) max(10px, var(--hud-border-width)) max(4px, var(--hud-border-width)) max(8px, var(--hud-border-width));
+  background: var(--overlay-hud); color: var(--text-on-overlay); border-radius: var(--radius-small); text-shadow: var(--text-shadow);
+  font-weight: 600; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity 0.18s; }
+#bag-count[hidden] { display: none; }
+#bag-count.shown { opacity: 1; }
+#bag-count .hud-icon { width: 18px; height: 18px; color: var(--highlight); flex: 0 0 auto; }
+#bag-count img.hud-icon { width: 24px; height: 24px; margin: -3px 0; image-rendering: auto; }
+/* On a narrow screen the notices, in the middle of that row, go a row lower while the bag count shows. */
+@media (max-width: 699px) {
+  #game-screen.bag-count-shown #notices:not(:has(.notice.action)) { top: calc(116px + var(--safe-top)); }
+}
 
 /* --- minimap: small, it shows the surroundings; tapped, it grows and shows the whole map --- */
 #minimap {
@@ -1899,13 +1919,16 @@ body[data-pointer="mouse"][data-key-badges="hover"] #game-screen.keys-open .key-
 
 /* The flight: a layer over the game screen and every window (under the item card and the overlay) that takes no
    tap; what flies and floats is placed there by main.js, from the layer's own corner. */
-#shop-effects { position: absolute; inset: 0; z-index: 7; pointer-events: none; overflow: hidden; }
+#shop-effects, #pick-up-effects { position: absolute; inset: 0; z-index: 7; pointer-events: none; overflow: hidden; }
 .shop-flying { position: absolute; left: 0; top: 0; width: 32px; height: 32px; image-rendering: pixelated; }
 .shop-flying.hud-icon { color: var(--accent-strong); }
 .shop-float { position: absolute; left: 0; top: 0; font-weight: 800; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap;
   text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface); }
 .shop-float.minus { color: var(--danger); }
 .shop-float.plus { color: var(--success); }
+/* How many a pick-up brought, beside the HUD's bag count: over the map, so written as the names over it are. */
+.pick-up-float { color: var(--name-player); text-shadow: 1px 0 0 var(--name-outline), -1px 0 0 var(--name-outline), 0 1px 0 var(--name-outline),
+  0 -1px 0 var(--name-outline), 0 0 3px var(--name-outline); }
 .shop-spark { position: absolute; left: 0; top: 0; width: 4px; height: 4px; margin: -2px 0 0 -2px; background: var(--shop-spark); }
 .shop-spark.light { background: var(--shop-spark-light); }
 @media (prefers-reduced-motion: reduce) {
@@ -2491,7 +2514,7 @@ button.link:active { background: var(--surface-pressed); }
   border-image: var(--panel-border-picture) var(--panel-border-slice) / var(--panel-border-width) / 0 var(--panel-border-repeat);
   image-rendering: var(--texture-rendering);
 }
-:is(#player-card, #coins, #minimap, #open-quests, #open-equipment, #open-settings, #open-skills, #open-party,
+:is(#player-card, #coins, #bag-count, #minimap, #open-quests, #open-equipment, #open-settings, #open-skills, #open-party,
   #open-chat, #open-bag, #action-sit, #party-list),
 #shortcut-bar .shortcut:not(.empty) {
   border: 0 solid transparent;

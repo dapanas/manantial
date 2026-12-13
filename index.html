@@ -198,6 +198,8 @@
       <span id="stat-points-badge" hidden></span>
     </button>
     <div id="coins" data-t-aria="hud.coins"></div>
+    <!-- The bag count: beside the coins, only for a pick-up flight (main.js, showBagCount). -->
+    <div id="bag-count" aria-hidden="true" hidden></div>
   </header>
 
   <div id="announcements" role="log" aria-live="polite"></div>
@@ -407,6 +409,8 @@
     <label id="setting-camera" class="setting-switch"><span data-t="settings.smoothCamera">Smooth camera</span><input id="setting-camera-input" type="checkbox"></label>
     <label id="setting-night" class="setting-switch" hidden><span data-t="settings.night">Night</span><input id="setting-night-input" type="checkbox"></label>
     <label id="setting-weather" class="setting-switch" hidden><span data-t="settings.weather">Rain and fog</span><input id="setting-weather-input" type="checkbox"></label>
+    <label id="setting-ambient-life" class="setting-switch" hidden><span data-t="settings.ambientLife">Butterflies</span><input id="setting-ambient-life-input" type="checkbox"></label>
+    <label id="setting-lively-items" class="setting-switch" hidden><span data-t="settings.livelyItems">Lively floor items</span><input id="setting-lively-items-input" type="checkbox"></label>
     <div id="setting-zoom" role="group" aria-labelledby="setting-zoom-label">
       <span id="setting-zoom-label" data-t="settings.zoom">Zoom</span>
       <span id="setting-zoom-steps">
@@ -653,6 +657,9 @@
 
   <!-- The shop answer's flight, over every window: what flies and floats is placed by main.js (shopFlight). -->
   <div id="shop-effects" aria-hidden="true"></div>
+  <!-- The pick-up flight, over the game screen: placed by main.js (onPickedUp); a screen reader is told what came. -->
+  <div id="pick-up-effects" aria-hidden="true"></div>
+  <p id="pick-up-said" class="screen-reader-only" aria-live="polite"></p>
   <section id="overlay" hidden aria-live="assertive">
     <p id="overlay-text"></p>
     <p id="overlay-detail" role="status" hidden></p>

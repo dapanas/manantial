@@ -403,6 +403,8 @@ export default {
   'settings.smoothCamera': 'Cámara suave',
   'settings.night': 'Noche',
   'settings.weather': 'Lluvia y niebla',
+  'settings.ambientLife': 'Mariposas',
+  'settings.livelyItems': 'Objetos del suelo animados',
   'settings.zoom': 'Zoom',
   'settings.zoomIn': 'Acercar',
   'settings.zoomOut': 'Alejar',

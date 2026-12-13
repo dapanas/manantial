@@ -50,6 +50,10 @@ export const MAX_STACK = 30000;
 // ('notice.pickUp.1' to '.6'); any other gets 'notice.cannotPickUp'.
 const PICKUP_FAILURES = [1, 2, 3, 4, 5, 6];
 const PICKUP_ANSWER_WAIT = 5000;     // ms after which a pick-up asked is taken as one the server will not answer
+// The server tells what a pick-up brought (SMSG_PLAYER_INVENTORY_ADD, pc_additem) just before its yes to the
+// pick-up (SMSG_BEING_ACTION 1, clif_takeitem; pc.cpp, pc_takeitem): the notice of what came waits this long for
+// that yes, which may show the pick-up another way (the pick-up flight) and then no notice.
+const PICKUP_YES_WAIT = 400;
 // SMSG_PLAYER_ARROW_MESSAGE (tmwa/src/map/clif.cpp, clif_arrow_fail): 0 a bow attacked with no arrows equipped
 // (battle.cpp; the blow does nothing, and the server keeps trying at every attack), 3 arrows were equipped
 // (pc.cpp, pc_equipitem). The code is part of the text key ('notice.arrows.0', '.3'). The Mana client tells only 0.
@@ -606,6 +610,8 @@ export class World {
     // The pick-ups asked and not yet answered, oldest first: {id (the floor item's), item, at}. The server answers
     // them in order, or not at all (an item gone or too far: clif_parse_TakeItem).
     this.pickUpsAsked = [];
+    // The notices of what a pick-up brought, held until the server's yes to it: {id, amount, text, timer}.
+    this._heldPickUps = [];
     this.finalDestination = null;  // tile to reach when the path goes in legs
     this._leg = null;              // the leg asked for last: {destination, range, retried, goal}
     this._givenUp = null;          // the last leg given up unanswered: {leg, finalDestination, at}
@@ -1251,7 +1257,17 @@ export class World {
           break;
         }
         if (type === 1) {                                       // pick up: the server's yes to a pick-up
-          if (p.n('src id') === this.localPlayer.id) this._pickUpAnswered(p.n('dst id'));
+          // Everyone in sight is told, and the item is still on the floor (pc_takeitem tells the pick-up before
+          // it clears the item).
+          const id = p.n('dst id');
+          const taken = this.floorItems.get(id);
+          if (p.n('src id') === this.localPlayer.id) {
+            this._pickUpAnswered(id);
+            this._pickUpGranted(id, taken);
+          } else {
+            const who = this.beings.get(p.n('src id'));
+            if (who && taken && this.events.pickedUpBy) this.events.pickedUpBy(taken, who);
+          }
           break;
         }
         this._blowTold(this.beings.get(p.n('src id')), this.beings.get(p.n('dst id')), p.n('damage'), type);
@@ -1278,7 +1294,10 @@ export class World {
       case 'SMSG_ITEM_VISIBLE':
       case 'SMSG_ITEM_DROPPED': {
         const item = p.n('name id');
-        const entry = { item, x: p.n('x'), y: p.n('y'), amount: p.n('amount'), icon: null };
+        // dropped: the server says it was just dropped (a monster's, a player's), not that it lay there already
+        // as the local player came near; appearedAt: when it was told.
+        const entry = { item, x: p.n('x'), y: p.n('y'), amount: p.n('amount'), icon: null,
+          dropped: p.name === 'SMSG_ITEM_DROPPED', appearedAt: performance.now() };
         this.floorItems.set(p.n('block id'), entry);
         this.data.icon(item).then((img) => { entry.icon = img; });
         break;
@@ -1330,7 +1349,11 @@ export class World {
         }
         // What is retrieved shows in the storage window's two lists: no notice per move.
         // A purchase of the open shop is said by the shop's answer, not by a notice.
-        if (!arrival && !this.storage.open && !this._shopQuietItem(item)) this.events.notice(`+${amount} ${this.data.item(item).name}`);
+        // What a pick-up asked for brings waits a moment for the server's yes, which may show it another way.
+        if (!arrival && !this.storage.open && !this._shopQuietItem(item)) {
+          const text = `+${amount} ${this.data.item(item).name}`;
+          if (!this._holdPickUpNotice(item, amount, text)) this.events.notice(text);
+        }
         this._inventoryChanged();
         break;
       }
@@ -1810,6 +1833,7 @@ export class World {
     this.pvpMap = false;
     this.pvpChannels.clear();     // the server tells the local player's channel again on entering (clif_spawnpc)
     this.pickUpsAsked = [];
+    this._releasePickUpNotices();
     this.events.pvp();
   }
 
@@ -1878,6 +1902,41 @@ export class World {
   _pickUpAnswered(id) {
     const i = this.pickUpsAsked.findIndex((asked) => asked.id === id);
     if (i >= 0) this.pickUpsAsked.splice(i, 1);
+  }
+
+  /** What came into the bag is what a pick-up asked for and not answered yet would bring (the item and amount of
+   *  its floor item, still lying): its notice is held until the server's yes to that pick-up, or PICKUP_YES_WAIT.
+   *  Returns whether it was held. */
+  _holdPickUpNotice(item, amount, text) {
+    const asked = this.pickUpsAsked.find((one) => {
+      const lying = this.floorItems.get(one.id);
+      return lying && lying.item === item && lying.amount === amount && !this._heldPickUps.some((held) => held.id === one.id);
+    });
+    if (!asked) return false;
+    const held = { id: asked.id, amount, text, timer: 0 };
+    held.timer = setTimeout(() => {
+      this._heldPickUps = this._heldPickUps.filter((one) => one !== held);
+      this.events.notice(text);
+    }, PICKUP_YES_WAIT);
+    this._heldPickUps.push(held);
+    return true;
+  }
+
+  /** The server's yes to the local player's pick-up of a floor item (taken: the item, still lying, if known): what
+   *  it brought is shown by whoever listens (events.pickedUp answers whether it did), else by the notice held. */
+  _pickUpGranted(id, taken) {
+    const held = this._heldPickUps.find((one) => one.id === id);
+    if (!held) return;
+    clearTimeout(held.timer);
+    this._heldPickUps = this._heldPickUps.filter((one) => one !== held);
+    const shown = !!taken && !!this.events.pickedUp && this.events.pickedUp(taken, held.amount, held.text);
+    if (!shown) this.events.notice(held.text);
+  }
+
+  /** The notices held for pick-ups whose yes has not come show now (the map changes, the session ends). */
+  _releasePickUpNotices() {
+    for (const held of this._heldPickUps) { clearTimeout(held.timer); this.events.notice(held.text); }
+    this._heldPickUps = [];
   }
 
   /**

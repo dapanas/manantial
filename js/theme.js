@@ -18,6 +18,8 @@ const VARIABLES = {
   floorItem: '--floor-item', beingPlaceholder: '--being-placeholder',
   // The night and the weather (night.js, weather.js), where the game has them.
   night: '--night', nightLight: '--night-light', rain: '--rain', rainShade: '--rain-shade', fog: '--fog',
+  // The lively floor items and the ambient life (main.js, ambient-life.js), where the game has them.
+  itemSparkle: '--item-sparkle', butterfly: '--butterfly', butterflyOther: '--butterfly-other', butterflyBody: '--butterfly-body',
   beingPlaceholderMonster: '--being-placeholder-monster',
   minimapNpc: '--minimap-npc', minimapMonster: '--minimap-monster', minimapPlayer: '--minimap-player',
   minimapSelf: '--minimap-self', minimapParty: '--minimap-party',

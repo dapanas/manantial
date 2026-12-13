@@ -33,6 +33,7 @@ import { MinimapView, layOutNames } from './minimap-view.js';
 import { VersionCheck, pageVersion } from './version.js';
 import { DayNight, readDayNight, readIndoorMaps, isIndoor, clockFromAddress, minuteOf } from './night.js';
 import { Weather, readWeather, weatherFromAddress, weatherOfMask, weatherOfWords } from './weather.js';
+import { AmbientLife, readAmbientLife, ambientLifeOf, LIFE_MOST } from './ambient-life.js';
 import { installSteps, isInstalledApp, installedModeQueries, InstallNotNow, installPrompt } from './install.js';
 
 tellHeldConnections(log);      // a held connection opened again goes to the diagnostics log
@@ -375,6 +376,7 @@ async function loadGame() {
   } catch { /* no file */ }
   configureTexts({ language: game.language, texts: game.texts });
   readSky(game);
+  readLively(game);
   if (game.startingStats !== undefined) {
     newCharacterStats = startingStats(game.startingStats);
     if (String(newCharacterStats) !== String(game.startingStats)) {
@@ -2005,6 +2007,8 @@ async function startGame(session, user, say) {
     statusEffectsCleared: onStatusEffectsCleared,
     emote: (being, id) => { const emote = data.emote(id); if (emote && data.effects.has(emote.effect)) onEffect(being, emote.effect); },
     notice: showNotice,
+    pickedUp: onPickedUp,
+    pickedUpBy: onPickedUpBy,
     chat: onChat,
     ignores: (name) => !!ignored && ignored.has(name),
     announcement: showAnnouncement,
@@ -2149,6 +2153,7 @@ function drawReconnection() {
 /** Leaves the game: the world, its windows and what shows over the map go. */
 function leaveGame() {
   reconnection.stop();
+  hideBagCount();
   takenOver = null;
   faceBeing = null;               // the next character's face is its own
   // A shared device: the next account sees nothing of this one's tabs, nor whispers to its partners.
@@ -3016,7 +3021,7 @@ function setUpZoom() {
 
 let frameCount = 0;
 const FRAME_COSTS_KEPT = 60;     // the last frames measured, for the test API
-const frameCosts = [];           // {work, particles, covered, night, weather}: ms of the page's own work in each of the last frames
+const frameCosts = [];           // {work, particles, covered, night, weather, life}: ms of the page's own work in each of the last frames
 let worstFrame = 0;              // ms of the page's own work in the slowest frame since the test API asked
 let particleWork = 0;            // ms the particles took so far in this frame
 let coveredWork = 0;             // ms the covered beings took in this frame: finding them and drawing them again
@@ -3051,6 +3056,7 @@ function frame(now) {
     drawStatusIcons(ms);
     updateEquipmentGlows(now);
     updateWeather(ms);
+    updateAmbientLife(ms);
     draw(ms);
     if (!$('equipment').hidden) drawEquipmentPreview();
     world.map.buildMinimap(MINIMAP_SLICE_MS);
@@ -3064,13 +3070,14 @@ function frame(now) {
     frameCount++;
     // What this frame cost the page, and its particles' part (updating them here, drawing them in draw()).
     frameCosts.push({ work: performance.now() - now, particles: particleWork, covered: coveredWork, night: nightWork,
-      weather: weatherWork });
+      weather: weatherWork, life: lifeWork });
     worstFrame = Math.max(worstFrame, frameCosts[frameCosts.length - 1].work);
     if (frameCosts.length > FRAME_COSTS_KEPT) frameCosts.shift();
     particleWork = 0;
     coveredWork = 0;
     nightWork = 0;
     weatherWork = 0;
+    lifeWork = 0;
   }
 }
 
@@ -3234,6 +3241,7 @@ function draw(ms) {
       else drawWithoutSprite(thing.being);
     }
   });
+  if (itemFlights.length) drawItemFlights(performance.now());
 
   const coveredDrawn = performance.now();
   drawCoveredBeings(map, view);
@@ -3243,6 +3251,7 @@ function draw(ms) {
   if (particles) particles.draw(ctx);       // for now always above the beings
   particleWork += performance.now() - particlesDrawn;
   if (!testAmbientHidden) map.drawAmbient(ctx, 'overlay', viewWidth, viewHeight, zoom);
+  drawAmbientLife();
   // The rain's streaks, then the sky over all of that and under the names, bars and texts: the weather's darker
   // light and fog and the night with its lights, in one copy of the screen's size (night.js, drawSky).
   const weatherDrawn = performance.now();
@@ -3596,7 +3605,21 @@ function drawWalkMarker(ms) {
 }
 
 function drawFloorItem(item) {
-  const x = item.x * TILE, y = item.y * TILE;
+  let x = item.x * TILE, y = item.y * TILE;
+  const lively = livelyItemsOn();
+  const now = lively ? performance.now() : 0;
+  const arc = lively ? dropArc(item, now) : null;
+  if (arc) {
+    // Its shadow stays on the ground while it hops.
+    ctx.globalAlpha = 0.35 * (1 - arc.lift / (DROP_ARC_HEIGHT * 2));
+    ctx.fillStyle = theme.barBackdrop;
+    ctx.beginPath();
+    ctx.ellipse(x + TILE / 2 + arc.dx, y + TILE / 2 + 8, 6, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    x += arc.dx;
+    y -= arc.lift;
+  }
   if (item.icon) {
     const [width, height] = imageSize(item.icon);
     ctx.drawImage(item.icon, x + (TILE - width) / 2, y + (TILE - height) / 2);
@@ -3604,6 +3627,7 @@ function drawFloorItem(item) {
     ctx.fillStyle = theme.floorItem;
     ctx.fillRect(x + 12, y + 14, 8, 8);
   }
+  if (lively && !arc) drawItemSparkle(item, x, y, now);
 }
 
 /** Width and height of an image or of a canvas (a dyed icon arrives as a canvas). */
@@ -5732,6 +5756,7 @@ function setUpStatus() {
 const SETTING_INPUTS = { sound: 'setting-sound-input', music: 'setting-music-input', effects: 'setting-effects-input',
   names: 'setting-names-input', bubbles: 'setting-bubbles-input', smoothCamera: 'setting-camera-input',
   night: 'setting-night-input', weather: 'setting-weather-input',
+  ambientLife: 'setting-ambient-life-input', livelyItems: 'setting-lively-items-input',
   keepWhispers: 'setting-keep-whispers-input', keepFighting: 'setting-keep-fighting-input' };
 
 function drawSettings() {
@@ -5748,6 +5773,8 @@ function drawSettings() {
   // A game without a night or weather has none to turn off.
   $('setting-night').hidden = !dayNight.config;
   $('setting-weather').hidden = !weatherConfig;
+  $('setting-ambient-life').hidden = !ambientLifeConfig;
+  $('setting-lively-items').hidden = !livelyItemsConfig;
   drawZoomSetting();
   for (const [group, name] of SETTING_CHOICES) {
     for (const button of $(group).querySelectorAll('button[data-choice]')) {
@@ -7490,6 +7517,249 @@ function updateWeather(ms) {
   weatherWork += performance.now() - started;
 }
 
+// --- lively floor items and ambient life ---------------------------------------------------------------------
+// What a game's game file may switch on for the look only, each under its setting, which follows the device's
+// "reduce motion" until the person chooses (settings.js): the lively floor items (livelyItems: the drop arc, the
+// item sparkle and the pick-up flight) and the ambient life (ambientLife: butterflies; ambient-life.js). All of it
+// is drawn into the map's canvas or in a layer that takes no tap, and none of it reaches the server. The test API
+// may hold both for the tab (holdLively), so that the steps which compare the screen meet neither.
+
+let livelyItemsConfig = false;   // the game file's livelyItems
+let ambientLifeConfig = null;    // the game file's ambientLife (readAmbientLife), or null: none
+const HELD_LIVELY_KEY = 'heldLively';
+let livelyHeld = (() => { try { return sessionStorage.getItem(HELD_LIVELY_KEY) === '1'; } catch { return false; } })();
+const ambientLife = new AmbientLife();
+let lifeWork = 0;                // ms the ambient life took in this frame
+let lifeCalm = 0;                // how much of the ambient life the last frame drew, 0 to 1 (none in the rain, at night)
+const livelyStats = { arcs: 0, sparkles: 0, flights: 0, highest: 0 };   // for the test API
+const itemFlights = [];          // the short flights to another player under way: {item, icon, x, y, being, start}
+let pickUpEffects = [];          // the parts of pick-up flights shown, for the test API (as shopEffects)
+let pickUpEffectCount = 0;
+let bagCountTimer = 0;
+
+const DROP_ARC_MS = 380;
+const DROP_ARC_HEIGHT = 10;      // map pixels the item rises at the top of its hop
+const SPARKLE_MS = 460;
+const SHORT_FLIGHT_MS = 300;     // another player's pick-up: the icon's flight to that player
+const BAG_COUNT_STAYS_MS = 1500; // how long the HUD's bag count stays after the last icon landed on it
+const BAG_COUNT_GAP = 6;         // CSS px between the coins and the bag count, and between it and what floats
+
+function readLively(game) {
+  if (game.livelyItems !== undefined && typeof game.livelyItems !== 'boolean') console.warn('game.json: livelyItems must be true or false');
+  livelyItemsConfig = game.livelyItems === true;
+  ambientLifeConfig = readAmbientLife(game.ambientLife);
+}
+
+function livelyItemsOn() { return livelyItemsConfig && !livelyHeld && settings.get('livelyItems'); }
+function ambientLifeOn() { return !!ambientLifeConfig && !livelyHeld && settings.get('ambientLife'); }
+
+function updateAmbientLife(ms) {
+  if (!ambientLifeConfig) return;
+  const started = performance.now();
+  const map = world.map;
+  if (ambientLife.map !== map) ambientLife.setMap(map, ambientLifeOf(ambientLifeConfig, map.name, isIndoor(map, dayNight.indoorMaps)));
+  if (ambientLifeOn() && ambientLife.entries.length) {
+    ambientLife.update(ms, { x: camera.x, y: camera.y, width: canvas.width / zoom, height: canvas.height / zoom });
+  } else ambientLife.clear();
+  lifeWork += performance.now() - started;
+}
+
+/** The ambient life over the map and its beings, under the weather and the night: none in the rain nor at night
+ *  (the butterflies go as either eases in). */
+function drawAmbientLife() {
+  if (!ambientLife.critters.length) { ambientLife.shown = 0; return; }
+  const started = performance.now();
+  lifeCalm = Math.max(0, 1 - weather.rain * 4) * Math.max(0, 1 - nightAmount * 2);
+  ctx.save();
+  ctx.setTransform(zoom, 0, 0, zoom, -camera.x * zoom, -camera.y * zoom);
+  ambientLife.draw(ctx, theme, lifeCalm);
+  ctx.restore();
+  lifeWork += performance.now() - started;
+}
+
+/** How far a floor item just dropped is from its place now, by its drop arc: {dx, lift} in map pixels, or null
+ *  once it lies (or for one that lay there already). */
+function dropArc(item, now) {
+  if (!item.dropped) return null;
+  const age = now - item.appearedAt;
+  if (age >= DROP_ARC_MS) return null;
+  if (item.arcFrom === undefined) { item.arcFrom = (Math.random() - 0.5) * 12; livelyStats.arcs++; }
+  const f = Math.max(0, age) / DROP_ARC_MS;
+  // A hop that ends at three quarters of the time, and a small second one.
+  const hop = f < 0.75 ? Math.sin(Math.PI * f / 0.75) : 0.18 * Math.sin(Math.PI * (f - 0.75) / 0.25);
+  const arc = { dx: item.arcFrom * (1 - Math.min(1, f / 0.75)), lift: hop * DROP_ARC_HEIGHT };
+  livelyStats.highest = Math.max(livelyStats.highest, arc.lift);
+  return arc;
+}
+
+/** The item sparkle, over the item's icon now and then: a small four-pointed star that grows and goes. */
+function drawItemSparkle(item, x, y, now) {
+  if (item.sparkleNext === undefined) { item.sparkleNext = now + 300 + Math.random() * 1500; return; }
+  if (item.sparkleStart === undefined || now - item.sparkleStart >= SPARKLE_MS) {
+    if (now < item.sparkleNext) return;
+    item.sparkleStart = now;
+    item.sparkleNext = now + SPARKLE_MS + 1800 + Math.random() * 2600;
+    item.sparkleAt = [6 + Math.random() * 20, 6 + Math.random() * 16];
+    livelyStats.sparkles++;
+  }
+  const f = (now - item.sparkleStart) / SPARKLE_MS;
+  const r = 0.5 + Math.sin(Math.PI * f) * 2;
+  const [sx, sy] = item.sparkleAt;
+  ctx.globalAlpha = 0.85 * Math.sin(Math.PI * f);
+  ctx.fillStyle = theme.itemSparkle;
+  ctx.fillRect(x + sx - r, y + sy - 0.5, r * 2, 1);
+  ctx.fillRect(x + sx - 0.5, y + sy - r, 1, r * 2);
+  ctx.globalAlpha = 1;
+}
+
+/** Records a part of a pick-up flight for the test API. */
+function pickUpEffect(kind, to, text, duration, being = null) {
+  pickUpEffects.push({ n: ++pickUpEffectCount, kind, to, text, duration, being, at: Math.round(performance.now()),
+    blocks: getComputedStyle($('pick-up-effects')).pointerEvents !== 'none' || getComputedStyle($('bag-count')).pointerEvents !== 'none' });
+  if (pickUpEffects.length > SHOP_EFFECTS_KEPT) pickUpEffects.shift();
+}
+
+/** Shows the HUD's bag count beside the coins, as the shop writes it, and returns it; null where it has no place
+ *  in sight: a window or a card covers that corner of the HUD, or the coins leave it no room before the minimap. */
+function showBagCount() {
+  const chip = $('bag-count'), coinsBox = $('coins');
+  const was = chip.hidden;
+  chip.hidden = false;
+  if (chip.dataset.icon !== (hudIcons.bag || 'client') || !chip.firstChild) {
+    const figure = document.createElement('span');
+    figure.className = 'money-figure';
+    chip.replaceChildren(hudIcon('bag'), figure);
+    chip.dataset.icon = hudIcons.bag || 'client';
+  }
+  chip.querySelector('.money-figure').textContent = `${world.inventory.size}/${INVENTORY_SLOTS}`;
+  chip.style.left = `${coinsBox.offsetLeft + coinsBox.offsetWidth + BAG_COUNT_GAP}px`;
+  chip.style.top = `${coinsBox.offsetTop}px`;
+  chip.style.height = `${coinsBox.offsetHeight}px`;
+  const box = chip.getBoundingClientRect(), minimap = $('minimap').getBoundingClientRect();
+  const under = box.width ? document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) : null;
+  const clear = under === canvas || (!!under && $('hud').contains(under));
+  const fits = box.right + BAG_COUNT_GAP <= (minimap.width && minimap.bottom > box.top ? minimap.left : window.innerWidth);
+  if (!box.width || !clear || !fits) { chip.hidden = was; return null; }
+  chip.classList.add('shown');
+  $('game-screen').classList.add('bag-count-shown');
+  clearTimeout(bagCountTimer);
+  return chip;
+}
+
+/** The bag count goes a while after the last icon landed on it. */
+function hideBagCountLater() {
+  clearTimeout(bagCountTimer);
+  bagCountTimer = setTimeout(() => {
+    const chip = $('bag-count');
+    chip.classList.remove('shown');
+    $('game-screen').classList.remove('bag-count-shown');
+    bagCountTimer = setTimeout(() => { chip.hidden = true; }, 200);
+  }, BAG_COUNT_STAYS_MS);
+}
+
+function hideBagCount() {
+  clearTimeout(bagCountTimer);
+  $('bag-count').classList.remove('shown');
+  $('game-screen').classList.remove('bag-count-shown');
+  $('bag-count').hidden = true;
+  $('pick-up-effects').replaceChildren();
+  itemFlights.length = 0;
+}
+
+/** The server granted the local player's pick-up of a floor item, which brought `amount` (text: what its notice
+ *  would say). The pick-up flight: the icon flies from where the item lay to the HUD's bag count, which bumps as it
+ *  lands, and how many came floats beside it. Returns whether it showed: without it the notice says it. */
+function onPickedUp(item, amount, text) {
+  if (!livelyItemsOn() || !$('overlay').hidden) return false;
+  const chip = showBagCount();
+  if (!chip) return false;
+  const layer = $('pick-up-effects');
+  const dpr = window.devicePixelRatio || 1;
+  const from = centreIn(layer, null, mapToScreen(item.x * TILE + TILE / 2, item.y * TILE + TILE / 2));
+  const to = centreIn(layer, chip);
+  const flying = createIcon(item.item);
+  flying.classList.add('shop-flying');
+  flying.dataset.piece = 'item';
+  layer.append(flying);
+  livelyStats.flights++;
+  pickUpEffect('flight', 'bagCount', '', FLIGHT_MS);
+  const lies = zoom / dpr;         // the icon as large as it lay on the map
+  const place = (p, scale) => `translate(${p.x - 16}px, ${p.y - 16}px) scale(${scale})`;
+  const top = { x: (from.x + to.x) / 2, y: Math.min(from.y, to.y) - FLIGHT_ARC / 2 };
+  const flight = flying.animate([
+    { transform: place(from, lies), opacity: 1 },
+    { transform: place(top, Math.max(1, lies) * 1.15), opacity: 1, offset: 0.45 },
+    { transform: place(to, 0.5), opacity: 1 },
+  ], { duration: FLIGHT_MS, easing: 'cubic-bezier(.4,0,.6,1)' });
+  const landed = () => {
+    flying.remove();
+    if (chip.hidden) return;
+    chip.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }],
+      { duration: BUMP_MS, easing: 'ease-out' });
+    pickUpEffect('bump', 'bagCount', '', BUMP_MS);
+    pickUpFloat(layer, chip, `+${amount}`);
+    hideBagCountLater();
+  };
+  flight.onfinish = landed;
+  flight.oncancel = () => flying.remove();
+  // A screen reader is told what the notice would have said.
+  const said = $('pick-up-said');
+  said.textContent = '';           // the same words twice in a row are said twice
+  requestAnimationFrame(() => { said.textContent = text; });
+  return true;
+}
+
+/** How many came, floating up beside the bag count. */
+function pickUpFloat(layer, chip, text) {
+  const float = document.createElement('span');
+  float.className = 'shop-float pick-up-float';
+  float.dataset.piece = 'float';
+  float.textContent = text;
+  layer.append(float);
+  const box = chip.getBoundingClientRect(), l = layer.getBoundingClientRect();
+  const x = box.right - l.left + BAG_COUNT_GAP;
+  const y = box.top - l.top + box.height / 2 - float.offsetHeight / 2;
+  float.style.transform = `translate(${x}px, ${y - 12}px)`;   // where it ends, should a frame show it without its animation
+  float.style.opacity = '0';
+  float.animate([
+    { transform: `translate(${x}px, ${y + 10}px)`, opacity: 0 },
+    { transform: `translate(${x}px, ${y + 2}px)`, opacity: 1, offset: 0.2 },
+    { transform: `translate(${x}px, ${y - 6}px)`, opacity: 1, offset: 0.7 },
+    { transform: `translate(${x}px, ${y - 12}px)`, opacity: 0 },
+  ], { duration: FLOAT_MS, easing: 'ease-out' }).onfinish = () => float.remove();
+  pickUpEffect('float', 'bagCount', text, FLOAT_MS);
+}
+
+/** Another player in sight picked a floor item up: its icon makes a short flight to that player. */
+function onPickedUpBy(item, being) {
+  if (!livelyItemsOn()) return;
+  itemFlights.push({ icon: item.icon, x: item.x * TILE + TILE / 2, y: item.y * TILE + TILE / 2, being, start: performance.now() });
+  pickUpEffect('shortFlight', 'player', '', SHORT_FLIGHT_MS, being.id);
+}
+
+/** The short flights under way, drawn into the map: each icon goes to its player's middle in a low arc, smaller
+ *  as it goes, and fades as it arrives. */
+function drawItemFlights(now) {
+  for (let i = itemFlights.length - 1; i >= 0; i--) {
+    const f = itemFlights[i];
+    const k = (now - f.start) / SHORT_FLIGHT_MS;
+    if (k >= 1 || !world.beings.has(f.being.id)) { itemFlights.splice(i, 1); continue; }
+    const e = k * k;
+    const x = f.x + (f.being.px - f.x) * e;
+    const y = f.y + (f.being.py - TILE / 2 - f.y) * e - Math.sin(Math.PI * k) * 8;
+    const scale = 1 - 0.6 * k;
+    ctx.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;
+    if (f.icon) {
+      const [width, height] = imageSize(f.icon);
+      ctx.drawImage(f.icon, x - (width * scale) / 2, y - (height * scale) / 2, width * scale, height * scale);
+    } else {
+      ctx.fillStyle = theme.floorItem;
+      ctx.fillRect(x - 4 * scale, y - 4 * scale, 8 * scale, 8 * scale);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
 // --- equipment glows -----------------------------------------------------------------------------------------
 // As the Mana client's sprite particles (being.cpp addSpriteParticles, setSprite): an item a player wears whose
 // client data gives it a <particlefx> shows that effect, travelling with the player, for the local player and
@@ -7984,9 +8254,11 @@ function shopBump(target, to) {
   shopEffect('bump', to, '', BUMP_MS);
 }
 
-/** The middle of an element, from the corner of the layer (CSS px). */
-function centreIn(layer, element) {
-  const r = element.getBoundingClientRect(), l = layer.getBoundingClientRect();
+/** The middle of an element (or a point of the screen), from the corner of the layer (CSS px). */
+function centreIn(layer, element, point = null) {
+  const l = layer.getBoundingClientRect();
+  if (point) return { x: point.x - l.left, y: point.y - l.top };
+  const r = element.getBoundingClientRect();
   return { x: r.left - l.left + r.width / 2, y: r.top - l.top + r.height / 2 };
 }
 
@@ -10397,7 +10669,8 @@ const TEST_CONTROLS = {
   shopBuyTab: 'shop-buy', shopSellTab: 'shop-sell', shopMore: 'shop-more', shopLess: 'shop-less', overlayButton: 'overlay-button',
   settings: 'open-settings', closeSettings: 'close-settings', settingSound: 'setting-sound',
   settingMusic: 'setting-music-input', settingEffects: 'setting-effects-input', settingNames: 'setting-names',
-  settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', settingNight: 'setting-night', settingWeather: 'setting-weather', settingsWindow: 'settings', settingZoomIn: 'setting-zoom-in',
+  settingBubbles: 'setting-bubbles', settingCamera: 'setting-camera', settingNight: 'setting-night', settingWeather: 'setting-weather',
+  settingAmbientLife: 'setting-ambient-life', settingLivelyItems: 'setting-lively-items', bagCount: 'bag-count', settingsWindow: 'settings', settingZoomIn: 'setting-zoom-in',
   settingZoomOut: 'setting-zoom-out', settingZoomReset: 'setting-zoom-reset', settingZoomValue: 'setting-zoom-value', chatInput: 'chat-input', chatSend: 'chat-send', closeChat: 'close-chat', chatTabs: 'chat-tabs', chatNote: 'chat-note',
   chatWho: 'chat-who', closeChatOnline: 'close-chat-online', chatIgnore: 'chat-ignore', chatEmotes: 'chat-emotes', closeEmotes: 'close-emotes',
   creationName: 'creation-name', creationWalk: 'creation-walk', creationSurprise: 'creation-surprise', creationBigView: 'creation-preview',
@@ -10688,6 +10961,35 @@ function testBeingDrawing(being, every = false) {
 }
 
 function testScreenPoint(px, py) { return mapToScreen(px, py); }
+
+/** For the test API: what a layer of flights shows now, each piece as it is drawn at `at` of its animation (see
+ *  shopLayer). */
+function testLayerPieces(layer, at) {
+  const kind = (e) => e.dataset.piece || (e.classList.contains('shop-float') ? 'float'
+    : e.classList.contains('shop-spark') ? 'spark' : e.tagName === 'CANVAS' ? 'item' : 'coin');
+  const pieces = [];
+  const blocking = layer.style.pointerEvents;
+  layer.style.pointerEvents = 'auto';
+  for (const element of layer.children) {
+    const animation = element.getAnimations()[0];
+    const was = animation ? animation.currentTime : null;
+    if (animation && at !== 'now') {
+      const timing = animation.effect.getComputedTiming();
+      animation.currentTime = (timing.delay || 0) + Math.max(0, Math.min(timing.duration - 1, at * timing.duration));
+    }
+    const box = element.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const held = element.style.pointerEvents;
+    element.style.pointerEvents = 'auto';
+    const top = document.elementFromPoint(x, y);
+    element.style.pointerEvents = held;
+    pieces.push({ piece: kind(element), x, y, width: box.width, height: box.height,
+      onTop: !!top && (top === element || element.contains(top)) });
+    if (animation && at !== 'now') animation.currentTime = was;
+  }
+  layer.style.pointerEvents = blocking;
+  return pieces;
+}
 
 window.webClient = {
   /** True once the player is inside the game world. */
@@ -11101,32 +11403,45 @@ window.webClient = {
   /** What the shop's answer shows over the screen now, each piece as it is drawn at `at` of its animation (0 its first
    *  frame, 1 its last, 'now' as it is): {piece: item | coin | spark | float, x, y (its middle, CSS px), width,
    *  height, onTop: whether nothing covers it there}. The animations are put back where they were. */
-  shopLayer: (at = 'now') => {
-    const layer = $('shop-effects');
-    const kind = (e) => e.dataset.piece || (e.classList.contains('shop-float') ? 'float'
-      : e.classList.contains('shop-spark') ? 'spark' : e.tagName === 'CANVAS' ? 'item' : 'coin');
-    const pieces = [];
-    const blocking = layer.style.pointerEvents;
-    layer.style.pointerEvents = 'auto';
-    for (const element of layer.children) {
-      const animation = element.getAnimations()[0];
-      const was = animation ? animation.currentTime : null;
-      if (animation && at !== 'now') {
-        const timing = animation.effect.getComputedTiming();
-        animation.currentTime = (timing.delay || 0) + Math.max(0, Math.min(timing.duration - 1, at * timing.duration));
-      }
-      const box = element.getBoundingClientRect();
-      const x = box.left + box.width / 2, y = box.top + box.height / 2;
-      const held = element.style.pointerEvents;
-      element.style.pointerEvents = 'auto';
-      const top = document.elementFromPoint(x, y);
-      element.style.pointerEvents = held;
-      pieces.push({ piece: kind(element), x, y, width: box.width, height: box.height,
-        onTop: !!top && (top === element || element.contains(top)) });
-      if (animation && at !== 'now') animation.currentTime = was;
-    }
-    layer.style.pointerEvents = blocking;
-    return pieces;
+  shopLayer: (at = 'now') => testLayerPieces($('shop-effects'), at),
+  /** The parts of the pick-up flights shown lately, oldest first, as shopEffects: kind ('flight', 'bump', 'float',
+   *  or 'shortFlight', another player's), to ('bagCount' or 'player'), text (what floated), being (the player a
+   *  short flight went to, or null), duration, at, blocks. */
+  pickUpEffects: () => pickUpEffects.map((e) => ({ ...e })),
+  /** What a pick-up flight shows over the screen now, as shopLayer: pieces `item` and `float`. */
+  pickUpLayer: (at = 'now') => testLayerPieces($('pick-up-effects'), at),
+  /** The HUD's bag count: whether it shows, what it says and its box (CSS px), or null. */
+  bagCount: () => {
+    const chip = $('bag-count');
+    const shown = testVisible(chip) && chip.classList.contains('shown');
+    const box = shown ? chip.getBoundingClientRect() : null;
+    return { shown, text: chip.textContent, box: box && { x: box.left, y: box.top, width: box.width, height: box.height } };
+  },
+  /** The lively floor items: whether the game file has them, the tab holds them, their setting, whether they show
+   *  now (on), how many drop arcs, sparkles and pick-up flights started since the page loaded, the highest a drop
+   *  arc lifted an item (map pixels), the short flights under way, and each floor item: {id, dropped (the server
+   *  said it was just dropped), arc: {dx, lift} while it hops or null}. */
+  livelyItems: () => {
+    const on = livelyItemsOn(), now = performance.now();
+    return { configured: livelyItemsConfig, held: livelyHeld, setting: settings.get('livelyItems'), on, ...livelyStats,
+      shortFlights: itemFlights.length,
+      items: world ? [...world.floorItems].map(([id, item]) => ({ id, dropped: !!item.dropped, arc: on ? dropArc(item, now) : null })) : [] };
+  },
+  /** The ambient life: whether the game file has any, the tab holds it, its setting, whether it shows now (on), the
+   *  entries of the map drawn ([{kind, count}]), the most a map shows, what is alive (critters: {kind, x, y} in
+   *  map pixels), how many the last frame drew (shown) and how much of them (calm, 0 to 1: none in the rain nor at
+   *  night), the view in map pixels and its mean cost per frame (ms). */
+  ambientLife: () => ({ configured: !!ambientLifeConfig, held: livelyHeld, setting: settings.get('ambientLife'), on: ambientLifeOn(),
+    entries: ambientLife.entries.map((e) => ({ ...e })), most: LIFE_MOST,
+    critters: ambientLife.critters.map((c) => ({ kind: c.kind, x: c.x, y: c.y })), shown: ambientLife.shown, calm: lifeCalm,
+    view: { x: camera.x, y: camera.y, width: canvas.width / zoom, height: canvas.height / zoom },
+    ms: frameCosts.length ? frameCosts.reduce((sum, f) => sum + f.life, 0) / frameCosts.length : 0 }),
+  /** Holds the ambient life and the lively floor items for this tab (true: neither shows, as in a game without
+   *  them), kept through reloads, or lets them go (false). */
+  holdLively: (on) => {
+    livelyHeld = !!on;
+    try { sessionStorage.setItem(HELD_LIVELY_KEY, livelyHeld ? '1' : '0'); } catch { /* storage blocked */ }
+    if (livelyHeld) hideBagCount();
   },
   /** The chat: whether its window is open, who the next line goes to (null: everyone nearby; toParty: the party),
    *  the history of every tab (oldest first) and, while the window lists who is online, that list (in the order

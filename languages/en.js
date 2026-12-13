@@ -402,6 +402,8 @@ export default {
   'settings.smoothCamera': 'Smooth camera',
   'settings.night': 'Night',
   'settings.weather': 'Rain and fog',
+  'settings.ambientLife': 'Butterflies',
+  'settings.livelyItems': 'Lively floor items',
   'settings.zoom': 'Zoom',
   'settings.zoomIn': 'Zoom in',
   'settings.zoomOut': 'Zoom out',

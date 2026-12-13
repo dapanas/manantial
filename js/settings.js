@@ -2,7 +2,7 @@
 // Copyright © 2026 Daniel Pérez and contributors
 // The settings of the client on this device (the settings window): sound, the volume of the music and of the
 // sound effects, whether names and speech bubbles show over the map, whether the camera is smooth, whether the
-// night and the weather show, whether
+// night, the weather, the ambient life and the lively floor items show, whether
 // whisper tabs are kept on the device, the zoom step, where the action ring opens, the thumb button's side,
 // whether to keep fighting and when the key badges show. They
 // belong to whoever uses the browser, not to an account, and are kept in its storage; where storage is blocked
@@ -21,6 +21,8 @@ export const DEFAULT_SETTINGS = {
   smoothCamera: true,              // the camera follows with a soft delay and shakes on death (false: glued)
   night: true,                     // the map darkens at night, where the game has a night (night.js)
   weather: true,                   // rain and fog, where the game has weather (weather.js)
+  ambientLife: true,               // butterflies, where the game has ambient life (ambient-life.js)
+  livelyItems: true,               // the drop arc, the item sparkle and the pick-up flight, where the game has them
   keepWhispers: true,              // the whisper tabs and their lines kept on the device, per account (whispers.js)
   zoomStep: 0,                     // whole steps of zoom over (in) or under (out) the automatic zoom
   actionPlacement: 'ring',         // a target's ring buttons: around it ('ring') or beside the thumb button ('fan')
@@ -47,8 +49,11 @@ function inRange(name, value) {
 // Settings that follow the device until the person chooses: what each is worth meanwhile. Asked on every read,
 // so a device that changes its mind (the system's "reduce motion" switched) is followed at once.
 const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+const stillDevice = () => !!(reducedMotion && reducedMotion.matches);
 const DEVICE_DEFAULTS = {
-  smoothCamera: () => !(reducedMotion && reducedMotion.matches),
+  smoothCamera: () => !stillDevice(),
+  ambientLife: () => !stillDevice(),
+  livelyItems: () => !stillDevice(),
 };
 
 export class Settings {
