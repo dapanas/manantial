@@ -25074,6 +25074,48 @@ def hold_lively(session, on):
     session.frames(3)
 
 
+def notice_mark(session):
+    """Where the notice log stands now: the number of the last notice shown since the page loaded."""
+    if session.js("typeof window.webClient.noticeLog !== 'function'"):
+        raise Failure("the test API has no noticeLog(): every notice shown, numbered, also those gone from the screen")
+    return max([n["n"] for n in session.read("noticeLog()")] or [0])
+
+
+def notices_since(session, mark):
+    """The texts of the notices shown after a mark of the notice log, oldest first, those gone from the screen too."""
+    return [n["text"] for n in session.read("noticeLog()") if n["n"] > mark]
+
+
+def boxes_meet(a, b):
+    return a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"] and a["y"] < b["y"] + b["height"] and b["y"] < a["y"] + a["height"]
+
+
+def fed_pick_up(session, item, amount, block, before_yes=()):
+    """A pick-up granted, fed: a floor item of `amount` of an item next to the player (as lying there already), the
+    pick-up asked for as a player does (the request kept from the server, which knows no such item), then what it
+    brings and the server's yes, as pc_takeitem sends them; before_yes: packets fed between the asking and those.
+    The bag is put back as it was. Returns the mark of the notice log from before it."""
+    x, y = position(session)
+    mark = notice_mark(session)
+    feed(session, "SMSG_ITEM_VISIBLE", {"block id": block, "name id": item["item"], "amount": amount, "x": x + 1, "y": y})
+    session.js("window.webClient.loseMapPackets(['CMSG_ITEM_PICKUP'], [])")
+    try:
+        asked = session.read("player()")["pickUpsAsked"]
+        pick_up_near(session, {"id": block})
+        session.until("the pick-up of the fed item to be asked", lambda: session.read("player()")["pickUpsAsked"] > asked, 4)
+        me = session.read("player()")["id"]
+        for packet, fields in before_yes:
+            feed(session, packet, fields)
+        feed(session, "SMSG_PLAYER_INVENTORY_ADD", {"ioff2": 96, "name id": item["item"], "amount": amount})
+        feed(session, "SMSG_BEING_ACTION", {"src id": me, "dst id": block, "damage type": 1})
+        feed(session, "SMSG_ITEM_REMOVE", {"block id": block})
+    finally:
+        session.js("window.webClient.loseMapPackets()")
+        feed(session, "SMSG_ITEM_REMOVE", {"block id": block})
+        feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": 96, "amount": amount})
+    return mark
+
+
 def pick_up_pieces(session, piece, at="now", timeout=3.0):
     """The pieces of one kind a pick-up flight shows (pickUpLayer), once there are some."""
     return session.until("the pick-up flight to show its %s" % piece, lambda: [
@@ -25136,7 +25178,7 @@ def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
         raise Failure("%s: the item just dropped is not known as dropped: %r" % (what, lively_of(session)["items"]))
     session.until("the drop arc to end", lambda: not next(
         (i for i in lively_of(session)["items"] if i["id"] == lying["id"]), {}).get("arc"), 3)
-    notices_before = len(session.read("notices()"))
+    mark = notice_mark(session)
     effects_before = max([e["n"] for e in session.read("pickUpEffects()")] or [0])
     pick_up_near(session, lying, keyboard)
     pick_up_pieces(session, "item")
@@ -25161,6 +25203,11 @@ def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
         raise Failure("%s: the bag count %r is not beside the coins %r" % (what, box, coins))
     if box["x"] + box["width"] > min(width, minimap["x"]) or box["x"] < 0:
         raise Failure("%s: the bag count %r leaves the screen or reaches the minimap %r" % (what, box, minimap))
+    # A notice on screen meanwhile (the drop's own) is clear of the bag count.
+    shown = [session.read("controlBox('notice:%d')" % i) for i in range(len(session.read("notices()")))]
+    over = [b for b in shown if b and boxes_meet(b, box)]
+    if over:
+        raise Failure("%s: a notice %r is over the bag count %r" % (what, over, box))
     if not re.fullmatch(r"\d+/\d+", count["text"]):
         raise Failure("%s: the bag count says %r, not how many slots are taken as the shop writes it" % (what, count["text"]))
     floats = pick_up_pieces(session, "float")
@@ -25183,7 +25230,7 @@ def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
         raise Failure("%s: %r floated beside the bag count, not +1" % (what, said))
     if any(e["blocks"] for e in effects):
         raise Failure("%s: the layer of the pick-up flight takes taps" % what)
-    again = [n for n in session.read("notices()")[notices_before:] if item["name"] in n]
+    again = [n for n in notices_since(session, mark) if item["name"] in n]
     if again:
         raise Failure("%s: the pick-up also said %r in a notice" % (what, again))
     session.until("the bag count to go after the pick-up", lambda: not session.read("bagCount()")["shown"], 5)
@@ -25258,13 +25305,13 @@ def step_lively_items(session, args):
             session.until("the item on the floor, the bag open", lambda: sum(
                 e["amount"] for e in session.read("inventory()") if e["item"] == item["item"]) == held - 1, 5)
             session.wait(0.6)
-            flights, before = lively_of(session)["flights"], len(session.read("notices()"))
+            flights, mark = lively_of(session)["flights"], notice_mark(session)
             press_key(session, "z")
             session.until("the item back in the bag, the bag open", lambda: sum(
                 e["amount"] for e in session.read("inventory()") if e["item"] == item["item"]) == held, 6)
             session.wait(0.8)
             flew = lively_of(session)["flights"] - flights
-            told = len([n for n in session.read("notices()")[before:] if n == "+1 %s" % item["name"]])
+            told = notices_since(session, mark).count("+1 %s" % item["name"])
             close_bag(session)
             if flew + told != 1:
                 raise Failure("with the bag window open on a computer a pick-up showed %d flights and %d notices" % (flew, told))
@@ -25282,6 +25329,47 @@ def step_lively_items(session, args):
         refused = feed_for_notice(session, "the notice of a pick-up refused", "SMSG_PLAYER_INVENTORY_ADD", {"pickup fail": 4})
         if session.read("bagCount()")["shown"]:
             raise Failure("the bag count shows for a gift or a refusal")
+        # A gift of the same item that comes while a pick-up of it waits for its answer: two things came, and two
+        # are said, one by the flight and one by its notice.
+        flights = lively_of(session)["flights"]
+        mark = fed_pick_up(session, item, 1, FAKE_ITEM + 2, before_yes=[
+            ("SMSG_PLAYER_INVENTORY_ADD", {"ioff2": 95, "name id": item["item"], "amount": 1})])
+        feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": 95, "amount": 1})
+        session.wait(0.8)
+        told = notices_since(session, mark).count("+1 %s" % item["name"])
+        flew = lively_of(session)["flights"] - flights
+        if (flew, told) != (1, 1):
+            raise Failure("a gift and a pick-up of the same item at once showed %d flights and %d notices, not one of each" % (flew, told))
+        session.until("the bag count to go", lambda: not session.read("bagCount()")["shown"], 5)
+        # On a narrow phone, 30000 at once: what floats has its place before the minimap, or the notice says it.
+        try:
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **dict(PHONE, width=320, height=568))
+            session.until("the narrow screen", lambda: session.js("innerWidth") == 320, 3)
+            session.frames(5)
+            flights = lively_of(session)["flights"]
+            mark = fed_pick_up(session, item, 30000, FAKE_ITEM + 3)
+            session.wait(0.2)
+            flew = lively_of(session)["flights"] - flights
+            if flew:
+                floats = pick_up_pieces(session, "float")
+                if args.screenshots:
+                    session.screenshot(args.screenshots / "pick-up-float-narrow.png")
+                minimap = session.read("controlBox('minimap')")
+                for f in floats:
+                    if f["x"] + f["width"] / 2 > min(320, minimap["x"]) or not f["onTop"]:
+                        raise Failure("on a narrow phone +30000 floats to %.0f, past the screen or the minimap %r" % (
+                            f["x"] + f["width"] / 2, minimap))
+            session.wait(0.8)
+            told = notices_since(session, mark).count("+30000 %s" % item["name"])
+            if flew + told != 1:
+                raise Failure("on a narrow phone a pick-up of 30000 showed %d flights and %d notices" % (flew, told))
+            narrow = "on a phone 320 wide +30000 is said once (%s)" % ("its flight, inside the screen" if flew else "its notice")
+            session.until("the bag count to go", lambda: not session.read("bagCount()")["shown"], 5)
+        finally:
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
+            session.until("the phone's screen again", lambda: session.js("innerWidth") == PHONE["width"], 3)
+            session.frames(5)
+        said.append("a gift while a pick-up of the same item waits: one flight and one notice; " + narrow)
         # The yes that never comes: the notice, a moment later.
         carried = lambda: sum(e["amount"] for e in session.read("inventory()") if e["item"] == item["item"])
         had = carried()
@@ -25289,12 +25377,14 @@ def step_lively_items(session, args):
         def plain_pick_up(why):
             lying = drop_one(session, item["item"])
             flights = lively_of(session)["flights"]
-            before = len(session.read("notices()"))
+            mark = notice_mark(session)
             pick_up_near(session, lying)
-            session.until("the notice of the pick-up %s" % why, lambda: "+1 %s" % item["name"] in session.read("notices()")[before:], 6)
+            session.until("the notice of the pick-up %s" % why, lambda: "+1 %s" % item["name"] in notices_since(session, mark), 6)
             session.until("the item back in the bag", lambda: carried() == had, 5)
-            if lively_of(session)["flights"] != flights or session.read("pickUpLayer('now')"):
-                raise Failure("a pick-up flight showed %s" % why)
+            session.wait(0.6)
+            told = notices_since(session, mark).count("+1 %s" % item["name"])
+            if lively_of(session)["flights"] != flights or session.read("pickUpLayer('now')") or told != 1:
+                raise Failure("a pick-up %s showed a flight, or its notice %d times" % (why, told))
 
         session.js("window.webClient.loseMapPackets([], ['SMSG_BEING_ACTION'])")
         try:
@@ -25324,7 +25414,7 @@ def step_lively_items(session, args):
                     "pick-up with the setting off; off under reduced motion until chosen" % (gift, refused))
     finally:
         session.js("window.webClient.loseMapPackets()")
-        for block in (FAKE_ITEM, FAKE_ITEM + 1):
+        for block in (FAKE_ITEM, FAKE_ITEM + 1, FAKE_ITEM + 2, FAKE_ITEM + 3):
             feed(session, "SMSG_ITEM_REMOVE", {"block id": block})
         reduced_motion(session, False)
         hold_lively(session, True)
@@ -25363,7 +25453,8 @@ def step_pick_up_seen(session, args):
             giver.until("the drop arc to end", lambda: not lively_of(giver)["arcs"] or not any(
                 i["arc"] for i in lively_of(giver)["items"]), 3)
             seen_before = max([e["n"] for e in giver.read("pickUpEffects()")] or [0])
-            notices_before = len(giver.read("notices()"))
+            mark = notice_mark(giver)
+            drawn = lively_of(giver)["shortFlightsDrawn"]
             flights = lively_of(taker)["flights"]
             pick_up_near(taker, lying)
             taker.until("%s's own pick-up flight" % taker_name, lambda: lively_of(taker)["flights"] > flights, 6)
@@ -25375,7 +25466,10 @@ def step_pick_up_seen(session, args):
                 raise Failure("%s saw %r of %s's pick-up, not one short flight to that player" % (giver_name, seen, taker_name))
             if giver.read("bagCount()")["shown"] or giver.read("pickUpLayer('now')"):
                 raise Failure("%s's pick-up shows the bag count or a flight to it on %s's screen" % (taker_name, giver_name))
-            again = [n for n in giver.read("notices()")[notices_before:] if item["name"] in n]
+            if lively_of(giver)["shortFlightsDrawn"] != drawn + 1:
+                raise Failure("%s's screen drew %d short flights of %s's pick-up, not one" % (
+                    giver_name, lively_of(giver)["shortFlightsDrawn"] - drawn, taker_name))
+            again = [n for n in notices_since(giver, mark) if item["name"] in n]
             if again:
                 raise Failure("%s's pick-up said %r to %s" % (taker_name, again, giver_name))
             said.append("%s dropped, %s saw the drop arc and picked up with its own flight, %s saw the short flight to %s" % (
@@ -25415,26 +25509,48 @@ def step_ambient_life(session, args):
             raise Skip("the map played has no butterflies in the game file: %r" % first)
         near = lambda life: all(life["view"]["x"] - 100 <= c["x"] <= life["view"]["x"] + life["view"]["width"] + 100
                                 and life["view"]["y"] - 100 <= c["y"] <= life["view"]["y"] + life["view"]["height"] + 100
-                                for c in life["critters"])
+                                for c in life["butterflies"])
         life = session.until("the butterflies of the map played", lambda: (lambda l: l["shown"] == wanted and l)(life_of(session)), 3)
         if not near(life):
-            raise Failure("butterflies far from the view %r: %r" % (life["view"], life["critters"]))
+            raise Failure("butterflies far from the view %r: %r" % (life["view"], life["butterflies"]))
         session.wait(1.0)
         later = life_of(session)
-        if [(c["x"], c["y"]) for c in later["critters"]] == [(c["x"], c["y"]) for c in life["critters"]]:
-            raise Failure("the butterflies do not move: %r" % later["critters"])
+        if [(c["x"], c["y"]) for c in later["butterflies"]] == [(c["x"], c["y"]) for c in life["butterflies"]]:
+            raise Failure("the butterflies do not move: %r" % later["butterflies"])
         if args.screenshots:
             sky_screenshots(session, args, "ambient-life")
-        # A tap where a butterfly flies is a tap on the map: the player walks there.
-        spot = session.read("mapPoint(%f, %f)" % (later["critters"][0]["x"], later["critters"][0]["y"]))
-        top = session.js("(() => { const e = document.elementFromPoint(%f, %f); return e ? e.id : null; })()" % (spot["x"], spot["y"]))
-        said.append("%d butterflies near the view, moving (the element under one: %s)" % (wanted, top))
+        # Nothing of a butterfly takes a tap: where one flies in view, the page's topmost element is what is
+        # there without it, and in the open that is the map's canvas.
+        at = lambda: "[%s].map(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? e.id || e.tagName : null; })" % ", ".join(
+            "[%f, %f]" % (p["x"], p["y"]) for p in points)
+        points = session.until("a butterfly in the open", lambda: (lambda spots: any(
+            session.js("(() => { const e = document.elementFromPoint(%f, %f); return !!e && e.id === 'game-canvas'; })()" % (p["x"], p["y"]))
+            for p in spots) and spots)([session.read("mapPoint(%f, %f)" % (c["x"], c["y"])) for c in life_of(session)["butterflies"]]), 6)
+        with_life = session.js(at())
+        hold_lively(session, True)
+        without = session.js(at())
+        hold_lively(session, False)
+        if with_life != without or "game-canvas" not in with_life:
+            raise Failure("under the butterflies the page has %r, without them %r" % (with_life, without))
+        session.until("the butterflies again", lambda: life_of(session)["shown"] == wanted, 3)
+        said.append("%d butterflies near the view, moving, the map's canvas under them as without them" % wanted)
         # Another map: its own entry; an indoor map without one: none.
         if view_map(session, LIFE_MAP, LIFE_AT) != LIFE_MAP:
             raise Failure("the client did not draw %s" % LIFE_MAP)
         large = session.until("the butterflies of %s" % LIFE_MAP, lambda: (lambda l: l["shown"] and near(l) and l)(life_of(session)), 3)
         if large["shown"] > large["most"] or large["shown"] != min(large["most"], sum(e["count"] for e in large["entries"])):
             raise Failure("%s shows %d butterflies: %r (the cap is %d)" % (LIFE_MAP, large["shown"], large["entries"], large["most"]))
+        # The view jumps on the same map: every butterfly strayed, and each comes back at an edge of the view.
+        if view_map(session, LIFE_MAP, (LIFE_AT[0] + 200, LIFE_AT[1] + 200)) != LIFE_MAP:
+            raise Failure("the client did not draw %s again" % LIFE_MAP)
+        session.frames(4)
+        moved = life_of(session)
+        v = moved["view"]
+        inner = [c for c in moved["butterflies"] if v["x"] + 40 < c["x"] < v["x"] + v["width"] - 40
+                 and v["y"] + 40 < c["y"] < v["y"] + v["height"] - 40]
+        if inner or not near(moved) or len(moved["butterflies"]) != large["shown"]:
+            raise Failure("after the view jumped, butterflies came back in the middle of it: %r of %r in %r" % (
+                inner, moved["butterflies"], v))
         if view_map(session, "test-2", (12, 12)) != "test-2":
             raise Failure("the client did not draw test-2")
         session.wait(0.5)
