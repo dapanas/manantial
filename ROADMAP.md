@@ -112,6 +112,13 @@ Without these a game built on the base data cannot be played whole.
   narrow phone, the butterflies' size); a drop arc that starts at the monster or the player the item came from
   (the server does not say it: it would be guessed from who stands a tile away); more kinds of ambient life, each
   measured before it is offered.
+  Known and left as they are: with two pick-ups asked for two floor items of the same item and amount, when the
+  server ignores the first and grants the second, what came is held under the first and the yes finds nothing
+  held, so the notice says it 400 ms later, without a flight (nothing is lost or said twice; `world.js`,
+  `_holdPickUpNotice` and `_pickUpGranted`); the bag count takes its corner for free when any piece of the HUD is
+  under it, as the bag count itself takes no tap and the page looks through it (`main.js`, `showBagCount`: no
+  other piece is in that row today); and `tools/validate.py --game` does not check a game file's `livelyItems`
+  nor `ambientLife` (nor `dayNight`): what is wrong in them is only warned about in the console.
 
 ## 4. The repository itself
 
