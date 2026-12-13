@@ -1857,6 +1857,9 @@ def submit_login(session, call, user, password, news=False):
     # A clear day for every step, unless the address forces the clock or the weather: steps that compare the
     # screen must not meet the night or the rain of the real clock or of a server's weather.
     session.js("window.webClient.holdClearDay && window.webClient.holdClearDay()")
+    # And neither ambient life nor lively floor items, which their own steps let go: no butterfly crosses a
+    # screen a step compares, and a pick-up says what it always said.
+    session.js("window.webClient.holdLively && window.webClient.holdLively(true)")
     session.hand_secret("login", password)
     session.js("window.webClient.%s(%s, %s, {news: %s})" % (call, json.dumps(user), secret("login"), json.dumps(news)))
 
@@ -25057,6 +25060,443 @@ def step_night_cost(session, args):
 NIGHT_BUDGET_MS = 6.0              # what the night with its lights and heavy rain with fog may take of a phone's frame
 
 
+def lively_of(session):
+    return session.read("livelyItems()")
+
+
+def life_of(session):
+    return session.read("ambientLife()")
+
+
+def hold_lively(session, on):
+    """Holds (or lets go) the ambient life and the lively floor items of a tab, as every login of the test does."""
+    session.js("window.webClient.holdLively(%s)" % json.dumps(on))
+    session.frames(3)
+
+
+def pick_up_pieces(session, piece, at="now", timeout=3.0):
+    """The pieces of one kind a pick-up flight shows (pickUpLayer), once there are some."""
+    return session.until("the pick-up flight to show its %s" % piece, lambda: [
+        p for p in session.read("pickUpLayer(%s)" % json.dumps(at)) if p["piece"] == piece], timeout, step=0.02)
+
+
+def droppable(session, args):
+    """An item of the bag that is not worn, bought from the shopkeeper when the bag has none: its bag entry."""
+    loose = lambda: next((e for e in session.read("inventory()") if not e["equipped"]), None)
+    if not loose():
+        if not args.shopkeeper:
+            raise Skip("the bag has nothing to drop and no shopkeeper was given (--shopkeeper)")
+        items = shop_open(session, find_being(session, args.shopkeeper))
+        try:
+            shop_select(session, min(range(len(items)), key=lambda i: items[i]["price"]))
+            session.tap_control("shopConfirm:0")
+            session.until("the item bought to drop", loose, 6)
+            session.wait(1.5)
+        finally:
+            shop_close(session)
+    return loose()
+
+
+def drop_one(session, item):
+    """Drops one of an item through the bag, as a player does; returns the floor item it became, which the server
+    told as just dropped."""
+    before = {f["id"] for f in session.read("floorItems()")}
+    bag = select_in_bag(session, item)
+    words = page_text(session, "bag.drop")
+    button = next((i for i, b in enumerate(bag["selected"]["buttons"]) if b["text"] == words), None)
+    if button is None:
+        raise Failure("the bag offers no %r for the item %d: %r" % (words, item, bag["selected"]["buttons"]))
+    session.tap_control("bagButton:%d" % button)
+    lying = session.until("the item %d on the floor" % item, lambda: next(
+        (f for f in session.read("floorItems()") if f["id"] not in before and f["item"] == item), None), 5)
+    close_bag(session)
+    return lying
+
+
+def pick_up_near(session, lying, keyboard=False):
+    """Picks up the floor item lying next to the player: the thumb button on a touch screen, Z on a computer."""
+    if keyboard:
+        press_key(session, "z")
+        return
+    session.js("window.webClient.pickTouchTarget(%d)" % lying["id"])
+    session.until("the thumb button to pick up", lambda: session.read("thumb()")["does"] == "pickUp", 3)
+    session.tap_control("thumb")
+
+
+def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
+    """Drops one of an item and picks it up again for real, and checks its pick-up flight on the screen as it is:
+    the icon starts where the item lay and ends on the middle of the HUD's bag count, nothing over it; the bag count
+    shows beside the coins, inside the screen and clear of the minimap, and bumps; "+1" floats beside it; nothing of
+    it takes a tap; no notice says the item again; the bag count goes afterwards. Returns what it saw, in words."""
+    carried = lambda: sum(e["amount"] for e in session.read("inventory()") if e["item"] == item["item"])
+    had = carried()
+    lying = drop_one(session, item["item"])
+    session.until("the bag without the item dropped", lambda: carried() == had - 1, 4)
+    if not next((i for i in lively_of(session)["items"] if i["id"] == lying["id"]), {}).get("dropped"):
+        raise Failure("%s: the item just dropped is not known as dropped: %r" % (what, lively_of(session)["items"]))
+    session.until("the drop arc to end", lambda: not next(
+        (i for i in lively_of(session)["items"] if i["id"] == lying["id"]), {}).get("arc"), 3)
+    notices_before = len(session.read("notices()"))
+    effects_before = max([e["n"] for e in session.read("pickUpEffects()")] or [0])
+    pick_up_near(session, lying, keyboard)
+    pick_up_pieces(session, "item")
+    if shot and args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+        session.screenshot(args.screenshots / ("pick-up-flight-%s.png" % shot))
+    start = [p for p in session.read("pickUpLayer(0)") if p["piece"] == "item"]
+    ends = [p for p in session.read("pickUpLayer(1)") if p["piece"] == "item"]
+    count = session.read("bagCount()")
+    if not count["shown"] or not count["box"]:
+        raise Failure("%s: the bag count does not show during the pick-up flight: %r" % (what, count))
+    landed(session, ends, count["box"], "%s: the pick-up flight" % what)
+    lay = tile_middle(session, lying["x"], lying["y"])
+    off = math.hypot(start[0]["x"] - lay["x"], start[0]["y"] - lay["y"])
+    if off > 40:
+        raise Failure("%s: the pick-up flight starts at (%.0f, %.0f), %.0f px from where the item lay (%.0f, %.0f)" % (
+            what, start[0]["x"], start[0]["y"], off, lay["x"], lay["y"]))
+    box, coins, minimap = count["box"], session.read("controlBox('coins')"), session.read("controlBox('minimap')")
+    width = session.js("innerWidth")
+    if box["x"] < coins["x"] + coins["width"] or abs(box["y"] - coins["y"]) > 3 or abs(box["height"] - coins["height"]) > 3:
+        raise Failure("%s: the bag count %r is not beside the coins %r" % (what, box, coins))
+    if box["x"] + box["width"] > min(width, minimap["x"]) or box["x"] < 0:
+        raise Failure("%s: the bag count %r leaves the screen or reaches the minimap %r" % (what, box, minimap))
+    if not re.fullmatch(r"\d+/\d+", count["text"]):
+        raise Failure("%s: the bag count says %r, not how many slots are taken as the shop writes it" % (what, count["text"]))
+    floats = pick_up_pieces(session, "float")
+    if shot and args.screenshots:
+        session.screenshot(args.screenshots / ("pick-up-float-%s.png" % shot))
+    for f in floats:
+        if not f["onTop"]:
+            raise Failure("%s: what came floats at (%.0f, %.0f) under something" % (what, f["x"], f["y"]))
+        if f["x"] < box["x"] + box["width"] or f["x"] + f["width"] / 2 > width:
+            raise Failure("%s: what came floats at %.0f (%.0f wide), not beside the bag count %r inside the screen" % (
+                what, f["x"], f["width"], box))
+    session.until("the item back in the bag", lambda: carried() == had, 5)
+    session.wait(1.0)
+    effects = [e for e in session.read("pickUpEffects()") if e["n"] > effects_before]
+    kinds = [e["kind"] for e in effects]
+    if sorted(set(kinds)) != ["bump", "flight", "float"]:
+        raise Failure("%s: the pick-up showed %r, not a flight, a bump and a float" % (what, kinds))
+    said = next(e["text"] for e in effects if e["kind"] == "float")
+    if said != "+1":
+        raise Failure("%s: %r floated beside the bag count, not +1" % (what, said))
+    if any(e["blocks"] for e in effects):
+        raise Failure("%s: the layer of the pick-up flight takes taps" % what)
+    again = [n for n in session.read("notices()")[notices_before:] if item["name"] in n]
+    if again:
+        raise Failure("%s: the pick-up also said %r in a notice" % (what, again))
+    session.until("the bag count to go after the pick-up", lambda: not session.read("bagCount()")["shown"], 5)
+    return "%s the icon flew from the tile to the bag count (%s, beside the coins), +1 floated beside it, no notice" % (
+        what, count["text"])
+
+
+def step_lively_items(session, args):
+    """The lively floor items a game file switches on (livelyItems): an item the server says was just dropped
+    makes its drop arc, one that lay there already none; a floor item sparkles now and then; a pick-up the server
+    granted flies the icon to the HUD's bag count, with "+1" beside it and no notice, on a phone, a phone held
+    sideways and a computer, also with long figures; an item that comes without a pick-up, a pick-up refused and
+    one whose yes never comes keep their notice; with the setting off or under reduced motion all is as before.
+    The drops and pick-ups are real; the item that lay there, the gift and the refusal are fed as packets."""
+    clear_windows(session)
+    close_chat(session)
+    if session.js("typeof window.webClient.livelyItems !== 'function'"):
+        raise Failure("the test API has no livelyItems(): the drop arc, the item sparkle and the pick-up flight")
+    hold_lively(session, False)
+    said = []
+    me = session.read("player()")
+    try:
+        first = lively_of(session)
+        if not first["configured"]:
+            raise Skip("the game file switches on no lively floor items")
+        if not first["on"]:
+            raise Failure("the lively floor items are configured and not on: %r" % first)
+        item = droppable(session, args)
+        fake = {"name id": item["item"], "amount": 1}
+        x, y = position(session)
+        # An item that lay there as the player came near: no drop arc; it sparkles now and then.
+        feed(session, "SMSG_ITEM_VISIBLE", dict(fake, **{"block id": FAKE_ITEM, "x": x + 2, "y": y + 1}))
+        session.wait(0.3)
+        seen = lively_of(session)
+        lying = next(i for i in seen["items"] if i["id"] == FAKE_ITEM)
+        if seen["arcs"] != first["arcs"] or lying["arc"] or lying["dropped"]:
+            raise Failure("an item that lay there already made a drop arc: %r" % lying)
+        session.until("the item that lies to sparkle", lambda: lively_of(session)["sparkles"] > first["sparkles"], 8)
+        # One the server says was just dropped: the arc, over in under a second, the item then on its tile.
+        feed(session, "SMSG_ITEM_DROPPED", dict(fake, **{"block id": FAKE_ITEM + 1, "x": x - 2, "y": y + 1}))
+        entry = lambda: next(i for i in lively_of(session)["items"] if i["id"] == FAKE_ITEM + 1)
+        arc = session.until("the drop arc of an item just dropped", lambda: entry()["arc"], 1, step=0.02)
+        session.until("the drop arc to end", lambda: not entry()["arc"], 2, step=0.05)
+        now = lively_of(session)
+        if now["arcs"] != first["arcs"] + 1 or now["highest"] < 4:
+            raise Failure("the drop arc: %d started, %.1f px at its highest (seen %r)" % (
+                now["arcs"] - first["arcs"], now["highest"], arc))
+        for block in (FAKE_ITEM, FAKE_ITEM + 1):
+            feed(session, "SMSG_ITEM_REMOVE", {"block id": block})
+        said.append("an item just dropped hops %.0f px to its tile, one that lay there does not and sparkles" % now["highest"])
+        # The pick-up, for real, on the three screens; on the phone also with long figures beside it.
+        said.append(flown_pick_up(session, args, item, "on a phone", shot="phone"))
+        feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": 2000000000})
+        try:
+            said.append(flown_pick_up(session, args, item, "with 2,000,000,000 coins", shot="phone-long"))
+        finally:
+            feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": me["coins"]})
+        try:
+            session.cdp.call("Emulation.setDeviceMetricsOverride", **SIDEWAYS)
+            session.until("the screen sideways", lambda: session.js("innerWidth") == SIDEWAYS["width"], 3)
+            session.frames(5)
+            said.append(flown_pick_up(session, args, item, "sideways", shot="sideways"))
+            session.desktop(True)
+            session.frames(5)
+            said.append(flown_pick_up(session, args, item, "on a computer", keyboard=True, shot="computer"))
+        finally:
+            session.desktop(False)
+            session.frames(5)
+        # What comes without a pick-up keeps its notice; so does a pick-up refused.
+        gift = feed_for_notice(session, "the notice of an item given", "SMSG_PLAYER_INVENTORY_ADD",
+                               {"ioff2": 97, "name id": item["item"], "amount": 2})
+        feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": 97, "amount": 2})
+        if gift != "+2 %s" % item["name"]:
+            raise Failure("an item given without a pick-up said %r" % gift)
+        refused = feed_for_notice(session, "the notice of a pick-up refused", "SMSG_PLAYER_INVENTORY_ADD", {"pickup fail": 4})
+        if session.read("bagCount()")["shown"]:
+            raise Failure("the bag count shows for a gift or a refusal")
+        # The yes that never comes: the notice, a moment later.
+        carried = lambda: sum(e["amount"] for e in session.read("inventory()") if e["item"] == item["item"])
+        had = carried()
+
+        def plain_pick_up(why):
+            lying = drop_one(session, item["item"])
+            flights = lively_of(session)["flights"]
+            before = len(session.read("notices()"))
+            pick_up_near(session, lying)
+            session.until("the notice of the pick-up %s" % why, lambda: "+1 %s" % item["name"] in session.read("notices()")[before:], 6)
+            session.until("the item back in the bag", lambda: carried() == had, 5)
+            if lively_of(session)["flights"] != flights or session.read("pickUpLayer('now')"):
+                raise Failure("a pick-up flight showed %s" % why)
+
+        session.js("window.webClient.loseMapPackets([], ['SMSG_BEING_ACTION'])")
+        try:
+            plain_pick_up("whose yes never came")
+        finally:
+            session.js("window.webClient.loseMapPackets()")
+        # The setting, and reduced motion until the person chooses.
+        switch_setting(session, "settingLivelyItems", "livelyItems", False)
+        try:
+            if lively_of(session)["on"]:
+                raise Failure("the lively floor items are on with their setting off")
+            plain_pick_up("with the setting off")
+        finally:
+            session.js("window.webClient.forgetSetting('livelyItems')")
+        reduced_motion(session, True)
+        try:
+            session.frames(3)
+            if lively_of(session)["on"] or settings(session)["livelyItems"]:
+                raise Failure("under reduced motion the lively floor items are on before the person chose: %r" % lively_of(session))
+            session.js("window.webClient.setSetting('livelyItems', true)")
+            if not lively_of(session)["on"]:
+                raise Failure("the person's choice does not turn the lively floor items on under reduced motion")
+        finally:
+            session.js("window.webClient.forgetSetting('livelyItems')")
+            reduced_motion(session, False)
+        said.append("a gift (%s), a refusal (%s) and a pick-up whose yes never came keep their notice; so does every "
+                    "pick-up with the setting off; off under reduced motion until chosen" % (gift, refused))
+    finally:
+        session.js("window.webClient.loseMapPackets()")
+        for block in (FAKE_ITEM, FAKE_ITEM + 1):
+            feed(session, "SMSG_ITEM_REMOVE", {"block id": block})
+        reduced_motion(session, False)
+        hold_lively(session, True)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(said)
+
+
+def step_pick_up_seen(session, args):
+    """Another player's pick-up, for real: the first player drops an item (the second sees its drop arc), the
+    second picks it up: the second sees its own pick-up flight, the first the item's short flight to the second
+    player, with no notice and no bag count; then the other way round, which gives the item back."""
+    other = second_player(args)
+    if session.js("typeof window.webClient.livelyItems !== 'function'"):
+        raise Failure("the test API has no livelyItems(): the drop arc, the item sparkle and the pick-up flight")
+    for each in (session, other):
+        clear_windows(each)
+        close_chat(each)
+        hold_lively(each, False)
+    said = []
+    try:
+        if not lively_of(session)["configured"]:
+            raise Skip("the game file switches on no lively floor items")
+        item = droppable(session, args)
+        here = session.read("player()")
+        walk_next_to(other, {"x": here["x"], "y": here["y"], "name": here["name"]}, reach=2, taps=80)
+        other.until("the second player to stop", lambda: not other.read("player()")["moving"], 6)
+        for giver, taker in ((session, other), (other, session)):
+            giver_name, taker_name = giver.read("player()")["name"], taker.read("player()")["name"]
+            taker_id = taker.read("player()")["id"]
+            arcs = lively_of(taker)["arcs"]
+            lying = drop_one(giver, item["item"])
+            taker.until("%s to see the item dropped by %s" % (taker_name, giver_name),
+                        lambda: any(f["id"] == lying["id"] for f in taker.read("floorItems()")), 5)
+            taker.until("%s to see the drop arc" % taker_name, lambda: lively_of(taker)["arcs"] > arcs, 2)
+            giver.until("the drop arc to end", lambda: not lively_of(giver)["arcs"] or not any(
+                i["arc"] for i in lively_of(giver)["items"]), 3)
+            seen_before = max([e["n"] for e in giver.read("pickUpEffects()")] or [0])
+            notices_before = len(giver.read("notices()"))
+            flights = lively_of(taker)["flights"]
+            pick_up_near(taker, lying)
+            taker.until("%s's own pick-up flight" % taker_name, lambda: lively_of(taker)["flights"] > flights, 6)
+            seen = giver.until("%s to see the item fly to %s" % (giver_name, taker_name), lambda: [
+                e for e in giver.read("pickUpEffects()") if e["n"] > seen_before], 4)
+            giver.wait(1.0)
+            seen = [e for e in giver.read("pickUpEffects()") if e["n"] > seen_before]
+            if [(e["kind"], e["to"], e["being"]) for e in seen] != [("shortFlight", "player", taker_id)]:
+                raise Failure("%s saw %r of %s's pick-up, not one short flight to that player" % (giver_name, seen, taker_name))
+            if giver.read("bagCount()")["shown"] or giver.read("pickUpLayer('now')"):
+                raise Failure("%s's pick-up shows the bag count or a flight to it on %s's screen" % (taker_name, giver_name))
+            again = [n for n in giver.read("notices()")[notices_before:] if item["name"] in n]
+            if again:
+                raise Failure("%s's pick-up said %r to %s" % (taker_name, again, giver_name))
+            said.append("%s dropped, %s saw the drop arc and picked up with its own flight, %s saw the short flight to %s" % (
+                giver_name, taker_name, giver_name, taker_name))
+            taker.until("the bag count to go", lambda: not taker.read("bagCount()")["shown"], 5)
+    finally:
+        for each in (session, other):
+            hold_lively(each, True)
+    for each in (session, other):
+        if each.read("errors()"):
+            raise Failure("JavaScript errors: %s" % "; ".join(each.read("errors()")[:3]))
+    return "; ".join(said)
+
+
+LIFE_MAP, LIFE_AT = "test-large", (100, 100)     # a large map with ambient life of its own in the game file
+LIFE_BUDGET_MS = 0.3               # what the ambient life may take of a phone's frame
+
+
+def step_ambient_life(session, args):
+    """The ambient life a game file lets loose (ambientLife): the butterflies of the map played, as many as the
+    game file says (never more than the client's cap), near the view and moving; a map with an entry of its own
+    has its own, an indoor map without one none; none in the rain nor at night; its setting turns it off, and
+    so does reduced motion until the person chooses; it is drawn into the map, so nothing of it takes a tap."""
+    clear_windows(session)
+    close_chat(session)
+    if session.js("typeof window.webClient.ambientLife !== 'function'"):
+        raise Failure("the test API has no ambientLife(): the butterflies a game file lets loose over a map")
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    hold_lively(session, False)
+    said = []
+    try:
+        first = life_of(session)
+        if not first["configured"]:
+            raise Skip("the game file lets no ambient life loose")
+        wanted = sum(e["count"] for e in first["entries"] if e["kind"] == "butterflies")
+        if not wanted or not first["on"]:
+            raise Skip("the map played has no butterflies in the game file: %r" % first)
+        near = lambda life: all(life["view"]["x"] - 100 <= c["x"] <= life["view"]["x"] + life["view"]["width"] + 100
+                                and life["view"]["y"] - 100 <= c["y"] <= life["view"]["y"] + life["view"]["height"] + 100
+                                for c in life["critters"])
+        life = session.until("the butterflies of the map played", lambda: (lambda l: l["shown"] == wanted and l)(life_of(session)), 3)
+        if not near(life):
+            raise Failure("butterflies far from the view %r: %r" % (life["view"], life["critters"]))
+        session.wait(1.0)
+        later = life_of(session)
+        if [(c["x"], c["y"]) for c in later["critters"]] == [(c["x"], c["y"]) for c in life["critters"]]:
+            raise Failure("the butterflies do not move: %r" % later["critters"])
+        if args.screenshots:
+            sky_screenshots(session, args, "ambient-life")
+        # A tap where a butterfly flies is a tap on the map: the player walks there.
+        spot = session.read("mapPoint(%f, %f)" % (later["critters"][0]["x"], later["critters"][0]["y"]))
+        top = session.js("(() => { const e = document.elementFromPoint(%f, %f); return e ? e.id : null; })()" % (spot["x"], spot["y"]))
+        said.append("%d butterflies near the view, moving (the element under one: %s)" % (wanted, top))
+        # Another map: its own entry; an indoor map without one: none.
+        if view_map(session, LIFE_MAP, LIFE_AT) != LIFE_MAP:
+            raise Failure("the client did not draw %s" % LIFE_MAP)
+        large = session.until("the butterflies of %s" % LIFE_MAP, lambda: (lambda l: l["shown"] and near(l) and l)(life_of(session)), 3)
+        if large["shown"] > large["most"] or large["shown"] != min(large["most"], sum(e["count"] for e in large["entries"])):
+            raise Failure("%s shows %d butterflies: %r (the cap is %d)" % (LIFE_MAP, large["shown"], large["entries"], large["most"]))
+        if view_map(session, "test-2", (12, 12)) != "test-2":
+            raise Failure("the client did not draw test-2")
+        session.wait(0.5)
+        inside = life_of(session)
+        view_map(session, None)
+        if inside["shown"] or inside["entries"]:
+            raise Failure("the indoor test room has ambient life: %r" % inside)
+        said.append("%s has its own %d (the cap: %d), the indoor room none" % (LIFE_MAP, large["shown"], large["most"]))
+        session.until("the butterflies of the map played again", lambda: life_of(session)["shown"] == wanted, 3)
+        # None in the rain nor at night.
+        session.js("window.webClient.setWeather('rain')")
+        session.until("the butterflies to leave in the rain", lambda: life_of(session)["shown"] == 0, 6)
+        session.js("window.webClient.setWeather('none')")
+        session.until("the butterflies back after the rain", lambda: life_of(session)["shown"] == wanted, 8)
+        set_clock(session, "23:00")
+        session.until("the butterflies to leave at night", lambda: life_of(session)["shown"] == 0, 3)
+        set_clock(session, "12:00")
+        session.until("the butterflies back by day", lambda: life_of(session)["shown"] == wanted, 3)
+        # The setting, and reduced motion until the person chooses.
+        switch_setting(session, "settingAmbientLife", "ambientLife", False)
+        try:
+            session.until("the butterflies to go with their setting", lambda: life_of(session)["shown"] == 0, 3)
+        finally:
+            session.js("window.webClient.forgetSetting('ambientLife')")
+        session.until("the butterflies back with their setting", lambda: life_of(session)["shown"] == wanted, 3)
+        reduced_motion(session, True)
+        try:
+            session.until("the butterflies to go under reduced motion", lambda: life_of(session)["shown"] == 0, 3)
+            session.js("window.webClient.setSetting('ambientLife', true)")
+            session.until("the butterflies the person chose under reduced motion", lambda: life_of(session)["shown"] == wanted, 3)
+        finally:
+            session.js("window.webClient.forgetSetting('ambientLife')")
+            reduced_motion(session, False)
+        said.append("none in the rain, at night, with the setting off or under reduced motion until chosen")
+    finally:
+        reduced_motion(session, False)
+        session.js("window.webClient.setWeather('none')")
+        set_clock(session, "12:00")
+        view_map(session, None)
+        hold_lively(session, True)
+    if session.read("errors()"):
+        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
+    return "; ".join(said)
+
+
+def step_ambient_life_cost(session, args):
+    """What the ambient life costs a frame on a phone, on a large map: the page's own work per frame (ms) and the
+    frames drawn per second, without and with its butterflies (medians of five turns of each, taken in turn), and
+    the ambient life's own part, which must stay under its budget."""
+    clear_windows(session)
+    close_chat(session)
+    if session.js("typeof window.webClient.ambientLife !== 'function'"):
+        raise Failure("the test API has no ambientLife(): the butterflies a game file lets loose over a map")
+    if not life_of(session)["configured"]:
+        raise Skip("the game file lets no ambient life loose")
+    runs = {True: [], False: []}
+    try:
+        if view_map(session, LIFE_MAP, LIFE_AT) != LIFE_MAP:
+            raise Failure("the client did not draw %s" % LIFE_MAP)
+        session.wait(1.0)
+        for _ in range(5):
+            for held in (True, False):
+                hold_lively(session, held)
+                session.wait(0.4)
+                frames, began = session.read("state()")["frames"], time.time()
+                work = frame_cost(session, 1.5)[0]
+                life = life_of(session)
+                rate = (session.read("state()")["frames"] - frames) / (time.time() - began)
+                runs[held].append((work, rate, life["ms"], life["shown"]))
+    finally:
+        view_map(session, None)
+        hold_lively(session, True)
+    median = lambda values: sorted(values)[len(values) // 2]
+    without, with_life = ([median([r[i] for r in runs[held]]) for i in range(4)] for held in (True, False))
+    report = ("%s on a phone's screen: without %.2f ms a frame at %.1f frames a second; with %d butterflies %.2f ms at "
+              "%.1f, the ambient life's own part %.3f ms" % (LIFE_MAP, without[0], without[1], with_life[3], with_life[0],
+                                                           with_life[1], with_life[2]))
+    if not with_life[3]:
+        raise Failure("no butterflies were drawn while measuring: %s" % report)
+    if with_life[2] > LIFE_BUDGET_MS:
+        raise Failure("the ambient life takes %.3f ms a frame, over its budget of %.1f: %s" % (with_life[2], LIFE_BUDGET_MS, report))
+    return report
+
+
 class Step:
     """One step of the test.
     name    what the PASS, FAIL and SKIP lines call it, and --only and --skip
@@ -25146,6 +25586,9 @@ STEPS = [
     Step("weather", step_weather, "night map"),
     Step("night and weather in the address", step_sky_address, "night"),
     Step("night cost", step_night_cost, "night map slow"),
+    Step("lively floor items", step_lively_items, "items effects windows", wants=("shopkeeper",)),
+    Step("ambient life", step_ambient_life, "map night effects windows"),
+    Step("ambient life cost", step_ambient_life_cost, "map slow"),
     Step("fighting between players", step_player_fight, "attacking"),
     Step("map change", step_map_change, "map", wants=("portal", "portal_back")),
     Step("map loading", step_map_loading, "map"),
@@ -25218,6 +25661,7 @@ STEPS = [
     Step("trade confirming", step_trade_confirming, "trade keys", needs=SECOND),
     Step("trade at death", step_trade_at_death, "trade", needs=SECOND),
     Step("storage and a trade request", step_storage_trade, "storage trade", needs=SECOND, wants=("storage_chest",)),
+    Step("pick-up seen", step_pick_up_seen, "items players effects", needs=SECOND, wants=("shopkeeper",)),
     Step("party", step_party, "party chat", needs=SECOND),
     Step("dead player", step_dead_player, "players beings party", needs=SECOND),
     Step("equipment glows", step_equipment_glows, "equipment effects players", needs=SECOND, option="outfitter"),

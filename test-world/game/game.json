@@ -28,6 +28,11 @@
   },
   "weather": true,
   "indoorMaps": ["test-large", "*-inside"],
+  "livelyItems": true,
+  "ambientLife": {
+    "*": [{ "kind": "butterflies", "count": 3 }],
+    "test-large": [{ "kind": "butterflies", "count": 40 }]
+  },
   "credits": [
     {
       "text": "Tilesets, NPC classes, monsters, items and sounds: The Mana World client data and server data, GPLv2 (their COPYING); each graphic's authors and license (GPLv2, CC BY-SA, CC0) are in the client data's license file",
