@@ -283,6 +283,29 @@ _Avoid_: duel, PK, player killing, arena
 An item lying on a tile, which a player can pick up.
 _Avoid_: drop, loot, ground item
 
+**Lively floor items**:
+What a game may switch on in its game file so that floor items are noticed and a pick-up shows where the item
+goes: the drop arc, the item sparkle and the pick-up flight. Drawn by the client alone, never in the way of a
+tap. A setting, which follows the device's "reduce motion" until the person chooses.
+_Avoid_: loot effects, lively loot, juice, item animations
+
+**Drop arc**:
+The small hop a floor item makes to its tile, over its shadow, when the server says it was just dropped (a
+monster's, a player's), not that it lay there already as the local player came near.
+_Avoid_: bounce, drop animation, toss
+
+**Item sparkle**:
+The faint twinkle a floor item shows now and then while it lies, so it is not missed.
+_Avoid_: glint, shine, glow (an equipment glow is another thing)
+
+**Pick-up flight**:
+What shows a pick-up the server granted. The local player's: the item's icon flies from where it lay to the bag
+button, which bumps as it lands, with how many came floating up beside it ("+3"); it takes the place of the
+notice of what came into the bag, which shows as ever where there is no flight (the game has no lively floor
+items, their setting is off, the bag button is not in sight). Another player's, in sight: the icon makes a short
+flight to that player, and nothing more. A pick-up refused keeps its notice.
+_Avoid_: loot animation, fly-to-bag, collect effect, flight alone (that is the shop's)
+
 **Dead**:
 The state of a being whose HP reached zero. A dead player lies where it fell, with its name and its speech
 bubbles, until it respawns; the server takes from it no walk, attack, sitting, pick-up, talk to an NPC, nor
@@ -594,7 +617,8 @@ _Avoid_: quantity shortcuts (a shortcut is the shortcut bar's), stepper, spinner
 How a shop answer that went through shows where the player looks: the item's icon flies from the button to the
 bag count (buying) or a coin to the coins (selling), which bump and count to their new figure, with the
 difference floating up beside the coins ("−24", "+15") and a few sparks. Under a second, never in the way of a
-tap, and left out where the device asks for reduced motion.
+tap, and left out where the device asks for reduced motion. A pick-up has a flight of its own, the pick-up
+flight.
 _Avoid_: animation (any), tween, transfer, juice
 
 **Trade**:
@@ -942,6 +966,13 @@ dawn. It is drawn over the map, its beings, particles, weather and ambient layer
 bubbles and the HUD, and over the minimap's map, never its dots. Only a game whose game file says when its night
 is has one. A setting.
 _Avoid_: darkness, day/night cycle, nightfall, lighting (alone)
+
+**Ambient life**:
+Small things a game's game file lets loose over a map for the look only, drawn by the client alone: no one can
+target them, they take no tap and the server never knows of them. Today butterflies: a few fluttering near the
+view of an outdoor map, by day and out of the rain. A setting, which follows the device's "reduce motion" until
+the person chooses.
+_Avoid_: critters, mobs, wildlife, decoration, ambient effect, ambient layer (that is a map's own image), scenery
 
 **Game clock**:
 The time of day the night follows: the device's clock read in the game's time zone, so every player of a game
@@ -1495,8 +1526,8 @@ _Avoid_: help window, cheat sheet, controls screen
 The window where the person sets how the client behaves on this device: whether there is sound, the volume of
 the music and of the sound effects, whether names and speech bubbles show over the map, whether the camera is
 smooth, whether to keep fighting, the zoom step, with a button that puts it back to 0, where the action ring
-opens, the thumb button's side and when the key badges show; and, where the game has them, whether the night and
-the weather show.
+opens, the thumb button's side and when the key badges show; and, where the game has them, whether the night, the
+weather, the ambient life and the lively floor items show.
 Kept in the browser,
 for whoever uses it, whatever the account.
 _Avoid_: options, preferences, setup, config (that is the server's `config.json`)
