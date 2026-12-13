@@ -18375,6 +18375,7 @@ def quiet_spot(session, reach=4):
 
 
 TALL_HATS = (627, 4033, 1214)       # the base data's Top Hat, Chef Hat and Bunny Ears: tall over the head
+FACE_HEAD_ROWS = 20                 # the rows under the top of the bare head that the face always shows, of its 32
 
 
 def show_hat(session, hat):
@@ -18659,16 +18660,19 @@ def step_clean_hud(session, args):
             if face is None:
                 continue
             what = "with the hat %d" % hat if hat else "bare-headed"
-            if face["from"] > face["crown"] or face["to"] < face["chin"]:
-                raise Failure("%s the face shows the rows %d to %d of the local player, not its head (%d to %d)" % (
-                    what, face["from"], face["to"], face["crown"], face["chin"]))
-            if face["from"] > face["top"] and face["to"] > face["chin"]:
-                raise Failure("%s the face cuts what is over the head (from row %d, the drawing from %d) with room "
-                              "left under the chin (%d, shown to %d)" % (what, face["from"], face["top"], face["chin"], face["to"]))
-            if face["from"] < face["top"] - 4:
-                raise Failure("%s the face starts %d rows over the drawing" % (what, face["top"] - face["from"]))
-            framed.append("%s rows %d to %d (head %d to %d, drawing from %d)" % (
-                what, face["from"], face["to"], face["crown"], face["chin"], face["top"]))
+            # The head: the upper two thirds of what shows bare-headed (FACE_HEAD_ROWS of its rows).
+            if face["from"] >= face["bare"] or face["to"] < face["bare"] + FACE_HEAD_ROWS:
+                raise Failure("%s the face shows the rows %d to %d of the local player, not its head (bare-headed "
+                              "from %d, %d rows)" % (what, face["from"], face["to"], face["bare"], FACE_HEAD_ROWS))
+            if face["from"] > face["top"] and face["to"] > face["bare"] + FACE_HEAD_ROWS:
+                raise Failure("%s the face cuts the hat (from row %d, the hat from %d) with the shoulders still in "
+                              "it (to row %d, the head to %d)" % (what, face["from"], face["top"], face["to"],
+                                                                 face["bare"] + FACE_HEAD_ROWS))
+            if face["from"] < face["top"] - 4 or (not hat and face["top"] != face["bare"]):
+                raise Failure("%s the face starts at row %d, the drawing at %d (bare-headed at %d)" % (
+                    what, face["from"], face["top"], face["bare"]))
+            framed.append("%s rows %d to %d (bare-headed from %d, the drawing from %d)" % (
+                what, face["from"], face["to"], face["bare"], face["top"]))
             if args.screenshots:
                 args.screenshots.mkdir(parents=True, exist_ok=True)
                 session.screenshot(args.screenshots / ("face-hat-%d.png" % hat))

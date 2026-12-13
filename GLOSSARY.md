@@ -716,9 +716,9 @@ _Avoid_: self menu, character menu, profile, avatar menu
 
 **Face**:
 The picture of the local player the thumb button shows over "Me": its head as it stands facing the camera, drawn
-from its sprites, with its hair and what it wears on its head, down to the shoulders. It is framed on the head,
-not on the drawing top: under a hat too tall for the picture the shoulders go first, and then the hat is cut at
-its top; the head, from its crown to its chin, always shows.
+from its sprites, with its hair and what it wears on its head, down to the shoulders. It is framed on the head
+as it shows bare-headed, not on the drawing top: under a hat the picture moves up to show it and the shoulders
+go; a hat taller than that is cut at its top, and the face always shows.
 _Avoid_: avatar, portrait, head shot, me marker
 
 **Thumb button**:
