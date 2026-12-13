@@ -526,6 +526,8 @@ export async function dressBeing(being, data, resources) {
   being.sprite = body;
   being.bodyReference = reference;
   being.extras = extras.filter(Boolean);
+  // The hat's sprite, for whoever frames the head under it (the face).
+  being.hatSprite = being.type === 'player' ? extras[EQUIPMENT_SLOTS.indexOf('hat')] || null : null;
   // What is drawn, for whoever asks (the test API): the body's sprite and each slot's, as the data names them.
   if (being.type === 'player') {
     being.drawn = { body: body ? reference : null,

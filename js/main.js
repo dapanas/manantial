@@ -4758,6 +4758,8 @@ const FACE_SIZE = 32;            // map pixels of the local player's drawing the
 
 let touchItem = null;            // the floor item that is the target (its id), or null: the server knows nothing of it
 let touchItemEntry = null;       // that floor item as it was picked: a block id told again later is another item
+const FACE_HAT_ROWS = 10;        // map pixels the face moves up at most to show a hat, giving up the shoulders
+const FACE_TOP_ROOM = 2;         // map pixels left over the highest pixel the face shows, where it shows it
 let touchMe = false;             // the local player was tapped once: a second tap opens the me ring
 let hudIcons = {};               // the game's HUD icons: {name: address}
 let hudPictures = {};            // the game's HUD icons read ahead and decoded: {name: img}, so a ring shows them drawn
@@ -5344,6 +5346,7 @@ let faceLook = '';
 
 function faceOfLocalPlayer() {
   const me = world && world.localPlayer;
+let faceShown = null;            // the rows the face last drawn shows and the hat it was dressed with, for the test API
   if (!me) return null;
   const look = JSON.stringify([me.gender, me.hairStyle, me.hairColor, me.look]);
   if (!faceBeing || look !== faceLook) {
@@ -5353,12 +5356,33 @@ function faceOfLocalPlayer() {
     faceBeing.hairStyle = me.hairStyle;
     faceBeing.hairColor = me.hairColor;
     faceBeing.look = { ...me.look };
-    dressBeing(faceBeing, data, resources);
+    const being = faceBeing;
+    dressBeing(being, data, resources).then((dressed) => { if (dressed !== false) being.dressedHat = being.look.hat || 0; });
   }
   return faceBeing;
 }
 
-/** Draws the local player's face into a canvas: the top of its drawing, hair included, facing the camera. */
+/** The rows of the local player the face shows, in map pixels from its feet (negative upwards): FACE_SIZE of them,
+ *  framed on the head. Bare-headed, from FACE_TOP_ROOM over the highest pixel it paints standing, its hair
+ *  included, down to the shoulders. Under a hat the rows move up to show it, by FACE_HAT_ROWS at most (the
+ *  shoulders go); a hat taller than that is cut at its top, so the face always shows. Where the head is, is told
+ *  by what stands there without the hat, whichever sprite draws it (a body with its head, a head that comes with
+ *  the hair). */
+function faceRows(being) {
+  let bare = null, top = null;
+  for (const sprite of [being.sprite, ...being.extras]) {
+    const box = sprite.paintedBox(['stand']);
+    if (!box) continue;
+    if (top === null || box.top < top) top = box.top;
+    if (sprite !== being.hatSprite && (bare === null || box.top < bare)) bare = box.top;
+  }
+  if (bare === null) return null;
+  const from = Math.max(top, bare - FACE_HAT_ROWS) - FACE_TOP_ROOM;
+  return { from, to: from + FACE_SIZE, bare, top };
+}
+
+/** Draws the local player's face into a canvas: its head as it stands facing the camera, with its hair and what it
+ *  wears on it (faceRows). */
 function drawFace(canvasElement) {
   const me = faceOfLocalPlayer();
   const scale = 2;
@@ -5367,14 +5391,16 @@ function drawFace(canvasElement) {
   const g = canvasElement.getContext('2d');
   g.imageSmoothingEnabled = false;
   g.clearRect(0, 0, canvasElement.width, canvasElement.height);
-  if (!me || !me.sprite) return false;
-  const top = me.drawingTop() ?? -48;
-  g.setTransform(scale, 0, 0, scale, scale * (FACE_SIZE / 2 - me.px), scale * (2 - (me.py + top)));
+  faceShown = null;
+  const rows = me && me.sprite ? faceRows(me) : null;
+  if (!rows) return false;
+  g.setTransform(scale, 0, 0, scale, scale * (FACE_SIZE / 2 - me.px), -scale * (me.py + rows.from));
   me.draw(g);
   g.setTransform(1, 0, 0, 1, 0, 0);
   return true;
 }
 
+  faceShown = { ...rows, hat: me.dressedHat ?? null };
 /** The thumb button: what it does now, its icon and its label, looked at a few times a second. */
 function drawThumb(now) {
   if (now < thumbNextTime) return;
@@ -12696,7 +12722,9 @@ window.webClient = {
   },
   /** The thumb button: what it does now (does: stand, attack, talk, ring, pickUp or me), its label, the address of
    *  the game's picture it shows (icon: or 'face' for the local player's face, 'client' for the client's own),
-   *  its side and how many there are on the page (count). */
+   *  its side and how many there are on the page (count). face: of the face drawn, the rows of the local player it
+   *  shows (from, to: map pixels from the feet, negative upwards), the highest row it paints standing without
+   *  its hat (bare) and with it (top), and the hat it was dressed with (0: none). */
   thumb: () => {
     const picture = $('thumb-icon').firstElementChild;
     return { does: thumbChoiceNow.does, label: $('thumb-label').textContent, side: settings.get('thumbSide'),
@@ -12788,5 +12816,6 @@ window.webClient = {
   },
   /** Starts effect number N (effects.xml) on the player: lets a test see the particle engine work. */
   playEffect: (number) => onEffect(world.localPlayer, number),
+      face: picture && picture.tagName === 'CANVAS' && faceShown ? { ...faceShown } : null,
   errors: () => testErrors.slice(),
 };
