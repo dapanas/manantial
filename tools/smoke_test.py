@@ -25156,9 +25156,10 @@ def drop_one(session, item):
 
 
 def pick_up_near(session, lying, keyboard=False):
-    """Picks up the floor item lying next to the player: the thumb button on a touch screen, Z on a computer."""
+    """Picks up the floor item lying next to the player: the thumb button on a touch screen; on a computer a click
+    on it (Z takes the nearest one, which may be a monster's loot lying nearer)."""
     if keyboard:
-        press_key(session, "z")
+        session.click(tile_middle(session, lying["x"], lying["y"]))
         return
     session.js("window.webClient.pickTouchTarget(%d)" % lying["id"])
     session.until("the thumb button to pick up", lambda: session.read("thumb()")["does"] == "pickUp", 3)
