@@ -224,6 +224,7 @@
   --hud-bottom: max(10px, calc(var(--safe-bottom) + 4px));
   /* where the trade request and the party invitation go: under the party's place of the HUD. The code sets it
      as that place moves (main.js, placeCards): part of the layout, not of a theme */
+  --bag-count-foot: 0px;   /* where the HUD's bag count ends while it shows, set by main.js (showBagCount) */
   --cards-top: calc(212px + var(--safe-top));
   /* how tall the character creation screen's preview is on a narrow phone, pinned at its top (part of the layout,
      not of a theme) */
@@ -820,7 +821,7 @@ button.danger:active { background: var(--danger-strong); }
 #bag-count img.hud-icon { width: 24px; height: 24px; margin: -3px 0; image-rendering: auto; }
 /* On a narrow screen the notices, in the middle of that row, go a row lower while the bag count shows. */
 @media (max-width: 699px) {
-  #game-screen.bag-count-shown #notices:not(:has(.notice.action)) { top: calc(116px + var(--safe-top)); }
+  #game-screen.bag-count-shown #notices:not(:has(.notice.action)) { top: max(calc(76px + var(--safe-top)), var(--bag-count-foot, 0px)); }
 }
 
 /* --- minimap: small, it shows the surroundings; tapped, it grows and shows the whole map --- */

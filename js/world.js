@@ -855,6 +855,9 @@ export class World {
   close() {
     this._stopWatching();
     this.offline = true;
+    // The notices held for a pick-up's yes go unsaid: their timers must not outlive the session.
+    for (const held of this._heldPickUps) clearTimeout(held.timer);
+    this._heldPickUps = [];
     this.party.drop();           // its timers (an invitation that waits) must not outlive the session
     this.connection.close();
   }
@@ -1908,9 +1911,11 @@ export class World {
    *  its floor item, still lying): its notice is held until the server's yes to that pick-up, or PICKUP_YES_WAIT.
    *  Returns whether it was held. */
   _holdPickUpNotice(item, amount, text) {
+    const now = performance.now();
     const asked = this.pickUpsAsked.find((one) => {
       const lying = this.floorItems.get(one.id);
-      return lying && lying.item === item && lying.amount === amount && !this._heldPickUps.some((held) => held.id === one.id);
+      // One asked longer ago than the server takes to answer will get no answer (as _pickUpRefused has it).
+      return now - one.at < PICKUP_ANSWER_WAIT && lying && lying.item === item && lying.amount === amount && !this._heldPickUps.some((held) => held.id === one.id);
     });
     if (!asked) return false;
     const held = { id: asked.id, amount, text, timer: 0 };

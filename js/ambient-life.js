@@ -51,7 +51,7 @@ export class AmbientLife {
   constructor() {
     this.map = null;
     this.entries = [];
-    this.critters = [];            // {kind: 'butterfly', x, y, homeX, homeY, vx, vy, age, phase, tone}
+    this.butterflies = [];            // {kind: 'butterfly', x, y, homeX, homeY, vx, vy, age, phase, tone}
     this.shown = 0;                // how many the last frame drew
     this.fresh = true;             // none made yet for this map: the first ones start anywhere in the view
   }
@@ -60,30 +60,30 @@ export class AmbientLife {
   setMap(map, entries) {
     this.map = map;
     this.entries = entries || [];
-    this.critters = [];
+    this.butterflies = [];
     this.fresh = true;
   }
 
   clear() {
-    this.critters.length = 0;
+    this.butterflies.length = 0;
     this.shown = 0;
     this.fresh = true;
   }
 
   /** Moves the life on by ms. view: {x, y, width, height} in map pixels. */
   update(ms, view) {
-    const critters = this.critters;
+    const all = this.butterflies;
     let wanted = 0;
     for (const entry of this.entries) wanted += entry.count;
     wanted = Math.min(LIFE_MOST, wanted);
-    // The first ones of a map start anywhere in the view; later ones may come in from an edge.
-    while (critters.length < wanted) critters.push(this._make(view, this.fresh));
-    if (critters.length > wanted) critters.length = wanted;
+    // The first ones of a map start anywhere in the view; later ones come in from an edge.
+    while (all.length < wanted) all.push(this._make(view, this.fresh));
+    if (all.length > wanted) all.length = wanted;
     this.fresh = false;
     const left = view.x - LIFE_MARGIN * 2, right = view.x + view.width + LIFE_MARGIN * 2;
     const top = view.y - LIFE_MARGIN * 2, bottom = view.y + view.height + LIFE_MARGIN * 2;
-    for (let i = 0; i < critters.length; i++) {
-      const c = critters[i];
+    for (let i = 0; i < all.length; i++) {
+      const c = all[i];
       c.age += ms;
       // A butterfly flutters round a spot that wanders slowly, and changes its mind now and then.
       c.homeX += c.vx * ms;
@@ -91,17 +91,18 @@ export class AmbientLife {
       if (Math.random() < ms / 2500) { c.vx = (Math.random() - 0.5) * 0.02; c.vy = (Math.random() - 0.5) * 0.012; }
       c.x = c.homeX + Math.sin(c.age / 410 + c.phase) * 10;
       c.y = c.homeY + Math.sin(c.age / 290 + c.phase * 2) * 5;
-      if (c.x < left || c.x > right || c.y < top || c.y > bottom) critters[i] = this._make(view, false);
+      if (c.x < left || c.x > right || c.y < top || c.y > bottom) all[i] = this._make(view, false);
     }
   }
 
+  /** A butterfly: anywhere in the view (the first ones of a map), else beside an edge of the view, so that it
+   *  seems to come in from outside and none appears in the middle of the screen. */
   _make(view, anywhere) {
     let x, y;
-    if (anywhere || Math.random() < 0.5) {
+    if (anywhere) {
       x = view.x + Math.random() * view.width;
       y = view.y + Math.random() * view.height;
     } else {
-      // Beside an edge of the view, so it seems to come in from outside.
       const side = Math.floor(Math.random() * 4);
       x = side === 0 ? view.x - 16 : side === 1 ? view.x + view.width + 16 : view.x + Math.random() * view.width;
       y = side === 2 ? view.y - 16 : side === 3 ? view.y + view.height + 16 : view.y + Math.random() * view.height;
@@ -114,8 +115,8 @@ export class AmbientLife {
    *  colors: {butterfly, butterflyOther, butterflyBody}. */
   draw(ctx, colors, calm) {
     this.shown = 0;
-    if (calm <= 0.02 || !this.critters.length) return;
-    for (const c of this.critters) {
+    if (calm <= 0.02 || !this.butterflies.length) return;
+    for (const c of this.butterflies) {
       // Wings that open and close quickly on both sides of a body a pixel wide, the upper pair larger than the
       // lower: five small rectangles.
       const open = 0.3 + 0.7 * Math.abs(Math.sin(c.age / 70 + c.phase));

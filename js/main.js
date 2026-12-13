@@ -3609,7 +3609,11 @@ function drawFloorItem(item) {
   const lively = livelyItemsOn();
   const now = lively ? performance.now() : 0;
   const arc = lively ? dropArc(item, now) : null;
+  // What this frame draws of the arc, for the test API: counted here, where it is drawn.
+  item.arcDrawn = arc;
   if (arc) {
+    if (!item.arcCounted) { item.arcCounted = true; livelyStats.arcs++; }
+    livelyStats.highest = Math.max(livelyStats.highest, arc.lift);
     // Its shadow stays on the ground while it hops.
     ctx.globalAlpha = 0.35 * (1 - arc.lift / (DROP_ARC_HEIGHT * 2));
     ctx.fillStyle = theme.barBackdrop;
@@ -7531,7 +7535,8 @@ let livelyHeld = (() => { try { return sessionStorage.getItem(HELD_LIVELY_KEY) =
 const ambientLife = new AmbientLife();
 let lifeWork = 0;                // ms the ambient life took in this frame
 let lifeCalm = 0;                // how much of the ambient life the last frame drew, 0 to 1 (none in the rain, at night)
-const livelyStats = { arcs: 0, sparkles: 0, flights: 0, highest: 0 };   // for the test API
+// For the test API; the arcs, the sparkles and the short flights are counted where a frame draws them.
+const livelyStats = { arcs: 0, sparkles: 0, flights: 0, highest: 0, shortFlightsDrawn: 0 };
 const itemFlights = [];          // the short flights to another player under way: {item, icon, x, y, being, start}
 let pickUpEffects = [];          // the parts of pick-up flights shown, for the test API (as shopEffects)
 let pickUpEffectCount = 0;
@@ -7567,7 +7572,7 @@ function updateAmbientLife(ms) {
 /** The ambient life over the map and its beings, under the weather and the night: none in the rain nor at night
  *  (the butterflies go as either eases in). */
 function drawAmbientLife() {
-  if (!ambientLife.critters.length) { ambientLife.shown = 0; return; }
+  if (!ambientLife.butterflies.length) { ambientLife.shown = 0; return; }
   const started = performance.now();
   lifeCalm = Math.max(0, 1 - weather.rain * 4) * Math.max(0, 1 - nightAmount * 2);
   ctx.save();
@@ -7583,13 +7588,11 @@ function dropArc(item, now) {
   if (!item.dropped) return null;
   const age = now - item.appearedAt;
   if (age >= DROP_ARC_MS) return null;
-  if (item.arcFrom === undefined) { item.arcFrom = (Math.random() - 0.5) * 12; livelyStats.arcs++; }
+  if (item.arcFrom === undefined) item.arcFrom = (Math.random() - 0.5) * 12;
   const f = Math.max(0, age) / DROP_ARC_MS;
   // A hop that ends at three quarters of the time, and a small second one.
   const hop = f < 0.75 ? Math.sin(Math.PI * f / 0.75) : 0.18 * Math.sin(Math.PI * (f - 0.75) / 0.25);
-  const arc = { dx: item.arcFrom * (1 - Math.min(1, f / 0.75)), lift: hop * DROP_ARC_HEIGHT };
-  livelyStats.highest = Math.max(livelyStats.highest, arc.lift);
-  return arc;
+  return { dx: item.arcFrom * (1 - Math.min(1, f / 0.75)), lift: hop * DROP_ARC_HEIGHT };
 }
 
 /** The item sparkle, over the item's icon now and then: a small four-pointed star that grows and goes. */
@@ -7600,7 +7603,7 @@ function drawItemSparkle(item, x, y, now) {
     item.sparkleStart = now;
     item.sparkleNext = now + SPARKLE_MS + 1800 + Math.random() * 2600;
     item.sparkleAt = [6 + Math.random() * 20, 6 + Math.random() * 16];
-    livelyStats.sparkles++;
+    item.sparkleCounted = false;
   }
   const f = (now - item.sparkleStart) / SPARKLE_MS;
   const r = 0.5 + Math.sin(Math.PI * f) * 2;
@@ -7610,6 +7613,7 @@ function drawItemSparkle(item, x, y, now) {
   ctx.fillRect(x + sx - r, y + sy - 0.5, r * 2, 1);
   ctx.fillRect(x + sx - 0.5, y + sy - r, 1, r * 2);
   ctx.globalAlpha = 1;
+  if (!item.sparkleCounted) { item.sparkleCounted = true; livelyStats.sparkles++; }   // counted once painted
 }
 
 /** Records a part of a pick-up flight for the test API. */
@@ -7621,7 +7625,7 @@ function pickUpEffect(kind, to, text, duration, being = null) {
 
 /** Shows the HUD's bag count beside the coins, as the shop writes it, and returns it; null where it has no place
  *  in sight: a window or a card covers that corner of the HUD, or the coins leave it no room before the minimap. */
-function showBagCount() {
+function showBagCount(floating = '') {
   const chip = $('bag-count'), coinsBox = $('coins');
   const was = chip.hidden;
   chip.hidden = false;
@@ -7638,12 +7642,46 @@ function showBagCount() {
   const box = chip.getBoundingClientRect(), minimap = $('minimap').getBoundingClientRect();
   const under = box.width ? document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) : null;
   const clear = under === canvas || (!!under && $('hud').contains(under));
-  const fits = box.right + BAG_COUNT_GAP <= (minimap.width && minimap.bottom > box.top ? minimap.left : window.innerWidth);
+  // Room for what floats beside it too, before the minimap or the screen's edge.
+  const fits = box.right + BAG_COUNT_GAP + floatWidth(floating) <= (minimap.width && minimap.bottom > box.top ? minimap.left : window.innerWidth);
   if (!box.width || !clear || !fits) { chip.hidden = was; return null; }
   chip.classList.add('shown');
-  $('game-screen').classList.add('bag-count-shown');
+  // The notices go under it meanwhile (style.css), wherever the theme's borders put its foot.
+  const screen = $('game-screen');
+  screen.style.setProperty('--bag-count-foot', `${Math.ceil(box.bottom - screen.getBoundingClientRect().top + BAG_COUNT_GAP)}px`);
+  screen.classList.add('bag-count-shown');
   clearTimeout(bagCountTimer);
   return chip;
+}
+
+/** How wide a text floats beside the bag count (CSS px), measured as it is written. */
+function floatWidth(text) {
+  if (!text) return 0;
+  const probe = document.createElement('span');
+  probe.className = 'shop-float pick-up-float';
+  probe.style.visibility = 'hidden';
+  probe.textContent = text;
+  $('pick-up-effects').append(probe);
+  const width = probe.offsetWidth;
+  probe.remove();
+  return width + BAG_COUNT_GAP;
+}
+
+/** What a screen reader is told of pick-up flights, one after another: the words their notices would have said. */
+const pickUpWords = [];
+let pickUpWordsTimer = 0;
+function sayPickUp(text) {
+  pickUpWords.push(text);
+  if (pickUpWordsTimer) return;
+  const next = () => {
+    const said = $('pick-up-said');
+    said.textContent = '';         // the same words twice in a row are said twice
+    if (!pickUpWords.length) { pickUpWordsTimer = 0; return; }
+    const words = pickUpWords.shift();
+    requestAnimationFrame(() => { said.textContent = words; });
+    pickUpWordsTimer = setTimeout(next, 900);
+  };
+  next();
 }
 
 /** The bag count goes a while after the last icon landed on it. */
@@ -7664,6 +7702,10 @@ function hideBagCount() {
   $('bag-count').hidden = true;
   $('pick-up-effects').replaceChildren();
   itemFlights.length = 0;
+  clearTimeout(pickUpWordsTimer);
+  pickUpWordsTimer = 0;
+  pickUpWords.length = 0;
+  $('pick-up-said').textContent = '';
 }
 
 /** The server granted the local player's pick-up of a floor item, which brought `amount` (text: what its notice
@@ -7671,7 +7713,7 @@ function hideBagCount() {
  *  lands, and how many came floats beside it. Returns whether it showed: without it the notice says it. */
 function onPickedUp(item, amount, text) {
   if (!livelyItemsOn() || !$('overlay').hidden) return false;
-  const chip = showBagCount();
+  const chip = showBagCount(`+${amount}`);
   if (!chip) return false;
   const layer = $('pick-up-effects');
   const dpr = window.devicePixelRatio || 1;
@@ -7703,9 +7745,7 @@ function onPickedUp(item, amount, text) {
   flight.onfinish = landed;
   flight.oncancel = () => flying.remove();
   // A screen reader is told what the notice would have said.
-  const said = $('pick-up-said');
-  said.textContent = '';           // the same words twice in a row are said twice
-  requestAnimationFrame(() => { said.textContent = text; });
+  sayPickUp(text);
   return true;
 }
 
@@ -7733,8 +7773,7 @@ function pickUpFloat(layer, chip, text) {
 /** Another player in sight picked a floor item up: its icon makes a short flight to that player. */
 function onPickedUpBy(item, being) {
   if (!livelyItemsOn()) return;
-  itemFlights.push({ icon: item.icon, x: item.x * TILE + TILE / 2, y: item.y * TILE + TILE / 2, being, start: performance.now() });
-  pickUpEffect('shortFlight', 'player', '', SHORT_FLIGHT_MS, being.id);
+  itemFlights.push({ icon: item.icon, x: item.x * TILE + TILE / 2, y: item.y * TILE + TILE / 2, being, start: performance.now(), drawn: false });
 }
 
 /** The short flights under way, drawn into the map: each icon goes to its player's middle in a low arc, smaller
@@ -7755,6 +7794,11 @@ function drawItemFlights(now) {
     } else {
       ctx.fillStyle = theme.floorItem;
       ctx.fillRect(x - 4 * scale, y - 4 * scale, 8 * scale, 8 * scale);
+    }
+    if (!f.drawn) {
+      f.drawn = true;
+      livelyStats.shortFlightsDrawn++;
+      pickUpEffect('shortFlight', 'player', '', SHORT_FLIGHT_MS, f.being.id);
     }
   }
   ctx.globalAlpha = 1;
@@ -9099,9 +9143,13 @@ function setUpStorage() {
 const NOTICE_MS = 2700;
 const NOTICE_ACTION_MS = 7000;
 const recentNotices = [];
+const noticeLog = [];            // for the test API: the last notices shown, {n, text}, n counted from the page's start
+let noticeCount = 0;
 
 function showNotice(text, action = null) {
   recentNotices.push({ text, time: performance.now() });
+  noticeLog.push({ n: ++noticeCount, text });
+  if (noticeLog.length > 60) noticeLog.shift();
   while (recentNotices.length > 8) recentNotices.shift();
   // Not in a dialog that waits behind the storage window: what is said there is about the storage.
   if (!$('dialog').hidden && $('storage').hidden) {
@@ -11013,7 +11061,7 @@ window.webClient = {
       experience: s.experience, statPoints: s.statPoints, sitting: me.sitting, moving: me.isMoving(),
       jobLevel: s.jobLevel, jobExperience: s.jobExperience, nextJobExperience: s.nextJobExperience,
       skillPoints: world.skills.points, attackRange: world.attackRange,
-      pendingAction: world.pendingAction ? world.pendingAction.type : null,
+      pendingAction: world.pendingAction ? world.pendingAction.type : null, pickUpsAsked: world.pickUpsAsked.length,
       attackingId: world.attacking ? world.target : null,
       statusEffects: testStatusEffects(me), pvpChannel: world.pvpChannels.get(me.id) || 0, equipmentGlows: testEquipmentGlows(me),
       weight: s.weight, maxWeight: s.maxWeight,
@@ -11418,22 +11466,23 @@ window.webClient = {
     return { shown, text: chip.textContent, box: box && { x: box.left, y: box.top, width: box.width, height: box.height } };
   },
   /** The lively floor items: whether the game file has them, the tab holds them, their setting, whether they show
-   *  now (on), how many drop arcs, sparkles and pick-up flights started since the page loaded, the highest a drop
-   *  arc lifted an item (map pixels), the short flights under way, and each floor item: {id, dropped (the server
-   *  said it was just dropped), arc: {dx, lift} while it hops or null}. */
+   *  now (on), how many drop arcs and sparkles the frames drew and pick-up flights started since the page loaded, the
+   *  highest a frame drew an item over its tile (map pixels), the short flights under way and those a frame drew
+   *  (shortFlightsDrawn), and each floor item: {id, dropped (the server said it was just dropped), arc: {dx, lift}
+   *  as the last frame drew it, or null once it lies}. */
   livelyItems: () => {
-    const on = livelyItemsOn(), now = performance.now();
+    const on = livelyItemsOn();
     return { configured: livelyItemsConfig, held: livelyHeld, setting: settings.get('livelyItems'), on, ...livelyStats,
       shortFlights: itemFlights.length,
-      items: world ? [...world.floorItems].map(([id, item]) => ({ id, dropped: !!item.dropped, arc: on ? dropArc(item, now) : null })) : [] };
+      items: world ? [...world.floorItems].map(([id, item]) => ({ id, dropped: !!item.dropped, arc: on && item.arcDrawn ? { ...item.arcDrawn } : null })) : [] };
   },
   /** The ambient life: whether the game file has any, the tab holds it, its setting, whether it shows now (on), the
-   *  entries of the map drawn ([{kind, count}]), the most a map shows, what is alive (critters: {kind, x, y} in
+   *  entries of the map drawn ([{kind, count}]), the most a map shows, the butterflies alive ({x, y} in
    *  map pixels), how many the last frame drew (shown) and how much of them (calm, 0 to 1: none in the rain nor at
    *  night), the view in map pixels and its mean cost per frame (ms). */
   ambientLife: () => ({ configured: !!ambientLifeConfig, held: livelyHeld, setting: settings.get('ambientLife'), on: ambientLifeOn(),
     entries: ambientLife.entries.map((e) => ({ ...e })), most: LIFE_MOST,
-    critters: ambientLife.critters.map((c) => ({ kind: c.kind, x: c.x, y: c.y })), shown: ambientLife.shown, calm: lifeCalm,
+    butterflies: ambientLife.butterflies.map((c) => ({ x: c.x, y: c.y })), shown: ambientLife.shown, calm: lifeCalm,
     view: { x: camera.x, y: camera.y, width: canvas.width / zoom, height: canvas.height / zoom },
     ms: frameCosts.length ? frameCosts.reduce((sum, f) => sum + f.life, 0) / frameCosts.length : 0 }),
   /** Holds the ambient life and the lively floor items for this tab (true: neither shows, as in a game without
@@ -11549,6 +11598,9 @@ window.webClient = {
   packetTimes: (name) => [...(world.connection.sentTimes[name] || [])],
   /** The texts of the notices on screen right now, oldest first. The button a notice may carry is the
    *  control noticeButton. */
+  /** The last notices shown (60 at most), oldest first, those gone from the screen too: {n, text}, n counted from
+   *  the page's start. */
+  noticeLog: () => noticeLog.map((n) => ({ ...n })),
   notices: () => [...$('notices').children].map((e) => (e.querySelector('span') || e).textContent),
   windows: () => ({
     login: !$('login-screen').hidden, characterCreation: !$('creation-screen').hidden,
