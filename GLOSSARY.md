@@ -299,11 +299,12 @@ The faint twinkle a floor item shows now and then while it lies, so it is not mi
 _Avoid_: glint, shine, glow (an equipment glow is another thing)
 
 **Pick-up flight**:
-What shows a pick-up the server granted. The local player's: the item's icon flies from where it lay to the bag
-button, which bumps as it lands, with how many came floating up beside it ("+3"); it takes the place of the
-notice of what came into the bag, which shows as ever where there is no flight (the game has no lively floor
-items, their setting is off, the bag button is not in sight). Another player's, in sight: the icon makes a short
-flight to that player, and nothing more. A pick-up refused keeps its notice.
+What shows a pick-up the server granted. The local player's: the item's icon flies from where it lay to the HUD's
+bag count, which shows for the pick-up beside the coins and bumps as the icon lands, with how many came floating
+beside it ("+3"); it takes the place of the notice of what came into the bag, which shows as ever where there is
+no flight (the game has no lively floor items, their setting is off, a window covers that corner of the HUD).
+Another player's, in sight: the icon makes a short flight to that player, and nothing more. A pick-up refused
+keeps its notice.
 _Avoid_: loot animation, fly-to-bag, collect effect, flight alone (that is the shop's)
 
 **Dead**:
@@ -1256,7 +1257,9 @@ _Avoid_: enable, activate, start
 **HUD**:
 What stays on screen over the map while playing: the local player's name and bars (HP, MP and experience),
 the coins under them, the minimap in the top right corner, the party list, the shortcut bar, the chat button and,
-in the touch HUD, the thumb button. What the me ring offers is not a button of the HUD.
+in the touch HUD, the thumb button. What the me ring offers is not a button of the HUD. The **bag count** (the
+bag's icon and how many slots are taken, as the shop writes it) shows beside the coins only for a pick-up flight,
+and takes no tap.
 _Avoid_: toolbar, top bar, dashboard
 
 **Pointer mode**:
