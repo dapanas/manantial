@@ -107,6 +107,12 @@ Without these a game built on the base data cannot be played whole.
   sky on a canvas of its own over the map's, so the browser's compositor lays it over the map instead of the
   page copying it into the map's canvas every frame.
 
+- **Lively floor items and ambient life, what is left.** Done (features.md, "Lively floor items and ambient
+  life"); still to come: trying them on real phones (the flight's pace, the bag count beside the coins on a
+  narrow phone, the butterflies' size); a drop arc that starts at the monster or the player the item came from
+  (the server does not say it: it would be guessed from who stands a tile away); more kinds of ambient life, each
+  measured before it is offered.
+
 ## 4. The repository itself
 
 - **A quest in the test world.** The smoke test only opens the quests window; a quest needs client data of the

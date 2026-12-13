@@ -51,7 +51,8 @@ How to read it:
 |---|---|---|---|---|---|
 | Picking up by click | If the item is 1 tile away it asks for it at once; if not, it walks to the first tile of the path from which it can reach it (it does not stand on top) and asks for it. | `localplayer.cpp` `pickUp`, `getPickUpDestination` | Done |  | `CMSG_ITEM_PICKUP`, `SMSG_PLAYER_INVENTORY_ADD` |
 | Picking up what is near | `Z`: takes the nearest item within `pickupRange` (1 tile by default, adjustable) around the character. One request every 100 ms at most. | `game.cpp` `handleItemPickUp`; `actorspritemanager.cpp` `findItem(x, y, maxDist)`; `playerhandler.cpp` `pickUp` | Done | `Z`, the thumb button (the nearest floor item within 12 tiles, or the target) and a floor item's action ring. | `CMSG_ITEM_PICKUP` |
-| Notices on pickup | Green text that rises over the character (one every 400 ms) and a line in the chat. Seven different failure reasons: it does not exist, it weighs too much, too far, bag full, stack full, it belongs to someone else. | `localplayer.cpp` `pickedUp`, `addMessageToQueue` | Partial | "+N name" and a notice of its own for each failure code; no rising text and no chat line. | `SMSG_PLAYER_INVENTORY_ADD` (field `pickup fail`) |
+| Notices on pickup | Green text that rises over the character (one every 400 ms) and a line in the chat. Seven different failure reasons: it does not exist, it weighs too much, too far, bag full, stack full, it belongs to someone else. | `localplayer.cpp` `pickedUp`, `addMessageToQueue` | Partial | "+N name" and a notice of its own for each failure code; no rising text and no chat line. Where the game has lively floor items, the pick-up flight (the icon flying to the HUD's bag count, "+N" beside it) in place of "+N name". | `SMSG_PLAYER_INVENTORY_ADD` (field `pickup fail`); `SMSG_BEING_ACTION` (action 1) |
+| Floor items that move | None: a floor item is its icon on its tile (`flooritem.cpp`); the pick-up action the server tells of is read and shows nothing. | `flooritem.cpp`; `beinghandler.cpp` (`SMSG_BEING_ACTION`) | — | Where the game file asks: the drop arc, the item sparkle, the pick-up flight, and another player's pick-up as a short flight of the icon to that player (features.md, "Lively floor items and ambient life"). | `SMSG_ITEM_DROPPED`, `SMSG_ITEM_VISIBLE`, `SMSG_BEING_ACTION` (action 1) |
 | Floor items | Icon of the item; the cursor changes and a bubble gives the name. | `flooritem.cpp`; `Viewport::updateCursorType` | Done | The icon; the hover card names it on a computer (the cursor does not change). | `SMSG_ITEM_VISIBLE`, `SMSG_ITEM_DROPPED`, `SMSG_ITEM_REMOVE` |
 
 ## Sitting and other actions
@@ -162,6 +163,7 @@ How to read it:
 | Ambient sound | None found apart from the music (unconfirmed). | `sound.cpp` | — | None found in the Mana client apart from the music (unconfirmed). | — |
 | Layers by mask | The server turns on or off layers marked with `Mask`. | `playerhandler.cpp` (`SMSG_MAP_MASK`); `map.cpp` `setMask` | Done |  | `SMSG_MAP_MASK` |
 | Night, lights and weather | None: a map's ambient layers may show rain or darkness (by mask), nothing follows a clock. | — | — | The night by the game clock in the game's time zone, map lights (a tile property or objects of the type `light`) and light items; rain, heavy rain and fog by bits of the map's mask the game file names (features.md, "Night, lights and weather"). | `SMSG_MAP_MASK` |
+| Ambient life | None of its own: a map may place effects (`PARTICLE_EFFECT` objects). | — | — | Where the game file asks: butterflies near the view of the maps it names, drawn by the client alone (features.md, "Lively floor items and ambient life"). | — |
 | Map change | Clears beings and particles, loads the new map, changes the music and notifies the server. | `playerhandler.cpp` (`SMSG_PLAYER_WARP`); `game.cpp` `changeMap` | Done |  | `SMSG_PLAYER_WARP`, `CMSG_MAP_LOADED` |
 
 ## Login
@@ -209,6 +211,9 @@ How to read it:
 - **What an NPC gives, inside the dialog.** What an NPC hands over is listed in the same window where it speaks.
 - **Night, lights and weather.** The map darkens by the game's clock, lamps, windows, fires and lanterns light it,
   and rain and fog follow a server script through the map's mask; the Mana client has none of it.
+- **Lively floor items and ambient life.** Where a game asks for them: an item just dropped hops to its tile,
+  floor items twinkle, a pick-up flies the icon to the HUD's bag count instead of a line of text, and butterflies
+  flutter over the maps the game names; the Mana client has none of it.
 - **Minimap without prepared art.** It draws it from the map itself; the Mana client needs an image per map.
 - **The whole party on the minimap.** Also the members out of sight, from the places the server sends and the
   Mana client reads and draws nowhere.

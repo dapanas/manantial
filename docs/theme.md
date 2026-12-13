@@ -208,6 +208,10 @@ step measures them); a theme that changes the surface should look at these too.
 | `--rain` | The rain's streaks and splashes | `rgb(214 226 242 / 0.6)` |
 | `--rain-shade` | The darker light of heavy rain, at this opacity (rain: half of it) | `rgb(16 26 44 / 0.18)` |
 | `--fog` | The fog's banks | `#e2e8ee` |
+| `--item-sparkle` | The item sparkle: the twinkle over a floor item, where the game has lively floor items | `#fffbe3` |
+| `--butterfly` | A butterfly's wings, where the game has ambient life | `#f6f1c9` |
+| `--butterfly-other` | The wings of the butterflies of the other color (about half of them) | `#f0a55c` |
+| `--butterfly-body` | A butterfly's body | `#3a3026` |
 | `--being-placeholder` | A being whose sprite has not loaded | `#4d7fd1` |
 | `--being-placeholder-monster` | A monster whose sprite has not loaded | `#c25a4a` |
 | `--minimap-npc` | An NPC on the minimap | `#ffd34d` |

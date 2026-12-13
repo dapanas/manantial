@@ -786,6 +786,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   mouse moves again. A phone has no resting pointer, so it has no hover card: the player menu says the
   same level and party under the player's name, a monster's name shows while it is the target and an NPC's
   always, and a floor item is named by the notice of its pick-up ("+1 name") or of the server's refusal (below).
+  Where the game has lively floor items, the pick-up flight shows the item's icon instead of that notice (see
+  [Lively floor items and ambient life](#lively-floor-items-and-ambient-life)).
 - HP, level and coins in view; notices.
 - What the server refuses, each reason in its own words, as notices: a floor item that could not be picked up
   says whether it is gone, too heavy, the bag is full, the stack would be too big or it is still another player's
@@ -1864,6 +1866,58 @@ file asks for them (`dayNight` and `weather`, see [the game file](game-file.md))
   fog, and in that Chromium the whole frame stayed within its noise (10 to 13 ms against 1 ms by day and clear:
   each layer's painting over the whole screen is what costs there, as for an ambient layer, since it paints
   without a GPU; a phone's GPU draws each as one picture). Not yet measured on a phone.
+
+## Lively floor items and ambient life
+
+Two things a game may switch on in its game file for the look only (`livelyItems` and `ambientLife`, see
+[the game file](game-file.md)); without them a game has neither, nor their settings. The client draws them alone:
+nothing of them reaches the server, nothing can be targeted, and none takes a tap (they are drawn into the map's
+canvas, or in a layer that takes none). Each has a setting, shown only where the game has it, which follows the
+device's "reduce motion" until the person chooses: off on a device that asks for it, on elsewhere.
+
+- **The drop arc.** A floor item the server says was just dropped (`SMSG_ITEM_DROPPED`: a monster's, a player's)
+  hops to its tile: it starts a few pixels to one side, rises 10 pixels of the art over its shadow and lies after
+  380 ms, with a small second hop. One that lay there already as the local player came near
+  (`SMSG_ITEM_VISIBLE`) does not. The server does not say where an item came from (it lands on a free tile at
+  most one away from the monster or the player, `map.cpp`, `map_addflooritem`), so the hop is on the item's own
+  tile. What a tap or a click takes for the item is its tile, as before.
+- **The item sparkle.** A floor item that lies twinkles now and then (a small four-pointed star in the theme's
+  `--item-sparkle`, about half a second, every two to five seconds, each item at its own times), so it is not
+  missed in the grass.
+- **The pick-up flight.** When the server grants the local player's pick-up, the item's icon flies from where it
+  lay to the HUD's **bag count**, in an arc, in a little over half a second; the bag count shows beside the coins
+  for it (the bag's icon and how many slots are taken, as the shop writes it: "12/100"), bumps as the icon lands,
+  and how many came floats up beside it ("+3"); it goes a second and a half after the last icon landed. That
+  takes the place of the notice "+3 name"; a screen reader is told the notice's words. On a narrow screen the
+  notices go a row lower while the bag count shows, so neither covers the other. The notice shows as ever where
+  there is no flight: the setting is off, the game has no lively floor items, or the bag count has no place in
+  sight (a window covers that corner of the HUD, or the coins leave it no room before the minimap). What comes
+  without a pick-up (a script's gift, a monster's drop given straight to the player) keeps its notice, and so
+  does every refusal.
+- **How the client knows a pick-up was granted.** The server tells what the pick-up brought
+  (`SMSG_PLAYER_INVENTORY_ADD`, from `pc_additem`) just before its yes to the pick-up (`SMSG_BEING_ACTION` with
+  the action 1, from `clif_takeitem`), and only then takes the item off the floor (`pc.cpp`, `pc_takeitem`). So
+  the notice of what came into the bag is held when it is what a pick-up asked for and not answered yet would
+  bring (the same item and amount as its floor item, still lying): the yes turns it into the flight, and without
+  a yes within 400 ms the notice shows after all.
+- **Another player's pick-up.** The server tells everyone in sight of a pick-up (`clif_takeitem` goes to the
+  area): the item's icon makes a short flight (300 ms) to that player, growing smaller, and nothing more: no
+  notice, no bag count.
+- **Ambient life: butterflies.** `ambientLife` names, per map (or `*` for every outdoor map without an entry of
+  its own), how many butterflies flutter near the view: each wanders slowly round a spot, wings beating, in one
+  of two colors (`--butterfly`, `--butterfly-other`, with `--butterfly-body`), a few pixels of the art. They are
+  in the map's coordinates (they stay where they are while the camera moves) and only near the view: one that
+  strays from it comes back at an edge, and nothing is kept for the rest of the map. Twelve at most on a map,
+  whatever the game file asks for. None in the rain (they go as it eases in) nor at night, and none on an indoor
+  map unless the game file names that map. They are drawn over the map, its beings and its ambient layers, under
+  the weather and the night.
+- **Cost.** The butterflies are five small rectangles each, their update a few sums. Measured in the smoke
+  test's headless Chromium on a Raspberry Pi 5 at a phone's size (1170 x 2532 real pixels) on the large test map
+  (880 x 810 tiles), medians of five turns of 1.5 s each, taken in turn: without them 9.5 ms of the page's own
+  work a frame at 51 frames a second; with twelve, 9.5 ms at 51, the ambient life's own part 0.05 ms a frame.
+  The smoke test fails over 0.3 ms. The lively floor items cost a drawing of the icon they already had, plus two
+  rectangles while one sparkles; the pick-up flight is three animations of the browser's own. Not yet measured
+  on a phone.
 
 ## Keys
 
