@@ -12213,7 +12213,30 @@ def equipment_fits(session, what):
     for control in ("closeEquipment", "equipmentOutfits"):
         if not session.read("controlOnTop(%s)" % json.dumps(control)):
             raise Failure("%s: the equipment window's %s is not on top" % (what, control))
+    figure_fits(session, what, preview, window)
     labels_fit(session, what)
+
+
+def figure_fits(session, what, preview, window):
+    """The local player in the equipment window: whole (nothing painted on the canvas's edges), sharp (a whole
+    number of the screen's pixels per map pixel), inside the window, and as large as its room allows: one more
+    screen pixel per map pixel would not fit. Returns the CSS px a map pixel takes."""
+    figure = equipment_of(session)["preview"]
+    if "scale" not in figure:
+        raise Failure("%s: the test API's equipment() does not say how large the local player is drawn" % what)
+    if figure["clipped"]:
+        raise Failure("%s: the local player's drawing is cut at the edges of its place in the equipment window" % what)
+    if preview["x"] < window["x"] - 0.5 or preview["x"] + preview["width"] > window["x"] + window["width"] + 0.5 \
+            or preview["y"] < window["y"] - 0.5 or preview["y"] + preview["height"] > window["y"] + window["height"] + 0.5:
+        raise Failure("%s: the local player's drawing %r sticks out of the equipment window %r" % (what, preview, window))
+    scale, room, drawn = figure["scale"], figure["room"], figure["box"]
+    if scale < 1 or scale != int(scale) or figure["smoothed"]:
+        raise Failure("%s: the local player is drawn at %r screen pixels per map pixel%s" % (
+            what, scale, ", smoothed" if figure["smoothed"] else ""))
+    if (scale + 1) * drawn["width"] <= room["width"] and (scale + 1) * drawn["height"] <= room["height"]:
+        raise Failure("%s: the local player (%r map pixels) is drawn at %d screen pixels each in a room of %r, where %d "
+                      "would fit" % (what, drawn, scale, room, scale + 1))
+    return scale / session.js("devicePixelRatio")
 
 
 def labels_fit(session, what):
@@ -12547,6 +12570,39 @@ def step_equipment_window(session, args):
         session.read("stretchWindows(null)")
         session.js("window.webClient.setItemText(%d, null)" % items["oneHanded"])
     results.append("fits a phone, sideways and a computer with long names and a tall window")
+
+    # The local player's drawing: large, and whole under a tall hat with a weapon in its hand (the hat fed as a
+    # change of look, and so the dagger).
+    close_equipment(session)
+    me, looked = session.read("player()")["id"], session.read("player()")["shown"]
+    weapon_look = lambda weapon, shield: feed(session, "SMSG_BEING_CHANGE_LOOKS2", {
+        "block id": me, "look type": 2, "weapon or name id or value": weapon, "shield": shield})
+    weapon_look(items["oneHanded"], 0)
+    sizes = []
+    try:
+        for hat in (0,) + TALL_HATS[:2]:
+            if not show_hat(session, hat):
+                continue
+            open_equipment(session)
+
+            def drawn_large(what):
+                session.frames(3)
+                window, preview = session.read("controlBox('equipmentWindow')"), session.read("controlBox('equipmentPreview')")
+                each = figure_fits(session, "%s, the hat %d shown" % (what, hat), preview, window)
+                if not hat and each < 2:
+                    raise Failure("%s: bare-headed, a map pixel of the local player takes %.2f CSS px in the equipment "
+                                  "window, under 2" % (what, each))
+                sizes.append("%s %s: %.2g CSS px per map pixel" % (what, "with the hat %d" % hat if hat else "bare-headed", each))
+            three_screens(session, args, drawn_large, "equipment-figure-hat-%d" % hat)
+            close_equipment(session)
+    finally:
+        show_hat(session, looked.get("hat") or 0)
+        weapon_look(looked.get("weapon") or 0, looked.get("shield") or 0)
+        close_equipment(session)
+    if len(sizes) < 6:
+        raise Failure("no tall hat of the client data (%r) showed on the local player" % (TALL_HATS,))
+    results.append("the local player whole and as large as its room allows: " + "; ".join(sizes))
+    open_equipment(session)
 
     # A computer: F4, the bag beside it, dragging.
     close_equipment(session)
@@ -18318,6 +18374,32 @@ def quiet_spot(session, reach=4):
     return None
 
 
+TALL_HATS = (627, 4033, 1214)       # the base data's Top Hat, Chef Hat and Bunny Ears: tall over the head
+
+
+def show_hat(session, hat):
+    """Has the local player show a hat (0: none; the one it wears, to put it back), fed as the server tells a change
+    of look. Returns whether it shows (the client data may lack the item)."""
+    me = session.read("player()")["id"]
+    feed(session, "SMSG_BEING_CHANGE_LOOKS2", {"block id": me, "look type": 4, "weapon or name id or value": hat, "shield": 0})
+    try:
+        session.until("the hat %d on the local player" % hat, lambda: (lambda p: (p["shown"].get("hat") or 0) == hat
+                      and bool(p["pieces"].get("hat")) == bool(hat))(session.read("player()")), 5)
+    except Failure:
+        if not hat:
+            raise
+        return False
+    return True
+
+
+def face_with_hat(session, hat):
+    """The thumb button's face with that hat shown (0: none): thumb()'s face, or None where the hat does not show."""
+    if not show_hat(session, hat):
+        return None
+    session.until("the face drawn anew", lambda: (session.read("thumb()").get("face") or {}).get("hat") == hat, 4)
+    return session.read("thumb()")["face"]
+
+
 def step_thumb_button(session, args):
     """The thumb button does the most likely thing, and shows it: with nothing around, it opens the me ring (and
     shows the local player's face, drawn from its sprites); while
@@ -18568,6 +18650,32 @@ def step_clean_hud(session, args):
             if thumb["icon"] != "face" or thumb.get("faceFacing") != "down":
                 raise Failure("facing %s, the thumb button shows %r facing %r" % (key[5:].lower(), thumb["icon"], thumb.get("faceFacing")))
         result.append("the face looking at the camera whichever way the player faced")
+        # The face is framed on the head: whole with its hair, and under a tall hat (fed as a change of look) the
+        # head still shows from its crown to its chin, the hat whole where the picture has room for it.
+        framed = []
+        worn_hat = session.read("player()")["shown"].get("hat") or 0
+        for hat in (0,) + TALL_HATS:
+            face = face_with_hat(session, hat)
+            if face is None:
+                continue
+            what = "with the hat %d" % hat if hat else "bare-headed"
+            if face["from"] > face["crown"] or face["to"] < face["chin"]:
+                raise Failure("%s the face shows the rows %d to %d of the local player, not its head (%d to %d)" % (
+                    what, face["from"], face["to"], face["crown"], face["chin"]))
+            if face["from"] > face["top"] and face["to"] > face["chin"]:
+                raise Failure("%s the face cuts what is over the head (from row %d, the drawing from %d) with room "
+                              "left under the chin (%d, shown to %d)" % (what, face["from"], face["top"], face["chin"], face["to"]))
+            if face["from"] < face["top"] - 4:
+                raise Failure("%s the face starts %d rows over the drawing" % (what, face["top"] - face["from"]))
+            framed.append("%s rows %d to %d (head %d to %d, drawing from %d)" % (
+                what, face["from"], face["to"], face["crown"], face["chin"], face["top"]))
+            if args.screenshots:
+                args.screenshots.mkdir(parents=True, exist_ok=True)
+                session.screenshot(args.screenshots / ("face-hat-%d.png" % hat))
+        show_hat(session, worn_hat)
+        if len(framed) < 2:
+            raise Failure("no tall hat of the client data (%r) showed on the local player" % (TALL_HATS,))
+        result.append("the face framed on the head: " + "; ".join(framed))
 
         # A party and an announcement at once on a narrow phone: the announcement keeps clear of the party list.
         me = session.read("player()")
@@ -25172,9 +25280,9 @@ def pick_up_near(session, lying, keyboard=False):
 
 def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
     """Drops one of an item and picks it up again for real, and checks its pick-up flight on the screen as it is:
-    the icon starts where the item lay and ends on the middle of the HUD's bag count, nothing over it; the bag count
+    the icon starts where the item lay and ends on the middle of the HUD's carried count, nothing over it; the carried count
     shows beside the coins, inside the screen and clear of the minimap, and bumps; "+1" floats beside it; nothing of
-    it takes a tap; no notice says the item again; the bag count goes afterwards. Returns what it saw, in words."""
+    it takes a tap; no notice says the item again; the carried count goes afterwards. Returns what it saw, in words."""
     carried = lambda: sum(e["amount"] for e in session.read("inventory()") if e["item"] == item["item"])
     had = carried()
     lying = drop_one(session, item["item"])
@@ -25192,9 +25300,9 @@ def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
         session.screenshot(args.screenshots / ("pick-up-flight-%s.png" % shot))
     start = [p for p in session.read("pickUpLayer(0)") if p["piece"] == "item"]
     ends = [p for p in session.read("pickUpLayer(1)") if p["piece"] == "item"]
-    count = session.read("bagCount()")
+    count = session.read("carriedCount()")
     if not count["shown"] or not count["box"]:
-        raise Failure("%s: the bag count does not show during the pick-up flight: %r" % (what, count))
+        raise Failure("%s: the carried count does not show during the pick-up flight: %r" % (what, count))
     landed(session, ends, count["box"], "%s: the pick-up flight" % what)
     # The camera may still follow the step the player took towards the item: within a tile and a half of it.
     lay = tile_middle(session, lying["x"], lying["y"])
@@ -25205,16 +25313,22 @@ def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
     box, coins, minimap = count["box"], session.read("controlBox('coins')"), session.read("controlBox('minimap')")
     width = session.js("innerWidth")
     if box["x"] < coins["x"] + coins["width"] or abs(box["y"] - coins["y"]) > 3 or abs(box["height"] - coins["height"]) > 3:
-        raise Failure("%s: the bag count %r is not beside the coins %r" % (what, box, coins))
+        raise Failure("%s: the carried count %r is not beside the coins %r" % (what, box, coins))
     if box["x"] + box["width"] > min(width, minimap["x"]) or box["x"] < 0:
-        raise Failure("%s: the bag count %r leaves the screen or reaches the minimap %r" % (what, box, minimap))
-    # A notice on screen meanwhile (the drop's own) is clear of the bag count.
+        raise Failure("%s: the carried count %r leaves the screen or reaches the minimap %r" % (what, box, minimap))
+    # A notice on screen meanwhile (the drop's own) is clear of the carried count.
     shown = [session.read("controlBox('notice:%d')" % i) for i in range(len(session.read("notices()")))]
     over = [b for b in shown if b and boxes_meet(b, box)]
     if over:
-        raise Failure("%s: a notice %r is over the bag count %r" % (what, over, box))
-    if not re.fullmatch(r"\d+/\d+", count["text"]):
-        raise Failure("%s: the bag count says %r, not how many slots are taken as the shop writes it" % (what, count["text"]))
+        raise Failure("%s: a notice %r is over the carried count %r" % (what, over, box))
+    # It says the item and how many of it are carried, not the slots taken: as the icon flies, how many there
+    # were; once it landed, how many there are.
+    if count.get("item") != item["item"] or not count.get("icon"):
+        raise Failure("%s: the carried count is of the item %r (icon: %r), not of the %d picked up" % (
+            what, count.get("item"), count.get("icon"), item["item"]))
+    if not re.fullmatch(r"(.+ )?×\d+", count["text"]) or (count["named"] and not count["text"].startswith(item["name"] + " ")):
+        raise Failure("%s: the carried count says %r, not the item's name (where it has room) and how many of it "
+                      "are carried" % (what, count["text"]))
     floats = pick_up_pieces(session, "float")
     if shot and args.screenshots:
         session.screenshot(args.screenshots / ("pick-up-float-%s.png" % shot))
@@ -25222,7 +25336,7 @@ def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
         if not f["onTop"]:
             raise Failure("%s: what came floats at (%.0f, %.0f) under something" % (what, f["x"], f["y"]))
         if f["x"] < box["x"] + box["width"] or f["x"] + f["width"] / 2 > width:
-            raise Failure("%s: what came floats at %.0f (%.0f wide), not beside the bag count %r inside the screen" % (
+            raise Failure("%s: what came floats at %.0f (%.0f wide), not beside the carried count %r inside the screen" % (
                 what, f["x"], f["width"], box))
     session.until("the item back in the bag", lambda: carried() == had, 5)
     session.wait(1.0)
@@ -25232,21 +25346,30 @@ def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
         raise Failure("%s: the pick-up showed %r, not a flight, a bump and a float" % (what, kinds))
     said = next(e["text"] for e in effects if e["kind"] == "float")
     if said != "+1":
-        raise Failure("%s: %r floated beside the bag count, not +1" % (what, said))
+        raise Failure("%s: %r floated beside the carried count, not +1" % (what, said))
+    counted = [next(e["text"] for e in effects if e["kind"] == kind) for kind in ("flight", "bump")]
+    if counted != ["×%d" % (had - 1), "×%d" % had]:
+        raise Failure("%s: the carried count said %r as the icon flew and as it landed, not ×%d and ×%d (the item "
+                      "carried before and now)" % (what, counted, had - 1, had))
+    landed_count = session.read("carriedCount()")
+    if landed_count["amount"] != had or not landed_count["text"].endswith("×%d" % had):
+        raise Failure("%s: after the icon landed the carried count says %r (%r), not ×%d" % (
+            what, landed_count["text"], landed_count["amount"], had))
     if any(e["blocks"] for e in effects):
         raise Failure("%s: the layer of the pick-up flight takes taps" % what)
     again = [n for n in notices_since(session, mark) if item["name"] in n]
     if again:
         raise Failure("%s: the pick-up also said %r in a notice" % (what, again))
-    session.until("the bag count to go after the pick-up", lambda: not session.read("bagCount()")["shown"], 5)
-    return "%s the icon flew from the tile to the bag count (%s, beside the coins), +1 floated beside it, no notice" % (
-        what, count["text"])
+    session.until("the carried count to go after the pick-up", lambda: not session.read("carriedCount()")["shown"], 5)
+    return "%s the icon flew from the tile to the carried count (%r, then ×%d, beside the coins), +1 floated beside it, no notice" % (
+        what, count["text"], had)
 
 
 def step_lively_items(session, args):
     """The lively floor items a game file switches on (livelyItems): an item the server says was just dropped
     makes its drop arc, one that lay there already none; a floor item sparkles now and then; a pick-up the server
-    granted flies the icon to the HUD's bag count, with "+1" beside it and no notice, on a phone, a phone held
+    granted flies the icon to the HUD's carried count (the item and how many of it are carried: as many as before
+    while the icon flies, as many as now once it lands), with "+1" beside it and no notice, on a phone, a phone held
     sideways and a computer, also with long figures; an item that comes without a pick-up, a pick-up refused and
     one whose yes never comes keep their notice; with the setting off or under reduced motion all is as before.
     The drops and pick-ups are real; the item that lay there, the gift and the refusal are fed as packets."""
@@ -25301,7 +25424,7 @@ def step_lively_items(session, args):
             session.desktop(True)
             session.frames(5)
             said.append(flown_pick_up(session, args, item, "on a computer", keyboard=True, shot="computer"))
-            # With the bag window open a pick-up is said once: by its flight where the bag count is in sight, by
+            # With the bag window open a pick-up is said once: by its flight where the carried count is in sight, by
             # its notice where the window covers that corner.
             held = sum(e["amount"] for e in session.read("inventory()") if e["item"] == item["item"])
             select_in_bag(session, item["item"])
@@ -25325,15 +25448,15 @@ def step_lively_items(session, args):
             session.desktop(False)
             session.frames(5)
         # What comes without a pick-up keeps its notice; so does a pick-up refused.
-        session.until("the bag count to go", lambda: not session.read("bagCount()")["shown"], 5)
+        session.until("the carried count to go", lambda: not session.read("carriedCount()")["shown"], 5)
         gift = feed_for_notice(session, "the notice of an item given", "SMSG_PLAYER_INVENTORY_ADD",
                                {"ioff2": 97, "name id": item["item"], "amount": 2})
         feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": 97, "amount": 2})
         if gift != "+2 %s" % item["name"]:
             raise Failure("an item given without a pick-up said %r" % gift)
         refused = feed_for_notice(session, "the notice of a pick-up refused", "SMSG_PLAYER_INVENTORY_ADD", {"pickup fail": 4})
-        if session.read("bagCount()")["shown"]:
-            raise Failure("the bag count shows for a gift or a refusal")
+        if session.read("carriedCount()")["shown"]:
+            raise Failure("the carried count shows for a gift or a refusal")
         # A gift of the same item that comes while a pick-up of it waits for its answer: two things came, and two
         # are said, one by the flight and one by its notice.
         flights = lively_of(session)["flights"]
@@ -25345,7 +25468,20 @@ def step_lively_items(session, args):
         flew = lively_of(session)["flights"] - flights
         if (flew, told) != (1, 1):
             raise Failure("a gift and a pick-up of the same item at once showed %d flights and %d notices, not one of each" % (flew, told))
-        session.until("the bag count to go", lambda: not session.read("bagCount()")["shown"], 5)
+        session.until("the carried count to go", lambda: not session.read("carriedCount()")["shown"], 5)
+        # Another item, one that does not stack and is not carried: the count is of that item, 1.
+        other = next((i for i in (521, 1200, 1199) if not any(e["item"] == i for e in session.read("inventory()"))), None)
+        if other is None:
+            raise Failure("the character carries every item the step would feed as another one")
+        before = max([e["n"] for e in session.read("pickUpEffects()")] or [0])
+        fed_pick_up(session, {"item": other}, 1, FAKE_ITEM + 4)
+        bump = session.until("the fed pick-up of another item to land", lambda: next(
+            (e for e in session.read("pickUpEffects()") if e["n"] > before and e["kind"] == "bump"), None), 4)
+        if bump["text"] != "×1" or bump.get("item") != other:
+            raise Failure("a pick-up of an item not carried landed on a carried count of %r (item %r), not ×1 of %d" % (
+                bump["text"], bump.get("item"), other))
+        said.append("an item not carried before counts ×1")
+        session.until("the carried count to go", lambda: not session.read("carriedCount()")["shown"], 5)
         # On a narrow phone, 30000 at once: what floats has its place before the minimap, or the notice says it.
         try:
             session.cdp.call("Emulation.setDeviceMetricsOverride", **dict(PHONE, width=320, height=568))
@@ -25369,7 +25505,7 @@ def step_lively_items(session, args):
             if flew + told != 1:
                 raise Failure("on a narrow phone a pick-up of 30000 showed %d flights and %d notices" % (flew, told))
             narrow = "on a phone 320 wide +30000 is said once (%s)" % ("its flight, inside the screen" if flew else "its notice")
-            session.until("the bag count to go", lambda: not session.read("bagCount()")["shown"], 5)
+            session.until("the carried count to go", lambda: not session.read("carriedCount()")["shown"], 5)
         finally:
             session.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
             session.until("the phone's screen again", lambda: session.js("innerWidth") == PHONE["width"], 3)
@@ -25419,7 +25555,7 @@ def step_lively_items(session, args):
                     "pick-up with the setting off; off under reduced motion until chosen" % (gift, refused))
     finally:
         session.js("window.webClient.loseMapPackets()")
-        for block in (FAKE_ITEM, FAKE_ITEM + 1, FAKE_ITEM + 2, FAKE_ITEM + 3):
+        for block in (FAKE_ITEM, FAKE_ITEM + 1, FAKE_ITEM + 2, FAKE_ITEM + 3, FAKE_ITEM + 4):
             feed(session, "SMSG_ITEM_REMOVE", {"block id": block})
         reduced_motion(session, False)
         hold_lively(session, True)
@@ -25431,7 +25567,7 @@ def step_lively_items(session, args):
 def step_pick_up_seen(session, args):
     """Another player's pick-up, for real: the first player drops an item (the second sees its drop arc), the
     second picks it up: the second sees its own pick-up flight, the first the item's short flight to the second
-    player, with no notice and no bag count; then the other way round, which gives the item back."""
+    player, with no notice and no carried count; then the other way round, which gives the item back."""
     other = second_player(args)
     if session.js("typeof window.webClient.livelyItems !== 'function'"):
         raise Failure("the test API has no livelyItems(): the drop arc, the item sparkle and the pick-up flight")
@@ -25469,8 +25605,8 @@ def step_pick_up_seen(session, args):
             seen = [e for e in giver.read("pickUpEffects()") if e["n"] > seen_before]
             if [(e["kind"], e["to"], e["being"]) for e in seen] != [("shortFlight", "player", taker_id)]:
                 raise Failure("%s saw %r of %s's pick-up, not one short flight to that player" % (giver_name, seen, taker_name))
-            if giver.read("bagCount()")["shown"] or giver.read("pickUpLayer('now')"):
-                raise Failure("%s's pick-up shows the bag count or a flight to it on %s's screen" % (taker_name, giver_name))
+            if giver.read("carriedCount()")["shown"] or giver.read("pickUpLayer('now')"):
+                raise Failure("%s's pick-up shows the carried count or a flight to it on %s's screen" % (taker_name, giver_name))
             if lively_of(giver)["shortFlightsDrawn"] != drawn + 1:
                 raise Failure("%s's screen drew %d short flights of %s's pick-up, not one" % (
                     giver_name, lively_of(giver)["shortFlightsDrawn"] - drawn, taker_name))
@@ -25479,7 +25615,7 @@ def step_pick_up_seen(session, args):
                 raise Failure("%s's pick-up said %r to %s" % (taker_name, again, giver_name))
             said.append("%s dropped, %s saw the drop arc and picked up with its own flight, %s saw the short flight to %s" % (
                 giver_name, taker_name, giver_name, taker_name))
-            taker.until("the bag count to go", lambda: not taker.read("bagCount()")["shown"], 5)
+            taker.until("the carried count to go", lambda: not taker.read("carriedCount()")["shown"], 5)
     finally:
         for each in (session, other):
             hold_lively(each, True)
