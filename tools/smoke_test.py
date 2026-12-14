@@ -25276,7 +25276,16 @@ def pick_up_near(session, lying, keyboard=False):
     """Picks up the floor item lying next to the player: the thumb button on a touch screen; on a computer a click
     on it (Z takes the nearest one, which may be a monster's loot lying nearer)."""
     if keyboard:
-        session.click(tile_middle(session, lying["x"], lying["y"]))
+        # A click on something of the map goes to a being before a floor item: where the server dropped the item on
+        # a tile a being stands over (an NPC a tile or two under it), the click would talk to it, so Z takes the
+        # item when it is the nearest one.
+        me = session.read("player()")
+        away = lambda f: max(abs(f["x"] - me["x"]), abs(f["y"] - me["y"]))
+        covered = any(not b["dead"] and abs(b["x"] - lying["x"]) <= 1 and 0 <= b["y"] - lying["y"] <= 3 for b in session.read("beings()"))
+        if covered and all(away(f) >= away(lying) for f in session.read("floorItems()") if f["id"] != lying["id"]):
+            press_key(session, "z")
+        else:
+            session.click(tile_middle(session, lying["x"], lying["y"]))
         return
     session.js("window.webClient.pickTouchTarget(%d)" % lying["id"])
     session.until("the thumb button to pick up", lambda: session.read("thumb()")["does"] == "pickUp", 3)
@@ -26555,19 +26564,24 @@ def step_combat_items_placement(session, args):
         close_combat_items(session)
         result.append("with reduced motion the button and the strip show and go at once")
 
-        # The game's own icon.
-        if state["button"]["icon"] != ("game" if (json.loads(fetch(session.url, "game.json") or b"{}").get("hud", {}).get("icons") or {}).get("combatItems") else "client"):
-            raise Failure("the combat items button shows the %s icon" % state["button"]["icon"])
-        given = next(iter((json.loads(fetch(session.url, "game.json") or b"{}").get("hud", {}).get("icons") or {}).values()), None)
+        # The game's own icon: the one its game file gives for the button, else the client's; another picture of the
+        # game's given in its place shows, and taken back leaves the first again.
+        icons = json.loads(fetch(session.url, "game.json") or b"{}").get("hud", {}).get("icons") or {}
+        own = "game" if icons.get("combatItems") else "client"
+        if state["button"]["icon"] != own or (own == "game" and not (state["button"]["iconAddress"] or "").endswith(
+                "/game/" + icons["combatItems"])):
+            raise Failure("the combat items button shows the %s icon %r, and the game file gives %r" % (
+                state["button"]["icon"], state["button"]["iconAddress"], icons.get("combatItems")))
+        given = next((path for name, path in icons.items() if name != "combatItems"), None)
         if given:
             session.read("useHudIcons(%s)" % json.dumps({"combatItems": given}))
-            state = session.until("the game's icon on the combat items button",
-                                  lambda: (lambda c: c["button"]["icon"] == "game" and c)(combat_items(session)), 3)
-            if not (state["button"]["iconAddress"] or "").endswith("/game/" + given):
-                raise Failure("the game's HUD icon combatItems is %r, not its %s" % (state["button"]["iconAddress"], given))
+            state = session.until("another picture of the game's on the combat items button", lambda: (lambda c: c["button"]["icon"] == "game"
+                                  and (c["button"]["iconAddress"] or "").endswith("/game/" + given) and c)(combat_items(session)), 3)
             session.read("useHudIcons(null)")
-            session.until("the client's icon again", lambda: combat_items(session)["button"]["icon"] == "client", 3)
-            result.append("the game file's hud.icons.combatItems takes the client's icon's place")
+            session.until("the button's own icon again", lambda: (lambda c: c["button"]["icon"] == own and (
+                own == "client" or (c["button"]["iconAddress"] or "").endswith("/game/" + icons["combatItems"])))(combat_items(session)), 3)
+        result.append("the button shows %s" % ("the game file's hud.icons.combatItems" if own == "game" else
+                                               "the client's icon, and the game's picture when hud.icons.combatItems gives one"))
 
         # A computer: the mouse HUD, and the key.
         session.read("endCombat()")
