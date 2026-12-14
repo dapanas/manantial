@@ -129,7 +129,7 @@ Without these a game built on the base data cannot be played whole.
 - **A sound converter.** `soundFallback` lets a game serve its sounds in a second format for browsers without
   Ogg Vorbis, but the conversion is left to the game.
 - **Combat items, what is left.** Done (features.md, "The combat items button"); still to come: trying them on
-  real phones (whether the button is found in the middle of a fight and its place beside the thumb button suits
+  real phones (whether the button is found in the middle of combat and its place beside the thumb button suits
   the thumb, the fade, a strip's buttons under a real finger), and with them whether 5 s after the last blow is
   the right time. Known and left as they are: the strip keeps clear of every piece of the HUD but the chat log,
   whose long lines it may cover at their end while it is open; item healing marks only the items whose client
