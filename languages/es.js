@@ -322,6 +322,7 @@ export default {
   'thumb.title': 'Botón del pulgar: {action}',
   'combatItems.button': 'Usar un objeto',
   'combatItems.title': 'Objetos para usar',
+  'combatItems.shown': 'Hay objetos para usar a mano',
   'combatItems.use': 'Usar {name} × {amount}',
   'combatItems.healing': 'curación en curso',
   'combatItems.more': 'Abrir la bolsa: {n} más para usar',

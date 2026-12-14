@@ -1240,7 +1240,13 @@ button.danger:active { background: var(--danger-strong); }
 }
 #combat-items-button[hidden] { display: none; }
 #combat-items-button:active, #combat-items-button[aria-expanded="true"] { background: var(--hud-surface-pressed); }
-#combat-items-button.leaving { animation: combat-items-out 0.4s ease-in forwards; pointer-events: none; }
+/* Fading away it still takes a press, and does nothing with it: none falls to the map under it. */
+#combat-items-button.leaving { animation: combat-items-out 0.4s ease-in forwards; }
+/* A ring that stands over the button's place: the button is not drawn while that ring shows. */
+#combat-items-button.under-ring { visibility: hidden; }
+/* What a screen reader is told when the button shows: never drawn. */
+#combat-items-said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%);
+  white-space: nowrap; pointer-events: none; }
 #combat-items-button .hud-icon { width: 24px; height: 24px; }
 #combat-items-button img.hud-icon { width: 32px; height: 32px; }
 #game-screen.thumb-left #combat-items-button { right: auto; left: calc(8px + var(--hud-left) + var(--thumb-size)); }
@@ -1268,6 +1274,9 @@ body[data-pointer="mouse"] #combat-items-button { right: var(--hud-right); botto
   text-shadow: 0 0 2px var(--outline), 0 0 2px var(--outline); pointer-events: none;
 }
 .combat-item.more .hud-icon { width: 24px; height: 24px; }
+/* Run out while the strip shows: it keeps its place, dimmed, and takes no press. */
+.combat-item.out canvas { opacity: 0.25; }
+.combat-item.out .amount { color: var(--danger-on-overlay); }
 @media (prefers-reduced-motion: reduce) {
   #combat-items-button, #combat-items-button.leaving, .combat-item { animation: none; }
 }

@@ -321,6 +321,7 @@ export default {
   'thumb.title': 'Thumb button: {action}',
   'combatItems.button': 'Use an item',
   'combatItems.title': 'Items to use',
+  'combatItems.shown': 'Items to use are at hand',
   'combatItems.use': 'Use {name} × {amount}',
   'combatItems.healing': 'healing under way',
   'combatItems.more': 'Open the bag: {n} more to use',

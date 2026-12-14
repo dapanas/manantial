@@ -1424,7 +1424,6 @@ export class World {
         if (!entry) break;
         entry.amount = p.n('amount');
         if (entry.amount <= 0) this.inventory.delete(slot);
-        this.events.itemUsed?.(entry.item);
         this._inventoryChanged();
         break;
       }
@@ -2443,6 +2442,10 @@ export class World {
   // clif_parse_UseItem, EquipItem, UnequipItem, DropItem): none is asked for.
   useItem(slot) {
     if (this.localPlayer.dead) return;
+    // Told as it is asked: the server answers nothing for an item it keeps after its use (pc.cpp, pc_useitem,
+    // ItemMode::KEEP_AFTER_USE).
+    const entry = this.inventory.get(slot);
+    if (entry) this.events.itemUsed?.(entry.item);
     this.connection.send('CMSG_PLAYER_INVENTORY_USE', { ioff2: slot, 'unused id': this.localPlayer.id });
   }
 

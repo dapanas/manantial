@@ -22,7 +22,7 @@ export class LastUsedItems {
     } catch { /* storage blocked or damaged: the order starts empty and lasts for the session */ }
   }
 
-  /** An item was used: it is the first from now on. */
+  /** An item's use was asked for: it is the first from now on. */
   used(item) {
     if (!Number.isInteger(item) || item <= 0 || this.items[0] === item) return;
     this.items = [item, ...this.items.filter((id) => id !== item)].slice(0, REMEMBERED);
@@ -55,8 +55,9 @@ function meet(a, b, gap) {
 
 /**
  * Where the strip's buttons go, nearest the combat items button first: a column over the button, from it up,
- * then a second one beside it (on the side given first, else on the other), each of `rows` at most; a place
- * that would leave the screen or meet an obstacle is left out. Boxes in screen px.
+ * then a second one beside it (on the side given first, else on the other), each of `rows` at most. A place that
+ * would leave the screen or meet an obstacle is left out: under a column it lifts the column, over one of its
+ * places it ends it, so that no column has a gap. Boxes in screen px.
  * button: the combat items button's box; cell: a button's side; gap: between two; margin: kept from the screen's
  * edges; screen: {width, height}; obstacles: the boxes of the rest of the HUD; outward: 1 when the second column
  * is tried on the right first, -1 on the left.
@@ -71,8 +72,11 @@ export function stripPlaces({ button, cell, gap, margin, rows, columns, screen, 
     const column = [];
     for (let row = 0; row < rows; row++) {
       const box = { x, y: button.y - (row + 1) * (cell + gap), width: cell, height: cell };
-      if (box.x < margin || box.y < margin || box.x + cell > screen.width - margin || box.y + cell > screen.height - margin) continue;
-      if (obstacles.some((other) => meet(box, other, gap - 2))) continue;
+      const free = box.x >= margin && box.y >= margin && box.x + cell <= screen.width - margin && box.y + cell <= screen.height - margin
+        && !obstacles.some((other) => meet(box, other, gap - 2));
+      // What stands in the way under a column lifts it; what stands over one of its places ends it there.
+      if (!free && column.length) break;
+      if (!free) continue;
       column.push(box);
     }
     if (!column.length) continue;

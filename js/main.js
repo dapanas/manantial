@@ -3982,6 +3982,10 @@ function onKeyDown(e) {
   }
   if (e.metaKey || e.altKey) return;
   if (!e.ctrlKey && placeChoiceKeys(e, e.key.toLowerCase())) { e.preventDefault(); return; }
+  // Enter or Space held on the combat items button or on a button of its strip presses nothing again: the strip
+  // would open, use an item and close for as long as the key stays down.
+  if (e.repeat && (e.key === 'Enter' || e.key === ' ') && e.target instanceof Element
+    && e.target.closest('#combat-items-button, #combat-items')) { e.preventDefault(); return; }
   // Enter and Space on a button reached with Tab press that button, as on any page.
   if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof Element
     && e.target.closest('button, [role="button"]') && e.target.matches(':focus-visible')) return;
@@ -4590,6 +4594,8 @@ function setUpTouches() {
       if (mapTouches.size >= 2) { startTouchPinch(); return; }
       if (pinchLeftover) return;
     }
+    // The other half of a double tap on a combat item, which went away with the first: it is not the map's.
+    if (combatItemsJustUsed()) return;
     // A mouse's right button: the action ring of what lies under the pointer (a pen's too, where it has one). On a
     // Mac, Ctrl and a click is the right click (the system's own menu comes with it): the Ctrl pressed for it
     // attacks nothing.
@@ -4671,6 +4677,8 @@ function followFinger(now) {
       finger.thing = null;
     }
     if (!far && now - finger.t0 < HOLD_MS) return;
+    // While the combat items show, a finger on the ground guides nobody: lifted, it closes them (onTap).
+    if (combatItems.open) return;
     finger.guiding = true;
   }
   if (now < finger.next) return;
@@ -4784,7 +4792,6 @@ let touchMe = false;             // the local player was tapped once: a second t
 let hudIcons = {};               // the game's HUD icons: {name: address}
 let hudPictures = {};            // the game's HUD icons read ahead and decoded: {name: img}, so a ring shows them drawn
 let hudDefaults = {};            // what the game file said of the HUD's settings (and took)
-let gameHud = null;              // the game file's "hud" as it came
 const actionRing = { open: false, target: null, mode: 'ring', openedAt: 0, centre: null, buttons: [], anchor: null, tapPoint: null };
 let thumbNextTime = 0;
 let thumbShown = '';             // what the thumb button shows: does, and the icon's name
@@ -4792,7 +4799,6 @@ let thumbChoiceNow = { does: 'me', target: { kind: 'me' } };
 
 /** The game file's "hud": the defaults of the HUD's settings and the game's HUD icons, inside its folder. */
 function readHud(hud) {
-  gameHud = hud;
   hudIcons = {};
   hudDefaults = settings.setGameDefaults(hud && typeof hud === 'object' ? hud : {});
   document.body.dataset.keyBadges = settings.get('keyBadges');
@@ -5507,8 +5513,8 @@ const COMBAT_ITEM_COLUMNS = 2;
 // What the strip keeps clear of: the rest of the HUD (the shortcut bar place by place).
 const COMBAT_ITEMS_CLEAR_OF = ['thumb-button', 'open-chat', 'minimap', 'player-card', 'coins', 'party-list', 'carried-count'];
 
-const combatItems = { shown: false, leaving: false, leaveTimer: 0, open: false, openedAt: 0, nextTime: 0, drawn: '',
-  focusBack: null, entries: [], left: 0 };
+const combatItems = { shown: false, leaving: false, leaveTimer: 0, open: false, openedAt: 0, usedAt: -Infinity, nextTime: 0,
+  byKeyboard: false, focusBack: null, cells: [], left: 0, builds: 0 };
 
 /** The combat items button's size, from the style sheet (--combat-items-size). */
 function combatItemsButtonSize() {
@@ -5523,6 +5529,13 @@ function combatItemsButtonPlace(thumb, left) {
     y: thumb.top + thumb.height / 2 - size / 2, width: size, height: size };
 }
 
+/** The combat items button's box on screen as the page lays it out: not as it is drawn while it grows in. */
+function combatItemsButtonBox() {
+  const button = $('combat-items-button');
+  const screen = $('game-screen').getBoundingClientRect();
+  return { x: screen.left + button.offsetLeft, y: screen.top + button.offsetTop, width: button.offsetWidth, height: button.offsetHeight };
+}
+
 /** The usable items the local player carries, in the strip's order. */
 function combatItemsCarried() {
   if (!world || !lastUsedItems) return [];
@@ -5535,8 +5548,20 @@ function givesHp(item) {
   return data.item(item).facts.some(([name, raw]) => name === 'hp' && !String(raw).startsWith('-'));
 }
 
+/** Whether an open action ring has a button over the combat items button's place: the button gives way to it. */
+function ringOverCombatItemsButton() {
+  if (!actionRing.open || !combatItems.shown) return false;
+  const box = combatItemsButtonBox();
+  return actionRing.buttons.some((button) => {
+    if (button.hidden) return false;
+    const b = button.getBoundingClientRect();
+    return b.left < box.x + box.width && box.x < b.right && b.top < box.y + box.height && box.y < b.bottom;
+  });
+}
+
 /** Shows the combat items button, or takes it away: fading, or at once (atOnce, and where the device asks for
- *  reduced motion). */
+ *  reduced motion). A screen reader is told when it shows; gone with the focus on it, the focus goes to the thumb
+ *  button. */
 function showCombatItemsButton(on, atOnce = false) {
   const button = $('combat-items-button');
   if (on) {
@@ -5547,21 +5572,28 @@ function showCombatItemsButton(on, atOnce = false) {
     button.hidden = false;
     combatItems.shown = true;
     drawCombatItemsButton();
+    $('combat-items-said').textContent = t('combatItems.shown');
     return;
   }
   if (!combatItems.shown) return;
   const gone = () => {
     clearTimeout(combatItems.leaveTimer);
+    const focused = document.activeElement === button;
     combatItems.shown = false;
     combatItems.leaving = false;
     button.classList.remove('leaving');
     button.hidden = true;
+    $('combat-items-said').textContent = '';
+    if (focused) {
+      if (testVisible($('thumb-button'))) giveFocus($('thumb-button'));
+      else button.blur();
+    }
     followHudTip();
   };
   if (atOnce || reducedMotion.matches) { gone(); return; }
   if (combatItems.leaving) return;
   combatItems.leaving = true;
-  button.classList.add('leaving');
+  button.classList.add('leaving');       // it still takes a press, and does nothing with it: none falls to the map
   combatItems.leaveTimer = setTimeout(gone, COMBAT_ITEMS_FADE_MS);
 }
 
@@ -5590,35 +5622,29 @@ function drawCombatItems(now) {
   const carried = can ? combatItemsCarried() : [];
   if (combatItems.open && !carried.length) closeCombatItems();
   const wanted = carried.length > 0 && (combatItems.open || world.inCombat(now));
-  // Away at once with the HUD's bottom row or the death; fading when combat ends.
+  // Away at once with the HUD's bottom row or the death; fading when combat ends. Under a ring that stands over its
+  // place it is not drawn while that ring shows (the ring's buttons take the presses there).
   showCombatItemsButton(wanted, !can);
-  if (combatItems.open) drawCombatItemsStrip(carried);
+  $('combat-items-button').classList.toggle('under-ring', ringOverCombatItemsButton());
+  if (combatItems.open) refreshCombatItemsStrip(carried);
 }
 
-/** The strip: a button for each usable item carried that has room, the last one the bag's when some are left
- *  out. Drawn anew only when what it shows, or where, changes. */
-function drawCombatItemsStrip(carried = combatItemsCarried()) {
+/** Builds the strip, once as it opens: a button for each usable item carried that has room, the last one the
+ *  bag's when some are left out. Its buttons then stay where they are until it closes (refreshCombatItemsStrip).
+ *  Returns false where no button has room. */
+function buildCombatItemsStrip() {
   const strip = $('combat-items');
-  const button = $('combat-items-button').getBoundingClientRect();
+  const button = combatItemsButtonBox();
   const screen = $('game-screen').getBoundingClientRect();
   const boxOf = (element) => { const b = element.getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width, height: b.height }; };
   const obstacles = [...COMBAT_ITEMS_CLEAR_OF.map($), ...$('shortcut-bar').children].filter(testVisible).map(boxOf);
-  const places = stripPlaces({ button: boxOf($('combat-items-button')), cell: COMBAT_ITEM_SIZE, gap: COMBAT_ITEM_GAP, margin: RING_MARGIN,
+  const places = stripPlaces({ button, cell: COMBAT_ITEM_SIZE, gap: COMBAT_ITEM_GAP, margin: RING_MARGIN,
     rows: COMBAT_ITEM_ROWS, columns: COMBAT_ITEM_COLUMNS, screen: { width: innerWidth, height: innerHeight }, obstacles,
     // The second column over the thumb button, on the outer side; in the mouse HUD's corner, on the inner one.
-    outward: button.left + button.width / 2 > innerWidth / 2 ? 1 : -1 });
-  // No room at all (a screen a few fingers tall): the bag has them.
-  if (!places.length) { closeCombatItems(); doForMe('bag'); return; }
-  const all = carried.length <= places.length;
-  const shown = all ? carried : carried.slice(0, places.length - 1);
-  const healing = world.itemHealing;
-  const entries = shown.map((entry) => ({ ...entry, name: data.item(entry.item).name, marked: healing && givesHp(entry.item) }));
-  const drawn = JSON.stringify([entries.map((e) => [e.item, e.slot, e.amount, e.marked]), carried.length, places.slice(0, shown.length + 1),
-    currentLanguage()]);
-  if (drawn === combatItems.drawn) return;
-  const focused = strip.contains(document.activeElement) ? [...strip.children].indexOf(document.activeElement) : -1;
-  combatItems.drawn = drawn;
-  combatItems.entries = entries;
+    outward: button.x + button.width / 2 > innerWidth / 2 ? 1 : -1 });
+  if (!places.length) return false;
+  const carried = combatItemsCarried();
+  const shown = carried.length <= places.length ? carried : carried.slice(0, places.length - 1);
   combatItems.left = carried.length - shown.length;
   const place = (element, box) => {
     element.style.left = `${box.x - screen.left}px`;
@@ -5632,24 +5658,21 @@ function drawCombatItemsStrip(carried = combatItemsCarried()) {
     element.addEventListener('contextmenu', (e) => e.preventDefault());
     element.setAttribute('role', 'menuitem');
   };
-  const cells = entries.map((entry, index) => {
-    const cell = createButton('', null, `combat-item${entry.marked ? ' healing' : ''}`);
-    cell.onclick = null;
-    cell.append(createIcon(entry.item));
+  combatItems.cells = shown.map((entry, index) => {
+    const element = createButton('', null, 'combat-item');
+    element.append(createIcon(entry.item));
     const amount = document.createElement('span');
     amount.className = 'amount';
-    amount.textContent = entry.amount;
-    cell.append(amount);
-    cell.dataset.item = entry.item;
-    cell.setAttribute('aria-label', t('combatItems.use', { name: entry.name, amount: entry.amount })
-      + (entry.marked ? `, ${t('combatItems.healing')}` : ''));
-    pressed(cell, () => useCombatItem(entry.item));
-    place(cell, places[index]);
+    element.append(amount);
+    const cell = { item: entry.item, name: data.item(entry.item).name, element, amountShown: amount, slot: entry.slot, amount: 0,
+      marked: false, out: false };
+    pressed(element, () => useCombatItem(cell));
+    place(element, places[index]);
     return cell;
   });
-  if (!all) {
+  const elements = combatItems.cells.map((cell) => cell.element);
+  if (combatItems.left) {
     const more = createButton('', null, 'combat-item more');
-    more.onclick = null;
     more.id = 'combat-items-more';
     more.append(hudIcon('bag'));
     const amount = document.createElement('span');
@@ -5659,10 +5682,36 @@ function drawCombatItemsStrip(carried = combatItemsCarried()) {
     more.setAttribute('aria-label', t('combatItems.more', { n: combatItems.left }));
     pressed(more, () => { closeCombatItems(); doForMe('bag'); });
     place(more, places[shown.length]);
-    cells.push(more);
+    elements.push(more);
   }
-  strip.replaceChildren(...cells);
-  if (focused >= 0 && cells.length) giveFocus(cells[Math.min(focused, cells.length - 1)]);
+  strip.replaceChildren(...elements);
+  combatItems.builds++;
+  refreshCombatItemsStrip(carried);
+  return true;
+}
+
+/** The open strip's buttons brought up to date where they stand: how many of each item are carried now and
+ *  whether item healing marks it. An item that ran out keeps its place, dimmed, and takes no press: nothing moves
+ *  under the finger while the strip shows. */
+function refreshCombatItemsStrip(carried = combatItemsCarried()) {
+  const healing = world.itemHealing;
+  for (const cell of combatItems.cells) {
+    const held = carried.find((entry) => entry.item === cell.item);
+    const amount = held ? held.amount : 0;
+    const marked = !!held && healing && givesHp(cell.item);
+    if (held) cell.slot = held.slot;
+    if (amount === cell.amount && marked === cell.marked && cell.out === !held && cell.said) continue;
+    cell.amount = amount;
+    cell.marked = marked;
+    cell.out = !held;
+    cell.said = true;
+    cell.amountShown.textContent = amount;
+    cell.element.classList.toggle('healing', marked);
+    cell.element.classList.toggle('out', !held);
+    if (held) cell.element.removeAttribute('aria-disabled'); else cell.element.setAttribute('aria-disabled', 'true');
+    cell.element.setAttribute('aria-label', t('combatItems.use', { name: cell.name, amount })
+      + (marked ? `, ${t('combatItems.healing')}` : ''));
+  }
 }
 
 /** Opens the combat items over their button. byKeyboard: the focus goes to the first, and back where it was when
@@ -5675,17 +5724,18 @@ function openCombatItems(byKeyboard = false) {
   closeRing();
   closeLinkCard();
   hideHudTip();
+  showCombatItemsButton(true);
+  // No room for a single button (a screen a few fingers tall): the bag has them.
+  if (!buildCombatItemsStrip()) { doForMe('bag'); return false; }
   combatItems.open = true;
   combatItems.openedAt = performance.now();
-  combatItems.drawn = '';
+  combatItems.byKeyboard = byKeyboard;
   combatItems.focusBack = byKeyboard ? document.activeElement : null;
-  showCombatItemsButton(true);
   $('combat-items').hidden = false;
   $('combat-items').setAttribute('aria-label', t('combatItems.title'));
   drawCombatItemsButton();
-  drawCombatItemsStrip();
-  if (byKeyboard && combatItems.open && $('combat-items').firstElementChild) giveFocus($('combat-items').firstElementChild);
-  return combatItems.open;
+  if (byKeyboard && combatItems.cells.length) giveFocus(combatItems.cells[0].element);
+  return true;
 }
 
 function closeCombatItems() {
@@ -5694,8 +5744,8 @@ function closeCombatItems() {
   const back = combatItems.focusBack;
   const focusInside = strip.contains(document.activeElement);
   combatItems.open = false;
-  combatItems.drawn = '';
-  combatItems.entries = [];
+  combatItems.byKeyboard = false;
+  combatItems.cells = [];
   combatItems.left = 0;
   combatItems.focusBack = null;
   combatItems.nextTime = 0;         // the button is looked at again in this frame: out of combat, it goes
@@ -5709,31 +5759,39 @@ function closeCombatItems() {
 }
 
 /** The button pressed, or its key: opens the strip, or closes it. A second press right after the one that opened it
- *  (the other half of a double tap) leaves it open. */
+ *  (the other half of a double tap) leaves it open; a press while the button fades away does nothing. */
 function toggleCombatItems(byKeyboard = false) {
   if (panelInTheWay()) return false;
-  if (!combatItems.open) return openCombatItems(byKeyboard);
+  if (!combatItems.open) return combatItems.leaving && !byKeyboard ? true : openCombatItems(byKeyboard);
   if (!byKeyboard && performance.now() - combatItems.openedAt < RING_DEAF_MS) return true;
   closeCombatItems();
   return true;
 }
 
-/** A button of the strip pressed: the item is used, as the bag's "Use" would, and the strip closes. */
-function useCombatItem(item) {
+/** A button of the strip pressed: the item is used, as the bag's "Use" would, and the strip closes; one that ran
+ *  out does nothing. For a moment after, the map takes no tap nor click: the second half of a double tap finds it
+ *  where the button was (combatItemsJustUsed). */
+function useCombatItem(cell) {
+  if (cell.out) return;
   closeCombatItems();
+  combatItems.usedAt = performance.now();
   if (!world || deadRefusal()) return;
-  const entry = combatItemsCarried().find((held) => held.item === item);
+  const entry = combatItemsCarried().find((held) => held.item === cell.item);
   if (entry) world.useItem(entry.slot);
 }
 
-/** The keys of the open strip: the arrows go from one of its buttons to the next (up and right away from the
- *  combat items button, down and left back towards it), Enter and Space press the one with the focus. Escape closes
- *  it (closeTopWindow). Returns whether the key was the strip's. */
+/** Whether a combat item was used a moment ago, as long as a ring's target is deaf after it opens. */
+function combatItemsJustUsed() { return performance.now() - combatItems.usedAt < RING_DEAF_MS; }
+
+/** The keys of a strip opened with a key: the arrows go from one of its buttons to the next (up and right away from
+ *  the combat items button, down and left back towards it), Enter and Space press the one with the focus. Escape
+ *  closes it (closeTopWindow). Opened by finger or mouse, the arrows stay the walk's. Returns whether the key was
+ *  the strip's. */
 function combatItemsKeys(e, key) {
   if (!combatItems.open) return false;
   const cells = [...$('combat-items').children];
   const at = cells.indexOf(document.activeElement);
-  if (ARROWS[key]) {
+  if (ARROWS[key] && (combatItems.byKeyboard || at >= 0)) {
     const step = key === 'arrowup' || key === 'arrowright' ? 1 : -1;
     if (cells.length) giveFocus(cells[at < 0 ? 0 : Math.max(0, Math.min(cells.length - 1, at + step))]);
     return true;
@@ -5758,6 +5816,8 @@ function setUpCombatItems() {
     if (e.target.closest('#combat-items, #combat-items-button') || e.target === canvas) return;
     closeCombatItems();
   }, { capture: true });
+  // A screen that turns or changes size closes the strip: its buttons were placed for the other one.
+  window.addEventListener('resize', closeCombatItems);
 }
 
 // --- hover card ------------------------------------------------------------------------------------------
@@ -11184,7 +11244,7 @@ const testErrors = [];
 let testLanguage = null;             // the language the page had before useLanguage changed it
 const testItemTexts = new Map();     // the data's names and descriptions of items the test API renamed
 let testThemeColor = null;          // the game file's theme color while the test API gives another: {color}
-let testHud = null;                 // the game file's "hud" while the test API gives other HUD icons: {hud}
+let testHud = null;                 // the game's HUD icons while the test API gives others: {icons, pictures}
 const testItemFacts = new Map();     // the data's facts and weights of items the test API changed
 window.addEventListener('error', (e) => testErrors.push(String(e.message)));
 window.addEventListener('unhandledrejection', (e) => testErrors.push(String((e.reason && e.reason.message) || e.reason)));
@@ -13165,38 +13225,40 @@ window.webClient = {
   },
   /** The combat items: whether the local player is in combat (inCombat) and how long combat lasts after the last
    *  blow (combatMs); whether item healing is under way as the server told it (itemHealing); the button: whether
-   *  it shows, whether it is fading away (leaving), its box (CSS px), its icon ('game' or 'client') and the game's
+   *  it shows, whether it is fading away (leaving), its box (CSS px, as laid out: not as drawn while it grows in), its icon ('game' or 'client') and the game's
    *  address for it, its aria-label, aria-expanded and key, and the animation it shows with ({name, duration in
    *  ms}, or null); whether the strip is open, the animation its buttons open with (opening, or null), its items in
    *  order ({item, name, slot, amount, amountShown: the amount as its button writes it, amountInside: whether that
-   *  fits its button, marked: dimmed for item healing, label: its aria-label, box}), the button that opens the bag when some have no room ({left: how many,
+   *  fits its button, marked: dimmed for item healing, out: run out since the strip opened, label: its aria-label,
+   *  box}), how many times a strip was built (builds), what a screen reader was told of the button (said), the button that opens the bag when some have no room ({left: how many,
    *  box}, or null), and the items used, the last one first (lastUsed). */
   combatItems: () => {
     const button = $('combat-items-button');
     const style = getComputedStyle(button);
-    const shown = testVisible(button);
+    const shown = testVisible(button) && !button.classList.contains('under-ring');
     const box = (element) => { const b = element.getBoundingClientRect(); return { x: b.left, y: b.top, width: b.width, height: b.height }; };
     const seconds = (value) => parseFloat(value) * (value.endsWith('ms') ? 1 : 1000);
-    const cells = [...document.querySelectorAll(TEST_LISTS.combatItem)].filter((cell) => cell.id !== 'combat-items-more');
+    const first = combatItems.cells[0]?.element;
     const more = $('combat-items-more');
-    const first = cells[0];
     return {
       inCombat: !!world && world.inCombat(), combatMs: COMBAT_MS, itemHealing: !!world && world.itemHealing,
-      button: { shown, leaving: combatItems.leaving, box: shown ? box(button) : null,
+      button: { shown, leaving: combatItems.leaving, box: shown ? combatItemsButtonBox() : null,
         icon: shown ? (hudIcons.combatItems ? 'game' : 'client') : null, iconAddress: hudIcons.combatItems || null,
         label: button.getAttribute('aria-label'), expanded: button.getAttribute('aria-expanded'),
         key: button.getAttribute('aria-keyshortcuts'),
         animation: shown && style.animationName !== 'none' ? { name: style.animationName, duration: seconds(style.animationDuration) } : null },
-      open: combatItems.open,
+      said: $('combat-items-said').textContent,
+      open: combatItems.open, builds: combatItems.builds,
       opening: first && getComputedStyle(first).animationName !== 'none'
         ? { name: getComputedStyle(first).animationName, duration: seconds(getComputedStyle(first).animationDuration) } : null,
-      items: cells.map((cell, index) => {
-        const amount = cell.querySelector('.amount')?.getBoundingClientRect();
-        const around = cell.getBoundingClientRect();
-        return { ...combatItems.entries[index], amountShown: cell.querySelector('.amount')?.textContent ?? null,
-          amountInside: !!amount && amount.left >= around.left && amount.right <= around.right && amount.top >= around.top
+      items: combatItems.cells.map((cell) => {
+        const amount = cell.amountShown.getBoundingClientRect();
+        const around = cell.element.getBoundingClientRect();
+        return { item: cell.item, name: cell.name, slot: cell.slot, amount: cell.amount, marked: cell.marked, out: cell.out,
+          amountShown: cell.amountShown.textContent,
+          amountInside: amount.left >= around.left && amount.right <= around.right && amount.top >= around.top
             && amount.bottom <= around.bottom,
-          label: cell.getAttribute('aria-label'), box: box(cell) };
+          label: cell.element.getAttribute('aria-label'), box: box(cell.element) };
       }),
       more: combatItems.open && more ? { left: combatItems.left, box: box(more) } : null,
       lastUsed: lastUsedItems ? [...lastUsedItems.items] : [],
@@ -13209,10 +13271,11 @@ window.webClient = {
   /** Gives the game's HUD icons other pictures of the game's folder, as its game file's hud.icons would
    *  ({combatItems: 'hud-coin.png'}); null: the game file's own again. */
   useHudIcons: (icons) => {
-    testHud ??= { hud: gameHud };
-    const own = testHud.hud;
-    readHud(icons === null ? own : { ...(own || {}), icons: { ...((own && own.icons) || {}), ...icons } });
+    testHud ??= { icons: { ...hudIcons }, pictures: { ...hudPictures } };
+    hudIcons = { ...testHud.icons };
+    hudPictures = { ...testHud.pictures };
     if (icons === null) testHud = null;
+    else for (const [name, path] of Object.entries(icons)) hudIcons[name] = new URL(`game/${path}`, document.baseURI).href;
     thumbShown = '';
     thumbNextTime = 0;
     drawCombatItemsButton();
