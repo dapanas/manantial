@@ -265,6 +265,15 @@ slowest monster of The Mana World waits between two blows): one that is attackin
 counted.
 _Avoid_: aggressor, enemy, mob, hater
 
+**Combat**:
+The time in which the local player gives or takes blows, as the client alone works it out from what it already
+knows (the server has no word for it): it starts when the local player's attack is asked for or a blow, a hit or
+a miss, reaches it, and lasts while an attack of its own is under way and for 5 seconds after the last blow given
+or taken, the time that makes a monster an attacker. The local player's death, a map change and the end of the
+session end it at once. It only says when the HUD shows the combat items button: nothing is asked of the server
+for it.
+_Avoid_: fight, battle, combat mode (attacking is what the local player does to one target), aggro, danger
+
 **Keep fighting**:
 A setting, on unless the player turns it off: when the monster the local player was attacking dies while
 attackers are on it, the local player attacks the nearest of them at once, and so on while there are any: only
@@ -480,6 +489,17 @@ _Avoid_: bag (that is the window), backpack, storage (that is the account's)
 **Slot**:
 One place in the inventory.
 _Avoid_: cell, index, position
+
+**Usable item**:
+An item of the inventory that is used, and used up, from the bag: food, a potion, a scroll. The server's type for
+it is "use"; the client data's, `usable`. Never a piece of equipment nor ammunition.
+_Avoid_: consumable, food (one kind of it), potion, supply
+
+**Item healing**:
+The HP a usable item gives little by little after it is used, as tmwAthena heals with food: the server says
+while it lasts (a flag of the player's options, which the client data's status effect `item-healing` draws), not
+which item gave it nor how much is left. Mana given that way is not told at all.
+_Avoid_: regeneration (that is the natural one), heal over time, HoT, buff, eating
 
 **Equipment**:
 The inventory items a character is wearing, ammunition included. To equip is to put one on; to unequip, to take
@@ -703,7 +723,8 @@ _Avoid_: action (that is a sprite's), option (that is a dialog's), slice, item (
 
 **Action fan**:
 The same ring buttons laid out in an arc beside the thumb button instead of around the target, for whoever prefers
-them under the thumb: a setting (the game file gives its default), for the touch HUD only.
+them under the thumb: a setting (the game file gives its default), for the touch HUD only. It keeps clear of the
+combat items button's place, whether that button shows or not.
 _Avoid_: radial menu, quick menu, fan menu
 
 **Me ring**:
@@ -733,9 +754,29 @@ _Avoid_: action button, main button, smart button, FAB
 The bottom corner of the thumb button, right or left: a setting, the game file's default until the player chooses.
 _Avoid_: handedness, dominant hand, layout
 
+**Combat items button**:
+The small round button of the HUD that shows during combat, whenever the local player carries a usable item:
+beside the thumb button in the touch HUD, on its inner side and level with it (at its nine o'clock with the
+thumb button on the right), and in that bottom corner itself in the mouse HUD, which has no thumb button. Smaller
+than the thumb button, a finger wide. It shows as combat starts and fades away as it ends (it only shows and
+goes where the device asks for reduced motion), with its own HUD icon (`combatItems`) and, with a keyboard, the
+key `C`, which opens the combat items out of combat too. Pressed, it opens the combat items; pressed again, it
+closes them.
+_Avoid_: quick-use button, potion button, consumables button, food button, belt
+
+**Combat items**:
+The strip the combat items button opens over it: the usable items the local player carries and nothing else,
+each a button a finger wide with the item's icon and how many are carried, the one used last nearest the
+button, then the others used before it, then those never used, in the inventory's order. A press on one uses it
+and closes the strip; a tap or a click anywhere else, or Escape, closes it and does nothing else. It keeps clear
+of the rest of the HUD and shows as many as have room, in two columns at most: where some are left out, its last
+button opens the bag. While item healing lasts, the usable items the client data says give HP are marked and
+still take a press: another one would add to a healing already under way.
+_Avoid_: quick bar (the shortcut bar is the player's own choice of items), hotbar, belt, tray, potion wheel, consumables
+
 **HUD icon**:
 The picture of a ring button or of the thumb button for one thing it does (attack, talk, pick up…), of the send
-button, and of the coins, the shop's tabs, the weight and a shop answer. The client has plain ones of its own; a
+button, of the combat items button, and of the coins, the shop's tabs, the weight and a shop answer. The client has plain ones of its own; a
 game gives its own pictures in its game file.
 _Avoid_: glyph, emoji, symbol, sprite (that is a being's)
 
@@ -1270,8 +1311,9 @@ _Avoid_: enable, activate, start
 
 **HUD**:
 What stays on screen over the map while playing: the local player's name and bars (HP, MP and experience),
-the coins under them, the minimap in the top right corner, the party list, the shortcut bar, the chat button and,
-in the touch HUD, the thumb button. What the me ring offers is not a button of the HUD. The **carried count** (the
+the coins under them, the minimap in the top right corner, the party list, the shortcut bar, the chat button,
+in the touch HUD the thumb button, and during combat the combat items button. What the me ring offers is not a
+button of the HUD. The **carried count** (the
 icon of an item just picked up and how many of it are carried now) shows beside the coins only for a pick-up
 flight, and takes no tap.
 _Avoid_: toolbar, top bar, dashboard
@@ -1288,7 +1330,7 @@ _Avoid_: input mode (the keyboard counts for nothing), desktop mode, device mode
 **Key badge**:
 The small mark over a button of the HUD, of the me ring or of the chat with the key that does the same thing, as
 the keys window lists it: `F2` on the player card, `F6` on the minimap, `Enter` on the chat button and the send
-button, `F11` on the party list, `S`, `F3`, `F4` and the rest on the me ring, and on the thumb button the key of what it
+button, `F11` on the party list, `C` on the combat items button, `S`, `F3`, `F4` and the rest on the me ring, and on the thumb button the key of what it
 does now (attack, talk, pick up, stand up). Plain text, in its own theme variables. The setting "Keys over the
 icons" says when: never; in the mouse HUD, while the keys window is open and on the button under the pointer or
 reached with Tab (the default); or always, the touch HUD too. The shortcut bar's places show their own numbers
