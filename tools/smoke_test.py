@@ -26356,32 +26356,33 @@ def step_combat_items_placement(session, args):
                     raise Failure("%s: %s puts its button %s %r over the combat items button %r" % (
                         what, name, button["does"], other, box))
             close_ring(session)
-        # A ring that has to stand over the button's place (its target down in that corner): the button gives way
-        # while the ring shows, and comes back.
+        # A ring that has to stand over the button's place (opened down in that corner, as around a target there): the
+        # button gives way while the ring shows, and comes back.
         if not mouse and session.read("settings()").get("actionPlacement", "ring") == "ring":
             state = in_combat()
             box = state["button"]["box"]
-            cam, view, z = camera(session), session.read("view()"), zoom_of(session)["shown"]
-            tile = (int(((box["x"] + box["width"] / 2) * view["density"] / z + cam["x"]) // 32),
-                    int(((box["y"] - 50) * view["density"] / z + cam["y"]) // 32))
-            feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_NEIGHBOUR, "species": FAKE_MONSTER_SPECIES, "speed": 150,
-                                                 "pos": pos1(*tile), "hp": 50, "max hp": 50})
-            session.until("the monster in the corner", lambda: any(b["id"] == FAKE_NEIGHBOUR for b in session.read("beings()")), 3)
-            opened = open_ring_on(session, "monster", FAKE_NEIGHBOUR, lambda: session.read("beingPoint(%d)" % FAKE_NEIGHBOUR))
-            session.wait(0.3)
-            over = [b["does"] for i, b in enumerate(opened["buttons"])
-                    if boxes_overlap(box, session.read("controlBox('ringButton:%d')" % i) or {"x": -9, "y": -9, "width": 0, "height": 0})]
+            over = []
+            session.read("pickTouchTarget(%d)" % FAKE_MONSTER)
+            for dx, dy in ((0, -50), (-64, -16), (-40, -70), (40, -90), (-96, 0), (0, -110), (-110, -60)):
+                at = {"x": box["x"] + box["width"] / 2 + dx, "y": box["y"] + box["height"] / 2 + dy}
+                opened = session.read("openRingAt(%s)" % json.dumps(at))
+                session.wait(0.3)
+                over = [b["does"] for i, b in enumerate(opened["buttons"])
+                        if boxes_overlap(box, session.read("controlBox('ringButton:%d')" % i) or {"x": -9, "y": -9, "width": 0, "height": 0})]
+                if over:
+                    break
+                close_ring(session)
             if not over:
-                raise Failure("%s: the ring of a monster in the corner stands clear of the combat items button's place %r: "
+                raise Failure("%s: no ring of a monster in the corner stands over the combat items button's place %r: "
                               "the step proves nothing" % (what, box))
             fed_blow(session, FAKE_MONSTER, me["id"], damage=0)
             session.wait(0.3)
             if combat_items(session)["button"]["shown"]:
                 raise Failure("%s: the combat items button shows under the ring button %s" % (what, over[0]))
             close_ring(session)
-            feed(session, "SMSG_BEING_REMOVE", {"block id": FAKE_NEIGHBOUR, "type": 0})
             session.read("pickTouchTarget(null)")
-            in_combat()
+            if not in_combat()["button"]["shown"]:
+                raise Failure("%s: the combat items button did not come back once the ring over it closed" % what)
         # The strip.
         in_combat()
         state = open_combat_items(session, "click" if mouse else "tap")
@@ -26493,7 +26494,8 @@ def step_combat_items_placement(session, args):
         session.read("forgetSetting('thumbSide')")
         session.wait(0.4)
         result.append("the button level with the thumb button on its inner side and its strip clear of the HUD, of a full "
-                      "shortcut bar and of the rings (%s)" % "; ".join(counts))
+                      "shortcut bar and of the rings, giving way to a ring over its place; an item run out kept its place, "
+                      "dimmed (%s)" % "; ".join(counts))
 
         # Reduced motion: nothing fades.
         session.read("endCombat()")
@@ -26564,6 +26566,8 @@ def step_combat_items_placement(session, args):
             if not badge or badge["key"] != "C" or state["button"]["key"] != "C":
                 raise Failure("the combat items button's key badge is %r (aria-keyshortcuts %r), not C" % (badge, state["button"]["key"]))
             point = session.read("controlPoint('combatItemsButton')")
+            session.cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=700, y=300, button="none", buttons=0)
+            session.wait(0.2)
             session.cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=point["x"], y=point["y"], button="none", buttons=0)
             tip = session.until("the combat items button's HUD tip", lambda: (lambda h: h["open"] and h)(session.read("hudTip()")), 3)
             if tip["name"] != session.read("text('combatItems.button', {})") or tip["key"] != "C":
