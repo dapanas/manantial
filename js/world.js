@@ -101,6 +101,12 @@ const ATTACKER_MS = 5000;
 // How far beyond the local player's attack range an attacker may be for keep fighting to go for it: one hitting it
 // now stands that near; one farther away is one the player walked away from, and it never runs back to it.
 const ATTACKER_REACH = 2;
+// How long after the last blow the local player gave or took combat lasts: the time that makes a monster an
+// attacker, so that combat does not end between two blows of the slowest monster.
+export const COMBAT_MS = ATTACKER_MS;
+// The flag of a player's opt2 that the server keeps set while a usable item's HP is still being given
+// (tmwa/src/mmo/clif.t.hpp, Opt2::_heal; skill.cpp, skill_update_heal_animation).
+const OPT2_ITEM_HEALING = 0x0100;
 // Speech over a being's head: the Mana client keeps it 5 s (src/being.h, setSpeech) and never more than 10 s
 // (SPEECH_MAX_TIME). Here a long text earns extra time up to that maximum, and is cut with an ellipsis.
 const SPEECH_TIME = 5000;
@@ -633,6 +639,10 @@ export class World {
     this.attacking = false;        // the local player is attacking its target
     // The attackers: monster id -> when its last blow (a hit or a miss) reached the local player (performance.now()).
     this.attackers = new Map();
+    // Combat: when the last blow the local player gave or took was told (performance.now()), a hit or a miss.
+    this.lastBlowAt = -Infinity;
+    // Item healing: the server says a usable item's HP is still being given to the local player.
+    this.itemHealing = false;
     // Keep fighting (a setting): when the monster attacked dies, the nearest attacker is attacked at once.
     this.keepFighting = true;
     this.activeNpc = null;         // id of the NPC whose dialog is open
@@ -807,6 +817,7 @@ export class World {
     this.attacking = false;
     this.target = null;
     this.attackers.clear();
+    this.lastBlowAt = -Infinity;
     this.trade.drop();
     this.party.drop();
     this.storage.drop();           // the server closes and saves it with the session (map_quit)
@@ -839,6 +850,7 @@ export class World {
     this.localPlayer.speech = null;
     // A new connection is a new session on the server: its status effects come again as they start.
     this.localPlayer.statusEffects.clear();
+    this.itemHealing = false;
     this.events.statusEffectsCleared(this.localPlayer);
     this.map = map;
     this._held = null;           // a map change the lost connection left pending no longer applies
@@ -1020,6 +1032,11 @@ export class World {
    * withOpt3: the packet carries opt3.
    */
   _applyOptions(being, p, withOpt3) {
+    // Item healing is the server's own flag, whatever the client data draws for it.
+    if (being === this.localPlayer) {
+      const healing = (p.n('opt2') & OPT2_ITEM_HEALING) !== 0;
+      if (healing !== this.itemHealing) { this.itemHealing = healing; this.events.change(); }
+    }
     const maps = this.data.statusOptions;
     if (!maps) return;
     const bits = (map, value) => { for (const [flag, id] of map) this._setStatusEffect(being, id, (value & flag) !== 0); };
@@ -1177,6 +1194,7 @@ export class World {
             this.target = null;
             this.attacking = false;
             this.attackers.clear();
+            this.lastBlowAt = -Infinity;    // combat ends with the death
             this.pendingAction = null;
             this.storage.died();
             // The dialog stays: the server holds the NPC through the death (pc_damage leaves npc_id alone)
@@ -1406,6 +1424,7 @@ export class World {
         if (!entry) break;
         entry.amount = p.n('amount');
         if (entry.amount <= 0) this.inventory.delete(slot);
+        this.events.itemUsed?.(entry.item);
         this._inventoryChanged();
         break;
       }
@@ -1835,6 +1854,7 @@ export class World {
     this.target = null;
     this.attacking = false;
     this.attackers.clear();
+    this.lastBlowAt = -Infinity;    // combat ends with the map change
     this.pvpMap = false;
     this.pvpChannels.clear();     // the server tells the local player's channel again on entering (clif_spawnpc)
     this.pickUpsAsked = [];
@@ -1983,6 +2003,13 @@ export class World {
     this._stopAttack();
     this.target = null;
     if (this.pendingAction && this.pendingAction.type === 'attack') this.pendingAction = null;
+  }
+
+  /** Combat: the local player's attack is under way, or it gave or took a blow in the last COMBAT_MS. Never while
+   *  dead, nor without a connection. */
+  inCombat(now = performance.now()) {
+    if (this.offline || this.viewing || this.localPlayer.dead) return false;
+    return this.attackUnderWay() || now - this.lastBlowAt < COMBAT_MS;
   }
 
   /** Whether the local player is attacking or on its way to attack. */
@@ -2266,6 +2293,8 @@ export class World {
     }
     if (struck) {
       const toMe = struck === this.localPlayer;
+      // Combat: a blow the local player gave or took, a hit or a miss (never one it deals itself, as a script may).
+      if (toMe !== (attacker === this.localPlayer) && !this.localPlayer.dead) this.lastBlowAt = performance.now();
       if (toMe && attacker && attacker.type === 'player' && attacker !== this.localPlayer) this._toldAttack(attacker);
       // Who hit the local player last: the thumb button answers it for a while.
       if (toMe && attacker && attacker !== this.localPlayer) this.lastAttacker = { id: attacker.id, at: performance.now() };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright © 2026 Daniel Pérez and contributors
-// The client's own HUD icons: plain line drawings, one for each thing a ring button or the thumb button does, and
-// for the coins, the shop's tabs, the weight and a shop answer, drawn in the color of the text around them. A game
+// The client's own HUD icons: plain line drawings, one for each thing a ring button or the thumb button does, for
+// the combat items button, and for the coins, the shop's tabs, the weight and a shop answer, drawn in the color of the text around them. A game
 // gives its own pictures in its game file (hud.icons), which take their place; these stay for whatever it leaves
 // out.
 
@@ -27,6 +27,8 @@ const DRAWINGS = {
   me: '<circle cx="12" cy="9" r="4"/><path d="M5 21c0-4 3-7 7-7s7 3 7 7"/>',
   keys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   send: '<path d="M3 11 21 3l-8 18-2.5-7.5z"/><path d="M10.5 13.5 21 3"/>',
+  // The combat items button: a flask, whatever a game's usable items are.
+  combatItems: '<path d="M9.5 3h5M10.5 3v5.5L6.3 16.2A3 3 0 0 0 9 20.5h6a3 3 0 0 0 2.7-4.3L13.5 8.5V3"/><path d="M8 14.5h8"/>',
   party: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M2 20c0-3 3-5 6-5s6 2 6 5M12 15.5c1-.3 2.5-.5 4-.5 3 0 6 2 6 5"/>',
   // The coins and the shop: one coin (a price, a coin that flies), a pile of them (the coins), the tabs, the
   // weight, and a shop answer done or refused.

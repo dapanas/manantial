@@ -231,6 +231,7 @@
   --creation-stage-height: clamp(250px, 44dvh, 400px);
   /* the thumb button and the ring buttons (main.js reads the ring buttons' size to place them) */
   --thumb-size: 64px;
+  --combat-items-size: 44px;   /* the combat items button: smaller than the thumb button, a finger wide */
   --ring-button-width: 80px;
   --ring-button-height: 84px;
   /* each role's color with its texture over it, as one background (not part of a theme: made of its variables).
@@ -1216,11 +1217,60 @@ button.danger:active { background: var(--danger-strong); }
 #thumb-label { max-width: calc(var(--thumb-size) - 10px); overflow: hidden; font-size: 10px; font-weight: 700; line-height: 1.1;
   text-overflow: ellipsis; white-space: nowrap; }
 #game-screen.thumb-left #thumb-button { right: auto; left: var(--hud-left); }
-#game-screen.thumb-left #open-chat { left: calc(8px + var(--hud-left) + var(--thumb-size)); }
+/* The chat button leaves the combat items button its place beside the thumb button, whether it shows or not. */
+#game-screen.thumb-left #open-chat { left: calc(16px + var(--hud-left) + var(--thumb-size) + var(--combat-items-size)); }
 #game-screen.thumb-left #bottom-right { right: var(--hud-right); }
 #game-screen.thumb-left #shortcut-bar { left: calc(8px + var(--hud-left) + var(--thumb-size));
   max-width: calc(100% - 8px - var(--hud-left) - var(--hud-right) - var(--thumb-size)); }
 #game-screen.thumb-left #chat-log { left: calc(8px + var(--hud-left) + var(--thumb-size)); right: var(--hud-right); }
+/* --- combat items: during combat, a small button beside the thumb button, on its inner side and level with its
+   middle (main.js, drawCombatItems); in the mouse HUD, which has no thumb button, in the bottom right corner. It
+   fades in and away, and only shows and goes where the device asks for reduced motion. Its strip opens over it:
+   main.js places each of its buttons (drawCombatItemsStrip), clear of the rest of the HUD. --- */
+#combat-items-button {
+  position: absolute; z-index: 2;
+  right: calc(8px + var(--hud-right) + var(--thumb-size));
+  bottom: calc(var(--hud-bottom) + (var(--thumb-size) - var(--combat-items-size)) / 2);
+  display: grid; place-items: center;
+  width: var(--combat-items-size); height: var(--combat-items-size); min-height: 0; padding: 0;
+  border: 2px solid var(--hud-disc-border); border-radius: 50%;
+  background: var(--hud-fill); color: var(--text-on-hud);
+  image-rendering: var(--texture-rendering);
+  animation: combat-items-in 0.18s ease-out;
+}
+#combat-items-button[hidden] { display: none; }
+#combat-items-button:active, #combat-items-button[aria-expanded="true"] { background: var(--hud-surface-pressed); }
+#combat-items-button.leaving { animation: combat-items-out 0.4s ease-in forwards; pointer-events: none; }
+#combat-items-button .hud-icon { width: 24px; height: 24px; }
+#combat-items-button img.hud-icon { width: 32px; height: 32px; }
+#game-screen.thumb-left #combat-items-button { right: auto; left: calc(8px + var(--hud-left) + var(--thumb-size)); }
+body[data-pointer="mouse"] #combat-items-button { right: var(--hud-right); bottom: var(--hud-bottom); }
+@keyframes combat-items-in { from { opacity: 0; transform: scale(0.85); } }
+@keyframes combat-items-out { to { opacity: 0; } }
+#combat-items { position: absolute; inset: 0; z-index: 7; pointer-events: none; }
+.combat-item {
+  position: absolute; display: grid; place-items: center;
+  width: 48px; height: 48px; min-height: 0; padding: var(--hud-border-width);
+  border-radius: var(--radius-small); background: var(--overlay-hud); color: var(--text-on-overlay);
+  pointer-events: auto; animation: ring-open 0.12s ease-out;
+}
+.combat-item:active { background: var(--hud-surface-pressed); }
+.combat-item canvas { width: 32px; height: 32px; image-rendering: pixelated; pointer-events: none; }
+.combat-item .amount {
+  position: absolute; right: 4px; bottom: 1px; font-size: 12px; font-weight: 700; color: var(--text-on-overlay);
+  text-shadow: 0 0 2px var(--outline), 0 0 2px var(--outline); pointer-events: none;
+}
+/* Item healing under way: what gives HP is dimmed and marked with a plus in the HP bar's color; it still takes a
+   press. */
+.combat-item.healing canvas { opacity: 0.4; }
+.combat-item.healing::after {
+  content: "+"; position: absolute; top: 0; left: 5px; color: var(--hp); font: 800 16px/1.1 var(--font-ui);
+  text-shadow: 0 0 2px var(--outline), 0 0 2px var(--outline); pointer-events: none;
+}
+.combat-item.more .hud-icon { width: 24px; height: 24px; }
+@media (prefers-reduced-motion: reduce) {
+  #combat-items-button, #combat-items-button.leaving, .combat-item { animation: none; }
+}
 .hud-icon-place { display: grid; place-items: center; width: 32px; height: 32px; }
 .hud-icon { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
   stroke-linejoin: round; }
@@ -2516,7 +2566,7 @@ button.link:active { background: var(--surface-pressed); }
 }
 :is(#player-card, #coins, #carried-count, #minimap, #open-quests, #open-equipment, #open-settings, #open-skills, #open-party,
   #open-chat, #open-bag, #action-sit, #party-list),
-#shortcut-bar .shortcut:not(.empty) {
+#shortcut-bar .shortcut:not(.empty), .combat-item {
   border: 0 solid transparent;
   border-image: var(--hud-border-picture) var(--hud-border-slice) / var(--hud-border-width) / 0 var(--hud-border-repeat);
   background: var(--hud-fill);
@@ -2524,5 +2574,5 @@ button.link:active { background: var(--surface-pressed); }
   text-shadow: var(--hud-text-shadow);
   image-rendering: var(--texture-rendering);
 }
-:is(#player-card, #party-list, #shortcut-bar .shortcut:not(.empty)):active { background: var(--hud-surface-pressed); }
+:is(#player-card, #party-list, #shortcut-bar .shortcut:not(.empty), .combat-item):active { background: var(--hud-surface-pressed); }
 #minimap:active { background: var(--hud-fill); }
