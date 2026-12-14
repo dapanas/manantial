@@ -128,7 +128,17 @@ Without these a game built on the base data cannot be played whole.
   started by hand, as `test-world/README.md` describes; a script, or containers, would do it.
 - **A sound converter.** `soundFallback` lets a game serve its sounds in a second format for browsers without
   Ogg Vorbis, but the conversion is left to the game.
-- **A shorter smoke test.** A full run takes about 39 minutes on a Raspberry Pi 5 (166 steps), about 30
+- **Combat items, what is left.** Done (features.md, "The combat items button"); still to come: trying them on
+  real phones (whether the button is found in the middle of a fight and its place beside the thumb button suits
+  the thumb, the fade, a strip's buttons under a real finger), and with them whether 5 s after the last blow is
+  the right time. Known and left as they are: the strip keeps clear of every piece of the HUD but the chat log,
+  whose long lines it may cover at their end while it is open; item healing marks only the items whose client
+  data names the HP they give, since the server tells that a healing is under way and not which item gave it, and
+  mana given little by little is not told at all; on a phone 375 px wide the button stands 2 px under the fifth
+  place of a full shortcut bar, without touching it; and `tools/validate.py --game` does not check the names of a
+  game file's `hud.icons`: one the client does not know is only warned about in the console.
+
+- **A shorter smoke test.** A full run takes about 39 minutes on a Raspberry Pi 5 (174 steps), about 30
   with `--quick`, and a group of steps (`--group`) one or two. What is left: the page's own work driven through
   DevTools (a question to a page in the game waits some 2 to 10 ms for its frame: some 50 000 of them, so asking
   once for what a step now asks in several questions would shorten it), the client's own waits (the 6 s it leaves

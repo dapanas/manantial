@@ -728,6 +728,47 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   ring it opens takes the focus on its first button (the ring is a menu to a screen reader) and gives it back to
   the thumb button when it closes. One on a tablet too. Its edge takes `--action` while it attacks and `--action-pick-up` while it
   picks up. On the left, the chat button, the shortcut bar and the chat log move right to make room.
+- The combat items button: a small round button (44 px, the thumb button is 64) that the HUD shows during combat,
+  whenever the local player carries a usable item, so that food or a potion is one press away while the thumb
+  button says "Attack". Combat is the client's own reckoning, from what it already knows (`World.inCombat`): it
+  starts when the local player's attack is asked for (on the way to the monster too) or a blow, a hit or a miss,
+  reaches it or is given by it, and lasts while that attack is under way and for 5 s after the last blow, the time
+  that makes a monster an attacker (more than the 4 s the slowest monster of The Mana World waits between two
+  blows, so the button does not come and go under one monster); a death, a map change and a lost connection end
+  it at once. No HP is looked at: the button is there for the whole of combat. In the touch HUD it goes beside
+  the thumb button, on its inner side and level with its middle (at its nine o'clock with the thumb button on the
+  right; on the other side with it on the left, where the chat button always leaves it that room); in the mouse
+  HUD, which has no thumb button, in the bottom right corner. It fades in (0.18 s) and fades away when combat ends
+  (0.4 s, taking no press meanwhile), and only shows and goes where the device asks for reduced motion; a window,
+  a dialog or the chat takes it away at once with the rest of the bottom row. Without a usable item it does not
+  show: a button that can do nothing would only draw a press in the middle of a fight. The action fan keeps clear
+  of its place, whether it shows or not. Its HUD icon is `combatItems` (a flask, unless the game gives its own
+  picture); a screen reader is told "Use an item", that it opens a menu and whether it is open.
+- The combat items: pressed, the button opens a strip over it with the usable items carried and nothing else (no
+  equipment, no ammunition, nothing that is neither), each a button 48 px square with the item's icon and how
+  many are carried, every slot of that item added up. The one used last is nearest the button, then the others
+  used before it, then those never used, in the inventory's order; the order is the player's, kept in the browser's
+  storage for one character of one server (the last 24 items used, whatever they were used from: the bag, the
+  shortcut bar or the strip), and follows the server's own word that the item was used. A press uses the item (as
+  the bag's "Use": `CMSG_PLAYER_INVENTORY_USE`) and closes the strip; a tap or a click anywhere else closes it and
+  does nothing else (on the map, no walk; on another control, that control's own thing), and so do Escape, the
+  button pressed again (not within 0.4 s of the press that opened it: the other half of a double tap) and an action
+  ring opening. A button counts only a press that began on it. The strip goes up from the button in a column of
+  four at most, then in a second column beside it (over the thumb button; on the inner side in the mouse HUD's
+  corner), leaving out every place that would meet the rest of the HUD (the thumb button, the chat button, each
+  place of the shortcut bar, the minimap, the player card, the coins, the party list) or leave the screen: eight
+  at most, seven on a phone held upright and five on one held sideways. Where the usable items do not all fit, the
+  last button shows the bag and how many are left out ("+6"), and opens the bag. The chat log is not kept clear
+  of: the strip, open for a moment, may cover the end of a long line of it, which takes no tap.
+- Item healing: tmwAthena gives the HP of food little by little, and says while it lasts with a flag of the
+  player's options (`Opt2::_heal`, 0x100 of `opt2` in `SMSG_PLAYER_STATUS_CHANGE`, set while HP is still owed and
+  taken away when it ends or the player dies; the client data's status effect `item-healing` draws it). The
+  client keeps it for the local player whatever the client data says of it (`World.itemHealing`). While it lasts
+  the combat items that the client data says give HP (their item fact `hp`) are dimmed and marked with a plus in
+  the HP bar's color, and say "healing under way" to a screen reader; they still take a press, since another one
+  adds to the healing under way (the server keeps at most the HP the player lacks). The server does not say which
+  item gave the healing, nor how much of it is left, and mana given the same way is not told at all: an item whose
+  client data names no `hp` is never marked.
 - A walk of the local player goes in legs of at most 40 steps of its path, each ending on a tile the server's own
   search finds its way to (`GameMap.legOf`, with `serverPath`): tmwAthena refuses, without a word, a walk its
   search finds no path for (one of more than 47 steps by its own path, which may take more steps than the
@@ -1953,6 +1994,7 @@ The death card is no overlay: while dead the chat and the windows open as always
 | `Z` | Pick up the nearest floor item |
 | `S` | Sit down or stand up |
 | Left Shift | Stop attacking, also on the way to a monster, and drop the target |
+| `C` | The combat items: opens the strip of usable items over its button, in combat or out of it, with the focus on the first (the one used last); the arrows go from one to the next (Up and Right away from the button, Down and Left back), Enter and Space use the one with the focus, Escape or `C` again closes the strip and gives the focus back. Not one of the Mana client's keys, which has none for it: a letter it leaves free. Not over a dialog, a shop, a trade or the storage, nor while dead; with nothing to use, a notice says so |
 | `1` to `0`, `-`, `=` | The shortcuts of the shortcut bar, while they show (the first five on a narrow phone): an item used or worn, or a spell cast. Not over a dialog, a shop, a trade or the storage |
 | `F4` | The equipment window |
 | `O` | The outfits window |

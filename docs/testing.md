@@ -58,7 +58,7 @@ step needs nothing more: the test world has one char server, so the step feeds t
 What it supposes, and the commands to start the three servers, the bridge and the file server, are in
 [`test-world/README.md`](../test-world/README.md).
 
-The full test takes about 39 minutes on a Raspberry Pi 5 (167 steps against the test world), and about 30
+The full test takes about 39 minutes on a Raspberry Pi 5 (174 steps against the test world), and about 30
 with `--quick`. It waits for what it can observe; the seconds it still counts are a pace the server enforces
 without a word (one login every 5 s per address, a trade request, a party creation or a party invitation every 2 s, a chat line, a click on an NPC, sitting, an emote, `@pvp`), the
 proof that something does not happen, a time the client itself takes, or the measure of a frame's cost. The
@@ -129,7 +129,7 @@ test-world/smoke.sh --group map --log /tmp/map.log
 | `sound` | Sound effects, music, the unlock, the sound fallback, the settings' switches, a shop answer's tone | `audio.js`, sounds of effects and fights, the sound settings, tones |
 | `connection` | Lost connections and reconnections, held connections | `reconnection.js`, `net.js`, the bridge, the pass-through, coming back to the page |
 | `theme` | Fonts and font roles, the neutral look, the theme reaching the canvas, a theme's pictures, changes of the screen | `style.css`, `theme.js`, a theme variable |
-| `hud` | The touch HUD's action ring (also while its target walks, and as the zoom changes), action fan and thumb button; the pointer mode; the map edge to edge and the HUD inside a phone's safe areas | `hud-actions.js`, `hud-icons.js`, a tap on the map, the thumb button, the HUD's layout at the bottom, the ring's layout |
+| `hud` | The touch HUD's action ring (also while its target walks, and as the zoom changes), action fan and thumb button; the combat items button and the combat items (combat by blows fed and by an attack on the server's monster, the strip, a use, item healing, the three screens, the key, reduced motion); the pointer mode; the map edge to edge and the HUD inside a phone's safe areas | `hud-actions.js`, `hud-icons.js`, `combat-items.js`, a tap on the map, the thumb button, the HUD's layout at the bottom, the ring's layout, `World.inCombat` |
 | `mouse` | The mouse HUD: the pointer mode, the left and the right click, key badges and HUD tips | A click on the map, the pointer mode, the key badges' setting and style, the HUD tips, the keys window |
 | `news` | The news notice at a login (new, read already, changed), the link question, reading it again from the settings and the character selection, news files that fail (not there, without end, another kind of file, never coming, markup), the update host's `news.txt` from another origin, a reconnection, the three screens | `js/news.js`, the news notice, the login's steps in `js/session.js`, links in `js/text-codes.js`, `serve.py`'s headers |
 | `servers` | One server, the server list and its server checks, the pass-through, the game world choice | `/config.json`'s reading, the server choice, `serve.py`'s server list, the login's choice of a game world |

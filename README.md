@@ -113,7 +113,8 @@ a device; [docs/test-api.md](docs/test-api.md), what a test can ask the running 
 | `js/companion.js` | Companion pages: the companion prefixes a game file declares, and which link of a text leads to a companion page |
 | `js/text-codes.js` | The text codes of a script's text or a chat line (colors, bold, links, key names), read into runs |
 | `js/hud-actions.js` | What the HUD offers: a target's ring buttons (by finger or a right click) and what the thumb button does now |
-| `js/hud-icons.js` | The client's own HUD icons (line drawings: the ring's and the thumb button's, the coins, the shop's), which a game's pictures replace |
+| `js/hud-icons.js` | The client's own HUD icons (line drawings: the ring's and the thumb button's, the combat items button's, the coins, the shop's), which a game's pictures replace |
+| `js/combat-items.js` | The combat items: the usable items carried in their order (the one used last first, kept in the browser's storage) and where the strip's buttons go |
 | `js/theme.js` | The theme variables the drawing on the canvas reads, read again when a game's theme loads |
 | `style.css` | The page's look: the theme variables (the neutral look) and every rule, which takes its colors from them |
 | `js/version.js` | The client version the page was served with and the version check that finds a new one |
