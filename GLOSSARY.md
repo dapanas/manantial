@@ -491,7 +491,7 @@ One place in the inventory.
 _Avoid_: cell, index, position
 
 **Usable item**:
-An item of the inventory that is used, and used up, from the bag: food, a potion, a scroll. The server's type for
+An item of the inventory that is used from the bag, and as a rule used up: food, a potion, a scroll. The server's type for
 it is "use"; the client data's, `usable`. Never a piece of equipment nor ammunition.
 _Avoid_: consumable, food (one kind of it), potion, supply
 
@@ -759,16 +759,19 @@ The small round button of the HUD that shows during combat, whenever the local p
 beside the thumb button in the touch HUD, on its inner side and level with it (at its nine o'clock with the
 thumb button on the right), and in that bottom corner itself in the mouse HUD, which has no thumb button. Smaller
 than the thumb button, a finger wide. It shows as combat starts and fades away as it ends (it only shows and
-goes where the device asks for reduced motion), with its own HUD icon (`combatItems`) and, with a keyboard, the
+goes where the device asks for reduced motion; fading away it takes a press and does nothing with it), and is not
+drawn under an action ring that stands over its place, with its own HUD icon (`combatItems`) and, with a keyboard, the
 key `C`, which opens the combat items out of combat too. Pressed, it opens the combat items; pressed again, it
 closes them.
 _Avoid_: quick-use button, potion button, consumables button, food button, belt
 
 **Combat items**:
 The strip the combat items button opens over it: the usable items the local player carries and nothing else,
-each a button a finger wide with the item's icon and how many are carried, the one used last nearest the
-button, then the others used before it, then those never used, in the inventory's order. A press on one uses it
-and closes the strip; a tap or a click anywhere else, or Escape, closes it and does nothing else. It keeps clear
+each a button a finger wide with the item's icon and how many are carried, the one whose use was asked for last
+nearest the button, then the others used before it, then those never used, in the inventory's order. A press on
+one uses it and closes the strip; a tap or a click anywhere else, or Escape, closes it and does nothing else.
+Its buttons stay where they are while it shows: one whose item runs out keeps its place, dimmed, and what is
+picked up meanwhile shows the next time it opens. It keeps clear
 of the rest of the HUD and shows as many as have room, in two columns at most: where some are left out, its last
 button opens the bag. While item healing lasts, the usable items the client data says give HP are marked and
 still take a press: another one would add to a healing already under way.
