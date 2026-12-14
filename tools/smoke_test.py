@@ -25851,6 +25851,34 @@ def unfeed_usable_items(session, fed=COMBAT_FED):
             feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": slot, "amount": held[slot]["amount"]})
 
 
+def out_of_real_combat(session):
+    """Ends what an earlier step left of a fight with a monster of the server (its blows would keep combat on): the
+    attack is stopped and whatever still hits the local player is finished off."""
+    for _ in range(4):
+        press(session, "Shift")
+        session.read("endCombat()")
+        session.read("forgetAttacker()")
+        session.wait(2.5)
+        if not combat_items(session)["inCombat"]:
+            return
+        monster = nearest_monster(session, 5)
+        if monster:
+            finish_off(session, monster["id"])
+    press(session, "Shift")
+    session.read("endCombat()")
+
+
+def restore_usable_items(session, args, before):
+    """Sells what a step bought and buys back what it sold, so the usable items carried are as it found them."""
+    keeper = find_being(session, args.shopkeeper)
+    for item, amount in usable_carried(session).items():
+        if amount > before.get(item, 0):
+            trade(session, keeper, "sell", item, amount - before.get(item, 0))
+    for item, amount in before.items():
+        if amount > usable_carried(session).get(item, 0):
+            trade(session, keeper, "buy", item, amount - usable_carried(session).get(item, 0))
+
+
 def step_combat_items(session, args):
     """The combat items button and the combat items: out of combat the HUD has no such button; a blow taken and a
     blow given show it at once, an attack asked for too, and it goes 5 s after the last blow (a blow meanwhile
@@ -25866,12 +25894,13 @@ def step_combat_items(session, args):
     clear_windows(session)
     close_chat(session)
     hud_free(session)
-    press(session, "Shift")
-    session.read("endCombat()")
+    out_of_real_combat(session)
     result = []
     me = session.read("player()")
     keeper = find_being(session, args.shopkeeper) if args.shopkeeper else None
     before = {}                      # the usable items carried as the step began, which it leaves as they were
+    restored = []
+    before.update(usable_carried(session))
 
     def beside(block=FAKE_MONSTER):
         at = session.read("player()")
@@ -25886,7 +25915,6 @@ def step_combat_items(session, args):
         # Nothing usable carried: combat shows no button. The shopkeeper takes what the player carries, and sells
         # two kinds back.
         if keeper:
-            before.update(usable_carried(session))
             for item, amount in before.items():
                 trade(session, keeper, "sell", item, amount)
             if usable_carried(session):
@@ -26238,13 +26266,8 @@ def step_combat_items(session, args):
                       "order of the items used")
         # What the step bought goes back to the shopkeeper, and what it took at the start comes back.
         if keeper:
-            keeper = find_being(session, args.shopkeeper)
-            for item, amount in usable_carried(session).items():
-                if amount > before.get(item, 0):
-                    trade(session, keeper, "sell", item, amount - before.get(item, 0))
-            for item, amount in before.items():
-                if amount > usable_carried(session).get(item, 0):
-                    trade(session, keeper, "buy", item, amount - usable_carried(session).get(item, 0))
+            restore_usable_items(session, args, before)
+            restored.append(True)
     finally:
         close_combat_items(session)
         press(session, "Shift")
@@ -26259,6 +26282,13 @@ def step_combat_items(session, args):
                                                     "option": 0, "zero": 0})
         session.read("endCombat()")
         session.read("forgetAttacker()")
+        # A step that failed half way leaves the usable items as it found them too, where it still can.
+        if keeper and not restored and session.read("state()")["canAct"]:
+            try:
+                clear_windows(session)
+                restore_usable_items(session, args, before)
+            except (Failure, Skip):
+                pass
     return "; ".join(result)
 
 
@@ -26277,10 +26307,10 @@ def step_combat_items_placement(session, args):
     clear_windows(session)
     close_chat(session)
     hud_free(session)
-    press(session, "Shift")
-    session.read("endCombat()")
+    out_of_real_combat(session)
     into_the_open(session)
     to_quiet_spot(session)
+    out_of_real_combat(session)
     me = session.read("player()")
     spot = free_ground_near(session, me, (2, 3))
     if not spot:
