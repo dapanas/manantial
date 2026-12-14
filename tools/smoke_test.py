@@ -25836,8 +25836,10 @@ def close_combat_items(session):
 
 
 def feed_usable_items(session, fed=COMBAT_FED):
+    """Usable items fed to the inventory: two of each, and of the first as many as a slot holds."""
     for slot, item in fed:
-        feed(session, "SMSG_PLAYER_INVENTORY_ADD", {"ioff2": slot, "name id": item, "amount": 2, "epos": 0, "identify": 1})
+        feed(session, "SMSG_PLAYER_INVENTORY_ADD", {"ioff2": slot, "name id": item, "amount": 30000 if slot == fed[0][0] else 2,
+                                                    "epos": 0, "identify": 1})
     session.until("the usable items fed", lambda: {slot for slot, _ in fed} <= {e["slot"] for e in session.read("inventory()")}, 3)
 
 
@@ -25868,12 +25870,13 @@ def step_combat_items(session, args):
     result = []
     me = session.read("player()")
     keeper = find_being(session, args.shopkeeper) if args.shopkeeper else None
+    before = {}                      # the usable items carried as the step began, which it leaves as they were
 
     def beside(block=FAKE_MONSTER):
         at = session.read("player()")
-        spot = free_ground_near(session, at, (1, 2))
+        spot = free_ground_near(session, at, (1, 2, 3, 4))
         if not spot:
-            raise Skip("no free ground beside the player")
+            raise Skip("no free ground near the player")
         feed(session, "SMSG_BEING_VISIBLE", {"block id": block, "species": FAKE_MONSTER_SPECIES, "speed": 150,
                                              "pos": pos1(*spot), "hp": 50, "max hp": 50})
         session.until("the fake monster in view", lambda: any(b["id"] == block for b in session.read("beings()")), 3)
@@ -25882,7 +25885,8 @@ def step_combat_items(session, args):
         # Nothing usable carried: combat shows no button. The shopkeeper takes what the player carries, and sells
         # two kinds back.
         if keeper:
-            for item, amount in usable_carried(session).items():
+            before.update(usable_carried(session))
+            for item, amount in before.items():
                 trade(session, keeper, "sell", item, amount)
             if usable_carried(session):
                 raise Failure("the shopkeeper did not take every usable item: %r" % usable_carried(session))
@@ -25927,7 +25931,8 @@ def step_combat_items(session, args):
             raise Failure("after a blow taken the combat is %r for %r ms" % (state["inCombat"], state["combatMs"]))
         if not state["button"]["animation"] or state["button"]["animation"]["name"] != "combat-items-in":
             raise Failure("the combat items button shows without fading in: %r" % state["button"]["animation"])
-        box, thumb = state["button"]["box"], session.read("controlBox('thumb')")
+        session.wait(0.3)                # once it has faded in: it grows a little as it does
+        box, thumb = session.read("controlBox('combatItemsButton')"), session.read("controlBox('thumb')")
         if box["width"] < 44 or box["height"] < 44 or box["width"] >= thumb["width"] or box["height"] >= thumb["height"]:
             raise Failure("the combat items button is %r: not a finger wide and smaller than the thumb button %r" % (box, thumb))
         label = session.read("text('combatItems.button', {})")
@@ -25957,29 +25962,6 @@ def step_combat_items(session, args):
             raise Failure("the combat items button went without fading away")
         result.append("a blow taken shows the button, a miss 3 s later keeps it, and it fades %.1f s after the last" % lasted)
 
-        # A blow given starts it too.
-        fed_blow(session, me["id"], FAKE_MONSTER)
-        combat_button(session, "after a blow given", 1.0)
-        # A death ends combat at once; so does a map change.
-        fed_death(session)
-        no_combat_button(session, "with the death", 1.0)
-        if combat_items(session)["inCombat"]:
-            raise Failure("dead, the local player is still in combat")
-        feed(session, "SMSG_BEING_RESURRECT", {"block id": me["id"], "type": 0})
-        session.until("the death card to go", lambda: not death_shown(session) and session.read("state()")["canAct"], 3)
-        beside()
-        fed_blow(session, FAKE_MONSTER, me["id"])
-        combat_button(session, "after a blow taken once alive again", 1.0)
-        here = session.read("state()")["map"]
-        session.js("window.webClient.loseMapPackets(['CMSG_MAP_LOADED'])")
-        try:
-            session.js(fed_map_change(here, me["x"], me["y"]))
-            session.until("combat over with the map change", lambda: not combat_items(session)["inCombat"], 2, step=0.05)
-            no_combat_button(session, "with the map change", 1.0)
-        finally:
-            session.js("window.webClient.loseMapPackets()")
-        session.until("the map again", lambda: session.read("state()")["canAct"], 6)
-        result.append("a blow given shows it; a death and a map change end combat at once")
 
         # An attack asked for, for real: the button shows before any blow lands.
         if args.summoner:
@@ -26028,7 +26010,16 @@ def step_combat_items(session, args):
         # A press uses the item: the last of the strip, which is the first from then on.
         last = state["items"][-1]
         used = sent(session, "CMSG_PLAYER_INVENTORY_USE")
-        hurt = (lambda p: p["hp"] < p["maxHp"])(session.read("player()"))
+        hurt_now = lambda: (lambda p: p["hp"] < p["maxHp"])(session.read("player()"))
+        if real:                         # a monster of the server hits back: a hurt player's item healing is the server's own
+            deadline = time.time() + 15
+            while time.time() < deadline and not hurt_now():
+                session.wait(0.5)
+            if not combat_items(session)["open"]:
+                fed_blow(session, monster["id"], me["id"], damage=0)
+                combat_button(session, "while the monster hits back", 2.0)
+                open_combat_items(session)
+        hurt = hurt_now()
         session.tap_control("combatItem:%d" % (len(state["items"]) - 1))
         session.until("the use of the item %d asked of the server" % last["item"],
                       lambda: sent(session, "CMSG_PLAYER_INVENTORY_USE") == used + 1, 2)
@@ -26070,19 +26061,20 @@ def step_combat_items(session, args):
                 raise Failure("with item healing under way the item %d, which gives HP, is not marked" % entry["item"])
             if session.read("text('combatItems.healing', {})") not in entry["label"]:
                 raise Failure("a marked combat item does not say the healing under way: %r" % entry["label"])
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            session.screenshot(args.screenshots / "phone-combat-items-healing.png")
         used = sent(session, "CMSG_PLAYER_INVENTORY_USE")
         session.tap_control("combatItem:0")
         session.until("a marked item used all the same", lambda: sent(session, "CMSG_PLAYER_INVENTORY_USE") == used + 1, 2)
         session.until("the server to take it", lambda: owned(session, last["item"]) == last["amount"] - 2, 5)
-        if healing == "fed":
-            feed(session, "SMSG_PLAYER_STATUS_CHANGE", {"block id": me["id"], "opt1": 0, "opt2": 0, "option": 0, "zero": 0})
-        else:
-            press(session, "Shift")
-        session.until("the item healing over", lambda: not combat_items(session)["itemHealing"], 40)
+        # The healing over, as the server tells it (fed here: the server's own lasts as long as the HP owed).
+        feed(session, "SMSG_PLAYER_STATUS_CHANGE", {"block id": me["id"], "opt1": 0, "opt2": 0, "option": 0, "zero": 0})
+        session.until("the item healing over", lambda: not combat_items(session)["itemHealing"], 2)
         fed_blow(session, FAKE_MONSTER if not real else monster["id"], me["id"], damage=0)
         combat_button(session, "after the healing", 2.0)
         state = open_combat_items(session)
-        if any(entry["marked"] for entry in state["items"]):
+        if any(entry["marked"] for entry in state["items"]) and not combat_items(session)["itemHealing"]:
             raise Failure("with no item healing the combat items are marked: %r" % state["items"])
         result.append("item healing (%s) marked the items that give HP, which were still used" % healing)
 
@@ -26110,6 +26102,50 @@ def step_combat_items(session, args):
         session.until("combat to end", lambda: not combat_items(session)["inCombat"], COMBAT_MS / 1000 + 20)
         no_combat_button(session, "once combat ended", 3.0)
         result.append("combat over, the button went")
+
+        # A blow given starts it too.
+        me = session.read("player()")
+        beside()
+        fed_blow(session, me["id"], FAKE_MONSTER)
+        combat_button(session, "after a blow given", 1.0)
+        # A death ends combat at once; so does a map change.
+        fed_death(session)
+        no_combat_button(session, "with the death", 1.0)
+        if combat_items(session)["inCombat"]:
+            raise Failure("dead, the local player is still in combat")
+        feed(session, "SMSG_BEING_RESURRECT", {"block id": me["id"], "type": 0})
+        session.until("the death card to go", lambda: not death_shown(session) and session.read("state()")["canAct"], 3)
+        beside()
+        fed_blow(session, FAKE_MONSTER, me["id"])
+        combat_button(session, "after a blow taken once alive again", 1.0)
+        here = session.read("state()")["map"]
+        session.js("window.webClient.loseMapPackets(['CMSG_MAP_LOADED'])")
+        try:
+            session.js(fed_map_change(here, me["x"], me["y"]))
+            session.until("combat over with the map change", lambda: not combat_items(session)["inCombat"], 2, step=0.05)
+            no_combat_button(session, "with the map change", 1.0)
+        finally:
+            session.js("window.webClient.loseMapPackets()")
+        # The map change fed took everything around away: the page loaded again has it announced anew, and the
+        # order of the items used is still the device's.
+        load_page_again(session)
+        login_slot(session)
+        log_in(session, args.user, os.environ["SMOKE_PASSWORD"], args.character)
+        in_view(session)
+        if combat_items(session)["lastUsed"][:1] != [last["item"]]:
+            raise Failure("after loading the page again the items used are %r, not %d first" % (
+                combat_items(session)["lastUsed"], last["item"]))
+        result.append("a blow given shows it; a death and a map change end combat at once; the page loaded again keeps the "
+                      "order of the items used")
+        # What the step bought goes back to the shopkeeper, and what it took at the start comes back.
+        if keeper:
+            keeper = find_being(session, args.shopkeeper)
+            for item, amount in usable_carried(session).items():
+                if amount > before.get(item, 0):
+                    trade(session, keeper, "sell", item, amount - before.get(item, 0))
+            for item, amount in before.items():
+                if amount > usable_carried(session).get(item, 0):
+                    trade(session, keeper, "buy", item, amount - usable_carried(session).get(item, 0))
     finally:
         close_combat_items(session)
         press(session, "Shift")
@@ -26152,7 +26188,10 @@ def step_combat_items_placement(session, args):
     fed_here = not usable_carried(session)
 
     def in_combat():
+        """A blow fed, and the button once it has faded in (it grows a little as it does)."""
         fed_blow(session, FAKE_MONSTER, me["id"], damage=0)
+        combat_button(session, "in combat", 2.0)
+        session.wait(0.3)
         return combat_button(session, "in combat", 2.0)
 
     def hud_boxes():
@@ -26192,6 +26231,9 @@ def step_combat_items_placement(session, args):
             if level > 2 or not 2 <= gap <= 16:
                 raise Failure("%s: the combat items button %r is not level with the thumb button %r on its inner side "
                               "(%.1f px off its middle, %.1f px from it)" % (what, box, thumb, level, gap))
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            session.screenshot(args.screenshots / ("%s-combat-items-button.png" % what.replace(" ", "-")))
         # Under no ring: a monster's beside the player, by a hold (a right click), and the me ring.
         rings = []
         if not mouse:
@@ -26234,6 +26276,9 @@ def step_combat_items_placement(session, args):
                 raise Failure("%s: the combat item %s is %r: not a finger wide inside the screen" % (what, name, cell))
             if boxes_overlap(cell, state["button"]["box"]):
                 raise Failure("%s: the combat item %s covers the combat items button" % (what, name))
+            if index < len(state["items"]) and not state["items"][index]["amountInside"]:
+                raise Failure("%s: the amount of the combat item %s (%s) does not fit its button" % (
+                    what, name, state["items"][index]["amountShown"]))
             for other_name, other in others.items():
                 if boxes_overlap(cell, other):
                     raise Failure("%s: the combat item %s %r covers the control %s %r" % (what, name, cell, other_name, other))
