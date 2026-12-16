@@ -240,11 +240,13 @@ const LOOK_HAIR_STYLE = 1, LOOK_WEAPON = 2, LOOK_HAIR_COLOR = 6;
 const ITEM_TYPE_USE = 0;       // tmwa/src/mmo/clif.t.hpp, ItemType::USE
 // What the server writes in the chat when it refuses a drop (clif.cpp, clif_parse_DropItem), in English: the item
 // is one it does not let go of (ItemMode::NO_DROP, which it never tells ahead), the map takes no drops, or the
-// player is busy. The first is said in the client's words and makes the item undroppable; the others are lines of
-// chat as they come. Each answers the drop asked longest ago.
+// player is busy. The first is always said in the client's words; the others are lines of chat as they come.
+// The server answers nothing to a drop while trading or with the storage open, of a slot it holds empty, or that
+// comes within 50 ms of the one before (pc_dropitem, clif_check_packet_flood), and an answer may come however
+// late: which drop a refusal answers is known only when the drops that wait are all of one item.
 const NOT_DROPPABLE = "This item can't be dropped.";
 const DROP_REFUSALS = ["Can't drop items here.", "Can't drop items right now."];
-const DROP_ANSWER_MS = 5000;   // how long a drop asked for waits for the server's answer (it gives none while trading)
+const DROPS_WAITING_MOST = 8;  // drops asked for kept as waiting for an answer; with more, no refusal tells its item
 const EQUIP_ANSWER_MS = 3000;  // how long an equip or unequip waits for the server's answer before another may go
 const EQUIP_SETTLE_MS = 350;   // and after the answer, before another request of the same slot
 // A purchase or a sale is pending until the server's answer (it answers every one, in order:
@@ -586,7 +588,7 @@ export class World {
     this.party = new Party(this);  // the local player's party, its invitation and its chat (party.js)
     this.storage = new Storage(this);        // the account's storage, while it is open (storage.js)
     this.undroppable = new Set();  // ids of the items the server refused to drop in this session
-    this._drops = [];              // drops asked for that wait for the server's answer: {slot, item, until}
+    this._drops = [];              // drops asked for that no answer of the server closed yet: {slot, item}
     this.skills = new Skills(this);          // the local player's skills, as the server lists them (skills.js)
     // The names of the players the server named in this session, by id (an account's id): who invites to a
     // party from out of sight is known by it when the server does not answer in time.
@@ -870,7 +872,7 @@ export class World {
     // what the bag held before must not stay.
     this.inventory.clear();
     this._equipAsked?.clear();       // answers of the connection before will not come
-    this._drops = [];
+    this._drops = [];                // nor those of the drops that waited
     this._inventoryChanged();
     this.start();
     this.events.change();
@@ -2525,28 +2527,27 @@ export class World {
     const entry = this.inventory.get(slot);
     if (this.localPlayer.dead || !entry || !this.canDrop(entry.item)) return false;
     this.connection.send('CMSG_PLAYER_INVENTORY_DROP', { ioff2: slot, amount });
-    this._drops.push({ slot, item: entry.item, until: performance.now() + DROP_ANSWER_MS });
+    // One more than the list keeps is not listed, and stands for an item of its own (null) until an answer or a
+    // reconnection empties the list.
+    if (this._drops.length < DROPS_WAITING_MOST) this._drops.push({ slot, item: entry.item });
+    else this._drops[DROPS_WAITING_MOST - 1] = { slot: null, item: null };
     return true;
   }
 
   /**
-   * A line the server writes to this player alone, while a drop waits for its answer: its refusal of an item it
-   * does not let go of is taken here, said in the client's words, and the item is undroppable from then on.
-   * Returns whether it was taken. With no drop waiting, the same words are a line like any other. The server
-   * answers nothing to a drop it does not take while trading or with the storage open, so of drops of several
-   * items that wait none can be told as the one refused: the refusal is said and no item remembered.
+   * A line the server writes to this player alone: its refusal of an item it does not let go of is taken here,
+   * always, and said in the client's words. Returns whether it was taken. The item is remembered as undroppable
+   * only when the drops that wait for an answer are all of that one item: no time makes a drop asked for stop
+   * waiting (its answer may be the one that comes late), only an answer does (the item's removal from its slot,
+   * a refusal) or a reconnection. With none waiting, or of several items, the refusal answers whatever waited
+   * and no item is remembered: the next try tells which.
    */
   _takesDropAnswer(text) {
-    const now = performance.now();
-    this._drops = this._drops.filter((drop) => drop.until > now);
-    if (!this._drops.length) return false;
     if (DROP_REFUSALS.includes(text)) { this._drops.shift(); return false; }
     if (text !== NOT_DROPPABLE) return false;
     const items = new Set(this._drops.map((drop) => drop.item));
-    if (items.size === 1) {
-      this._drops.shift();
-      this.undroppable.add([...items][0]);
-    } else this._drops = [];
+    if (items.size === 1) this.undroppable.add([...items][0]);
+    this._drops = [];
     this.events.notice(t('bag.cannotDrop'));
     this.events.change();
     return true;
