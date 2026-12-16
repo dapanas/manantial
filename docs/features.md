@@ -1243,6 +1243,28 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   already in the base's client data; nothing was added.
 - Bag: a window with the icon and amount of each item. Tapping one shows its name and description, what it does
   and what can be done with it: use, equip, unequip or drop.
+- Undroppable items, which the Mana client does not tell apart: the bag offers no "Drop" nor "Drop all" for
+  them, and no drop of one is ever sent. tmwAthena has items it does not let go of (`ItemMode::NO_DROP` in its
+  item table, unless the account's level is 60 or more) and never tells the client which: it answers the try
+  with a line of chat in English, "This item can't be dropped." (`clif_parse_DropItem`), which the Mana client
+  shows as it comes. Here a game can say it ahead in its client data, with `drop="false"` on the `<item>`, an
+  attribute of this client's own that the Mana client reads as nothing (anything but `false`, or no attribute, is
+  an item like any other); it reaches the client through the item index (`serve.py`, `"u": 1`) or from the file
+  itself where there is no index:
+
+  ```xml
+  <item id="9102" name="Family ring" type="equip-ring" weight="1" drop="false"/>
+  ```
+
+  And the server's refusal teaches the rest: while a drop the client asked for waits for its answer (5 s at
+  most; the server's removal of the item from that slot is the answer of a drop that went through), that line
+  is its refusal: it does not go to the chat, a notice says it in the client's words (`bag.cannotDrop`, which a
+  game's texts may change), and the item's id is remembered until the session ends, so the buttons go for it.
+  The same words with no drop waiting, or said by a player, are a line like any other. The server's two other
+  refusals of a drop ("Can't drop items here.", "Can't drop items right now.") stay lines of chat as they come.
+  When drops of different items wait at once (the server answers nothing to a drop while trading), the refusal
+  is said and no item is remembered: the next try tells which. The client data's word hides the buttons for an
+  administrator too, whom the server would let drop the item.
 - What an item does (item facts), in the bag and in the shop, under the description: the same facts as the Mana
   client's item popup (`gui/itempopup.cpp`, from the `fields[]` table of `resources/itemdb.cpp`), in its order:
   attack, magic attack, critical chance, accuracy, evasion, attack speed, attack range (left out when it is 1),
