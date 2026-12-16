@@ -1256,15 +1256,18 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   <item id="9102" name="Family ring" type="equip-ring" weight="1" drop="false"/>
   ```
 
-  And the server's refusal teaches the rest: while a drop the client asked for waits for its answer (5 s at
-  most; the server's removal of the item from that slot is the answer of a drop that went through), that line
-  is its refusal: it does not go to the chat, a notice says it in the client's words (`bag.cannotDrop`, which a
-  game's texts may change), and the item's id is remembered until the session ends, so the buttons go for it.
-  The same words with no drop waiting, or said by a player, are a line like any other. The server's two other
+  And the server's refusal teaches the rest. That line, written by the server to this player (the same words
+  said by a player are chat like any other), never goes to the chat: a notice says it in the client's words
+  (`bag.cannotDrop`, which a game's texts may change). The item's id is remembered until the session ends, so
+  that its buttons go, only when the drops the client asked for that still wait for an answer are all of that
+  one item. A drop stops waiting when the server removes the item from its slot (a drop that went through),
+  when a refusal comes, or at a reconnection, and never by time alone: the refusal of a drop asked over a
+  connection that hung may come after a drop of another item was asked. The server answers nothing to a drop
+  while trading or with the storage open, of a slot it holds empty, or that comes within 50 ms of the one
+  before, so with none waiting, with drops of several items waiting, or with more than 8, the refusal is said,
+  nothing is remembered and whatever waited is forgotten: the next try tells which. The server's two other
   refusals of a drop ("Can't drop items here.", "Can't drop items right now.") stay lines of chat as they come.
-  When drops of different items wait at once (the server answers nothing to a drop while trading), the refusal
-  is said and no item is remembered: the next try tells which. The client data's word hides the buttons for an
-  administrator too, whom the server would let drop the item.
+  The client data's word hides the buttons for an administrator too, whom the server would let drop the item.
 - What an item does (item facts), in the bag and in the shop, under the description: the same facts as the Mana
   client's item popup (`gui/itempopup.cpp`, from the `fields[]` table of `resources/itemdb.cpp`), in its order:
   attack, magic attack, critical chance, accuracy, evasion, attack speed, attack range (left out when it is 1),
