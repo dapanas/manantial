@@ -490,6 +490,15 @@ _Avoid_: bag (that is the window), backpack, storage (that is the account's)
 One place in the inventory.
 _Avoid_: cell, index, position
 
+**Undroppable item**:
+An item the bag offers no "Drop" nor "Drop all" for, and that the client never asks the server to drop: one
+whose client data says so (`drop="false"` on its `<item>`, an attribute of this client's own, which the Mana
+client ignores), or one the server refused to drop in this session. tmwAthena never tells ahead which items it
+will not let go of: it answers the try with a line of chat, which the client takes for that item only while a
+drop it asked for waits for its answer, says as a notice in its own words, and remembers by the item's id until
+the session ends.
+_Avoid_: bound item, soulbound, no-drop item, locked item
+
 **Usable item**:
 An item of the inventory that is used from the bag, and as a rule used up: food, a potion, a scroll. The server's type for
 it is "use"; the client data's, `usable`. Never a piece of equipment nor ammunition.
