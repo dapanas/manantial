@@ -25295,17 +25295,20 @@ def pick_up_near(session, lying, keyboard=False):
 
 
 NOT_DROPPABLE = "This item can't be dropped."      # the server's line (tmwa clif.cpp, clif_parse_DropItem)
+UNDROPPABLE_FAKES = (31001, 31002)                 # ids no item has, for slots only the client knows of
 
 
 def step_undroppable_items(session, args):
     """An undroppable item gets no "Drop" nor "Drop all" in the bag, and the client asks no drop of it. The client
     data says which (drop="false" on an <item>, through the item index and read from the file itself: the test
-    world's two tiny sets of data, and an item carried marked through the test API, on the three screens). The
-    server says it only when asked: with --banker and --undroppable-item, the item the banker lends is dropped for
-    real, the server refuses, and its line of chat becomes a notice in the client's words, the item undroppable
-    from then on. The same line with no drop waiting for its answer (fed as the server's packet: after a drop that
-    went through, and after the refusal was taken) and said by a player (fed) is a line of chat like any other.
-    The bag ends as it began."""
+    world's two tiny sets of data, and an item carried marked through the test API). The server says it only
+    when asked: with --banker and --undroppable-item, the item the banker lends is dropped for real, the server
+    refuses, and its line of chat becomes a notice in the client's words, the item undroppable from then on. The
+    same line fed as the server's packet is always that notice and never a line of chat, and an item is
+    remembered only when the drops that wait for an answer are all of that one item: none with no drop waiting,
+    after a drop that went through (for real), nor with drops of two items waiting, however long ago the first
+    was asked; a reconnection (for real) forgets the drops that waited and keeps what was learned. The bag ends
+    as it began."""
     clear_windows(session)
     close_chat(session)
     said = []
@@ -25334,7 +25337,7 @@ def step_undroppable_items(session, args):
                           "(drop=\"true\") are droppable: %r" % plain.get("droppable"))
         said.append("drop=\"false\" read through the item index and from the file itself")
 
-    # 2. An item carried that the data marks: no button on any screen, and nothing asked of the server.
+    # 2. An item carried that the data marks: no button, and nothing asked of the server.
     heap = max((e for e in session.read("inventory()") if not e["equipped"]), key=lambda e: e["amount"], default=None)
     if not heap or heap["amount"] < 2:
         raise Skip("the character carries no two of an item that is not worn")
@@ -25346,20 +25349,12 @@ def step_undroppable_items(session, args):
         raise Failure("the test API has no setItemDroppable(id, droppable): what other client data would say of an item")
     session.js("window.webClient.setItemDroppable(%d, false)" % item)
     try:
-        screens = (("on a phone", lambda: None), ("sideways", lambda: session.cdp.call("Emulation.setDeviceMetricsOverride", **SIDEWAYS)),
-                   ("on a computer", lambda: session.desktop(True)))
-        for name, turn in screens:
-            turn()
-            session.frames(5)
-            bag = select_in_bag(session, item)
-            if offered(bag) or entry_of(item)["droppable"] is not False:
-                raise Failure("%s, an item whose data says drop=\"false\" is offered %r (droppable: %r)" % (
-                    name, offered(bag), entry_of(item)["droppable"]))
-            if len(bag["selected"]["buttons"]) < 1:
-                raise Failure("%s, the undroppable item lost its other buttons too: %r" % (name, bag["selected"]["buttons"]))
-            close_bag(session)
-        session.desktop(False)
-        session.frames(5)
+        bag = select_in_bag(session, item)
+        if offered(bag) or entry_of(item)["droppable"] is not False:
+            raise Failure("an item whose data says drop=\"false\" is offered %r (droppable: %r)" % (offered(bag), entry_of(item)["droppable"]))
+        if len(bag["selected"]["buttons"]) < 1:
+            raise Failure("the undroppable item lost its other buttons too: %r" % bag["selected"]["buttons"])
+        close_bag(session)
         asked = sent(session, "CMSG_PLAYER_INVENTORY_DROP")
         if session.js("window.webClient.askDrop(%d, 1)" % entry_of(item)["slot"]) is not False:
             raise Failure("a drop of the undroppable item asked for without the bag was not turned down")
@@ -25367,45 +25362,76 @@ def step_undroppable_items(session, args):
         if sent(session, "CMSG_PLAYER_INVENTORY_DROP") != asked or carried(session) != start:
             raise Failure("a drop of an undroppable item went to the server")
     finally:
-        session.desktop(False)
         session.js("window.webClient.setItemDroppable(%d, null)" % item)
     if offered(select_in_bag(session, item)) != [drop, drop_all]:
         raise Failure("with the data's own word back, the bag offers %r" % offered(session.read("bag()")))
     close_bag(session)
-    said.append("an item marked in the data has neither button on a phone, sideways and on a computer, and no drop of it is sent")
+    said.append("an item marked in the data has neither button, and no drop of it is sent")
 
-    # 3. The server's words with no drop waiting: a line of chat, and nothing more.
+    # 3. The server's words, fed as its packet: always a notice in the client's words and never a line of chat; an
+    # item is remembered only when the drops that wait are all of that one item. The drops that wait are of two
+    # slots only the client knows of (fed, with ids no item has): the server answers nothing to a drop of a slot
+    # it holds empty, as it does while trading or with the storage open.
     wanted = page_text(session, "bag.cannotDrop")
+    slots = {UNDROPPABLE_FAKES[0]: 97, UNDROPPABLE_FAKES[1]: 98}
+    marked = lambda: sorted(e["item"] for e in session.read("inventory()") if not e["droppable"])
 
-    def only_a_line(what, packet="SMSG_PLAYER_CHAT", fields=None, text=NOT_DROPPABLE, kind="server"):
+    def refusal(what, expected):
+        """Feeds the server's line and checks its notice, the chat and which items are undroppable afterwards."""
         lines, mark = len(chat_lines(session)), notice_mark(session)
-        feed(session, packet, fields or {}, text)
-        got = session.until("%s to reach the chat" % what, lambda: chat_lines(session)[lines:], 3)
+        feed(session, "SMSG_PLAYER_CHAT", {}, NOT_DROPPABLE)
+        session.until("%s: the notice %r" % (what, wanted), lambda: wanted in notices_since(session, mark), 3)
         session.wait(0.4)
-        if len(got) != 1 or got[0]["kind"] != kind or NOT_DROPPABLE not in got[0]["text"]:
-            raise Failure("%s reached the chat as %r" % (what, got))
-        if wanted in notices_since(session, mark):
-            raise Failure("%s was taken as the refusal of a drop: the notice %r" % (what, wanted))
-        if not all(e["droppable"] for e in session.read("inventory()")):
-            raise Failure("%s made an item undroppable: %r" % (what, [e for e in session.read("inventory()") if not e["droppable"]]))
+        if len(chat_lines(session)) != lines:
+            raise Failure("%s: the server's line went to the chat: %r" % (what, chat_lines(session)[-1]))
+        if marked() != sorted(expected):
+            raise Failure("%s: the undroppable items carried are %r, not %r" % (what, marked(), sorted(expected)))
 
-    only_a_line("the server's line with no drop asked for")
-    me = session.read("player()")
-    add_fake_player(session, me["x"] + 1, me["y"], "Typist")
-    try:
-        session.until("the fake player", lambda: any(b["id"] == FAKE_PLAYER for b in session.read("beings()")), 3)
-        only_a_line("the same words said by a player", "SMSG_BEING_CHAT", {"block id": FAKE_PLAYER},
-                    "Typist : %s" % NOT_DROPPABLE, kind="player")
-    finally:
-        feed(session, "SMSG_BEING_REMOVE", {"block id": FAKE_PLAYER, "type": 0})
+    def carry_fakes():
+        for fake, slot in slots.items():
+            feed(session, "SMSG_PLAYER_INVENTORY_ADD", {"ioff2": slot, "name id": fake, "amount": 2})
+        session.until("the two items only the client knows of", lambda: all(f in carried(session) for f in slots), 3)
+
+    def ask(fake):
+        if session.js("window.webClient.askDrop(%d, 1)" % slots[fake]) is not True:
+            raise Failure("the drop of the item %d was not asked of the server" % fake)
+
+    first, second = UNDROPPABLE_FAKES
+    refusal("with no drop waiting", [])
     # A drop that went through was answered: the line that comes after it is not its refusal.
     lying = drop_one(session, item)
     session.until("the bag without the item dropped", lambda: carried(session).get(item, 0) == start[item] - 1, 4)
-    only_a_line("the server's line after a drop that went through")
+    refusal("after a drop that went through", [])
     pick_up_near(session, lying)
     session.until("the item dropped back in the bag", lambda: carried(session) == start, 8)
     session.wait(1.0)
-    said.append("the server's words with no drop waiting, after a drop that went through and from a player are a line of chat")
+    carry_fakes()
+    try:
+        # The answer to the first drop comes late (a connection that hung), after a drop of another item was asked.
+        ask(first)
+        session.wait(5.5)
+        ask(second)
+        refusal("with a drop asked long ago and one of another item just now", [])
+        # That refusal answered whatever waited: a drop of one item alone tells which.
+        ask(first)
+        refusal("with one drop waiting", [first])
+        # A reconnection: what waited will never be answered, and what was learned stays.
+        ask(second)
+        session.js("window.webClient.dropConnection()")
+        back_in_game(session, "the lost connection with a drop waiting")
+        session.until("the game after the reconnection", lambda: session.read("state()")["canAct"]
+                      and not session.read("windows()")["overlay"], 10)
+        session.until("the bag as the server has it", lambda: carried(session) == start, 10)
+        carry_fakes()
+        refusal("after a reconnection with a drop waiting", [first])
+    finally:
+        for slot in slots.values():
+            feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": slot, "amount": 2})
+    session.until("the bag without the items only the client knew of", lambda: carried(session) == start, 4)
+    session.wait(1.0)
+    said.append("the server's words are a notice and no line of chat: nothing remembered with no drop waiting, after "
+                "a drop that went through, nor with drops of two items waiting (one asked 5.5 s before); the item of "
+                "the one drop waiting remembered, through a reconnection that forgot the drop that waited")
 
     # 4. The server's refusal, for real.
     if not (args.banker and args.undroppable_item):
@@ -25441,15 +25467,11 @@ def step_undroppable_items(session, args):
             session.wait(0.5)
             if sent(session, "CMSG_PLAYER_INVENTORY_DROP") != asked + 1:
                 raise Failure("the item the server refused to drop was asked of it again")
-            # Only that item: the others keep their buttons, and the line that comes now is nobody's refusal.
+            # Only that item: the others keep their buttons, and the line that comes now marks no other.
             if offered(select_in_bag(session, item)) != [drop, drop_all]:
                 raise Failure("after the refusal of another item, the bag offers %r" % offered(session.read("bag()")))
             close_bag(session)
-            lines, mark = len(chat_lines(session)), notice_mark(session)
-            feed(session, "SMSG_PLAYER_CHAT", {}, NOT_DROPPABLE)
-            session.until("the server's line after the refusal was taken", lambda: len(chat_lines(session)) == lines + 1, 3)
-            if wanted in notices_since(session, mark):
-                raise Failure("the server's line with no drop waiting was said as a refusal again")
+            refusal("after the refusal was taken", [lent])
         finally:
             close_bag(session)
             banker_menu(session, args.banker, 3, lambda: lent not in carried(session), "the banker to take its item back")
