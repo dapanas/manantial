@@ -511,7 +511,8 @@ def item_index(folders):
     as "strike", resources/itemdb.cpp loadSoundRef), "r": [[sprite, direction, [[from, to]…]]…] its <replace>
     elements, the pieces it hides or changes while worn (attributes as written, "" when absent; from and to 0
     when absent, as resources/itemdb.cpp loadReplacement reads them), "p": [file…] the particle effects of its
-    <particlefx> elements, which the player wearing it shows (its equipment glow)}. Follows the includes from
+    <particlefx> elements, which the player wearing it shows (its equipment glow), "u": 1 for an undroppable item
+    (drop="false", an attribute of this client's own)}. Follows the includes from
     settings.xml, like the Mana client; an item that appears twice keeps the first definition read."""
     def open_xml(path):
         for folder in folders:
@@ -560,6 +561,8 @@ def item_index(folders):
                     entry["e"] = node.get("effect").strip()
                 if (node.get("weight") or "").strip().isdigit():
                     entry["w"] = int(node.get("weight").strip())
+                if (node.get("drop") or "").strip() == "false":
+                    entry["u"] = 1
                 sounds = {}
                 for sound in node.findall("sound"):
                     event = {"miss": "strike"}.get(sound.get("event"), sound.get("event"))

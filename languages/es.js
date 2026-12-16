@@ -349,6 +349,7 @@ export default {
   'bag.dropAll': 'Soltar todo',
   'bag.equipped': 'puesto',
   'bag.dead': 'Con el personaje muerto no se puede usar, poner ni soltar nada.',
+  'bag.cannotDrop': 'Este objeto no se puede soltar.',
   'bag.addShortcut': 'Agregar atajo',
   'bag.showInChat': 'Mostrar en el chat',
   'bag.removeShortcut': 'Quitar atajo',

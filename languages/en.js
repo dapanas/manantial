@@ -348,6 +348,7 @@ export default {
   'bag.dropAll': 'Drop all',
   'bag.equipped': 'equipped',
   'bag.dead': 'Items cannot be used, equipped or dropped while dead.',
+  'bag.cannotDrop': "This item can't be dropped.",
   'bag.addShortcut': 'Add shortcut',
   'bag.showInChat': 'Show in chat',
   'bag.removeShortcut': 'Remove shortcut',

@@ -6834,8 +6834,9 @@ function drawBag() {
     action && act(t(ITEM_ACTIONS[action].text), () => ITEM_ACTIONS[action].run(index)),
     shortcut,
     show,
-    !entry.equipped && act(t('bag.drop'), () => world.dropItem(index, 1), 'secondary'),
-    !entry.equipped && entry.amount > 1
+    // An undroppable item has neither (the client data's drop="false", or the server refused in this session).
+    !entry.equipped && world.canDrop(entry.item) && act(t('bag.drop'), () => world.dropItem(index, 1), 'secondary'),
+    !entry.equipped && world.canDrop(entry.item) && entry.amount > 1
       && act(t('bag.dropAll'), () => world.dropItem(index, entry.amount), 'secondary'),
   ].filter(Boolean));
 }
@@ -11246,6 +11247,7 @@ const testItemTexts = new Map();     // the data's names and descriptions of ite
 let testThemeColor = null;          // the game file's theme color while the test API gives another: {color}
 let testHud = null;                 // the game's HUD icons while the test API gives others: {icons, pictures}
 const testItemFacts = new Map();     // the data's facts and weights of items the test API changed
+const testItemDroppable = new Map(); // the data's word on dropping the items the test API said another of
 window.addEventListener('error', (e) => testErrors.push(String(e.message)));
 window.addEventListener('unhandledrejection', (e) => testErrors.push(String((e.reason && e.reason.message) || e.reason)));
 
@@ -11414,11 +11416,12 @@ function testCanvasChecksum(preview) {
   return sum;
 }
 
-/** An inventory entry as the tests read it. usable: its main button uses it; equipment: it equips or unequips it. */
+/** An inventory entry as the tests read it. usable: its main button uses it; equipment: it equips or unequips it;
+ *  droppable: it is no undroppable item. */
 function testInventoryEntry(slot, entry) {
   const action = mainAction(slot);
   return { slot, item: entry.item, name: data.item(entry.item).name, amount: entry.amount, equipped: !!entry.equipped,
-    usable: action === 'use', equipment: action === 'equip' || action === 'unequip', facts: testFacts('bag-item-facts', slot === selectedSlot) };
+    usable: action === 'use', equipment: action === 'equip' || action === 'unequip', droppable: world.canDrop(entry.item), facts: testFacts('bag-item-facts', slot === selectedSlot) };
 }
 
 /** The facts an item's detail shows (in a list of the page), as {name, value, text}; [] when it shows none. */
@@ -11556,7 +11559,8 @@ window.webClient = {
    *  order, reads: {file: how many times it was asked for}}; null when the data has no such folder. options:
    *  failOnce: files that do not arrive the first time they are asked for, as when the network fails (`found`
    *  is then the look made once the data's wait after a failure is over, and `first` the one before it);
-   *  items: ids whose worn sprite for each gender is told in `pieces` ({id: {F, M, N}}); links: targets of
+   *  items: ids whose worn sprite for each gender is told in `pieces` ({id: {F, M, N}}) and whether each may be
+   *  dropped in `droppable` ({id: false for an undroppable item}); links: targets of
    *  links whose names are told in `links`, as read before looking for anything. For the tests of how catalog
    *  files include others and of what each gender wears. */
   catalogs: async (folder, monsters = [], npcs = [], options = {}) => {
@@ -11592,7 +11596,8 @@ window.webClient = {
     }
     const pieces = Object.fromEntries((options.items || []).map((id) => [id,
       { F: read.equipmentSprite(id, 0), M: read.equipmentSprite(id, 1), N: read.equipmentSprite(id, 3) }]));
-    return { start, first, found, links, pieces, effects: [...read.effects.keys()], files: [...read.filesRead], reads,
+    const droppable = Object.fromEntries((options.items || []).map((id) => [id, read.item(id).droppable !== false]));
+    return { start, first, found, links, pieces, droppable, effects: [...read.effects.keys()], files: [...read.filesRead], reads,
       skillSets: read.skillSets.map((set) => set.name), skillsRead: read.skillsRead };
   },
   /** What the char server will say of the character at the next reconnection, in place of some of what it
@@ -12164,6 +12169,23 @@ window.webClient = {
     }
     drawEquipment();
   },
+  /** Says whether an item may be dropped (false: an undroppable item), as other client data would with
+   *  drop="false"; null puts the data's word back. */
+  setItemDroppable: (id, droppable) => {
+    const item = data.items.get(id);
+    if (!item) return;
+    if (droppable === null) {
+      if (testItemDroppable.has(id)) data.setItem(id, { ...item, droppable: testItemDroppable.get(id) });
+      testItemDroppable.delete(id);
+    } else {
+      if (!testItemDroppable.has(id)) testItemDroppable.set(id, item.droppable);
+      data.setItem(id, { ...item, droppable });
+    }
+    drawBag();
+  },
+  /** Asks to drop some of what is in an inventory slot, as anything of the page but the bag's buttons would;
+   *  returns whether the server was asked (never for an undroppable item). */
+  askDrop: (slot, amount = 1) => world.dropItem(slot, amount),
   /** The outfits window and the outfits kept: whether it is open, the number shown, its items in the order of
    *  outfitItem:N (item, name, whether it is carried and worn), its unequipFirst, the list of what can be added
    *  (adding: open, items in the order of outfitAddItem:N), the outfits kept for this account ({number, items,

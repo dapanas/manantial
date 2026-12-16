@@ -67,7 +67,7 @@ const RETRY_FIRST_MS = 1000;
 const RETRY_MOST_MS = 30000;
 
 const NO_DATA = { description: '', type: '', icon: null, sprites: null, attackAction: null, facts: [], effect: '', weight: 0,
-  sounds: {}, replacements: [], missile: null, hitEffect: null, criticalHitEffect: null, particles: [] };
+  sounds: {}, replacements: [], missile: null, hitEffect: null, criticalHitEffect: null, particles: [], droppable: true };
 
 /** An effect number of the data, or null when there is none (the Mana client then uses paths.xml's). */
 /** What a monster's <attack> says of its blows (none: the plain attack, with the default hit effects). */
@@ -79,6 +79,12 @@ function readAttack(node) {
     hitEffect: effectNumber(node?.getAttribute('hit-effect-id')),
     criticalHitEffect: effectNumber(node?.getAttribute('critical-hit-effect-id')),
   };
+}
+
+/** Whether an <item> may be dropped: not with drop="false", an attribute of this client's own (the Mana client
+ *  ignores it) for what the server will not let go of, which tmwAthena never tells ahead (ItemMode::NO_DROP). */
+function droppable(node) {
+  return (node.getAttribute('drop') || '').trim() !== 'false';
 }
 
 /** An attack's min-distance, in tiles: a whole number from 1, or null (none, or not one). */
@@ -286,6 +292,7 @@ export class GameData {
           type: node.getAttribute('type') || '',
           icon: image ? 'graphics/items/' + image : null,
           particles: [...node.children].filter((n) => n.tagName === 'particlefx').map((n) => n.textContent.trim()).filter(Boolean),
+          droppable: droppable(node),
         });
       } else if ((node.tagName === 'set' || node.tagName === 'skill-set') && root.tagName === 'skills') {
         this._readSkillSet(node);       // a set is the skills' only: elsewhere it is something else, or a mistake
@@ -545,6 +552,7 @@ export class GameData {
           missile: typeof o.m === 'string' && o.m ? o.m : null, hitEffect: effectNumber(o.h),
           criticalHitEffect: effectNumber(o.c),
           particles: Array.isArray(o.p) ? o.p.filter((file) => typeof file === 'string' && file) : [],
+          droppable: o.u !== 1,
         });
       }
     } catch { /* no index: the items read from the game's own XML remain */ }
