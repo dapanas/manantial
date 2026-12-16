@@ -67,6 +67,7 @@ print("\n".join([
     "--painter", at("painter"), "--painter-item", str(npcs["painter"]["linkItem"]),
     "--companion-npc", at("clerk"),
     "--banker", at("banker"), "--unstorable-item", str(npcs["banker"]["lends"]["id"]),
+    "--undroppable-item", str(npcs["banker"]["lends"]["id"]),
     "--storage-chest", at("chest"),
     "--unnamed-npc", at("unnamed"), "--suffixed-npc", at("suffixed"),
     "--gender-npc", at("changer"), "--gendered-item", str(npcs["changer"]["genderedItem"]),

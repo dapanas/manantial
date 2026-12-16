@@ -669,8 +669,8 @@ def catalog_files():
     def npc(number):
         return '<npc id="%d"><sprite>npcs/npc.xml</sprite></npc>' % number
 
-    def item(number, name, *sprites):
-        return '<item id="%d" name="%s" type="equip-torso">%s</item>' % (number, name, "".join(
+    def item(number, name, *sprites, more=""):
+        return '<item id="%d" name="%s" type="equip-torso"%s>%s</item>' % (number, name, more, "".join(
             "<sprite%s>equipment/chest/%s.xml</sprite>" % ("".join(' %s="%s"' % pair for pair in attributes), file)
             for file, *attributes in sprites))
 
@@ -685,7 +685,7 @@ def catalog_files():
             "items",
             item(9101, "Each its own", ("all", ("gender", "unisex")), ("hers", ("gender", "female")),
                  ("theirs", ("gender", "other"))),
-            item(9102, "Two only", ("his", ("gender", "male")), ("hers", ("gender", "female"))),
+            item(9102, "Two only", ("his", ("gender", "male")), ("hers", ("gender", "female")), more=' drop="false"'),
             item(9103, "Another race first", ("elsewhere", ("race", "1"), ("gender", "female")), ("all",),
                  ("elsewhere", ("race", "1"), ("gender", "other"))),
             item(9104, "For all, written last", ("hers", ("gender", "female")), ("all", ("gender", "unisex")))),
@@ -727,7 +727,10 @@ def catalog_files():
         "catalogs/effects.d/more.xml": xml("effects", '<include file="deeper/last.xml"/>'),
         "catalogs/effects.d/deeper/last.xml": xml("effects", '<effect id="9001" particle="test.particle.xml"/>'),
         # No <monsters offset> anywhere: the Mana client's own offset for tmwAthena applies.
-        "catalogs-plain/settings.xml": xml("settings", '<include file="monsters.d/own.xml"/>'),
+        "catalogs-plain/settings.xml": xml("settings", '<include file="items.xml"/>', '<include file="monsters.d/own.xml"/>'),
+        # No item index here: the client reads the items from the file itself, with what it says of dropping them.
+        "catalogs-plain/items.xml": xml("items", item(9201, "Kept", more=' drop="false"'), item(9202, "Let go"),
+                                        item(9203, "Let go, said so", more=' drop="true"')),
         "catalogs-plain/monsters.d/own.xml": xml("monsters", monster(5, "Plain")),
     }
     # The item index of the first set, as the file server would build it.

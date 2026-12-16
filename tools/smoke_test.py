@@ -20,7 +20,7 @@ Usage:
                 [--summoner NAME] [--announcer NAME] [--painter NAME --painter-item ID]
                 [--companion-npc NAME]
                 [--test-news]
-                [--storage-chest NAME] [--banker NAME --unstorable-item ID]
+                [--storage-chest NAME] [--banker NAME --unstorable-item ID --undroppable-item ID]
                 [--unnamed-npc NAME --suffixed-npc NAME]
                 [--gender-npc NAME [--gendered-item ID]]
                 [--teacher NAME [--teacher-texts FILE]] [--outfitter NAME --outfitter-items KEY=ID,...]
@@ -130,6 +130,8 @@ Usage:
   --banker NAME       an NPC with a menu of four options: the storage opened with its dialog waiting (it then
                       says a line that holds "closed again"), the storage opened after closing the dialog,
                       an item no storage takes given (--unstorable-item ID, its id), and that item taken back
+                      (--undroppable-item ID: the id of an item it gives that the server refuses to drop,
+                      as tmwAthena's NO_DROP; it may be the same item)
   --second-user USER  a second account, played in a second tab at the same time: the two players must see
                       each other, see each other sit, hear each other's chat, whisper to each other,
                       trade (both bags and coins end as they began) and make a party (both end in none). Its
@@ -25292,6 +25294,167 @@ def pick_up_near(session, lying, keyboard=False):
     session.tap_control("thumb")
 
 
+NOT_DROPPABLE = "This item can't be dropped."      # the server's line (tmwa clif.cpp, clif_parse_DropItem)
+
+
+def step_undroppable_items(session, args):
+    """An undroppable item gets no "Drop" nor "Drop all" in the bag, and the client asks no drop of it. The client
+    data says which (drop="false" on an <item>, through the item index and read from the file itself: the test
+    world's two tiny sets of data, and an item carried marked through the test API, on the three screens). The
+    server says it only when asked: with --banker and --undroppable-item, the item the banker lends is dropped for
+    real, the server refuses, and its line of chat becomes a notice in the client's words, the item undroppable
+    from then on. The same line with no drop waiting for its answer (fed as the server's packet: after a drop that
+    went through, and after the refusal was taken) and said by a player (fed) is a line of chat like any other.
+    The bag ends as it began."""
+    clear_windows(session)
+    close_chat(session)
+    said = []
+    drop, drop_all = page_text(session, "bag.drop"), page_text(session, "bag.dropAll")
+    offered = lambda bag: [b["text"] for b in bag["selected"]["buttons"] if b["text"] in (drop, drop_all)]
+    entry_of = lambda item: next(e for e in session.read("inventory()") if e["item"] == item)
+    start = carried(session)
+
+    # 1. What the client data says, both ways the client reads an item.
+    indexed = session.js("window.webClient.catalogs('catalogs', [], [], {items: [9101, 9102]})")
+    plain = session.js("window.webClient.catalogs('catalogs-plain', [], [], {items: [9201, 9202, 9203]})")
+    if not indexed or not plain:
+        said.append("no test catalogs in this data: the client data's own word not read from a file")
+    else:
+        if indexed.get("droppable") != {"9101": True, "9102": False}:
+            raise Failure("through the item index, the items 9101 (nothing said) and 9102 (drop=\"false\") are droppable: %r"
+                          % indexed.get("droppable"))
+        if plain.get("droppable") != {"9201": False, "9202": True, "9203": True}:
+            raise Failure("read from items.xml, the items 9201 (drop=\"false\"), 9202 (nothing said) and 9203 "
+                          "(drop=\"true\") are droppable: %r" % plain.get("droppable"))
+        said.append("drop=\"false\" read through the item index and from the file itself")
+
+    # 2. An item carried that the data marks: no button on any screen, and nothing asked of the server.
+    heap = max((e for e in session.read("inventory()") if not e["equipped"]), key=lambda e: e["amount"], default=None)
+    if not heap or heap["amount"] < 2:
+        raise Skip("the character carries no two of an item that is not worn")
+    item = heap["item"]
+    if offered(select_in_bag(session, item)) != [drop, drop_all] or entry_of(item).get("droppable") is not True:
+        raise Failure("an item nothing is said of: the bag offers %r, and inventory() says droppable: %r" % (
+            offered(session.read("bag()")), entry_of(item).get("droppable")))
+    if session.js("typeof window.webClient.setItemDroppable !== 'function'"):
+        raise Failure("the test API has no setItemDroppable(id, droppable): what other client data would say of an item")
+    session.js("window.webClient.setItemDroppable(%d, false)" % item)
+    try:
+        screens = (("on a phone", lambda: None), ("sideways", lambda: session.cdp.call("Emulation.setDeviceMetricsOverride", **SIDEWAYS)),
+                   ("on a computer", lambda: session.desktop(True)))
+        for name, turn in screens:
+            turn()
+            session.frames(5)
+            bag = select_in_bag(session, item)
+            if offered(bag) or entry_of(item)["droppable"] is not False:
+                raise Failure("%s, an item whose data says drop=\"false\" is offered %r (droppable: %r)" % (
+                    name, offered(bag), entry_of(item)["droppable"]))
+            if len(bag["selected"]["buttons"]) < 1:
+                raise Failure("%s, the undroppable item lost its other buttons too: %r" % (name, bag["selected"]["buttons"]))
+            close_bag(session)
+        session.desktop(False)
+        session.frames(5)
+        asked = sent(session, "CMSG_PLAYER_INVENTORY_DROP")
+        if session.js("window.webClient.askDrop(%d, 1)" % entry_of(item)["slot"]) is not False:
+            raise Failure("a drop of the undroppable item asked for without the bag was not turned down")
+        session.wait(0.5)
+        if sent(session, "CMSG_PLAYER_INVENTORY_DROP") != asked or carried(session) != start:
+            raise Failure("a drop of an undroppable item went to the server")
+    finally:
+        session.desktop(False)
+        session.js("window.webClient.setItemDroppable(%d, null)" % item)
+    if offered(select_in_bag(session, item)) != [drop, drop_all]:
+        raise Failure("with the data's own word back, the bag offers %r" % offered(session.read("bag()")))
+    close_bag(session)
+    said.append("an item marked in the data has neither button on a phone, sideways and on a computer, and no drop of it is sent")
+
+    # 3. The server's words with no drop waiting: a line of chat, and nothing more.
+    wanted = page_text(session, "bag.cannotDrop")
+
+    def only_a_line(what, packet="SMSG_PLAYER_CHAT", fields=None, text=NOT_DROPPABLE, kind="server"):
+        lines, mark = len(chat_lines(session)), notice_mark(session)
+        feed(session, packet, fields or {}, text)
+        got = session.until("%s to reach the chat" % what, lambda: chat_lines(session)[lines:], 3)
+        session.wait(0.4)
+        if len(got) != 1 or got[0]["kind"] != kind or NOT_DROPPABLE not in got[0]["text"]:
+            raise Failure("%s reached the chat as %r" % (what, got))
+        if wanted in notices_since(session, mark):
+            raise Failure("%s was taken as the refusal of a drop: the notice %r" % (what, wanted))
+        if not all(e["droppable"] for e in session.read("inventory()")):
+            raise Failure("%s made an item undroppable: %r" % (what, [e for e in session.read("inventory()") if not e["droppable"]]))
+
+    only_a_line("the server's line with no drop asked for")
+    me = session.read("player()")
+    add_fake_player(session, me["x"] + 1, me["y"], "Typist")
+    try:
+        session.until("the fake player", lambda: any(b["id"] == FAKE_PLAYER for b in session.read("beings()")), 3)
+        only_a_line("the same words said by a player", "SMSG_BEING_CHAT", {"block id": FAKE_PLAYER},
+                    "Typist : %s" % NOT_DROPPABLE, kind="player")
+    finally:
+        feed(session, "SMSG_BEING_REMOVE", {"block id": FAKE_PLAYER, "type": 0})
+    # A drop that went through was answered: the line that comes after it is not its refusal.
+    lying = drop_one(session, item)
+    session.until("the bag without the item dropped", lambda: carried(session).get(item, 0) == start[item] - 1, 4)
+    only_a_line("the server's line after a drop that went through")
+    pick_up_near(session, lying)
+    session.until("the item dropped back in the bag", lambda: carried(session) == start, 8)
+    session.wait(1.0)
+    said.append("the server's words with no drop waiting, after a drop that went through and from a player are a line of chat")
+
+    # 4. The server's refusal, for real.
+    if not (args.banker and args.undroppable_item):
+        said.append("no item the server refuses to drop given (--banker, --undroppable-item): its refusal not tried")
+    else:
+        lent = args.undroppable_item
+        banker_menu(session, args.banker, 2, lambda: lent in carried(session), "the item the server does not let go of")
+        close_dialog(session)
+        try:
+            bag = select_in_bag(session, lent)
+            if drop not in offered(bag):
+                raise Failure("the bag offers no %r for an item only the server knows as undroppable: %r" % (drop, bag["selected"]["buttons"]))
+            asked, lines, mark = sent(session, "CMSG_PLAYER_INVENTORY_DROP"), len(chat_lines(session)), notice_mark(session)
+            floor = len(session.read("floorItems()"))
+            session.tap_control("bagButton:%d" % next(i for i, b in enumerate(bag["selected"]["buttons"]) if b["text"] == drop))
+            session.until("the refusal in the client's words (%r)" % wanted, lambda: wanted in notices_since(session, mark), 5)
+            session.wait(0.5)
+            if sent(session, "CMSG_PLAYER_INVENTORY_DROP") != asked + 1 or lent not in carried(session) or len(session.read("floorItems()")) != floor:
+                raise Failure("the item the server does not let go of: %d drops asked, carried %r" % (
+                    sent(session, "CMSG_PLAYER_INVENTORY_DROP") - asked, carried(session).get(lent)))
+            if len(chat_lines(session)) != lines:
+                raise Failure("the server's own line of the refusal went to the chat: %r" % chat_lines(session)[-1])
+            if notices_since(session, mark).count(wanted) != 1:
+                raise Failure("the refusal was said %d times: %r" % (notices_since(session, mark).count(wanted), notices_since(session, mark)))
+            bag = session.until("the bag without the buttons", lambda: not offered(session.read("bag()")) and session.read("bag()"), 3)
+            if bag["selected"]["item"] != lent or entry_of(lent)["droppable"] is not False:
+                raise Failure("after the refusal: selected %r, droppable %r" % (bag["selected"]["item"], entry_of(lent)["droppable"]))
+            close_bag(session)
+            if offered(select_in_bag(session, lent)):
+                raise Failure("the bag opened again offers %r for the item the server refused to drop" % offered(session.read("bag()")))
+            if session.js("window.webClient.askDrop(%d, 1)" % entry_of(lent)["slot"]) is not False:
+                raise Failure("a drop of the item refused asked for without the bag was not turned down")
+            session.wait(0.5)
+            if sent(session, "CMSG_PLAYER_INVENTORY_DROP") != asked + 1:
+                raise Failure("the item the server refused to drop was asked of it again")
+            # Only that item: the others keep their buttons, and the line that comes now is nobody's refusal.
+            if offered(select_in_bag(session, item)) != [drop, drop_all]:
+                raise Failure("after the refusal of another item, the bag offers %r" % offered(session.read("bag()")))
+            close_bag(session)
+            lines, mark = len(chat_lines(session)), notice_mark(session)
+            feed(session, "SMSG_PLAYER_CHAT", {}, NOT_DROPPABLE)
+            session.until("the server's line after the refusal was taken", lambda: len(chat_lines(session)) == lines + 1, 3)
+            if wanted in notices_since(session, mark):
+                raise Failure("the server's line with no drop waiting was said as a refusal again")
+        finally:
+            close_bag(session)
+            banker_menu(session, args.banker, 3, lambda: lent not in carried(session), "the banker to take its item back")
+            close_dialog(session)
+        said.append("the server refused to drop item %d: %r as a notice, no line of chat, the buttons gone for it alone and no second try" % (lent, wanted))
+
+    if carried(session) != start:
+        raise Failure("the bag ends with %r; it began with %r" % (carried(session), start))
+    return "; ".join(said)
+
+
 def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
     """Drops one of an item and picks it up again for real, and checks its pick-up flight on the screen as it is:
     the icon starts where the item lay and ends on the middle of the HUD's carried count, nothing over it; the carried count
@@ -26867,6 +27030,7 @@ STEPS = [
     Step("equipment differences", step_equipment_differences, "equipment items windows keys theme", option="outfitter"),
     Step("outfits", step_outfits, "equipment items keys", option="outfitter"),
     Step("touch dragging", step_touch_dragging, "equipment items windows"),
+    Step("undroppable items", step_undroppable_items, "items chat notices", wants=("banker", "undroppable_item")),
     Step("storage", step_storage, "storage items dialog", wants=("storage_chest", "banker", "unstorable_item")),
     Step("storage fed", step_storage_fed, "storage windows connection", wants=("storage_chest",)),
     Step("skills window", step_skills_window, "skills windows", option="teacher"),
@@ -27124,6 +27288,7 @@ def main():
     parser.add_argument("--gender-npc")
     parser.add_argument("--gendered-item", type=int, default=1202)
     parser.add_argument("--unstorable-item", type=int)
+    parser.add_argument("--undroppable-item", type=int)
     parser.add_argument("--fight", nargs="?", const=True, default=False, metavar="X,Y")
     parser.add_argument("--pocket", metavar="X,Y", help="a walkable tile no path reaches, for the no way step")
     parser.add_argument("--portal", metavar="X,Y", help="a portal of the map played, for the map change step")
