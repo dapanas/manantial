@@ -25312,6 +25312,12 @@ def step_undroppable_items(session, args):
     drop, drop_all = page_text(session, "bag.drop"), page_text(session, "bag.dropAll")
     offered = lambda bag: [b["text"] for b in bag["selected"]["buttons"] if b["text"] in (drop, drop_all)]
     entry_of = lambda item: next(e for e in session.read("inventory()") if e["item"] == item)
+    # The banker takes back, with its item, what the character carries beyond what the world gives it (what an
+    # earlier run left): asked first, so that the bag at the end can be compared with the bag at the start.
+    if args.banker and args.undroppable_item:
+        banker_menu(session, args.banker, 3, lambda: args.undroppable_item not in carried(session), "the banker to take back what an earlier run left")
+        close_dialog(session)
+        session.wait(0.5)
     start = carried(session)
 
     # 1. What the client data says, both ways the client reads an item.
