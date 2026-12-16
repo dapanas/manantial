@@ -494,9 +494,9 @@ _Avoid_: cell, index, position
 An item the bag offers no "Drop" nor "Drop all" for, and that the client never asks the server to drop: one
 whose client data says so (`drop="false"` on its `<item>`, an attribute of this client's own, which the Mana
 client ignores), or one the server refused to drop in this session. tmwAthena never tells ahead which items it
-will not let go of: it answers the try with a line of chat, which the client takes for that item only while a
-drop it asked for waits for its answer, says as a notice in its own words, and remembers by the item's id until
-the session ends.
+will not let go of: it answers the try with a line of chat, which the client always says as a notice in its own
+words instead. The item is remembered, by its id and until the session ends, only when the drops the client
+asked for that still wait for an answer are all of that one item; otherwise none is, and the next try tells.
 _Avoid_: bound item, soulbound, no-drop item, locked item
 
 **Usable item**:
