@@ -631,8 +631,8 @@ The Mana client has nothing like it: it is installed, and its updater downloads 
   Mana World waits 4 between two): the server never says which monster chases whom, so one that comes and has not
   struck yet is not counted. Never another player, even one that hits. Only from an attack: a player standing idle
   and hit starts nothing by itself; walking, choosing another target or a dialog (also a shop, a trade, the
-  storage) ends it as it ends any attack. Played against the server in the smoke test's `keep fighting for real`
-  step (a monster hurt follows the player and hits it while the player kills another).
+  storage) ends it as it ends any attack. Played against the server in the smoke test's `fight` step
+  (a monster hurt follows the player and hits it while the player kills another).
 - The action ring, on a touch screen: a hold (the finger kept still half a second, 14 px of slack) on a monster, a
   floor item or another player opens its action ring around it, sends nothing, walks nowhere, and leaves the target
   and an attack under way as they were (a ring button that acts changes them); the finger lifted then does nothing

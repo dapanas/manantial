@@ -176,9 +176,11 @@ answers with silence (one login every 5 s per address, --login-every, a trade re
 every 2 s, sit or stand and an emote every
 second, @pvp every 5 s, a click on an NPC every 500 ms, a chat line every 300 ms, and its ban for many chat lines
 in a row), the proof that something does not happen (nothing walks, opens or is sent for a while), a time the
-client itself takes (a notice read before it is tapped, the 6 s between two logins, the 10 s for a lost answer)
-and the measures of what a frame costs: those that are judged, each read once after the 60 frames the client's
-own measure is the mean of (measured_frames). A cost only printed is not measured.
+client itself takes (a notice read before it is tapped) and the measures of what a frame costs: those that are
+judged, each read once after the 60 frames the client's own measure is the mean of (measured_frames); a cost only
+printed is not measured. A wait of the client's own that proves nothing by its length (the 6 s between two logins,
+the 10 s for a lost answer, the 5 s of combat or of a connection asked whether it is there, the 12 s a connection
+has to open) is read as the client has it and then played shorter (shorter_waits, the test API's setWaits).
 
 Exit status: 0 if every step passed, 1 if one failed, 2 if the run did not start (wrong options, steps that
 cannot be chosen so, another run in the way), 130 if it was interrupted. Standard library only (plus cdp.py next
@@ -2446,7 +2448,7 @@ def step_keys_fight(session, args):
     press(session, "Shift")
     press(session, "a")
     target = session.until("A to target a monster", lambda: next((m for m in monsters() if m["target"]), None), 4)
-    session.wait(1.0)
+    session.wait(0.4)                # an attack would be asked for as the key goes down
     now = next((m for m in monsters() if m["id"] == target["id"]), None)
     if now and now["attacked"]:
         raise Failure("A attacked the monster: it only targets it")
@@ -5188,7 +5190,7 @@ def step_death(session, args):
         if not session.read("player()")["dead"] or session.read("state()")["canAct"]:
             raise Failure("the local player dead is told as %r, can act %r" % (
                 session.read("player()")["dead"], session.read("state()")["canAct"]))
-        session.wait(1.6)                       # the camera shake ends: the taps below go where they are aimed
+        session.frames(2)                       # the camera shake ends: the taps below go where they are aimed
         camera_at_rest(session)
         box = card_clear(session, "the death card")
         if args.screenshots:
@@ -5257,7 +5259,7 @@ def step_death(session, args):
             raise Failure("dead, an arrow released while a walk ended sent %r" % sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",)))
         respawned("after the walk fed")
         fed_death(session)
-        session.wait(1.6)
+        session.frames(2)
         camera_at_rest(session)
         result.append("a tap on the map, the sit button, a shortcut, its number key and the keys of a computer sent nothing; "
                       "the sit button and the item's shortcut dimmed, not the spell's")
@@ -5442,7 +5444,8 @@ def step_death(session, args):
         fed_party(session, "Fed party", members)
         session.until("the fed party", lambda: party_of(session)["name"] == "Fed party", 3)
         fed_death(session)
-        session.wait(1.6)
+        session.frames(2)
+        camera_at_rest(session)
         card_clear(session, "the death card under the party list")
         reboots = sent_of(session, ("CMSG_PLAYER_REBOOT",))["CMSG_PLAYER_REBOOT"]
         # A double tap on "Respawn": the question, not its answer. What takes the button's place under the
@@ -13869,15 +13872,10 @@ def attack_by_thumb(session, monster=None):
     return monster
 
 
-def step_fight(session, args):
+def fight_alone(session, args):
+    """A fight where no NPC puts a monster next to the player (no --summoner): the nearest monster attacked with
+    the thumb button until it is hurt, its loot picked up, and the kill's experience in the HUD's bar."""
     monsters = lambda: [b for b in session.read("beings()") if b["type"] == "monster" and not b["dead"]]
-    if args.summoner:
-        npc = find_being(session, args.summoner)
-        tap_being(session, npc["id"], lambda: session.read("dialog()")["open"], "the dialog with %s" % npc["name"])
-        close_dialog(session)
-        x, y = position(session)
-        session.until("%s to put a monster next to the player" % npc["name"],
-                      lambda: any(max(abs(m["x"] - x), abs(m["y"] - y)) <= 3 for m in monsters()), 5)
     if isinstance(args.fight, str):          # "x,y": where monsters live; go there to bring them into view
         x, y = (int(n) for n in args.fight.split(","))
         walk_next_to(session, {"x": x, "y": y}, reach=4)
@@ -13925,11 +13923,16 @@ def step_fight(session, args):
     session.until("the experience bar to show the gain", lambda: abs(session.read("bars()")["experience"]["percent"] - wanted) <= 1.0, 3)
     result += "; experience %d to %d of %d, the bar at %.1f %%" % (started["experience"], now["experience"],
                                                                  now["nextExperience"], wanted)
-    return result
+    return result + "; keep fighting not played against the server (no --summoner)"
 
 
 # Block ids of the server that no being has: two more fake monsters for the keep fighting step.
 FAKE_SECOND_MONSTER, FAKE_THIRD_MONSTER = 0x7ffffff5, 0x7ffffff6
+
+
+# How long the keep fighting step looks for an attack that must not go on: the client decides as the death arrives,
+# in the same turn.
+NOT_KEPT_S = 0.4
 
 
 def step_keep_fighting(session, args):
@@ -14015,7 +14018,7 @@ def step_keep_fighting(session, args):
         result.append("and on to the next one")
         hits(FAKE_PLAYER)
         dies(FAKE_THIRD_MONSTER)
-        session.wait(1.0)
+        session.wait(NOT_KEPT_S)
         if attacking() is not None or (being_by_id(FAKE_PLAYER) or {}).get("target"):
             raise Failure("with only a player hitting, the attack went on to %r" % attacking())
         result.append("never to a player that hits it")
@@ -14025,7 +14028,7 @@ def step_keep_fighting(session, args):
         monsters_around()
         hits(FAKE_SECOND_MONSTER)
         dies(FAKE_MONSTER)
-        session.wait(1.0)
+        session.wait(NOT_KEPT_S)
         if attacking() is not None or session.read("player()")["pendingAction"]:
             raise Failure("standing idle and hit, the player attacked %r by itself" % attacking())
         result.append("idle and hit: nothing")
@@ -14040,22 +14043,27 @@ def step_keep_fighting(session, args):
         if not walked:
             raise Failure("the player did not walk away: %s" % how)
         dies(FAKE_MONSTER)
-        session.wait(1.0)
+        session.wait(NOT_KEPT_S)
         if attacking() is not None:
             raise Failure("after a walk, the attack went on to %r" % attacking())
         result.append("after a walk: nothing")
         gone()
 
         # A hit older than 5 s: that monster is no attacker any more.
-        monsters_around()
-        hits(FAKE_SECOND_MONSTER)
-        attack_first()
-        session.wait(5.5)
-        dies(FAKE_MONSTER)
-        session.wait(1.0)
-        if attacking() is not None:
-            raise Failure("after a hit 6 s old, the attack went on to %r" % attacking())
-        result.append("a hit older than 5 s: nothing")
+        # The client's own 5 s are read, and the case played with 1.5 s.
+        shorter_waits(session, combat=1500)
+        try:
+            monsters_around()
+            hits(FAKE_SECOND_MONSTER)
+            attack_first()
+            session.wait(2.0)
+            dies(FAKE_MONSTER)
+            session.wait(NOT_KEPT_S)
+            if attacking() is not None:
+                raise Failure("after a hit older than the time it counts (2 s of 1.5), the attack went on to %r" % attacking())
+        finally:
+            own_waits(session)
+        result.append("a hit older than the 5 s it counts (played with 1.5 s): nothing")
         gone()
 
         # A dialog open: nothing.
@@ -14067,7 +14075,7 @@ def step_keep_fighting(session, args):
         feed(session, "SMSG_NPC_CLOSE", {"block id": npc})
         session.until("the fed dialog", lambda: session.read("dialog()")["open"], 3)
         dies(FAKE_MONSTER)
-        session.wait(1.0)
+        session.wait(NOT_KEPT_S)
         if attacking() is not None or session.read("player()")["pendingAction"]:
             raise Failure("with a dialog open, the attack went on to %r" % attacking())
         session.tap_control("dialogButton:0")
@@ -14080,7 +14088,7 @@ def step_keep_fighting(session, args):
         hits(FAKE_SECOND_MONSTER)
         attack_first()
         dies(FAKE_MONSTER)
-        session.wait(1.0)
+        session.wait(NOT_KEPT_S)
         if attacking() is not None or session.read("player()")["pendingAction"]:
             raise Failure("the attack went on to an attacker %d tiles away: %r" % (away, attacking()))
         result.append("an attacker %d tiles away: nothing" % away)
@@ -14100,7 +14108,7 @@ def step_keep_fighting(session, args):
         attack_first()
         hits(FAKE_SECOND_MONSTER)
         dies(FAKE_MONSTER)
-        session.wait(1.0)
+        session.wait(NOT_KEPT_S)
         if attacking() is not None:
             raise Failure("with the setting off, the attack went on to %r" % attacking())
         result.append("off: nothing")
@@ -14124,7 +14132,7 @@ def step_keep_fighting(session, args):
         attack_first()
         dies(FAKE_MONSTER)
         since = time.time() - struck
-        session.wait(1.0)
+        session.wait(NOT_KEPT_S)
         if attacking() is not None:
             raise Failure("after a map change, a hit from before it made the attack go on to %r" % attacking())
         if since > 4:
@@ -14153,38 +14161,56 @@ def finish_off(session, block, seconds=40):
             return
         if session.read("player()")["attackingId"] != block:
             attack_by_thumb(session, monster)
-        session.wait(1.0)
+            session.wait(0.5)            # the attack asked for, told as under way
+        session.wait(0.1)
     press(session, "Shift")
 
 
-def step_keep_fighting_real(session, args):
-    """Keep fighting, played against the server: a monster hurt by the local player comes to hit it back; the
-    summoner (--summoner) puts another one next to the player, which the player attacks and kills while the
-    first one, next to it, still hits it; the attack goes on to the first one at once and hurts it. SKIP when
-    the first one is not next to the player as the second dies (a monster wanders, or gives up the chase), or
-    no monster comes near."""
+def step_fight(session, args):
+    """A fight against the server's monsters, and keep fighting in it. A monster attacked with the thumb button is
+    hurt, and left alone: it comes to hit the local player back, and follows it, a few tiles at a time, to the
+    summoner (--summoner), which puts another one next to the player; the player attacks and kills that one while
+    the first, next to it, still hits it: the attack goes on to the first one at once, hurts it and kills it. The
+    kills' experience, as the server gives it, shows in the HUD's bar, and the thumb button picks up what they
+    dropped. SKIP when the first blows kill three monsters in a row, or the first one is not next to the player
+    as the second dies (a monster wanders). Without --summoner, a plain fight (fight_alone)."""
     if not args.summoner:
-        raise Skip("no NPC that puts a monster next to the player (--summoner)")
+        return fight_alone(session, args)
     clear_windows(session)
     close_chat(session)
+    press(session, "Shift")
     session.js("window.webClient.setSetting('keepFighting', true)")
     monsters = lambda: [b for b in session.read("beings()") if b["type"] == "monster" and not b["dead"]]
     by_id = lambda block: next((b for b in monsters() if b["id"] == block), None)
     apart = lambda b: (lambda x, y: max(abs(b["x"] - x), abs(b["y"] - y)))(*position(session))
     npc = find_being(session, args.summoner)
+
+    def summon(*known):
+        """The summoner's monster, put next to the player: a new one, the one it put before taken away."""
+        before = {m["id"] for m in monsters()}
+        tap_being(session, npc["id"], lambda: session.read("dialog()")["open"], "the dialog with %s" % npc["name"])
+        close_dialog(session)
+        return session.until("the summoned monster", lambda: next((m for m in monsters() if m["id"] not in before
+                                                                    and m["id"] not in known and apart(m) <= 2), None), 5)
+
+    # The summoner keeps one monster at a time: one it put for an earlier step, which may be hitting the player,
+    # would go as the second comes. A new one now takes its place, and is left alone.
+    idle = summon()
+    wild = lambda: [m for m in monsters() if m["id"] != idle["id"]]
     if isinstance(args.fight, str):          # "x,y": where monsters live
         x, y = (int(n) for n in args.fight.split(","))
         walk_next_to(session, {"x": x, "y": y}, reach=4)
-    for _ in range(10):                      # as the fight step: towards the nearest monster in view
-        if any(apart(m) <= 12 for m in monsters()):
+    for _ in range(10):                      # towards the nearest monster in view
+        if any(apart(m) <= 12 for m in wild()):
             break
-        if monsters():
-            walk_next_to(session, min(monsters(), key=apart), reach=8)
+        if wild():
+            walk_next_to(session, min(wild(), key=apart), reach=8)
         else:
             session.wait(2.0)
+    started = session.read("player()")
     # The first one hurt, then left alone: it comes to hit the player back.
     for _ in range(3):
-        first = session.until("a monster near", lambda: min((m for m in monsters() if apart(m) <= 12), key=apart,
+        first = session.until("a monster near", lambda: min((m for m in wild() if apart(m) <= 12), key=apart,
                                                             default=None), 20)
         hp = first["hp"]
         attack_by_thumb(session, first)
@@ -14198,19 +14224,49 @@ def step_keep_fighting_real(session, args):
             break
     else:
         raise Skip("no monster near was hurt and left alive by the first blows")
-    struck = session.read("player()")["hp"]
-    session.until("the first monster to hit the player back", lambda: session.read("player()")["hp"] < struck, 30)
-    # By the summoner, which puts the second one on the player's tile; the first one follows.
-    npc = find_being(session, args.summoner)
-    try:
-        session.until("the first monster to follow the player", lambda: (lambda b: b and apart(b) <= 1)(by_id(first["id"])), 30)
-    except Failure:
+    result = ["hurt monster %d with the thumb button" % first["id"]]
+    # To the summoner, no farther ahead of the monster than it follows: five tiles at a time, the monster let come
+    # near again before the next. There, it stands next to the player and strikes (a blow of its own, hit or miss,
+    # is combat).
+    def gave_up(what):
         finish_off(session, first["id"])
-        raise Skip("the first monster gave up following the player to %s" % npc["name"])
-    tap_being(session, npc["id"], lambda: session.read("dialog()")["open"], "the dialog with %s" % npc["name"])
-    close_dialog(session)
-    second = session.until("the summoned monster", lambda: next((m for m in monsters() if m["id"] != first["id"]
-                                                                  and apart(m) <= 1), None), 5)
+        return Skip("%s; the first monster %s on the way to %s" % ("; ".join(result), what, npc["name"]))
+
+    deadline = time.time() + 90
+    while True:
+        npc = being(session, npc["name"]) or npc
+        far = max(abs(npc["x"] - position(session)[0]), abs(npc["y"] - position(session)[1]))
+        if far <= 3:
+            break
+        if time.time() > deadline:
+            finish_off(session, first["id"])
+            raise Failure("the player did not reach %s in 90 s with the first monster following" % npc["name"])
+        walk_next_to(session, npc, reach=max(3, far - 5))
+        try:
+            session.until("the first monster to follow the player", lambda: not by_id(first["id"])
+                          or apart(by_id(first["id"]) or first) <= 2, 30)
+        except Failure:
+            raise gave_up("gave up following the player") from None
+        if not by_id(first["id"]):
+            raise gave_up("went from view")
+    session.read("endCombat()")
+    try:
+        session.until("the first monster next to the player, hitting it", lambda: not by_id(first["id"]) or (
+            apart(by_id(first["id"]) or first) <= 1 and combat_items(session)["inCombat"]), 30)
+    except Failure:
+        raise gave_up("did not come to hit the player") from None
+    if not by_id(first["id"]):
+        raise gave_up("went from view")
+    # The summoner puts the second one on the player's tile.
+    second = summon(first["id"])
+    # The first one next to the player again, should the way to the summoner have taken a step more.
+    try:
+        session.until("the first monster next to the player", lambda: (lambda b: not b or apart(b) <= 1)(by_id(first["id"])), 20)
+    except Failure:
+        b = by_id(first["id"])
+        raise gave_up("stayed at (%d, %d) with %r of %r HP, the player at %r and the summoned one at (%d, %d), and did "
+                      "not come next to the player again" % (b["x"], b["y"], b["hp"], b["maxHp"], position(session),
+                                                             second["x"], second["y"])) from None
     attack_by_thumb(session, second)
     session.until("the attack on the summoned monster", lambda: session.read("player()")["attackingId"] == second["id"], 6)
     near = []
@@ -14221,15 +14277,30 @@ def step_keep_fighting_real(session, args):
     session.until("the summoned monster to die", died, 40, step=0.05)
     if not near[-1]:
         finish_off(session, first["id"])
-        raise Skip("the first monster was not next to the player as the summoned one died")
+        raise Skip("%s; the first monster was not next to the player as the summoned one died" % "; ".join(result))
     session.until("the attack to go on to the monster still hitting the player", lambda: session.read(
         "player()")["attackingId"] == first["id"], 3)
     hp = by_id(first["id"])["hp"]
     session.until("the first monster hurt by the attack that went on", lambda: (lambda b: not b or b["hp"] < hp)(
         by_id(first["id"])), 20)
     session.until("the first monster killed by the attack that went on", lambda: not by_id(first["id"]), 40)
-    return ("monster %d killed while monster %d hit the player: the attack went on to %d by itself and killed it"
-            % (second["id"], first["id"], first["id"]))
+    result.append("monster %d killed while it hit the player: the attack went on to %d by itself and killed it"
+                  % (second["id"], first["id"]))
+    # The kills' experience, as the server gives it: the number rises and the HUD's bar says the same share.
+    now = session.until("the experience of the kills", lambda: (lambda now: (now["level"], now["experience"]) > (
+        started["level"], started["experience"]) and now)(session.read("player()")), 5)
+    wanted = 100.0 if not now["nextExperience"] else min(100.0, 100.0 * now["experience"] / now["nextExperience"])
+    session.until("the experience bar to show the gain", lambda: abs(session.read("bars()")["experience"]["percent"] - wanted) <= 1.0, 3)
+    result.append("experience %d to %d of %d, the bar at %.1f %%" % (started["experience"], now["experience"],
+                                                                     now["nextExperience"], wanted))
+    # What they dropped: the thumb button, which looks again a few times a second, picks it up.
+    if session.read("floorItems()"):
+        before = len(session.read("floorItems()"))
+        session.until("the thumb button to offer the loot", lambda: session.read("thumb()")["does"] == "pickUp", 3)
+        session.tap_control("thumb")
+        session.until("the loot to be picked up", lambda: len(session.read("floorItems()")) < before, 10)
+        result.append("picked up their loot")
+    return "; ".join(result)
 
 
 def feed_for_notice(session, what, packet, fields, tail=None):
@@ -16863,7 +16934,9 @@ def step_player_fight(session, args):
                     n for n in new_notices(session, noticed, 0) if "Rival test" in n], 2, step=0.1)
             except Failure:
                 told = None
-            session.wait(3.0)                  # the walk ends where the attack would have been sent
+            # The walk ends where the attack would have been sent.
+            session.until("the walk towards the player to end", lambda: not session.read("player()")["moving"], 8)
+            session.wait(0.4)
             sent_attacks = session.read("packetsSent()").get("CMSG_PLAYER_CHANGE_ACT", 0) - before
             press(session, "Shift")
             if sent_attacks or rival().get("attacked"):
@@ -21439,7 +21512,9 @@ def played(session, since=0):
 
 
 def page_clock(session):
-    return session.js("Math.round(performance.now())")
+    """The page's clock (ms), a millisecond back: a sound started right after this call is told with a rounded
+    time, which may be this very millisecond, and played() takes those after it."""
+    return session.js("Math.round(performance.now()) - 1")
 
 
 def step_sound_unlock(session, args):
@@ -21502,33 +21577,48 @@ def step_sound(session, args):
         attack_by_thumb(session, monster)
         heard = session.until("the sounds of the fight", lambda: (lambda p: len({x["file"] for x in p}) >= 2 and p)(
             played(session, start)), 30, step=0.25)
+        result.append("the fight sounded %s" % ", ".join(sorted({p["file"] for p in heard})))
+        # A monster's own sound is quieter the farther it is (one step of 128 less every 4 pixels, as the Mana
+        # client's Sound::playSfx). The monster of the fight walks and strikes when it likes: the attack goes on
+        # until it is dead, and then a monster of its kind that stands still (fed, as its miss is) is heard from
+        # its side and from 5 tiles away.
+        session.until("the monster of the fight to die", lambda: not any(m["id"] == monster["id"] for m in monsters()), 60)
         session.key("Shift", True)
         session.key("Shift", False)
-        result.append("the fight sounded %s" % ", ".join(sorted({p["file"] for p in heard})))
-        # The monster's own sound is quieter the farther it is (one step of 128 less every 4 pixels, as the Mana
-        # client's Sound::playSfx): the player walks a few tiles away and a miss of the monster is made by a packet.
-        x, y = position(session)
-        for dx, dy in ((5, 0), (-5, 0), (0, 5), (0, -5)):
-            session.tap(session.read("tilePoint(%d, %d)" % (x + dx, y + dy)))
-            session.wait(0.4)
-            session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
-            if (lambda m: m and max(abs(m["x"] - position(session)[0]), abs(m["y"] - position(session)[1])) >= 3)(
-                    next((m for m in monsters() if m["id"] == monster["id"]), None)):
-                break
+        session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
         me = session.read("player()")
-        monster = next((m for m in monsters() if m["id"] == monster["id"]), None)
-        if not monster:
-            raise Failure("the monster of the fight is gone before its distance could be heard")
-        start = page_clock(session)
-        session.js("window.webClient.receivePacket('SMSG_BEING_ACTION', {'src id': %d, 'dst id': %d, 'damage': 0, "
-                   "'damage type': 0})" % (monster["id"], me["id"]))
-        miss = session.until("the monster's miss to sound", lambda: played(session, start), 3, step=0.1)[-1]
-        far = max(abs(monster["x"] - me["x"]), abs(monster["y"] - me["y"]))
-        expected = (120 - min(120, far * 32 // 4)) / 128
-        if far < 2 or abs(miss["volume"] - expected) > 0.07:
-            raise Failure("a miss of a monster %d tiles away sounded at %.3f, not about %.3f" % (far, miss["volume"], expected))
-        result.append("a miss of the monster %d tiles away sounded %s at %.2f of 1 (at its side: 0.94)"
-                      % (far, miss["file"], miss["volume"]))
+        heard = []
+        try:
+            for far in (1, 5):
+                spot = next(((me["x"] + dx, me["y"] + dy) for dx, dy in ((far, 0), (-far, 0), (0, far), (0, -far))
+                             if session.read("walkable(%d, %d)" % (me["x"] + dx, me["y"] + dy))), None)
+                if not spot:
+                    raise Skip("no walkable tile %d away from the player in a straight line" % far)
+                feed(session, "SMSG_BEING_REMOVE", {"block id": FAKE_MONSTER, "type": 0})
+                feed(session, "SMSG_BEING_VISIBLE", {"block id": FAKE_MONSTER, "species": FAKE_MONSTER_SPECIES, "speed": 150,
+                                                     "pos": pos1(*spot), "hp": 50, "max hp": 50})
+                session.until("the fed monster in view", lambda: any(m["id"] == FAKE_MONSTER and (m["x"], m["y"]) == spot
+                                                                     for m in monsters()), 3)
+                session.wait(0.2)        # the same sound started again at once would be left out
+                start = page_clock(session)
+                fed_blow(session, FAKE_MONSTER, me["id"], damage=0)
+                try:
+                    miss = session.until("the miss of a monster %d tile(s) away to sound" % far,
+                                         lambda: played(session, start), 3, step=0.05)[0]
+                except Failure:
+                    if far > 1:
+                        raise
+                    break                # this data gives the fed monster's class no sound of a miss
+                expected = (120 - far * 32 // 4) / 128
+                if abs(miss["volume"] - expected) > 0.005:
+                    raise Failure("a miss of a monster %d tile(s) away sounded at %.3f, not %.3f" % (far, miss["volume"], expected))
+                heard.append("%d tile(s) away at %.2f" % (far, miss["volume"]))
+        finally:
+            feed(session, "SMSG_BEING_REMOVE", {"block id": FAKE_MONSTER, "type": 0})
+            session.read("endCombat()")
+            session.read("forgetAttacker()")
+        result.append("a monster's miss (%s) sounded %s" % (miss["file"], " and ".join(heard)) if heard else
+                      "(the data gives the monster %d no sound of a miss: its distance was not heard)" % FAKE_MONSTER_SPECIES)
 
     # The page hidden: the sound pauses, and nothing new sounds; shown again, it goes on.
     session.js("Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true}); "
@@ -26307,6 +26397,7 @@ def step_ambient_life(session, args):
 
 COMBAT_MS = 5000                    # how long after the last blow given or taken combat lasts (js/world.js)
 COMBAT_FADE_MS = 400                # how long the combat items button takes to fade away (style.css)
+COMBAT_PLAYED_MS = 3000             # what the combat items step makes of COMBAT_MS to see combat end (setWaits)
 # Usable items of the base data, fed to the inventory to fill the combat items: slot and item.
 NO_HP_SLOT, NO_HP_ITEM = 69, 567     # the base data's Iron Potion: usable, and its client data names no HP
 COMBAT_FED = tuple((70 + i, item) for i, item in enumerate((519, 508, 736, 737, 738, 739, 747, 535, 562, 676)))
@@ -26332,9 +26423,17 @@ def fed_blow(session, source, struck, damage=1):
 
 def combat_button(session, what, timeout=2.0):
     """Waits for the combat items button to show, and returns the combat items as the test API gives them."""
-    return session.until("the combat items button %s" % what,
-                         lambda: (lambda c: c["button"]["shown"] and not c["button"]["leaving"] and c)(combat_items(session)),
-                         timeout, step=0.05)
+    try:
+        return session.until("the combat items button %s" % what,
+                             lambda: (lambda c: c["button"]["shown"] and not c["button"]["leaving"] and c)(combat_items(session)),
+                             timeout, step=0.05)
+    except Failure as error:
+        # What keeps it away, for whoever reads the failure: no combat, a window over the HUD, a ring, no usable item.
+        now = combat_items(session)
+        raise Failure("%s (in combat: %r, the button: %r, windows: %s, a ring open: %r, usable items carried: %d, frame %r)" % (
+            error, now["inCombat"], {k: now["button"][k] for k in ("shown", "leaving")},
+            ", ".join(k for k, v in session.read("windows()").items() if v and k != "game") or "none",
+            ring(session)["open"], len(usable_carried(session)), camera(session).get("frame"))) from None
 
 
 def no_combat_button(session, what, timeout=2.0):
@@ -26382,7 +26481,12 @@ def out_of_real_combat(session):
         press(session, "Shift")
         session.read("endCombat()")
         session.read("forgetAttacker()")
-        session.wait(2.5)
+        # With no monster near enough to finish off nothing is done about a blow; with one, as long as the slowest
+        # waits between two blows.
+        if not nearest_monster(session, 5):
+            session.wait(0.2)
+        else:
+            session.wait(2.5)
         if not combat_items(session)["inCombat"]:
             return
         monster = nearest_monster(session, 5)
@@ -26482,11 +26586,15 @@ def step_combat_items(session, args):
         state = combat_items(session)
         if state["inCombat"] or state["button"]["shown"] or state["open"]:
             raise Failure("out of combat the combat items are %r" % state)
+        # The client's own 5 s of combat are read, and its going played with 3 s.
         beside()
+        if state["combatMs"] != COMBAT_MS:
+            raise Failure("combat lasts %r ms after the last blow, not %d" % (state["combatMs"], COMBAT_MS))
+        shorter_waits(session, combat=COMBAT_PLAYED_MS)
         fed_blow(session, FAKE_MONSTER, me["id"])
         struck = time.time()
         state = combat_button(session, "after a blow taken", 1.0)
-        if not state["inCombat"] or state["combatMs"] != COMBAT_MS:
+        if not state["inCombat"] or state["combatMs"] != COMBAT_PLAYED_MS:
             raise Failure("after a blow taken the combat is %r for %r ms" % (state["inCombat"], state["combatMs"]))
         if not state["button"]["animation"] or state["button"]["animation"]["name"] != "combat-items-in":
             raise Failure("the combat items button shows without fading in: %r" % state["button"]["animation"])
@@ -26498,15 +26606,15 @@ def step_combat_items(session, args):
         if state["button"]["label"] != label or state["button"]["expanded"] != "false" or not state["button"]["icon"]:
             raise Failure("the combat items button says %r (expanded %r, icon %r), not %r" % (
                 state["button"]["label"], state["button"]["expanded"], state["button"]["icon"], label))
-        # A blow 3 s later keeps it; 5 s after that one it fades and goes.
-        session.wait(max(0, struck + 3.0 - time.time()))
+        # A blow 1.5 s later keeps it; 3 s after that one it fades and goes.
+        session.wait(max(0, struck + 1.5 - time.time()))
         fed_blow(session, FAKE_MONSTER, me["id"], damage=0)       # a miss counts as a hit does
         struck = time.time()
-        session.wait(3.0)
+        session.wait(2.0)                # 3.5 s after the first blow
         if not combat_items(session)["button"]["shown"]:
             raise Failure("the combat items button went %.1f s after the last blow" % (time.time() - struck))
         faded = False
-        while time.time() < struck + COMBAT_MS / 1000 + 3:
+        while time.time() < struck + COMBAT_PLAYED_MS / 1000 + 3:
             state = combat_items(session)
             faded = faded or state["button"]["leaving"]
             if not state["button"]["shown"]:
@@ -26515,11 +26623,13 @@ def step_combat_items(session, args):
         lasted = time.time() - struck
         if state["button"]["shown"]:
             raise Failure("the combat items button still shows %.1f s after the last blow" % lasted)
-        if lasted < COMBAT_MS / 1000 - 0.2 or lasted > (COMBAT_MS + COMBAT_FADE_MS) / 1000 + 1.5:
-            raise Failure("the combat items button went %.1f s after the last blow, not about %.1f" % (lasted, COMBAT_MS / 1000))
+        if lasted < COMBAT_PLAYED_MS / 1000 - 0.2 or lasted > (COMBAT_PLAYED_MS + COMBAT_FADE_MS) / 1000 + 1.5:
+            raise Failure("the combat items button went %.1f s after the last blow, not about %.1f" % (lasted, COMBAT_PLAYED_MS / 1000))
         if not faded:
             raise Failure("the combat items button went without fading away")
-        result.append("a blow taken shows the button, a miss 3 s later keeps it, and it fades %.1f s after the last" % lasted)
+        own_waits(session)
+        result.append("a blow taken shows the button, a miss 1.5 s later keeps it, and it fades %.1f s after the last "
+                      "(the client's own 5 s read, and played with 3)" % lasted)
 
 
         # An attack asked for, for real: the button shows before any blow lands.
@@ -26688,8 +26798,10 @@ def step_combat_items(session, args):
         if real:
             finish_off(session, monster["id"])
         press(session, "Shift")
+        shorter_waits(session, combat=1500)
         session.until("combat to end", lambda: not combat_items(session)["inCombat"], COMBAT_MS / 1000 + 20)
         no_combat_button(session, "once combat ended", 3.0)
+        own_waits(session)
         result.append("combat over, the button went")
 
         # While it fades away a tap on it does nothing, the map under it neither; with the focus on it as combat
@@ -26793,6 +26905,7 @@ def step_combat_items(session, args):
             restore_usable_items(session, args, before)
             restored.append(True)
     finally:
+        session.read("setWaits(null)")
         close_combat_items(session)
         press(session, "Shift")
         remove_fakes(session)
@@ -26845,9 +26958,9 @@ def step_combat_items_placement(session, args):
     def in_combat():
         """A blow fed, and the button once it has faded in (it grows a little as it does)."""
         fed_blow(session, FAKE_MONSTER, me["id"], damage=0)
-        combat_button(session, "in combat", 2.0)
-        session.wait(0.3)
-        return combat_button(session, "in combat", 2.0)
+        return session.until("the combat items button in combat, faded in", lambda: (lambda c: c["button"]["shown"]
+                             and not c["button"]["leaving"] and not c["button"]["animating"] and c)(combat_items(session)),
+                             3.0, step=0.03)
 
     def hud_boxes():
         boxes = {name: session.read("controlBox(%s)" % json.dumps(name)) for name in HUD_CONTROLS}
@@ -27387,7 +27500,6 @@ STEPS = [
     Step("keys fight", step_keys_fight, "attacking keys", option="summoner"),
     Step("fight", step_fight, "attacking short", option="fight", wants=("summoner",)),
     Step("keep fighting", step_keep_fighting, "attacking windows"),
-    Step("keep fighting for real", step_keep_fighting_real, "attacking", wants=("summoner",)),
     Step("combat items", step_combat_items, "hud attacking items", wants=("shopkeeper", "summoner")),
     Step("combat items placement", step_combat_items_placement, "hud mouse keys items"),
     Step("sound unlock", step_sound_unlock, "sound"),
@@ -27445,7 +27557,7 @@ JOBS = {
     ),
     "fighting": (        # fights, skills, the death, the combat items, sound
         "fighting between players", "death", "skills window", "spells", "skill failures",
-        "keys fight", "fight", "keep fighting", "keep fighting for real", "combat items",
+        "keys fight", "fight", "keep fighting", "combat items",
         "combat items placement", "sound unlock", "sound", "sound fallback",
     ),
     "items": (        # shops, the bag, the shortcut bar, the storage
