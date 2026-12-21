@@ -1947,7 +1947,12 @@ def log_in(session, user, password, character=None):
 
 def step_login(session, args):
     log_in(session, args.user, os.environ["SMOKE_PASSWORD"], args.character)
-    session.wait(2.0)
+    in_view(session)
+    try:                                   # what the server tells of the character comes in the first moments
+        session.until("the character's maximum MP and next level", lambda: (lambda p: p.get("maxMp") and p.get("nextExperience"))(
+            session.read("player()")), 5)
+    except Failure:
+        pass                               # said below in full
     state = session.read("state()")
     if not state["connected"]:
         raise Failure("the map connection is closed right after login")
@@ -1958,7 +1963,7 @@ def step_login(session, args):
     player = session.read("player()")
     # What the server tells of the character on entering has arrived: a maximum MP and what the next level needs.
     if "maxMp" in player and not ((player["maxMp"] or 0) > 0 and (player["nextExperience"] or 0) > 0):
-        raise Failure("three seconds into the game the server's maximum MP (%r) or next level (%r) has not arrived" % (
+        raise Failure("some seconds into the game the server's maximum MP (%r) or next level (%r) has not arrived" % (
             player["maxMp"], player["nextExperience"]))
     return "in %s as %s, level %d, at (%d, %d)" % (state["map"], player["name"], player["level"], player["x"], player["y"])
 
@@ -2924,6 +2929,14 @@ LATE_MS = 1300                     # a walk's answer held back longer than a leg
                                    # within the leg's second asking: the no way step's slow answers
 
 
+def ping_sent(session):
+    """Sends a ping, for sure: the client sends none while one is out, and one the server dropped (coming back to the
+    page sends one of its own, maybe within 100 ms of another) is out for 15 s."""
+    pings = lambda: sent_of(session, ("CMSG_MAP_PING",))["CMSG_MAP_PING"]
+    before = pings()
+    session.until("a ping to be sent", lambda: session.js("window.webClient.ping()") and pings() > before, 20, step=0.1)
+
+
 def quick_link_again(session):
     """The round trip back to the link's own after a test held the pings back: what was measured is forgotten, a
     ping still out (the client's own, sent meanwhile and held back too) measures nothing, and one ping measures it
@@ -3096,9 +3109,7 @@ def step_no_way(session, args):
     before = session.read("connection()")["roundTrip"]
     session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 1200)")
     try:
-        pings = sent_of(session, ("CMSG_MAP_PING",))["CMSG_MAP_PING"]
-        session.until("a ping sent before the page is hidden", lambda: session.js("window.webClient.ping()")
-                      and sent_of(session, ("CMSG_MAP_PING",))["CMSG_MAP_PING"] > pings, 20, step=0.2)
+        ping_sent(session)
         session.js("Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true}); "
                    "document.dispatchEvent(new Event('visibilitychange'))")
         session.wait(0.4)
@@ -3111,7 +3122,7 @@ def step_no_way(session, args):
         raise Failure("a ping answered across the page hidden took the round trip from %d to %d ms" % (before, after))
     session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 5600)")
     try:
-        session.js("window.webClient.ping()")
+        ping_sent(session)
         capped = session.until("the ping's answer 5.6 s late", lambda: (lambda c: c["roundTrip"] if c["roundTrip"] > 2000
                                else None)(session.read("connection()")), 12)
     finally:
@@ -3121,7 +3132,7 @@ def step_no_way(session, args):
     quick_again()
     session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 700)")
     try:
-        session.js("window.webClient.ping()")
+        ping_sent(session)
         session.wait(0.35)
         session.js("window.webClient.ping()")
         session.wait(1.2)
