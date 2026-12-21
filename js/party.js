@@ -73,11 +73,13 @@ const WAITS = {
   share: 3000,                         // a change of the sharing without an answer is forgotten after this
   pace: 2100,                          // between two creations, and between two invitations: the server's flood limit
 };
-// The server's flood limits (clif_parse_func_table rates), with the margin trade.js explains; a creation and an
-// invitation keep WAITS.pace.
+// The server's flood limits (clif_parse_func_table rates), with the margin trade.js explains. The others are
+// 100 ms by the server's clock, which is as old as its last event (read before it waits for the network, not when
+// a packet comes): two packets 150 ms apart are told as less than 100 now and then, and the second is dropped
+// (measured: 5 of 30 at 150 ms, 2 of 30 at 170, none of 30 at 200 and at 250).
 const PACE_MS = { CMSG_PARTY_MESSAGE: 350 };
-const PACED = ['CMSG_PARTY_CREATE', 'CMSG_PARTY_INVITE'];
-const DEFAULT_PACE_MS = 150;
+const PACED = ['CMSG_PARTY_CREATE', 'CMSG_PARTY_INVITE'];      // these two keep WAITS.pace
+const DEFAULT_PACE_MS = 300;
 // SMSG_PARTY_INVITE_RESPONSE.
 const JOINED = 2;
 const INVITE_ANSWERS = [0, 1, 3, 4];
