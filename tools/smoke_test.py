@@ -24978,6 +24978,7 @@ def step_map_lights(session, args):
         sky_at = lambda x, y: session.read("skyPixel(%d, %d)" % (x, y))
         around = [(x + dx, y + dy) for (x, y) in wanted if (x, y) != middle(21, 18) for dx in (-16, 0, 16) for dy in (-16, 0, 16)]
         reduced_motion(session, True)
+        session.js("window.webClient.setWeatherEase(%d)" % QUICK_WEATHER_MS)
         try:
             session.frames(3)
             clear_night = {at: sky_at(*at) for at in around}
@@ -25005,6 +25006,7 @@ def step_map_lights(session, args):
         finally:
             reduced_motion(session, False)
             session.js("window.webClient.setWeather('none')")
+            session.js("window.webClient.setWeatherEase(null)")
         added = fogged[best][3] - clear_night[best][3]
         window = middle(12, 11)
         dimmer = rainy[3] - clear_night[window][3]
@@ -25088,6 +25090,10 @@ def step_light_items(session, args):
     return "; ".join(result)
 
 
+WEATHER_EASE_MS = 2500             # how long the weather takes to come and go (js/weather.js)
+QUICK_WEATHER_MS = 250             # what a test that only needs the weather there sets instead (setWeatherEase)
+
+
 def step_weather(session, args):
     """The weather by the map's mask: the game file's bits for rain, heavy rain and fog, fed in a mask as a
     server script sets it, bring rain falling with the light a little darker (more of both for heavy rain), fog
@@ -25118,12 +25124,26 @@ def step_weather(session, args):
                  ("fog", 1 | bits["fog"], 0, 1), ("rain and fog", 1 | bits["rain"] | bits["fog"], 0.5, 1),
                  ("heavy rain and fog", 1 | bits["rain"] | bits["heavyRain"] | bits["fog"], 1, 1), ("none", 1, 0, 0)]
         looks = {}
+        if first["easeMs"] != WEATHER_EASE_MS:
+            raise Failure("the weather takes %r ms to come and go, not the client's own %d" % (first["easeMs"], WEATHER_EASE_MS))
         for label, value, rain, fog in table:
             mask(value)
             session.until("the weather of mask %d" % value, lambda: (lambda w: w["wanted"] == {"rain": rain, "fog": fog})(
                 weather_of(session)), 3)
+            if label == "rain":
+                # The first comes at the client's own pace, watched: on its way, then there, in about its time.
+                # The others, and what the steps after need, come quicker (setWeatherEase): only what they look like is told.
+                began, coming = time.time(), weather_of(session)["rain"]
+                if not 0 <= coming < rain:
+                    raise Failure("the rain came at once: %r as soon as the mask asked for it" % coming)
             session.until("the %s to ease in fully" % label, lambda: (lambda w: abs(w["rain"] - rain) < 1e-6
                           and abs(w["fog"] - fog) < 1e-6)(weather_of(session)), 6)
+            if label == "rain":
+                took = time.time() - began
+                if took < (rain - coming) * WEATHER_EASE_MS / 1000 - 0.3:
+                    raise Failure("the rain eased in from %.2f to %.2f in %.2f s, quicker than its %d ms for the whole" % (
+                        coming, rain, took, WEATHER_EASE_MS))
+                session.js("window.webClient.setWeatherEase(%d)" % QUICK_WEATHER_MS)
             session.wait(0.3)
             w = weather_of(session)
             if layers() != plain_layers:
@@ -25196,6 +25216,7 @@ def step_weather(session, args):
         session.until("the weather back with its setting", lambda: weather_of(session)["rain"] == 0.5, 6)
         result.append("under reduced motion no drop falls and the fog stays still; none indoors; its setting turns it off")
     finally:
+        session.js("window.webClient.setWeatherEase(null)")
         reduced_motion(session, False)
         mask(1)
         session.js("window.webClient.setWeather('none')")
