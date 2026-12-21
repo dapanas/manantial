@@ -12,6 +12,15 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8');
 const OPEN_TIMEOUT = 12000;   // ms in all for a connection to open before it is given up as lost
 const HELD_OPEN = 3500;       // ms a connection may stay opening before it is taken as held and opened again, once
+// Those two, as they are now. Tests shorten them (setConnectionWaits).
+const WAITS = { open: OPEN_TIMEOUT, heldOpen: HELD_OPEN };
+let waits = { ...WAITS };
+
+/** For tests: other waits than the connections' own ({open, heldOpen}, ms); with nothing, their own again. */
+export function setConnectionWaits(other) { waits = { ...WAITS, ...(other || {}) }; }
+
+/** The connections' waits as they are now ({open, heldOpen}, ms). */
+export function connectionWaits() { return { ...waits }; }
 
 // The held connections of this page, newest last (at most HELD_KEPT): {connection, after, at}, for the test API.
 const HELD_KEPT = 20;
@@ -167,7 +176,7 @@ export class Connection {
    * travels before a connection opens, so whatever the caller sends next (the login ids) is the same for the
    * fresh one.
    */
-  open({ heldAfter = HELD_OPEN } = {}) {
+  open({ heldAfter = waits.heldOpen } = {}) {
     return new Promise((resolve, reject) => {
       const started = performance.now();
       const where = () => t(`connection.${this.label}`);
@@ -175,7 +184,7 @@ export class Connection {
         const ws = new WebSocket(this.url);
         ws.binaryType = 'arraybuffer';
         this.ws = ws;
-        const left = OPEN_TIMEOUT - (performance.now() - started);
+        const left = waits.open - (performance.now() - started);
         const timer = setTimeout(() => {
           if (this.closed || this.ws !== ws) return;
           if (last) {
@@ -202,7 +211,7 @@ export class Connection {
         };
         this._listen(ws);
       };
-      attempt(heldAfter === null || heldAfter >= OPEN_TIMEOUT);
+      attempt(heldAfter === null || heldAfter >= waits.open);
     });
   }
 

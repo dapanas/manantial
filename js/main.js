@@ -6,18 +6,19 @@ import { t, applyTexts, configureTexts, currentLanguage, useLanguage } from './t
 import {
   login, backToCharacters, startingStats, isRefusal, isCancelled, isNewPassword, MAX_CHARACTERS, NEW_PASSWORD_MIN,
   checkServer, feedGameWorlds, feedUpdateHost, isNameLetter, NAME_MIN, NAME_MAX,
+  setSessionWaits, sessionWaits,
 } from './session.js';
 import { Reconnection } from './reconnection.js';
 import { Resources } from './resources.js';
 import { GameData, NEUTRAL } from './data.js';
 import { GameMap, TILE } from './map.js';
-import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS, TYPED_KINDS, whisperTab, CHAT_MAX_LINE, INVENTORY_SLOTS, MAX_STACK, COMBAT_MS } from './world.js';
+import { World, Being, dressBeing, shownLook, STATS, cleanText, EMOTE_MS, TYPED_KINDS, whisperTab, CHAT_MAX_LINE, INVENTORY_SLOTS, MAX_STACK, setWorldWaits, worldWaits } from './world.js';
 import { parseTextCodes, chatRuns } from './text-codes.js';
 import { linkItemNames } from './item-links.js';
 import { KeptWhispers } from './whispers.js';
 import { companionPrefixes, companionAddress } from './companion.js';
 import { NewsRead, fetchNews, gameNewsFile, ownNewsFile, hostNewsFile, linkAddress, newsRows, newsMark } from './news.js';
-import { build, heldConnections, tellHeldConnections } from './net.js';
+import { build, heldConnections, tellHeldConnections, setConnectionWaits, connectionWaits } from './net.js';
 import { Particles } from './particles.js';
 import { loadSprite, Sprite } from './sprites.js';
 import { ShortcutBar, SHORTCUTS, PHONE_SHORTCUTS, SHORTCUT_KEYS, isChatCommand } from './shortcuts.js';
@@ -12794,6 +12795,21 @@ window.webClient = {
   /** Shortens the client's own wait before the button to agree to a trade can be pressed, in ms ({agree}), until
    *  the session ends; with null, its own again. */
   setTradeWaits: (waits) => world.trade.setWaits(waits),
+  /** Shortens the client's own waits, in ms by name, on this page until it is loaded again, so that a test sees them
+   *  run out: passwordAnswer (the answer to a password change), loginSpacing (between two logins of the session),
+   *  earlierSession (before entering again an account the server still has in the game: the server lets go of it
+   *  after 5 s), open and heldOpen (a connection opening: given up, and taken as held), probe (the answer of a
+   *  connection asked whether it is there) and combat (how long combat lasts after the last blow, and a monster's
+   *  blow makes it an attacker). Those left out keep the client's own; with null, all are the client's own again. */
+  setWaits: (waits) => {
+    const of = (names) => waits && Object.fromEntries(names.filter((name) => waits[name] !== undefined).map((name) => [name, waits[name]]));
+    setSessionWaits(of(Object.keys(sessionWaits())));
+    setConnectionWaits(of(Object.keys(connectionWaits())));
+    setWorldWaits(of(Object.keys(worldWaits())));
+    return true;
+  },
+  /** Those waits as they are now ({name: ms}). */
+  waits: () => ({ ...sessionWaits(), ...connectionWaits(), ...worldWaits() }),
   /** Writes in the party window's name field. */
   setPartyName: (text) => { $('party-name-input').value = String(text); },
   /** The storage window. open; used and max: the slots used and the slots there are, as the server told, and
@@ -13293,7 +13309,7 @@ window.webClient = {
     const first = combatItems.cells[0]?.element;
     const more = $('combat-items-more');
     return {
-      inCombat: !!world && world.inCombat(), combatMs: COMBAT_MS, itemHealing: !!world && world.itemHealing,
+      inCombat: !!world && world.inCombat(), combatMs: worldWaits().combat, itemHealing: !!world && world.itemHealing,
       button: { shown, leaving: combatItems.leaving, box: shown ? combatItemsButtonBox() : null,
         icon: shown ? (hudIcons.combatItems ? 'game' : 'client') : null, iconAddress: hudIcons.combatItems || null,
         label: button.getAttribute('aria-label'), expanded: button.getAttribute('aria-expanded'),

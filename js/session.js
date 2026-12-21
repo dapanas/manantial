@@ -170,6 +170,16 @@ const EARLIER_SESSION = 2;
 const EARLIER_SESSION_TRIES = 3;
 const EARLIER_SESSION_WAIT = 7000;   // ms
 
+// The session's own waits, in ms. Tests shorten them (setSessionWaits).
+const WAITS = { passwordAnswer: PASSWORD_WAIT, loginSpacing: LOGIN_SPACING, earlierSession: EARLIER_SESSION_WAIT };
+let waits = { ...WAITS };
+
+/** For tests: other waits than the session's own ({name: ms}); with nothing, its own again. */
+export function setSessionWaits(other) { waits = { ...WAITS, ...(other || {}) }; }
+
+/** The session's waits as they are now ({passwordAnswer, loginSpacing, earlierSession}, ms). */
+export function sessionWaits() { return { ...waits }; }
+
 class EarlierSession extends Error {}
 
 // tmwAthena creates an account when its name arrives with the suffix _M or _F. That gender of the account is a
@@ -359,7 +369,7 @@ async function authenticateForm(config, form, onProgress, signal = null) {
     if (!untested.length || !(error instanceof Refusal) || error.code !== WRONG_PASSWORD) throw error;
     let refusal = error;
     for (const other of untested) {
-      await sleep(LOGIN_SPACING, signal);
+      await sleep(waits.loginSpacing, signal);
       try {
         const account = await authenticate(config, form.user, other.password, false, onProgress, signal);
         form.password = other.password;
@@ -494,7 +504,7 @@ export class Characters {
       } catch (error) {
         if (!(error instanceof EarlierSession) || tries >= EARLIER_SESSION_TRIES) throw error;
         onProgress(t('session.earlierSession'));
-        await sleep(EARLIER_SESSION_WAIT + Math.random() * 2000, this.signal);
+        await sleep(waits.earlierSession + Math.random() * 2000, this.signal);
       }
     }
   }
@@ -572,7 +582,7 @@ export class Characters {
     let answer;
     try {
       this.char.send('CMSG_CHAR_PASSWORD_CHANGE', { 'old pass': current, 'new pass': replacement });
-      answer = await this.char.waitFor(['SMSG_CHAR_PASSWORD_RESPONSE'], PASSWORD_WAIT);
+      answer = await this.char.waitFor(['SMSG_CHAR_PASSWORD_RESPONSE'], waits.passwordAnswer);
     } catch {
       this.char.close();
       return this._findOutPassword(current, replacement, onProgress);
@@ -601,7 +611,7 @@ export class Characters {
     let account = null;
     let works = null;
     for (const [index, candidate] of candidates.entries()) {
-      if (index) await sleep(LOGIN_SPACING, this.signal);
+      if (index) await sleep(waits.loginSpacing, this.signal);
       try {
         account = await authenticate(this.config, user, candidate, false, () => {}, this.signal);
         works = candidate;
@@ -703,7 +713,7 @@ export async function login(config, form, onProgress = () => {},
       if (!(error instanceof EarlierSession) || tries >= EARLIER_SESSION_TRIES) throw error;
       // The server still had this account in the game (a connection lost on the way); it has just let go of it.
       onProgress(t('session.earlierSession'));
-      await sleep(EARLIER_SESSION_WAIT + Math.random() * 2000, signal);   // never under the server's 5 s
+      await sleep(waits.earlierSession + Math.random() * 2000, signal);   // never under the server's 5 s
     }
   }
 }

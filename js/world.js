@@ -103,7 +103,7 @@ const ATTACKER_MS = 5000;
 const ATTACKER_REACH = 2;
 // How long after the last blow the local player gave or took combat lasts: the time that makes a monster an
 // attacker, so that combat does not end between two blows of the slowest monster.
-export const COMBAT_MS = ATTACKER_MS;
+const COMBAT_MS = ATTACKER_MS;
 // The flag of a player's opt2 that the server keeps set while a usable item's HP is still being given
 // (tmwa/src/mmo/clif.t.hpp, Opt2::_heal; skill.cpp, skill_update_heal_animation).
 const OPT2_ITEM_HEALING = 0x0100;
@@ -135,6 +135,16 @@ const PLAYER_NAMES_KEPT = 500;
 const PING_EVERY = 10000;      // ms between pings
 const SILENCE_MS = 25000;      // ms without a byte after which the connection is asked whether it is there
 const PROBE_MS = 5000;         // ms the server has to answer that question
+// The world's own waits, in ms: combat (COMBAT_MS, and with it what makes a monster an attacker, ATTACKER_MS) and
+// probe (PROBE_MS). Tests shorten them (setWorldWaits).
+const WAITS = { combat: COMBAT_MS, probe: PROBE_MS };
+let waits = { ...WAITS };
+
+/** For tests: other waits than the world's own ({combat, probe}, ms); with nothing, its own again. */
+export function setWorldWaits(other) { waits = { ...WAITS, ...(other || {}) }; }
+
+/** The world's waits as they are now ({combat, probe}, ms). */
+export function worldWaits() { return { ...waits }; }
 // SMSG_CONNECTION_PROBLEM during play: another session took the account (2: someone entered with it; 8: a
 // duplicated login). Coming back by itself would throw that other session out in turn, and so on.
 const TAKEN_OVER = [2, 8];
@@ -814,11 +824,11 @@ export class World {
     const asked = performance.now();
     // A ping out for less than PROBE_MS will bring bytes all the same: no second one on its heels.
     const last = this._pingsSent[this._pingsSent.length - 1];
-    if (!last || asked - last.at > PROBE_MS) this._ping(true);
+    if (!last || asked - last.at > waits.probe) this._ping(true);
     this._probe = setTimeout(() => {
       this._probe = null;
       if (!this.offline && this.connection.lastReceived < asked) this._lost();
-    }, PROBE_MS);
+    }, waits.probe);
   }
 
   _stopWatching() {
@@ -2040,7 +2050,7 @@ export class World {
    *  dead, nor without a connection. */
   inCombat(now = performance.now()) {
     if (this.offline || this.viewing || this.localPlayer.dead) return false;
-    return this.attackUnderWay() || now - this.lastBlowAt < COMBAT_MS;
+    return this.attackUnderWay() || now - this.lastBlowAt < waits.combat;
   }
 
   /** Whether the local player is attacking or on its way to attack. */
@@ -2220,7 +2230,7 @@ export class World {
     let distance = Infinity;
     for (const [id, at] of this.attackers) {
       const being = this.beings.get(id);
-      if (!being || being.dead || now - at > ATTACKER_MS) { this.attackers.delete(id); continue; }
+      if (!being || being.dead || now - at > waits.combat) { this.attackers.delete(id); continue; }
       const c = being.tile();
       const d = Math.max(Math.abs(c.x - this.localPlayer.x), Math.abs(c.y - this.localPlayer.y));
       if (d <= this.attackRange + ATTACKER_REACH && d < distance) { nearest = being; distance = d; }

@@ -286,6 +286,15 @@ but lets nothing more arrive or leave, as a phone that lost the network. The ove
 `overlayButton` and `overlaySecondButton`. `heldConnections()` lists the held connections the page opened again,
 oldest first (at most 20): `connection` (`login`, `char` or `map`), `after` (ms it had been opening when it was
 given up) and `at` (the page's clock, ms).
+The client's own waits: `waits()` gives them as they are now, in ms: `passwordAnswer` (the answer to a password
+change, 10000), `loginSpacing` (between two logins of the session, 6000), `earlierSession` (before entering again
+an account the server still has in the game, 7000: the server lets go of it after 5 s, so never under that),
+`open` and `heldOpen` (a connection opening: given up, 12000, and taken as a held connection, 3500), `probe` (the
+answer of a connection asked whether it is there, 5000) and `combat` (how long combat lasts after the last blow,
+and how long a monster's blow makes it an attacker, 5000). `setWaits({name: ms})` shortens those it names on
+this page, until it is loaded again, so that a test sees them run out without sitting through them; those left
+out are the client's own, and `setWaits(null)` puts all back. A test reads `waits()` before it shortens one, so
+that the time a player gets stays checked. Nothing a player does reaches them.
 For the characters: `characterSelection()` describes the character selection (`open`, its `characters` in the
 order of `characterCard:N` with `name`, `level`, `number`, `selected` and `preview` {`ready`, `checksum`, `clipped` (something painted on
 the canvas's outer rows or columns: the drawing goes on past them), `top` (its first painted row) of `height`, and
