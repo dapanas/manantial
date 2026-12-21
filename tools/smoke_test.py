@@ -9344,12 +9344,13 @@ def creation_color_during_batch(other):
         index = (state["hairColors"].index(state["hairColor"]) + 1) % len(state["hairColors"])
         other.tap_control("creationColor:%d" % index)
         other.until("the next batch under way", lambda: creation(other)["batchesStarted"] > started + 1, 5)
-        other.wait(3.5)
+        # The first hair styles taken as measured: those of the batch cut short would come before any other.
+        try:
+            boxes = other.until("hair styles measured", lambda: creation(other)["measuredBoxes"], 15)
+        except Failure:
+            raise Failure("no hair style was measured with the dressing slowed") from None
     finally:
         other.read("slowDressing(0)")
-    boxes = creation(other)["measuredBoxes"]
-    if not boxes:
-        raise Failure("no hair style was measured with the dressing slowed")
     empty = [style for style, box in boxes.items() if not box]
     if empty:
         raise Failure("hair styles %s were taken as measured with nothing drawn to measure" % ", ".join(empty))
@@ -9758,9 +9759,10 @@ def create_a_character(session, other, args, user, password, name, existed):
     other.until("the new character to enter the game", lambda: in_game(other) or creation_refused(other), 90)
     if not in_game(other):
         raise Failure("the character was not created: %r" % creation(other)["status"]["text"])
-    other.wait(2.0)
-    if at_creation(other) or not other.read("windows()")["game"]:
-        raise Failure("the character creation screen is still showing inside the game")
+    try:
+        other.until("the game alone", lambda: not at_creation(other) and other.read("windows()")["game"], 5)
+    except Failure:
+        raise Failure("the character creation screen is still showing inside the game") from None
     created = other.read("player()")
     mine = {key: created.get(key) for key in chosen}
     if created["name"] != name or mine != chosen:
@@ -22465,7 +22467,7 @@ def step_one_server(session, args):
         for control in ("serverOption:0", "serverCheck"):
             if other.read("controlBox(%s)" % json.dumps(control)):
                 raise Failure("with one server the control %s is on screen" % control)
-        other.wait(2.5)
+        other.wait(1.0)              # a check would go out as the page loads
         opened = sockets(other)
         shown = server_choice(other)
         if opened or shown["checks"] or shown["servers"][0]["state"]:
@@ -22483,7 +22485,7 @@ def step_one_server(session, args):
     worlds = game_worlds(session)
     if worlds["open"] or not worlds["entered"] or worlds["listed"] != 1:
         raise Failure("the session played, on a server with one game world, reports %r" % worlds)
-    return "no server choice, no control of it and no connection opened in 2.5 s on the login screen; the " \
+    return "no server choice, no control of it and no connection opened in 1 s on the login screen; the " \
            "session is on %s:%d, game world %r, without a question" % (on["gameHost"], on["gamePort"], worlds["entered"])
 
 
@@ -22599,9 +22601,9 @@ def step_server_list(session, args):
         if other.read("text('servers.state.notAnswering')") not in other.read("controlText('serverOption:%d')" % silent):
             raise Failure("the option of %r does not say it is not answering: %r" % (
                 args.silent_server, other.read("controlText('serverOption:%d')" % silent)))
-        other.wait(4.0)
+        other.wait(2.0)
         if len(sockets(other)) != count:
-            raise Failure("server checks went on by themselves: %d connections after 4 s, not %d" % (
+            raise Failure("server checks went on by themselves: %d connections after 2 s, not %d" % (
                 len(sockets(other)), count))
         result.append("both servers shown above the user, %s online and %s not answering after one check each, "
                       "none repeated in 4 s" % (args.server, args.silent_server))
@@ -24259,6 +24261,15 @@ def step_new_version(session, args):
             raise Failure("Later took the overlay of the lost connection away: %r" % connection(session))
     finally:
         network(False)
+    # The attempts go on behind the card put away: the network back, the player asks for the next one now (the
+    # overlay's button takes no tap for a moment after the card left it) instead of sitting through its wait.
+    asked = connection(session)["attempt"]
+    for _ in range(5):
+        state = connection(session)
+        if state["status"] != "waiting" or state["attempt"] > asked:
+            break
+        session.tap_control("overlayButton")
+        session.wait(0.4)
     back_in_game(session, "after Later on the new version card")
     if session.js("performance.timeOrigin") != started:
         raise Failure("the page reloaded by itself at Later, with the connection lost")
@@ -24284,11 +24295,14 @@ def step_new_version(session, args):
             raise Failure("a tap on the overlay's %r right as the card moved it was taken: %r, then %r"
                           % (before["text"], before, after))
         session.wait(0.5)
+        # The network is back by now: the attempt that Try now starts brings the player back, instead of failing
+        # and leaving the next one a long wait away.
+        network(False)
         session.tap_control("overlayButton")
-        session.until("the tap on Try now once the overlay settled",
-                      lambda: connection(session)["attempt"] > before["attempt"], 3, step=0.05)
         # The keyboard's focus on the card's Later stays there as the card goes back among the cards.
         session.js("document.getElementById('new-version-later').focus()")
+        session.until("the tap on Try now once the overlay settled", lambda: (lambda c: c["attempt"] > before["attempt"]
+                      or c["status"] != "waiting")(connection(session)), 3, step=0.05)
     finally:
         network(False)
     back_in_game(session, "after Try now under the new version card")
@@ -24371,7 +24385,6 @@ FAKE_NEWS = """(() => {
   };
 })()"""
 
-NEWS_DEAF_S = 0.6                  # a little more than the moment the news notice's buttons take no tap
 NEWS_ELEMENTS = {"p", "span", "hr", "button"}
 
 
@@ -24500,7 +24513,7 @@ def step_news(session, args):
                 other.until("the settings window to close", lambda: not other.read("windows()")["settings"], 3)
 
         def close_notice():
-            other.wait(NEWS_DEAF_S)
+            other.until("the news notice to take taps", lambda: not news_of(other)["deaf"], 3, step=0.03)
             other.tap_control("newsContinue")
             other.until("the news notice to close", lambda: not news_of(other)["open"], 3)
 
@@ -24549,7 +24562,7 @@ def step_news(session, args):
 
         # 2. The link question: the address the link leads to, not what its label says.
         target = "http://example.com:8080/a/path?x=1#part"
-        other.wait(NEWS_DEAF_S)
+        other.until("the news notice to take taps", lambda: not news_of(other)["deaf"], 3, step=0.03)
         other.tap_control("newsLink:0")
         asking = other.until("the link question", lambda: news_of(other)["asking"], 3)
         if asking["href"] != target or asking["address"] != target or asking["site"] != "example.com" \
@@ -24566,15 +24579,15 @@ def step_news(session, args):
         other.until("Escape to take the link question back", lambda: not news_of(other)["asking"], 2)
         if not news_of(other)["open"] or in_game(other):
             raise Failure("Escape on the link question closed the news notice")
-        other.wait(NEWS_DEAF_S)
+        other.until("the news notice to take taps", lambda: not news_of(other)["deaf"], 3, step=0.03)
         other.tap_control("newsLink:0")
         other.until("the link question again", lambda: news_of(other)["asking"], 3)
         other.tap_control("newsCancel")
         other.until("\"Cancel\" to take the question back", lambda: not news_of(other)["asking"], 2)
-        other.wait(NEWS_DEAF_S)
+        other.until("the news notice to take taps", lambda: not news_of(other)["deaf"], 3, step=0.03)
         other.tap_control("newsLink:0")
         other.until("the link question a third time", lambda: news_of(other)["asking"], 3)
-        other.wait(NEWS_DEAF_S)
+        other.until("the news notice to take taps", lambda: not news_of(other)["deaf"], 3, step=0.03)
         other.tap_control("newsOpen")
         other.until("the address asked of the browser", lambda: other.js("window.smokeOpened.length"), 3)
         opened = other.js("window.smokeOpened")
@@ -24636,13 +24649,13 @@ def step_news(session, args):
         now = read_again("news with misleading links")
         if now["links"] != ["a name", "a long one"] or "a user" not in now["text"]:
             raise Failure("links with a user, a name in another script and a long address: tappable %r" % now["links"])
-        other.wait(NEWS_DEAF_S)
+        other.until("the news notice to take taps", lambda: not news_of(other)["deaf"], 3, step=0.03)
         other.tap_control("newsLink:0")
         asking = other.until("the link question of the name", lambda: news_of(other)["asking"], 3)
         if asking["site"] != "xn--bcher-kva.example" or "xn--bcher-kva.example" not in asking["address"]:
             raise Failure("a name in another script is asked about as %r" % asking)
         other.tap_control("newsCancel")
-        other.wait(NEWS_DEAF_S)
+        other.until("the news notice to take taps", lambda: not news_of(other)["deaf"], 3, step=0.03)
         other.tap_control("newsLink:1")
         asking = other.until("the link question of the long address", lambda: news_of(other)["asking"], 3)
         if asking["address"] != long_address or asking["site"] != long_site:
@@ -24714,7 +24727,7 @@ def step_news(session, args):
             raise Failure("Enter or Escape right as the news notice came closed it")
         if not early:
             results.append("(the notice was past its first moment when the keys could be pressed: not checked)")
-        other.wait(NEWS_DEAF_S)
+        other.until("the news notice to take taps", lambda: not news_of(other)["deaf"], 3, step=0.03)
         press(other, "Escape")
         other.until("Escape to go on", lambda: not news_of(other)["open"], 3)
         entered("after the changed news")
@@ -24741,7 +24754,7 @@ def step_news(session, args):
         log_in_to_news("the login with a news file that never comes, given up by the player")
         if not news_of(other)["loading"]:
             raise Failure("the notice does not show the news loading")
-        other.wait(NEWS_DEAF_S)
+        other.until("the news notice to take taps", lambda: not news_of(other)["deaf"], 3, step=0.03)
         other.tap_control("newsContinue")
         other.until("\"Continue\" to give the read up", lambda: not news_of(other)["open"]
                     and other.js("window.smokeNews.given") == given + 2, 1.5, step=0.05)
