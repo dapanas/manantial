@@ -58,8 +58,9 @@ step needs nothing more: the test world has one char server, so the step feeds t
 What it supposes, and the commands to start the three servers, the bridge and the file server, are in
 [`test-world/README.md`](../test-world/README.md).
 
-The full test takes about 39 minutes on a Raspberry Pi 5 (174 steps against the test world), and about 30
-with `--quick`. It waits for what it can observe; the seconds it still counts are a pace the server enforces
+The full test (164 steps against the test world) takes about three minutes as its nine jobs side by side on a fast
+computer (measured on an Apple M5 with 18 cores: see "The jobs" below), and about 24 one job after another. On a Raspberry Pi 5,
+where they play one after another, it took about 39 before its waits were cut; it was not measured there since. It waits for what it can observe; the seconds it still counts are a pace the server enforces
 without a word (one login every 5 s per address, a trade request, a party creation or a party invitation every 2 s, a chat line, a click on an NPC, sitting, an emote, `@pvp`), the
 proof that something does not happen, a time the client itself takes, or the measure of a frame's cost. The
 docstring of `tools/smoke_test.py` has the list.

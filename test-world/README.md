@@ -146,7 +146,7 @@ docker run -d -p 127.0.0.1:9333:9222 --shm-size=1g chromedp/headless-shell:158.0
   --disable-gpu --window-size=390,844
 
 test-world/smoke.sh                    # every step: about 39 minutes on a Raspberry Pi 5
-test-world/smoke.sh --quick            # all but the group slow: about 30 minutes
+test-world/smoke.sh --quick            # all but the group slow
 SMOKE_SERVERS_URL=http://127.0.0.1:8094/ test-world/smoke.sh   # with the page that lists two servers too
 test-world/smoke.sh --list             # the steps, their groups and what each needs; starts nothing
 test-world/smoke.sh --group chat       # the steps of a group, and those they need

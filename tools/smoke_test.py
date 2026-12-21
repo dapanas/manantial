@@ -167,8 +167,8 @@ Usage:
 
 One run at a time: a run locks the browser (its DevTools port) and the world (its login server) through two
 files in the system's temporary folder, and a second run against either says so and ends at once (status 2).
-The locks go with the process, however it ends. A full run against the test world takes about 39
-minutes on a Raspberry Pi 5, and about 30 with --quick; each line says how many seconds its step took.
+The locks go with the process, however it ends. A full run against the test world takes about 24
+minutes on a fast computer, and three as its jobs side by side (--job); each line says how many seconds its step took.
 
 The waits: a step waits for what it can observe (a window open, the player standing still, the server's answer)
 and polls it ten times a second. What is left as seconds is there for a reason: a pace the server enforces and
@@ -6064,6 +6064,9 @@ def step_announcement_place(session, args):
             result.append("computer: down to %.0f" % (boxes[-1]["y"] + boxes[-1]["height"]))
             # How long each stays: a short one goes by itself before a long one, which stays longer by its letters.
             # With the client's times a third as long (6 s, 60 ms a letter beyond 40, 12 s at most), to wait less.
+            own = session.read("setAnnouncementTimes(null)")
+            if own != {"base": 6000, "perLetter": 60, "most": 12000}:
+                raise Failure("the client's own announcement times are %r" % own)
             session.read("setAnnouncementTimes({base: 2000, perLetter: 20, most: 4000})")
             mark = token()
             wanted = ["Short call %s" % mark, "%s %s" % (LONG_ANNOUNCEMENT, mark)]
@@ -14231,7 +14234,8 @@ def step_fight(session, args):
     # is combat).
     def gave_up(what):
         finish_off(session, first["id"])
-        return Skip("%s; the first monster %s on the way to %s" % ("; ".join(result), what, npc["name"]))
+        # The fight itself, its experience and its loot are proven all the same: only keeping on fighting is not.
+        return Skip("%s; the first monster %s on the way to %s" % (fight_alone(session, args), what, npc["name"]))
 
     deadline = time.time() + 90
     while True:
@@ -14277,8 +14281,7 @@ def step_fight(session, args):
         return not by_id(second["id"])
     session.until("the summoned monster to die", died, 40, step=0.05)
     if not near[-1]:
-        finish_off(session, first["id"])
-        raise Skip("%s; the first monster was not next to the player as the summoned one died" % "; ".join(result))
+        raise gave_up("was not next to the player as the summoned one died")
     session.until("the attack to go on to the monster still hitting the player", lambda: session.read(
         "player()")["attackingId"] == first["id"], 3)
     hp = by_id(first["id"])["hp"]
@@ -16729,7 +16732,7 @@ def step_layer_masks(session, args):
         session.wait(1.0)
         point = session.read("tilePoint(%d, %d)" % MASK_TILE)
         # The monsters of the map played wander over the one viewed too.
-        clear = lambda: not any(max(abs(b["x"] - MASK_TILE[0]), abs(b["y"] - MASK_TILE[1])) <= 4 for b in session.read("beings()"))
+        clear = lambda: not any(b["type"] == "monster" and max(abs(b["x"] - MASK_TILE[0]), abs(b["y"] - MASK_TILE[1])) <= 4 for b in session.read("beings()"))
         session.until("no monster over the carpet", clear, 30, step=0.3)
         plain = screen_region(session, point["x"], point["y"])
         drawing = session.read("mapDrawing()")
@@ -20203,8 +20206,8 @@ def ring_keeps_clear(session, what, slack=0):
     if clear["nearest"] < r["reach"] - slack - 0.5:
         raise Failure("%s: a ring button came %.1f px from its target's middle, nearer than its reach %d (%s)" % (
             what, clear["nearest"], r["reach"], r.get("placement")))
-    # A ring kept slid may come RING_KEEP_SLACK nearer (js/main.js): its corner may reach the box that much, too.
-    if clear["covers"] and not slack:
+    # A ring kept slid may come RING_KEEP_SLACK nearer (js/main.js): its corner may reach into the box that much, no more.
+    if clear["covers"] and clear["overlap"] > slack:
         raise Failure("%s: a ring button covers its target drawn at %r (%s)" % (what, r.get("targetBox"), r.get("placement")))
     return clear["nearest"]
 
@@ -21627,7 +21630,7 @@ def step_sound(session, args):
                     miss = session.until("the miss of a monster %d tile(s) away to sound" % far,
                                          lambda: played(session, start), 3, step=0.05)[0]
                 except Failure:
-                    if far > 1:
+                    if far > 1 or re.search(r'event="[^"]*miss"', monster_element(session, FAKE_MONSTER_SPECIES) or ""):
                         raise
                     break                # this data gives the fed monster's class no sound of a miss
                 expected = (120 - far * 32 // 4) / 128
@@ -22717,7 +22720,7 @@ def step_server_list(session, args):
             raise Failure("server checks went on by themselves: %d connections after 2 s, not %d" % (
                 len(sockets(other)), count))
         result.append("both servers shown above the user, %s online and %s not answering after one check each, "
-                      "none repeated in 4 s" % (args.server, args.silent_server))
+                      "none repeated in 2 s" % (args.server, args.silent_server))
 
         # 3. The choice: by touch, by keyboard; no server check for choosing; remembered after a reload.
         other.tap_control("serverOption:%d" % live)
@@ -23431,6 +23434,8 @@ def step_storage_fed(session, args):
         session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(lost))
         party_waits(session, {"invitation": 120000})
         # The client's wait for the server's answer to a close, 3 s, shortened: what follows waits it out thrice.
+        if session.read("setStorageWaits(null)") != {"close": 3000}:
+            raise Failure("the client's own wait for the answer to a close is %r, not 3 s" % session.read("setStorageWaits(null)"))
         session.js("window.webClient.setStorageWaits({close: %d})" % STORAGE_CLOSE_WAIT_MS)
 
         # 1. The lists come first and open nothing; the status opens the window with them. An empty storage

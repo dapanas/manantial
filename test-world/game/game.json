@@ -1,5 +1,6 @@
 {
   "name": "Test world",
+  "chatMaxLine": 512,
   "shortName": "Test world",
   "description": "A small world that exists only to test the web client.",
   "language": "en",

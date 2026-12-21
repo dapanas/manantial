@@ -12791,7 +12791,7 @@ window.webClient = {
   setShopWaits: (waits) => world.setShopWaits(waits),
   /** Shortens the client's wait for the server's answer to a close of the storage ({close: ms}, js/storage.js),
    *  until the session ends; with null, its own again. */
-  setStorageWaits: (waits) => world.storage.setWaits(waits),
+  setStorageWaits: (waits) => { world.storage.setWaits(waits); return { close: world.storage.closeWait }; },
   /** Shortens the client's own wait before the button to agree to a trade can be pressed, in ms ({agree}), until
    *  the session ends; with null, its own again. */
   setTradeWaits: (waits) => world.trade.setWaits(waits),
@@ -12972,7 +12972,7 @@ window.webClient = {
   /** Shortens how long the announcements that come from now on stay on screen, in ms by name (base: one of 40
    *  letters or fewer; perLetter: more for each letter beyond; most: the longest), until the page is loaded again;
    *  with null, the client's own again. */
-  setAnnouncementTimes: (times) => { announcementTimes = { ...ANNOUNCEMENT_TIMES, ...(times || {}) }; },
+  setAnnouncementTimes: (times) => { announcementTimes = { ...ANNOUNCEMENT_TIMES, ...(times || {}) }; return { ...announcementTimes }; },
   /** How the map is drawn: the real pixels of the drawing (width, height), the screen density it was made
    *  for, and the zoom. */
   view: () => ({ width: canvas.width, height: canvas.height, density: window.devicePixelRatio || 1, zoom }),
@@ -13209,16 +13209,20 @@ window.webClient = {
       // around (CSS px), and whether any covers the target's box.
       clearance: actionRing.open && actionRing.mode === 'ring' && actionRing.laidAround ? (() => {
         const at = actionRing.laidAround, drawn = testTargetBox(actionRing.target);
-        let nearest = Infinity, covers = false;
+        let nearest = Infinity, covers = false, overlap = 0;
         for (const button of actionRing.buttons) {
           if (button.hidden) continue;
           const box = { x: parseFloat(button.style.left), y: parseFloat(button.style.top), width: button.offsetWidth,
             height: button.offsetHeight };
           nearest = Math.min(nearest, boxDistance(box, at.x, at.y));
           if (drawn && box.x < drawn.x + drawn.width && drawn.x < box.x + box.width && box.y < drawn.y + drawn.height
-            && drawn.y < box.y + box.height) covers = true;
+            && drawn.y < box.y + box.height) {
+            covers = true;
+            overlap = Math.max(overlap, Math.min(box.x + box.width - drawn.x, drawn.x + drawn.width - box.x,
+              box.y + box.height - drawn.y, drawn.y + drawn.height - box.y));
+          }
         }
-        return { nearest, covers, kept: !!actionRing.placementKept };
+        return { nearest, covers, overlap, kept: !!actionRing.placementKept };
       })() : null,
       // Where each button is placed, relative to the point they go around, as one frame placed them.
       shape: actionRing.open && actionRing.placedAt ? buttons.map((b) => [Math.round(parseFloat(b.style.left) - actionRing.placedAt.x),
