@@ -130,7 +130,7 @@ Usage:
                       rings, a hat, gloves, boots and trousers), and take all of it back. --outfitter-items
                       names some of them by id: twoHanded, oneHanded, ammunition, glow (an item whose client
                       data gives it a particle effect) and headGlow (a hat with one), as KEY=ID separated by
-                      commas. The equipment window, outfits and equipment glows steps take only what it lends
+                      commas. The equipment window, outfits and light items steps take only what it lends
   --banker NAME       an NPC with a menu of four options: the storage opened with its dialog waiting (it then
                       says a line that holds "closed again"), the storage opened after closing the dialog,
                       an item no storage takes given (--unstorable-item ID, its id), and that item taken back
@@ -18050,7 +18050,9 @@ def hud_free(session):
 def into_the_open(session):
     """Walks the local player back to the middle of the screen when the map's edge holds it near a side, where the
     beings put beside it would lie under the HUD: to a free tile near the middle of the map."""
-    me = session.read("player()")
+    # Measured with the camera where it is heading: right after a login or a turn of the screen it is not yet.
+    me = session.until("the player to stand still", lambda: (lambda p: not p["moving"] and p)(session.read("player()")), 8)
+    camera_at_rest(session)
     point = session.read("beingPoint(%d)" % me["id"])
     width, height = session.js("innerWidth"), session.js("innerHeight")
     if abs(point["x"] - width / 2) < width / 5 and abs(point["y"] - height / 2) < height / 5:
@@ -18102,6 +18104,16 @@ def step_action_ring(session, args):
     into_the_open(session)
     me = session.read("player()")
     spots = [free_ground_near(session, me, (d,)) for d in (2, 3)]
+    if not all(spots):
+        # Among the NPCs, or wherever the step before left the player: from a spot with nobody near.
+        spot = quiet_spot(session)
+        if spot:
+            session.read("goTo(%d, %d)" % spot)
+            session.until("the player at a quiet spot", lambda: (lambda p: (p["x"], p["y"]) == spot and not p["moving"])(
+                session.read("player()")), 15)
+            camera_at_rest(session)
+        me = session.read("player()")
+        spots = [free_ground_near(session, me, (d,)) for d in (2, 3)]
     if not all(spots):
         raise Skip("no free ground 2 and 3 tiles from the player")
     item = 505                          # an item of the base data (the painter's)
