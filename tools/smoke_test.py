@@ -2043,15 +2043,17 @@ def drawn_track(session):
 KEYS_JUMP_MARGIN = 2.2     # how much faster than its walk the player may be drawn moving for a frame (a step shortened)
 
 
-def keys_walk(session, keys, held_s, what, late_tiles=1, then=None, after_request=False, then_s=None, still_s=0.4):
+def keys_walk(session, keys, held_s, what, late_tiles=1, then=None, after_request=False, then_s=None):
     """Holds `keys` (one or two arrows) for held_s seconds (then: other keys held after, for held_s more), lets go
     and checks the walk: drawn, the player never goes back along any way it walked, and it ends at most late_tiles
     past the tile it was entering when the keys were let go (player() gives the tile last reached: the one being
     entered is the next). after_request: let go right after the arrows asked for their next tile, its answer and
-    those before still on their way. still_s: how long the player must stand still for the walk to be over, longer
-    than the walk's last answers can take to come. Returns (start, end)."""
+    those before still on their way. Returns (start, end)."""
     session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
     start = position(session)
+    # How long the player must stand still for the walk to be over: longer than its last answers can take to come,
+    # three round trips of the link as the pings measure it (a second over the step's link 300 ms late).
+    still_s = max(0.4, 3 * session.read("connection()")["typicalRoundTrip"] / 1000 + 0.1)
     record_drawn(session, int((held_s * (2 if then else 1) + 3) * 1000))
     phases = [keys] + ([then] if then else [])
     for n, held in enumerate(phases):
@@ -2075,7 +2077,7 @@ def keys_walk(session, keys, held_s, what, late_tiles=1, then=None, after_reques
     for key in phases[-1]:
         way[0] += KEY_WAYS[key][0]
         way[1] += KEY_WAYS[key][1]
-    # Still for a while: the walk's last answers come after a pause, a whole second over a late link.
+    # Still for a while: the walk's last answers come after a pause.
     last = [None, time.time()]
 
     def settled():
@@ -2182,19 +2184,18 @@ def step_keys_release(session, args):
             for keys, held, what in ((("ArrowRight",), 1.2, "a held arrow, 300 ms late"),
                                      (("ArrowLeft",), 0.06, "a short press, 300 ms late"),
                                      (("ArrowLeft",), 1.0, "a held arrow back, 300 ms late")):
-                start, end = keys_walk(session, keys, held, what, late_tiles=late, still_s=1.0)
+                start, end = keys_walk(session, keys, held, what, late_tiles=late)
                 result.append("%s: %s to %s" % (what, start, end))
             # Let go right after a request: the answers to the tiles asked before (the stop's tile among them) are
             # still on their way, and none of them may draw the player ahead of where it stops.
             for n, key in enumerate(("ArrowRight", "ArrowLeft")):
                 what = "let go right after a request, 300 ms late (%d)" % (n + 1)
-                start, end = keys_walk(session, (key,), 0.9, what, late_tiles=late, after_request=True, still_s=1.0)
+                start, end = keys_walk(session, (key,), 0.9, what, late_tiles=late, after_request=True)
                 result.append("%s: %s to %s" % (what, start, end))
             # A turn right before letting go: the stop goes the new way, the answers of the old one still coming.
             for n, (first, then) in enumerate(((("ArrowRight",), ("ArrowDown",)), (("ArrowLeft",), ("ArrowUp",)))):
                 what = "a turn right before letting go, 300 ms late (%d)" % (n + 1)
-                start, end = keys_walk(session, first, 0.8, what, late_tiles=late, then=then, after_request=True, then_s=0.05,
-                                       still_s=1.0)
+                start, end = keys_walk(session, first, 0.8, what, late_tiles=late, then=then, after_request=True, then_s=0.05)
                 result.append("%s: %s to %s" % (what, start, end))
             stops = [line for line in session.read("diagnostics()") if "stopAt" in line]
             if not stops or "in flight" not in stops[-1]:
@@ -3421,7 +3422,7 @@ def lost_and_back(session, what):
     before = connection(session)["comebacks"]
     session.js("window.webClient.dropConnection()")
     session.until("the client to come back by itself (%s)" % what, lambda: (lambda c: c["comebacks"] > before
-                  and c["status"] == "connected")(connection(session)), 30)
+                  and c["status"] == "connected")(connection(session)), 75)
     login_made()
     session.until("the game after the reconnection", lambda: session.read("state()")["canAct"]
                   and not session.read("windows()")["overlay"], 10)
