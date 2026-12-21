@@ -3360,24 +3360,10 @@ def step_map_loading(session, args):
                         played, session.read("minimapMismatch()")))
             finally:
                 reduced_motion(session, False)
-        # A budget below what the map holds whole: kept with its layers only, where it has pictures of its own to
-        # let go (the kept layers step tests that mode); below its layers and collision too, not kept at all.
-        layers = kept["bytes"] - kept["images"]
-        try:
-            session.js("window.webClient.setKeptMapBudget(%d)" % (layers - 1))
-            go_through_portal(session, tile_option(args.portal), "the map change with a budget too small")
-            if session.read("keptMap()"):
-                raise Failure("a map of %d bytes, %d of them layers and collision, was kept within a budget of %d: %r" % (
-                    kept["bytes"], layers, layers - 1, session.read("keptMap()")))
-            go_through_portal(session, tile_option(args.portal_back), "the way back")
-        finally:
-            session.js("window.webClient.setKeptMapBudget(null)")
-            # Failed past the portal: back where the steps after this one start.
-            if session.read("state()")["map"] != played:
-                go_through_portal(session, tile_option(args.portal_back), "the way back after a failure")
+        # (A budget below what the map holds whole, and one below its layers and collision too: the kept layers step.)
         result.append("a map change over a %d ms link showed %r over the old map, moving (still with reduced motion), "
                       "gone with the new one; %s kept (%d KiB, %d KiB of pictures only it uses, minimap freed; budget %d MiB) "
-                      "while in %s, and back at once, nothing asked for again; not kept over a smaller budget" % (
+                      "while in %s, and back at once, nothing asked for again" % (
                           MAP_LOADING_LATENCY_MS, shown[0]["text"], played, kept["bytes"] // 1024, kept["images"] // 1024,
                           kept["budget"] >> 20, other))
     finally:
@@ -3390,12 +3376,26 @@ def step_map_loading(session, args):
 KEPT_LAYERS_LATENCY_MS = 400
 
 
+def lost_and_back(session, what):
+    """Drops the connection to the map server and waits for the client to come back by itself: for the comeback
+    itself, since the client still says it is connected until it hears of the loss."""
+    before = connection(session)["comebacks"]
+    session.js("window.webClient.dropConnection()")
+    session.until("the client to come back by itself (%s)" % what, lambda: (lambda c: c["comebacks"] > before
+                  and c["status"] == "connected")(connection(session)), 30)
+    login_made()
+    session.until("the game after the reconnection", lambda: session.read("state()")["canAct"]
+                  and not session.read("windows()")["overlay"], 10)
+
+
 def step_kept_layers(session, args):
     """The large map kept with its layers only. A map fed (LARGE_MAP, with tilesets of its own) left for the one
-    played, many times smaller, is kept whole within the budget; with a budget its layers and collision fit but not
-    its pictures too, it is kept with its layers only, its pictures let go; going back to it over a 400 ms link asks
-    for none of its files, and its pictures come from the browser (its cache or its memory: none over the link),
-    and its chunks and minimap are drawn again right. The way back is timed for the three: kept whole, layers only, not kept."""
+    played, many times smaller, is kept whole within the budget; with a budget its layers and collision just fit but
+    not its pictures too, it is kept with its layers only, its pictures let go, and with a byte less not at all;
+    going back to it over a 400 ms link asks for none of its files, and its pictures come from the browser (its
+    cache or its memory: none over the link), and its chunks and minimap are drawn again right. The way back is
+    timed for the three: kept whole, layers only, not kept. The map changes are fed without the server hearing CMSG_MAP_LOADED, which it would refuse by closing the
+    connection; a reconnection at the end brings the beings around again, which a map change takes away."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
@@ -3420,23 +3420,24 @@ def step_kept_layers(session, args):
     times = {}
     result = []
     whole = None
+    session.js("window.webClient.loseMapPackets(['CMSG_MAP_LOADED'])")
     try:
         go(LARGE_MAP, *spot)
         session.until("%s drawn" % LARGE_MAP, lambda: session.read("mapDrawing()")["chunks"] > 0, 10)
         session.cdp.call("Network.enable")
         session.cdp.call("Network.emulateNetworkConditions", offline=False, latency=KEPT_LAYERS_LATENCY_MS,
                          downloadThroughput=-1, uploadThroughput=-1)
-        for mode, budget in (("whole", None), ("layers", "layers"), ("none", 0)):
+        # The budgets: the device's own; just what the map's layers and collision take; a byte less, too small for those.
+        for mode, budget in (("whole", None), ("layers", 0), ("none", -1)):
             session.js("window.webClient.setKeptMapBudget(null)")
-            if budget == "layers":
-                session.js("window.webClient.setKeptMapBudget(%d)" % (whole["bytes"] - whole["images"]))
-            elif budget == 0:
-                session.js("window.webClient.setKeptMapBudget(0)")
+            if budget is not None:
+                session.js("window.webClient.setKeptMapBudget(%d)" % (whole["bytes"] - whole["images"] + budget))
             go(home, *me)
             kept = session.read("keptMap()")
             if mode == "none":
                 if kept:
-                    raise Failure("with a budget of 0, %s is kept: %r" % (LARGE_MAP, kept))
+                    raise Failure("with a budget a byte under its layers and collision (%d), %s is kept: %r" % (
+                        whole["bytes"] - whole["images"] - 1, LARGE_MAP, kept))
             elif not kept or kept["name"] != LARGE_MAP or kept["mode"] != mode:
                 raise Failure("left for %s, %s is kept as %r, not %s" % (home, LARGE_MAP, kept, mode))
             if mode == "whole":
@@ -3474,6 +3475,11 @@ def step_kept_layers(session, args):
         session.js("window.webClient.setKeptMapBudget(null)")
         if session.read("state()")["map"] != home:
             go(home, *me)
+        session.js("window.webClient.loseMapPackets()")
+    lost_and_back(session, "the reconnection that brings the beings around again")
+    if session.read("state()")["map"] != home or position(session) != me:
+        raise Failure("after the map changes fed, the server has the player on %s at %s, not on %s at %s" % (
+            session.read("state()")["map"], position(session), home, me))
     return "back on %s over a %d ms link: kept whole %d ms, layers only %d ms, not kept %d ms; %s" % (
         LARGE_MAP, KEPT_LAYERS_LATENCY_MS, times["whole"], times["layers"], times["none"], "; ".join(result))
 
@@ -3498,7 +3504,10 @@ def step_kept_map_races(session, args):
         session.until("%s drawn" % name, lambda: session.read("mapDrawing()")["chunks"] > 0, 10)
 
     def kept_with_layers():
-        """Goes to LARGE_MAP and back home so that it is kept with its layers only, its pictures let go."""
+        """Goes to LARGE_MAP and back home so that it is kept with its layers only, its pictures let go. The
+        server never hears CMSG_MAP_LOADED of a map change fed (it would close the connection): held back on the
+        connection there is now, a reconnection's being a new one."""
+        session.js("window.webClient.loseMapPackets(['CMSG_MAP_LOADED'])")
         session.js("window.webClient.setKeptMapBudget(null)")
         arrive(LARGE_MAP, *spot)
         arrive(home, *me)
@@ -3542,27 +3551,19 @@ def step_kept_map_races(session, args):
         session.js("window.webClient.unparkGate('hold')")
         feed_change(LARGE_MAP, *spot)
         session.until("the pictures held", lambda: session.read("unparkHeld()"), 5)
-        session.js("window.webClient.dropConnection()")
-        session.until("back in the game after the reconnection",
-                      lambda: session.read("state()")["connected"] and session.read("state()")["map"] == home, 20)
+        # The comeback itself is waited for: until the client hears of the loss it still says it is connected, and
+        # pictures let through then would end a map change that nothing had overtaken yet.
+        lost_and_back(session, "while the pictures of %s are held" % LARGE_MAP)
+        if session.read("state()")["map"] != home:
+            raise Failure("the reconnection put the player on %s, not on %s where the server has it" % (
+                session.read("state()")["map"], home))
         session.js("window.webClient.unparkGate(null)")
         session.until("the older map change let go", lambda: session.read("mapChanges()")["discarded"] > before["discarded"], 5)
-        session.wait(0.5)
+        session.frames(3)
         if session.read("state()")["map"] != home or session.read("keptMap()"):
             raise Failure("the map change to %s came after the reconnection: on %s, kept %r" % (
                 LARGE_MAP, session.read("state()")["map"], session.read("keptMap()")))
         result.append("a reconnection while the pictures came won, the older map change let go")
-        # The server lets the old session go a few times over after a dropped connection (each one a reconnection,
-        # which drops a map change fed meanwhile): on once it has stayed connected a while.
-        steady_since = [None]
-
-        def steady():
-            if not session.read("state()")["connected"]:
-                steady_since[0] = None
-            elif steady_since[0] is None:
-                steady_since[0] = time.time()
-            return steady_since[0] is not None and time.time() - steady_since[0] > 4
-        session.until("the connection steady after the reconnection", steady, 60, step=0.25)
 
         # Leaving the game while the pictures are on their way.
         kept_with_layers()
@@ -3576,19 +3577,21 @@ def step_kept_map_races(session, args):
         session.until("the login screen", lambda: session.read("windows()")["login"], 6)
         session.js("window.webClient.unparkGate(null)")
         session.until("the map change let go", lambda: session.read("mapChanges()")["discarded"] > before["discarded"], 5)
-        session.wait(0.5)
+        session.frames(3)
         if not session.read("windows()")["login"] or session.read("windows()")["overlay"]:
             raise Failure("a map change that ended after leaving the game left %r" % session.read("windows()"))
         result.append("leaving the game while they came left the login screen alone")
     finally:
         session.js("window.webClient.unparkGate(null)")
+        session.js("window.webClient.setKeptMapBudget(null)")
         if session.read("windows()")["login"]:
             login_slot(session)
             log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
         else:
-            session.js("window.webClient.setKeptMapBudget(null)")
+            # Failed on the way: the session starts afresh after this step.
             if session.read("state()")["map"] != home:
                 feed_change(home, *me)
+            session.js("window.webClient.loseMapPackets()")
     return "; ".join(result)
 
 def step_portal_prefetch(session, args):
