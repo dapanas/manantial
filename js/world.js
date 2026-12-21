@@ -2803,7 +2803,10 @@ export class World {
    * The Mana client sends a line whatever its length (the server drops it); this client keeps under the limit.
    */
   chatBytes(kind = 'map') {
-    const most = Math.min(this.chatMaxLine - (kind === 'map' ? 26 : 0), 486) - 2;
+    // On the map the server tells those near "NAME : line" in a packet of at most 512 bytes; a longer one it cannot put
+    // together, and then it closes the connection of everyone in view (clif_message_sub, clif.cpp).
+    const said = kind === 'map' ? 494 - new TextEncoder().encode(this.localPlayer?.name || '').length : 486;
+    const most = Math.min(this.chatMaxLine - (kind === 'map' ? 26 : 0), 486, said) - 2;
     return Math.max(0, most);
   }
 
