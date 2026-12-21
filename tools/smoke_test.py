@@ -25492,50 +25492,11 @@ def step_undroppable_items(session, args):
         session.wait(0.5)
     start = carried(session)
 
-    # 1. What the client data says, both ways the client reads an item.
-    indexed = session.js("window.webClient.catalogs('catalogs', [], [], {items: [9101, 9102]})")
-    plain = session.js("window.webClient.catalogs('catalogs-plain', [], [], {items: [9201, 9202, 9203]})")
-    if not indexed or not plain:
-        said.append("no test catalogs in this data: the client data's own word not read from a file")
-    else:
-        if indexed.get("droppable") != {"9101": True, "9102": False}:
-            raise Failure("through the item index, the items 9101 (nothing said) and 9102 (drop=\"false\") are droppable: %r"
-                          % indexed.get("droppable"))
-        if plain.get("droppable") != {"9201": False, "9202": True, "9203": True}:
-            raise Failure("read from items.xml, the items 9201 (drop=\"false\"), 9202 (nothing said) and 9203 "
-                          "(drop=\"true\") are droppable: %r" % plain.get("droppable"))
-        said.append("drop=\"false\" read through the item index and from the file itself")
-
-    # 2. An item carried that the data marks: no button, and nothing asked of the server.
+    # An item carried, not worn, that there are two or more of: what the steps below drop and mark.
     heap = max((e for e in session.read("inventory()") if not e["equipped"]), key=lambda e: e["amount"], default=None)
     if not heap or heap["amount"] < 2:
         raise Skip("the character carries no two of an item that is not worn")
     item = heap["item"]
-    if offered(select_in_bag(session, item)) != [drop, drop_all] or entry_of(item).get("droppable") is not True:
-        raise Failure("an item nothing is said of: the bag offers %r, and inventory() says droppable: %r" % (
-            offered(session.read("bag()")), entry_of(item).get("droppable")))
-    if session.js("typeof window.webClient.setItemDroppable !== 'function'"):
-        raise Failure("the test API has no setItemDroppable(id, droppable): what other client data would say of an item")
-    session.js("window.webClient.setItemDroppable(%d, false)" % item)
-    try:
-        bag = select_in_bag(session, item)
-        if offered(bag) or entry_of(item)["droppable"] is not False:
-            raise Failure("an item whose data says drop=\"false\" is offered %r (droppable: %r)" % (offered(bag), entry_of(item)["droppable"]))
-        if len(bag["selected"]["buttons"]) < 1:
-            raise Failure("the undroppable item lost its other buttons too: %r" % bag["selected"]["buttons"])
-        close_bag(session)
-        asked = sent(session, "CMSG_PLAYER_INVENTORY_DROP")
-        if session.js("window.webClient.askDrop(%d, 1)" % entry_of(item)["slot"]) is not False:
-            raise Failure("a drop of the undroppable item asked for without the bag was not turned down")
-        session.wait(0.5)
-        if sent(session, "CMSG_PLAYER_INVENTORY_DROP") != asked or carried(session) != start:
-            raise Failure("a drop of an undroppable item went to the server")
-    finally:
-        session.js("window.webClient.setItemDroppable(%d, null)" % item)
-    if offered(select_in_bag(session, item)) != [drop, drop_all]:
-        raise Failure("with the data's own word back, the bag offers %r" % offered(session.read("bag()")))
-    close_bag(session)
-    said.append("an item marked in the data has neither button, and no drop of it is sent")
 
     # 3. The server's words, fed as its packet: always a notice in the client's words and never a line of chat; an
     # item is remembered only when the drops that wait are all of that one item. The drops that wait are of two
@@ -25550,7 +25511,7 @@ def step_undroppable_items(session, args):
         lines, mark = len(chat_lines(session)), notice_mark(session)
         feed(session, "SMSG_PLAYER_CHAT", {}, NOT_DROPPABLE)
         session.until("%s: the notice %r" % (what, wanted), lambda: wanted in notices_since(session, mark), 3)
-        session.wait(0.4)
+        session.wait(0.15)               # the line would reach the chat as it becomes the notice
         if len(chat_lines(session)) != lines:
             raise Failure("%s: the server's line went to the chat: %r" % (what, chat_lines(session)[-1]))
         if marked() != sorted(expected):
@@ -25578,7 +25539,52 @@ def step_undroppable_items(session, args):
     try:
         # The answer to the first drop comes late (a connection that hung), after a drop of another item was asked.
         ask(first)
-        session.wait(5.5)
+        asked_at = time.time()
+        # While that drop grows old, what needs no answer of the server (1 and 2).
+        # 1. What the client data says, both ways the client reads an item.
+        indexed = session.js("window.webClient.catalogs('catalogs', [], [], {items: [9101, 9102]})")
+        plain = session.js("window.webClient.catalogs('catalogs-plain', [], [], {items: [9201, 9202, 9203]})")
+        if not indexed or not plain:
+            said.append("no test catalogs in this data: the client data's own word not read from a file")
+        else:
+            if indexed.get("droppable") != {"9101": True, "9102": False}:
+                raise Failure("through the item index, the items 9101 (nothing said) and 9102 (drop=\"false\") are droppable: %r"
+                              % indexed.get("droppable"))
+            if plain.get("droppable") != {"9201": False, "9202": True, "9203": True}:
+                raise Failure("read from items.xml, the items 9201 (drop=\"false\"), 9202 (nothing said) and 9203 "
+                              "(drop=\"true\") are droppable: %r" % plain.get("droppable"))
+            said.append("drop=\"false\" read through the item index and from the file itself")
+
+        # 2. An item carried that the data marks: no button, and nothing asked of the server.
+        if offered(select_in_bag(session, item)) != [drop, drop_all] or entry_of(item).get("droppable") is not True:
+            raise Failure("an item nothing is said of: the bag offers %r, and inventory() says droppable: %r" % (
+                offered(session.read("bag()")), entry_of(item).get("droppable")))
+        if session.js("typeof window.webClient.setItemDroppable !== 'function'"):
+            raise Failure("the test API has no setItemDroppable(id, droppable): what other client data would say of an item")
+        session.js("window.webClient.setItemDroppable(%d, false)" % item)
+        try:
+            bag = select_in_bag(session, item)
+            if offered(bag) or entry_of(item)["droppable"] is not False:
+                raise Failure("an item whose data says drop=\"false\" is offered %r (droppable: %r)" % (offered(bag), entry_of(item)["droppable"]))
+            if len(bag["selected"]["buttons"]) < 1:
+                raise Failure("the undroppable item lost its other buttons too: %r" % bag["selected"]["buttons"])
+            close_bag(session)
+            asked = sent(session, "CMSG_PLAYER_INVENTORY_DROP")
+            if session.js("window.webClient.askDrop(%d, 1)" % entry_of(item)["slot"]) is not False:
+                raise Failure("a drop of the undroppable item asked for without the bag was not turned down")
+            session.wait(0.3)
+            if sent(session, "CMSG_PLAYER_INVENTORY_DROP") != asked or {k: v for k, v in carried(session).items() if k not in slots} != start:
+                raise Failure("a drop of an undroppable item went to the server")
+        finally:
+            session.js("window.webClient.setItemDroppable(%d, null)" % item)
+        if offered(select_in_bag(session, item)) != [drop, drop_all]:
+            raise Failure("with the data's own word back, the bag offers %r" % offered(session.read("bag()")))
+        close_bag(session)
+        said.append("an item marked in the data has neither button, and no drop of it is sent")
+
+        # The first drop was asked 5.5 s ago or more, and still waits: longer than the 5 s after which the client
+        # gives up a purchase or a move of the storage.
+        session.wait(max(0.0, 5.5 - (time.time() - asked_at)))
         ask(second)
         refusal("with a drop asked long ago and one of another item just now", [])
         # That refusal answered whatever waited: a drop of one item alone tells which.
@@ -25713,8 +25719,13 @@ def flown_pick_up(session, args, item, what, keyboard=False, shot=None):
             raise Failure("%s: what came floats at %.0f (%.0f wide), not beside the carried count %r inside the screen" % (
                 what, f["x"], f["width"], box))
     session.until("the item back in the bag", lambda: carried() == had, 5)
-    session.wait(1.0)
-    effects = [e for e in session.read("pickUpEffects()") if e["n"] > effects_before]
+    parts = lambda: [e for e in session.read("pickUpEffects()") if e["n"] > effects_before]
+    try:
+        session.until("the pick-up's flight, bump and float", lambda: {e["kind"] for e in parts()} >= {"bump", "flight", "float"}, 4, step=0.05)
+    except Failure:
+        pass
+    session.wait(0.2)                    # a part parts twice, or a notice, would come with them
+    effects = parts()
     kinds = [e["kind"] for e in effects]
     if sorted(set(kinds)) != ["bump", "flight", "float"]:
         raise Failure("%s: the pick-up showed %r, not a flight, a bump and a float" % (what, kinds))
@@ -25785,6 +25796,8 @@ def step_lively_items(session, args):
         said.append("an item just dropped hops %.0f px to its tile, one that lay there does not and sparkles" % now["highest"])
         # The pick-up, for real, on the three screens; on the phone also with long figures beside it.
         said.append(flown_pick_up(session, args, item, "on a phone", shot="phone"))
+        # The carried count went by itself after the client's own time; from here on it stays a shorter while.
+        session.js("window.webClient.setCarriedCountStays(400)")
         feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": 2000000000})
         try:
             said.append(flown_pick_up(session, args, item, "with 2,000,000,000 coins", shot="phone-long"))
@@ -25929,6 +25942,7 @@ def step_lively_items(session, args):
                     "pick-up with the setting off; off under reduced motion until chosen" % (gift, refused))
     finally:
         session.js("window.webClient.loseMapPackets()")
+        session.js("window.webClient.setCarriedCountStays(null)")
         for block in (FAKE_ITEM, FAKE_ITEM + 1, FAKE_ITEM + 2, FAKE_ITEM + 3, FAKE_ITEM + 4):
             feed(session, "SMSG_ITEM_REMOVE", {"block id": block})
         reduced_motion(session, False)
