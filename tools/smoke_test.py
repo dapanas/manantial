@@ -20751,6 +20751,11 @@ def step_cancelled_login(session, args):
     other = Session(args.cdp_port, args.url, WATCH_LOGINS)
     try:
         step_page(other, args)
+        # The wait before another password, the pace of a login server: 3 s where this world's server has none.
+        spacing = CLIENT_WAITS["loginSpacing"] / 1000
+        if not LOGIN_EVERY[0]:
+            spacing = 3.0
+            shorter_waits(other, loginSpacing=spacing * 1000)
         login_slot(session)
         log_in(other, args.second_user, password, args.second_character or args.second_user)
         name = other.read("player()")["name"]
@@ -20768,12 +20773,14 @@ def step_cancelled_login(session, args):
         other.drop_connection()
         other.until("the reconnection's login to go out with its password spoiled",
                     lambda: other.js("window.smokeCorruptedAt !== undefined"), 15, step=0.1)
-        other.wait(1.5)                  # refused by now: the client waits before it tries the untested one
+        other.wait(1.0)                  # refused by now: the client waits before it tries the untested one
         opened = other.js("window.smokeSockets.length")
         other.js("document.getElementById('log-out').click()")
         if not other.read("windows()")["login"] or other.read("loginStatus()")["busy"]:
             raise Failure("going back to the login screen did not free it at once: %r" % other.read("loginStatus()"))
-        other.wait(8.0)                  # longer than the 6 s the login waited
+        # Until 2 s after the login would have gone on, had it not been cancelled.
+        other.until("the time the cancelled login would have taken to go on", lambda: other.js(
+            "performance.now() - window.smokeCorruptedAt") > (spacing + 2.0) * 1000, spacing + 10)
         login_made()
         later = other.js("window.smokeSockets.length") - opened
         if later:
@@ -20783,8 +20790,8 @@ def step_cancelled_login(session, args):
             raise Failure("the cancelled login took the player away from the login screen: %r" % other.read("windows()"))
         if other.read("errors()"):
             raise Failure("JavaScript errors: %s" % "; ".join(other.read("errors()")[:3]))
-        return "a reconnection waiting to try another password was cancelled by going back to the login " \
-               "screen: the screen free at once, nothing opened in the next 8 s"
+        return "a reconnection waiting %.0f s to try another password was cancelled by going back to the login " \
+               "screen: the screen free at once, nothing opened until 2 s after that wait" % spacing
     finally:
         other.close()
 
@@ -20792,8 +20799,10 @@ def step_cancelled_login(session, args):
 
 # --- held connections ---------------------------------------------------------------------------------------
 HOLD = 20.0                  # s a held handshake is kept back: longer than the 12 s a connection has to open
-HELD_LOGIN_WITHIN = 10.0     # s a login may take with its char and its map connection held once each
-ALL_HELD_FAIL = (11.5, 15.0) # s a login with every char handshake held must fail within (12 s and the login's part)
+# The step shortens the client's own 12 s for a connection to open and 3.5 s to take one as held (shorter_waits):
+HELD_WAITS = {"open": 6000, "heldOpen": 1000}
+HELD_LOGIN_WITHIN = 5.0      # s a login may take with its char and its map connection held once each
+ALL_HELD_FAIL = (5.5, 9.0)   # s a login with every char handshake held must fail within (6 s and the login's part)
 
 
 class HoldingStandIn:
@@ -20922,8 +20931,9 @@ def step_held_connections(session, args):
     up, while the servers answer at once whatever reaches them. The second account, in a tab of its own, plays
     through a stand-in in front of the file server (HoldingStandIn) that holds the first handshake of a login's char
     connection and of its map connection for longer than a connection has to open (12 s): the client must give
-    each up and open it again by itself, so the login reaches the game well within those 12 s, without an error
-    and saying so in its log. Then the connection is lost and the reconnection's login connection is held: it
+    each up and open it again by itself, so the login reaches the game well within that time, without an error
+    and saying so in its log (the step reads the client's 12 s and its 3.5 s to take a connection as held, and plays
+    with 6 s and 1 s: HELD_WAITS). Then the connection is lost and the reconnection's login connection is held: it
     comes back at its first attempt."""
     if not args.second_user:
         raise Skip("no second player given (--second-user)")
@@ -20934,6 +20944,7 @@ def step_held_connections(session, args):
     try:
         other = Session(args.cdp_port, stand_in.url)
         step_page(other, args)
+        shorter_waits(other, **HELD_WAITS)
         config = json.loads(other.js("fetch('config.json', {cache: 'no-store'}).then((r) => r.text())"))
         login = "/%s/%d" % (config.get("gameHost") or "127.0.0.1", config.get("gamePort") or 6901)
         # The account and its character are made first if the world does not have them yet, with nothing held.
@@ -21014,8 +21025,8 @@ def step_held_connections(session, args):
         told = [e["connection"] for e in held_connections(other)][before:]
         words = other.read("loginStatus()")["text"]
         if not ALL_HELD_FAIL[0] <= took <= ALL_HELD_FAIL[1]:
-            raise Failure("with every char handshake held the login failed after %.1f s (%r), not at about 12 s"
-                          % (took, words))
+            raise Failure("with every char handshake held the login failed after %.1f s (%r), not at about %.0f s"
+                          % (took, words, HELD_WAITS["open"] / 1000))
         if told != ["char"]:
             raise Failure("with every char handshake held the client told these held connections: %r (one char)" % told)
         if not words:
@@ -21087,6 +21098,9 @@ def step_password_change(session, args):
                       lambda: not password_box(session)["open"] and session.read("focused()") == "selectionPassword", 3)
 
     try:
+        # The client's own waits for a lost answer (10 s) and between two logins (6 s, the pace of a login server:
+        # kept where this world's server has one) prove nothing by their length: shortened for the step.
+        shorter_waits(session, passwordAnswer=2500, **({} if LOGIN_EVERY[0] else {"loginSpacing": 500}))
         to_selection()
         # Escape cancels also from a button of the box, and the focus goes back to the button that opened it.
         for _ in range(4):
@@ -21244,11 +21258,34 @@ def step_password_change(session, args):
         if isinstance(error, Failure):
             raise Failure("%s; the account %s is left with %s" % (error, user, words)) from None
         raise
+    finally:
+        own_waits(session)
     return "; ".join(result)
 
 
 def connection(session):
     return session.read("connection()")
+
+
+# The client's own waits (ms), as the test API tells them (waits()): what a step shortens it first reads here.
+CLIENT_WAITS = {"passwordAnswer": 10000, "loginSpacing": 6000, "earlierSession": 7000, "open": 12000,
+                "heldOpen": 3500, "probe": 5000, "combat": 5000}
+
+
+def shorter_waits(session, **waits):
+    """Shortens some of the client's own waits on this page (ms by name, setWaits), after checking that each was the
+    client's own (CLIENT_WAITS): what the player gets is read, and only then left. own_waits() puts them back."""
+    now = session.read("waits()")
+    for name in waits:
+        if now.get(name) != CLIENT_WAITS[name]:
+            raise Failure("the client's own wait %s is %r ms, not %d" % (name, now.get(name), CLIENT_WAITS[name]))
+    session.read("setWaits(%s)" % json.dumps(waits))
+
+
+def own_waits(session):
+    session.read("setWaits(null)")
+    if session.read("waits()") != CLIENT_WAITS:
+        raise Failure("the client's own waits put back are %r, not %r" % (session.read("waits()"), CLIENT_WAITS))
 
 
 def back_in_game(session, what, timeout=75):
@@ -21289,6 +21326,16 @@ def step_connection_lost(session, args):
     closed, and the player plays on. Then the connection goes silent (a phone that lost the network) and the
     page comes back from the background: the client notices at once, waits out the earlier session that the
     server still holds, and comes back without showing an error."""
+    try:
+        # The 5 s the server has to answer a connection asked whether it is there, 1.5 s here; and the 7 s before
+        # entering again an account the server still holds, which it lets go of after 5 s: 5.5 s here.
+        shorter_waits(session, probe=1500, earlierSession=5500)
+        return connection_lost(session, args)
+    finally:
+        own_waits(session)
+
+
+def connection_lost(session, args):
     result = []
     # The PvP channel belongs to the server's session: a new connection starts without one, and the server says
     # so on entering (SMSG_PVP_SET 0), so the PvP sign goes. The local player joins channel 1 with @pvp first.
@@ -21349,7 +21396,7 @@ def step_connection_lost(session, args):
 
     # 2. Coming back to the page while all is well does nothing.
     session.js("document.dispatchEvent(new Event('visibilitychange'))")
-    session.wait(6.0)
+    session.wait(2.0)                # longer than the answer may take (probe)
     if connection(session)["status"] != "connected":
         raise Failure("coming back to the page with a good connection lost it: %r" % connection(session))
 
@@ -23937,8 +23984,13 @@ def page_reloaded(tab):
 
 
 def stays(tab, seconds, what):
-    """Shows the tab again (a visibilitychange, as a phone brought back) and fails if it reloads within seconds."""
+    """Shows the tab again (a visibilitychange, as a phone brought back) and fails if it reloads within seconds of
+    its version check being answered."""
+    checks = tab.read("version()")["checks"]
     tab.js("window.smokeBeforeReload = true; document.dispatchEvent(new Event('visibilitychange'))")
+    # The version check that showing it starts, answered; then as long as a reload decided on its answer may take.
+    tab.until("the version check of the page shown again (%s)" % what,
+              lambda: tab.js("window.smokeBeforeReload !== true || window.webClient.version().checks > %d" % checks), 10)
     tab.wait(seconds)
     if not tab.js("window.smokeBeforeReload === true"):
         raise Failure("the page reloaded by itself %s" % what)
@@ -23955,15 +24007,16 @@ def reloads(tab, what):
 args_for_page = [None]
 
 
-def step_data_version(session, args):
+def data_version(session):
     """The data's version in the version check: a page whose data is of another version than the file server's
     (the data changed while it was open: its files kept for good would mix with new ones) is told as of a new
-    version, the new version card in the game, gone once the versions match again."""
+    version, the new version card in the game, gone once the versions match again. Returns what it saw, or None
+    where the file server gives no version of the client or of the data."""
     if not session.read("version()").get("own"):
-        raise Skip("the page has no client version (not served by serve.py): no version check")
+        return None
     served = json.loads(fetch(session.url, "config.json")).get("dataVersion")
     if not served:
-        raise Skip("/config.json gives no dataVersion")
+        return None
     clear_windows(session)
     try:
         session.js("window.webClient.setVersionCheckEvery(200)")
@@ -23982,7 +24035,8 @@ def step_data_version(session, args):
 
 
 def step_new_version(session, args):
-    """The client version. Changes the time of change of js/main.js in the folder served, so it runs only when that
+    """The data's version first, which changes no file (data_version). The client version: changes the time of
+    change of js/main.js in the folder served, so it runs only when that
     folder is named (--client-folder; test-world/smoke.sh names the repository's own). The page points at the
     client's code, style sheet and languages by versioned addresses (kept for good) and a fresh page loads every
     module through them and none by a plain address; a change of a file changes the version and the addresses.
@@ -23999,9 +24053,11 @@ def step_new_version(session, args):
     overlay's buttons deaf for a moment. Over another overlay (a map that fails to load) with a trade request's
     card shown, it shows alone, clear of the overlay's lines; "Reload", tapped there, loads the page anew in the
     version served, and the session logs in again."""
+    data = data_version(session)
     if not args.client_folder:
         raise Skip("no --client-folder given: the step changes a file's time of change in the folder served, which "
-                   "must be named on purpose (test-world/smoke.sh names its own repository)")
+                   "must be named on purpose (test-world/smoke.sh names its own repository)%s"
+                   % ("; passed so far: %s" % data if data else ""))
     args_for_page[0] = args
     folder = args.client_folder
     main_js = folder / "js" / "main.js"
@@ -24011,7 +24067,7 @@ def step_new_version(session, args):
     own = session.read("version()")
     if not own or own.get("own") != version:
         raise Failure("the page played says it runs %r, the file server serves %s" % (own, version))
-    result = []
+    result = [data] if data else []
     if args.creation_user and "SMOKE_CREATION_PASSWORD" in os.environ:
         account_exists(args, args.creation_user, os.environ["SMOKE_CREATION_PASSWORD"])
 
@@ -24031,7 +24087,7 @@ def step_new_version(session, args):
         if reloads(waiting, "for a version the check answered") != version:
             raise Failure("the page reloaded into %r" % waiting.read("version()"))
         waiting.until("its first version check", lambda: waiting.read("version()")["served"] == NEVER_SERVED, 5)
-        stays(waiting, 2.5, "a second time for the version it already reloaded for")
+        stays(waiting, 0.8, "a second time for the version it already reloaded for")
         waiting.js("sessionStorage.removeItem('smokeVersion')")
         result.append("a reload for a version that brought the same page back not tried again")
 
@@ -24046,7 +24102,7 @@ def step_new_version(session, args):
         waiting.tap_control("loginPassword")
         waiting.type("x")
         waiting.js("document.activeElement.blur()")
-        stays(waiting, 2.5, "with a password typed in the login screen")
+        stays(waiting, 0.8, "with a password typed in the login screen")
         waiting.tap_control("loginPassword")
         for kind in ("rawKeyDown", "keyUp"):
             waiting.cdp.call("Input.dispatchKeyEvent", type=kind, key="Backspace", code="Backspace", windowsVirtualKeyCode=8)
@@ -24065,7 +24121,7 @@ def step_new_version(session, args):
             if not elsewhere():
                 raise Failure("--creation-user's login did not end on its characters: %r" % waiting.read("loginStatus()"))
             newer = touch_client(folder, newer, args.url)
-            stays(waiting, 2.5, "on the account's characters")
+            stays(waiting, 0.8, "on the account's characters")
             if waiting.read("version()")["served"] != newer:
                 raise Failure("no version check while the account's characters showed: %r" % waiting.read("version()"))
             back = "creationBack" if waiting.read("windows()").get("characterCreation") else "selectionBack"
@@ -27336,7 +27392,6 @@ STEPS = [
          apart=True),
     Step("game worlds", step_game_worlds, "servers account connection", wants=("second_user",), apart=True),
     Step("password change", step_password_change, "account connection slow"),
-    Step("data version", step_data_version, "version"),
     Step("new version", step_new_version, "version account slow", wants=("client_folder", "creation_user")),
     Step("health", step_health, "core"),
 ]
@@ -27393,7 +27448,7 @@ JOBS = {
     "accounts": (        # accounts, connections, news, servers, the version
         "character creation", "several characters", "new account password", "connection lost",
         "cancelled login", "held connections", "news", "one server", "server list", "game worlds",
-        "password change", "data version", "new version",
+        "password change", "new version",
     ),
 }
 
