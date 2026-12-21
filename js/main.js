@@ -13294,8 +13294,8 @@ window.webClient = {
   /** The combat items: whether the local player is in combat (inCombat) and how long combat lasts after the last
    *  blow (combatMs); whether item healing is under way as the server told it (itemHealing); the button: whether
    *  it shows, whether it is fading away (leaving), its box (CSS px, as laid out: not as drawn while it grows in), its icon ('game' or 'client') and the game's
-   *  address for it, its aria-label, aria-expanded and key, and the animation it shows with ({name, duration in
-   *  ms}, or null); whether the strip is open, the animation its buttons open with (opening, or null), its items in
+   *  address for it, its aria-label, aria-expanded and key, the animation it shows with ({name, duration in
+   *  ms}, or null) and whether that animation is still running (animating); whether the strip is open, the animation its buttons open with (opening, or null), its items in
    *  order ({item, name, slot, amount, amountShown: the amount as its button writes it, amountInside: whether that
    *  fits its button, marked: dimmed for item healing, out: run out since the strip opened, label: its aria-label,
    *  box}), how many times a strip was built (builds), what a screen reader was told of the button (said), the button that opens the bag when some have no room ({left: how many,
@@ -13314,7 +13314,8 @@ window.webClient = {
         icon: shown ? (hudIcons.combatItems ? 'game' : 'client') : null, iconAddress: hudIcons.combatItems || null,
         label: button.getAttribute('aria-label'), expanded: button.getAttribute('aria-expanded'),
         key: button.getAttribute('aria-keyshortcuts'),
-        animation: shown && style.animationName !== 'none' ? { name: style.animationName, duration: seconds(style.animationDuration) } : null },
+        animation: shown && style.animationName !== 'none' ? { name: style.animationName, duration: seconds(style.animationDuration) } : null,
+        animating: shown && button.getAnimations().some((animation) => animation.playState === 'running') },
       said: $('combat-items-said').textContent,
       open: combatItems.open, builds: combatItems.builds,
       opening: first && getComputedStyle(first).animationName !== 'none'
