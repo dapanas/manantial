@@ -2413,7 +2413,9 @@ def step_keys_talk(session, args):
         press(session, " ")
         session.until("Space to press %r" % dialog["buttons"][0], lambda: answers() > before, 3, step=0.1)
         spaces += 1
-        session.wait(0.8)
+        # What the server answers: the dialog closed, or its next page with a button.
+        session.until("the dialog to go on after Space", lambda: (lambda now: not now["open"] or (
+            now["buttons"] and (now["text"], now["buttons"]) != (dialog["text"], dialog["buttons"])))(session.read("dialog()")), 8)
     if not spaces or session.read("dialog()")["open"]:
         raise Failure("Space pressed %d buttons and the dialog is %s" % (spaces, "open" if session.read("dialog()")["open"] else "closed"))
     if not session.read("state()")["canAct"]:
@@ -10093,37 +10095,6 @@ def step_layered_npc(session, args):
     return "%s shows its %d sprites, with %d pixels near #%s" % (npc["name"], wanted, count, args.layered_npc_color)
 
 
-def step_prompt(session, args):
-    npc = find_being(session, args.prompt_npc)
-    tap_being(session, npc["id"], lambda: session.read("dialog()")["input"] == "number", "a number prompt")
-    session.js("window.webClient.setDialogInput(42)")
-    session.tap_control("dialogButton:0")
-    session.until("a text prompt", lambda: session.read("dialog()")["input"] == "text", 6)
-    if "42" not in session.read("dialog()")["text"]:
-        raise Failure("the script did not receive the number: %r" % session.read("dialog()")["text"])
-    session.js("window.webClient.setDialogInput('Ñandú')")
-    session.tap_control("dialogButton:0")
-    session.until("the menu", lambda: len(session.read("dialog()")["buttons"]) >= 3, 6)
-    if "Ñandú" not in session.read("dialog()")["text"]:
-        raise Failure("the script did not receive the text: %r" % session.read("dialog()")["text"])
-    session.tap_control("dialogButton:0")
-    shop = session.until("the shop opened from the dialog", lambda: session.read("windows()")["shop"] and session.read("shop()"), 8)
-    session.until("the shop's list", lambda: session.read("shop()")["items"], 6)
-    session.tap_control("closeShop")
-    session.until("the shop to close", lambda: not session.read("windows()")["shop"], 4)
-    # A second visit: leave the menu without choosing.
-    tap_being(session, npc["id"], lambda: session.read("dialog()")["input"] == "number", "the number prompt again")
-    session.tap_control("dialogButton:0")
-    session.until("the text prompt again", lambda: session.read("dialog()")["input"] == "text", 6)
-    session.tap_control("dialogButton:0")
-    buttons = session.until("the menu again", lambda: len(session.read("dialog()")["buttons"]) >= 3 and session.read("dialog()")["buttons"], 6)
-    session.tap_control("dialogButton:%d" % (len(buttons) - 1))
-    session.until("the dialog to close after leaving the menu", lambda: not session.read("dialog()")["open"], 5)
-    if not session.read("state()")["canAct"]:
-        raise Failure("the player is still locked after leaving the menu")
-    return "number and text prompts answered, shop opened from the dialog (%d items), menu left without choosing" % len(shop["items"] or [])
-
-
 def step_text_codes(session, args):
     """The text codes of an NPC's lines are painted as the Mana client paints them, and never shown: each run of
     a line in the color of its code's theme variable (the computed color of what is drawn, which follows the
@@ -10548,7 +10519,7 @@ def step_companion_pages(session, args):
         leaving = "?leave=" + urllib.parse.quote(away, safe="")
         session.js("window.webClient.openCompanion(%s, 'leaves')" % json.dumps(base + leaving))
         session.until("the page that leaves to report first", lambda: page_report(leaving), 20)
-        session.wait(2.5)
+        session.wait(1.5)
         bodies = [r["body"] for r in json.loads(companion_service(args, "companion/report")[1])["reports"]]
         if "left" in bodies:
             raise Failure("the companion page took its frame to another site (%s)" % away)
@@ -10712,9 +10683,11 @@ def dialog_sent(session):
 
 
 def step_dialog_keys(session, args):
-    """A dialog by keyboard. On a phone the prompt's field does not take the focus (it would raise the
-    keyboard uninvited); in a choice the arrows move the highlight and a number key picks its option; in the
-    shop the arrows go through the list and Escape closes it. On a computer's screen the prompt's field has the
+    """A dialog's prompts, by touch and by keyboard. On a phone the prompt's field does not take the focus (it
+    would raise the keyboard uninvited), and the script gets the number and the text typed, letters with accents
+    too; in the choice the arrows move the highlight and a number key picks its option, which opens a shop from
+    the dialog; in the shop the arrows go through the list and Escape closes it; on a second visit the choice's
+    last button leaves it without choosing. On a computer's screen the prompt's field has the
     focus and Enter sends it, the options show their number, the arrows and Enter pick one, Enter presses
     Close, and no number key reaches the shortcut bar while the dialog is open."""
     npc = find_being(session, args.prompt_npc)
@@ -10724,12 +10697,16 @@ def step_dialog_keys(session, args):
     tap_being(session, npc["id"], lambda: dialog()["input"] == "number", "a number prompt")
     if dialog()["inputFocused"]:
         raise Failure("on a touch screen the prompt's field took the focus (it would raise the keyboard)")
-    session.js("window.webClient.setDialogInput(7)")
+    session.js("window.webClient.setDialogInput(42)")
     session.tap_control("dialogButton:0")
     session.until("a text prompt", lambda: dialog()["input"] == "text", 6)
-    session.js("window.webClient.setDialogInput('by keys')")
+    if "42" not in dialog()["text"]:
+        raise Failure("the script did not receive the number: %r" % dialog()["text"])
+    session.js("window.webClient.setDialogInput('Ñandú')")
     session.tap_control("dialogButton:0")
     menu = session.until("the menu", lambda: len(dialog()["buttons"]) >= 3 and dialog(), 6)
+    if "Ñandú" not in menu["text"]:
+        raise Failure("the script did not receive the text: %r" % menu["text"])
     if menu["highlighted"] != 0:
         raise Failure("a choice opened with the highlight on %r, not on its first option" % menu["highlighted"])
     if menu["optionKeys"]:
@@ -10755,8 +10732,20 @@ def step_dialog_keys(session, args):
     session.until("Escape to close the shop", lambda: not session.read("windows()")["shop"], 4)
     if position(session) != position_before:
         raise Failure("the arrows in the shop walked the player")
-    result = ["phone: the prompt's field left without the focus, the arrows moved the highlight, 1 picked the first "
-              "option, the arrows went through the shop (%d items) and Escape closed it" % len(items)]
+    # A second visit: leave the menu without choosing.
+    tap_being(session, npc["id"], lambda: dialog()["input"] == "number", "the number prompt again")
+    session.tap_control("dialogButton:0")
+    session.until("the text prompt again", lambda: dialog()["input"] == "text", 6)
+    session.tap_control("dialogButton:0")
+    buttons = session.until("the menu again", lambda: len(dialog()["buttons"]) >= 3 and dialog()["buttons"], 6)
+    session.tap_control("dialogButton:%d" % (len(buttons) - 1))
+    session.until("the dialog to close after leaving the menu", lambda: not dialog()["open"], 5)
+    if not session.read("state()")["canAct"]:
+        raise Failure("the player is still locked after leaving the menu")
+    result = ["phone: the prompt's field left without the focus, the number and a text with accents reached the "
+              "script, the arrows moved the highlight, 1 picked the first option, which opened the shop from the "
+              "dialog, the arrows went through it (%d items) and Escape closed it; the menu left without choosing"
+              % len(items)]
 
     # 2. A computer's screen: mouse and keyboard.
     session.desktop(True)
@@ -27154,8 +27143,7 @@ STEPS = [
     Step("text codes elsewhere", step_text_codes_elsewhere, "dialog chat notices windows", option="npc"),
     Step("layered npc", step_layered_npc, "beings", option="layered_npc"),
     Step("npc names", step_npc_names, "beings dialog chat", option="suffixed_npc", wants=("unnamed_npc",)),
-    Step("prompts and dialog shop", step_prompt, "dialog items", option="prompt_npc"),
-    Step("dialog keys", step_dialog_keys, "dialog keys", option="prompt_npc"),
+    Step("dialog keys", step_dialog_keys, "dialog keys items", option="prompt_npc"),
     Step("shop", step_shop, "items", option="shopkeeper"),
     Step("shop rows", step_shop_rows, "items short", option="shopkeeper"),
     Step("shop answer", step_shop_answer, "items sound", option="shopkeeper"),
@@ -27248,7 +27236,7 @@ JOBS = {
     "windows": (        # equipment, dialogs, parties fed, the other windows
         "lively floor items", "hud bars", "windows over cards", "party answers", "party members",
         "party on the minimap", "character previews", "npc dialog", "keys talk", "text codes",
-        "companion pages", "text codes elsewhere", "npc names", "prompts and dialog shop", "dialog keys",
+        "companion pages", "text codes elsewhere", "npc names", "dialog keys",
         "equipment window", "equipment differences", "outfits", "settings", "license notice", "install card",
     ),
     "accounts": (        # accounts, connections, news, servers, the version
