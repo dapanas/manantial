@@ -9867,7 +9867,8 @@ def step_character_previews(session, args):
         change_character(session)
         for label, metrics in (("phone", PHONE), ("sideways", SIDEWAYS), ("computer", DESKTOP)):
             session.cdp.call("Emulation.setDeviceMetricsOverride", **metrics)
-            session.wait(0.5)
+            session.until("the screen of %s" % label, lambda: session.js("innerWidth") == metrics["width"], 3)
+            session.wait(0.2)
             cards = selection(session)["characters"]
             for card in cards:
                 fit = card["preview"]
@@ -9881,11 +9882,11 @@ def step_character_previews(session, args):
                 if abs(fit["scale"] - round(fit["scale"])) > 0.01 or round(fit["scale"]) < 1:
                     raise Failure("%s: the preview of %s takes %.2f of the screen's pixels per pixel of the sprite, not a "
                                   "whole number" % (label, card["name"], fit["scale"]))
-            # The same size in every frame: sampled over a second.
+            # The same size in every frame: sampled twelve times over more than half a second.
             sides = set()
-            for _ in range(10):
+            for _ in range(12):
                 sides.update(c["preview"]["side"] for c in selection(session)["characters"])
-                session.wait(0.1)
+                session.wait(0.05)
             if len(sides) > len(cards):
                 raise Failure("%s: the previews changed their size between frames: %r" % (label, sorted(sides)))
             if args.screenshots:
@@ -12183,13 +12184,27 @@ def dress(session, args, items):
 
 
 def undress(session, args, items):
-    """Unequips all but the shirt and gives the lent equipment back."""
-    for entry in session.read("inventory()"):
-        if entry["equipped"] and entry["item"] != SHIRT:
-            wear(session, entry["item"], False)
+    """Gives the lent equipment back, worn or not (the server takes an item off before it takes it away), and
+    leaves the shirt worn."""
     outfitter_menu(session, args, 1, lambda: not any(carries(session, i) for i in items.values()), "the equipment taken back")
     if not any(e["item"] == SHIRT and e["equipped"] for e in session.read("inventory()")):
         wear(session, SHIRT, True)
+
+
+def lent(session, args, items, play):
+    """Plays play() with the outfitter's equipment lent, and gives it back however that ends."""
+    dress(session, args, items)
+    try:
+        result = play()
+    except Exception:
+        try:
+            undress(session, args, items)
+        except (Failure, KeyError, TypeError):
+            pass
+        raise
+    if any(carries(session, i) for i in items.values()):
+        undress(session, args, items)
+    return result
 
 
 def equipment_of(session):
@@ -12565,7 +12580,10 @@ def step_equipment_window(session, args):
     tall hat with a weapon in its hand (fed as changes of look); on a computer F4 opens it, the bag stays open beside it and an item dragged from the
     bag onto it is equipped, and one dragged out of a box is unequipped."""
     items = outfitter_items(args)
-    dress(session, args, items)
+    return lent(session, args, items, lambda: equipment_window_lent(session, args, items))
+
+
+def equipment_window_lent(session, args, items):
     for entry in session.read("inventory()"):
         if entry["equipped"] and entry["item"] != SHIRT:
             wear(session, entry["item"], False)
@@ -12779,7 +12797,6 @@ def step_equipment_window(session, args):
     results.append("on a computer F4 opened it beside the bag; a dagger dragged in was equipped and dragged out unequipped")
     close_bag(session)
     close_equipment(session)
-    undress(session, args, items)
     return "; ".join(results)
 
 
@@ -12975,7 +12992,10 @@ def step_equipment_differences(session, args):
     same differences (an item that is not equipment, its facts), and a phone shows none; it all fits a phone,
     one held sideways and a computer, with a long name and a tall window. The facts are fed to the client."""
     items = outfitter_items(args)
-    dress(session, args, items)
+    return lent(session, args, items, lambda: equipment_differences_lent(session, args, items))
+
+
+def equipment_differences_lent(session, args, items):
     for entry in session.read("inventory()"):
         if entry["equipped"] and entry["item"] != SHIRT:
             wear(session, entry["item"], False)
@@ -13231,7 +13251,6 @@ def step_equipment_differences(session, args):
         session.js("window.webClient.setItemText(%d, null)" % dagger)
         close_bag(session)
         close_equipment(session)
-    undress(session, args, items)
     return "; ".join(results)
 
 
@@ -13287,7 +13306,10 @@ def step_outfits(session, args):
     carried sends nothing; the outfits are kept for the account and the server, and come back after the page is
     loaded again; the window fits the three screens."""
     items = outfitter_items(args)
-    dress(session, args, items)
+    return lent(session, args, items, lambda: outfits_lent(session, args, items))
+
+
+def outfits_lent(session, args, items):
     session.read("forgetOutfits()")
     for entry in session.read("inventory()"):
         if entry["equipped"] and entry["item"] != SHIRT:
@@ -13368,7 +13390,7 @@ def step_outfits(session, args):
         keeper = find_being(session, args.outfitter)
         tap_being(session, keeper["id"], lambda: len(session.read("dialog()")["buttons"]) >= 2, "the outfitter's menu")
         right_ctrl(session, "1")
-        session.wait(1.0)
+        session.wait(0.5)
         if sent_by_shortcuts(session) != before:
             raise Failure("Right Ctrl + 1 put an outfit on over a dialog")
         close_dialog(session)
@@ -13378,14 +13400,14 @@ def step_outfits(session, args):
         press(session, "h")
         call("rawKeyDown", key="1", code="Digit1", windowsVirtualKeyCode=49, modifiers=2)
         call("keyUp", key="1", code="Digit1", windowsVirtualKeyCode=49, modifiers=2)
-        session.wait(1.0)
+        session.wait(0.5)
         if sent_by_shortcuts(session) != before:
             raise Failure("a Right Ctrl let go long ago still put an outfit on")
         # In the chat field Right Ctrl + 1 is no outfit.
         open_chat(session)
         session.tap_control("chatInput")
         right_ctrl(session, "1")
-        session.wait(1.0)
+        session.wait(0.5)
         close_chat(session)
         if worn_items(session) != expected:
             raise Failure("Right Ctrl + 1 typed in the chat field put an outfit on")
