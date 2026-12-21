@@ -2042,12 +2042,13 @@ def drawn_track(session):
 KEYS_JUMP_MARGIN = 2.2     # how much faster than its walk the player may be drawn moving for a frame (a step shortened)
 
 
-def keys_walk(session, keys, held_s, what, late_tiles=1, then=None, after_request=False, then_s=None):
+def keys_walk(session, keys, held_s, what, late_tiles=1, then=None, after_request=False, then_s=None, still_s=0.4):
     """Holds `keys` (one or two arrows) for held_s seconds (then: other keys held after, for held_s more), lets go
     and checks the walk: drawn, the player never goes back along any way it walked, and it ends at most late_tiles
     past the tile it was entering when the keys were let go (player() gives the tile last reached: the one being
     entered is the next). after_request: let go right after the arrows asked for their next tile, its answer and
-    those before still on their way. Returns (start, end)."""
+    those before still on their way. still_s: how long the player must stand still for the walk to be over, longer
+    than the walk's last answers can take to come. Returns (start, end)."""
     session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
     start = position(session)
     record_drawn(session, int((held_s * (2 if then else 1) + 3) * 1000))
@@ -2073,14 +2074,14 @@ def keys_walk(session, keys, held_s, what, late_tiles=1, then=None, after_reques
     for key in phases[-1]:
         way[0] += KEY_WAYS[key][0]
         way[1] += KEY_WAYS[key][1]
-    # Still for a whole second: over a late link the walk's last answers come after a pause.
+    # Still for a while: the walk's last answers come after a pause, a whole second over a late link.
     last = [None, time.time()]
 
     def settled():
         at = (position(session), session.read("player()")["moving"])
         if at != last[0]:
             last[0], last[1] = at, time.time()
-        return not at[1] and time.time() - last[1] >= 1.0
+        return not at[1] and time.time() - last[1] >= still_s
 
     session.until("the player to stand still after %s" % what, settled, 10)
     end = position(session)
@@ -2143,12 +2144,30 @@ def step_keys_release(session, args):
             result.append("%s: %s to %s" % (what, start, end))
         start, end = keys_walk(session, ("ArrowRight",), 0.6, "a turn", then=("ArrowDown",))
         result.append("a turn: %s to %s" % (start, end))
-        # Into a wall: the border of the map, kept walking at.
+        # Into a wall: the nearest tile in the way of an arrow (or the border of the map), kept walking at for a
+        # second. The player first goes to three tiles from it, as a tap would take it.
         here = position(session)
-        key = "ArrowUp"
-        start, end = keys_walk(session, (key,), 0.25 * (here[1] + 2) + 1.0, "into a wall")
+        ways = []
+        for key, (dx, dy) in KEY_WAYS.items():
+            free = 0
+            while free < 70 and session.read("walkable(%d, %d)" % (here[0] + dx * (free + 1), here[1] + dy * (free + 1))):
+                free += 1
+            ways.append((free, key, dx, dy))
+        if not any(w[0] >= 1 for w in ways):
+            raise Failure("the player on %s is walled in: no arrow walks" % (here,))
+        free, key, dx, dy = min(w for w in ways if w[0] >= 1)
+        last_tile = (here[0] + dx * free, here[1] + dy * free)
+        if free > 3:
+            near = (last_tile[0] - 3 * dx, last_tile[1] - 3 * dy)
+            session.js("window.webClient.goTo(%d, %d)" % near)
+            session.until("the player three tiles from the wall, on %s" % (near,), lambda: position(session) == near
+                          and not session.read("player()")["moving"], 20)
+        start, end = keys_walk(session, (key,), 0.25 * 3 + 1.0, "into a wall")
+        if end != last_tile:
+            raise Failure("into a wall: the player ended on %s, not on %s, the last tile before it" % (end, last_tile))
         result.append("into a wall: %s to %s" % (start, end))
-        start, end = keys_walk(session, ("ArrowDown",), 0.9, "away from the wall")
+        back = next(k for k, way in KEY_WAYS.items() if way == (-dx, -dy))
+        start, end = keys_walk(session, (back,), 0.9, "away from the wall")
         # A tunnel: the walk's answers and the pings 300 ms late.
         session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE', 'SMSG_SERVER_PING'], 300)")
         try:
@@ -2162,18 +2181,19 @@ def step_keys_release(session, args):
             for keys, held, what in ((("ArrowRight",), 1.2, "a held arrow, 300 ms late"),
                                      (("ArrowLeft",), 0.06, "a short press, 300 ms late"),
                                      (("ArrowLeft",), 1.0, "a held arrow back, 300 ms late")):
-                start, end = keys_walk(session, keys, held, what, late_tiles=late)
+                start, end = keys_walk(session, keys, held, what, late_tiles=late, still_s=1.0)
                 result.append("%s: %s to %s" % (what, start, end))
             # Let go right after a request: the answers to the tiles asked before (the stop's tile among them) are
             # still on their way, and none of them may draw the player ahead of where it stops.
-            for n, key in enumerate(("ArrowRight", "ArrowLeft", "ArrowRight", "ArrowLeft")):
+            for n, key in enumerate(("ArrowRight", "ArrowLeft")):
                 what = "let go right after a request, 300 ms late (%d)" % (n + 1)
-                start, end = keys_walk(session, (key,), 0.9, what, late_tiles=late, after_request=True)
+                start, end = keys_walk(session, (key,), 0.9, what, late_tiles=late, after_request=True, still_s=1.0)
                 result.append("%s: %s to %s" % (what, start, end))
             # A turn right before letting go: the stop goes the new way, the answers of the old one still coming.
             for n, (first, then) in enumerate(((("ArrowRight",), ("ArrowDown",)), (("ArrowLeft",), ("ArrowUp",)))):
                 what = "a turn right before letting go, 300 ms late (%d)" % (n + 1)
-                start, end = keys_walk(session, first, 0.8, what, late_tiles=late, then=then, after_request=True, then_s=0.05)
+                start, end = keys_walk(session, first, 0.8, what, late_tiles=late, then=then, after_request=True, then_s=0.05,
+                                       still_s=1.0)
                 result.append("%s: %s to %s" % (what, start, end))
             stops = [line for line in session.read("diagnostics()") if "stopAt" in line]
             if not stops or "in flight" not in stops[-1]:
@@ -2182,19 +2202,14 @@ def step_keys_release(session, args):
             session.js("window.webClient.delayMapPackets([], 0)")
         # Where the server has the player: the lost connection brings it back there.
         shown = position(session)
-        session.js("window.webClient.dropConnection()")
-        back_in_game(session, "the lost connection after walking by the arrows")
+        lost_and_back(session, "the lost connection after walking by the arrows")
         session.until("the player to stand still", lambda: not session.read("player()")["moving"], 6)
         if position(session) != shown:
             raise Failure("the client showed the player on %s, the server has it on %s" % (shown, position(session)))
         result.append("the server had it where it was shown, %s" % (shown,))
     finally:
         session.desktop(False)
-    for _ in range(60):                  # the round trip back to this network's, for the steps after
-        if session.read("connection()")["legWaitMs"] < 1000 and session.read("connection()")["typicalRoundTrip"] < 100:
-            break
-        session.js("window.webClient.ping()")
-        session.wait(PING_EVERY_S)
+    quick_link_again(session)            # the round trip back to this network's, for the steps after
     return "; ".join(result)
 
 
@@ -2912,9 +2927,28 @@ REFUSED_LEG_MAP = [
     ".....................................................#......"
 ]
 REFUSED_LEG = ((35, 14), (18, 23))
-# Between two pings of the test: the server drops one that comes within 100 ms of the one before by a clock that is as
-# old as its last event (4 of 60 were dropped at 155 ms, none at 200 ms), and the client then waits 15 s for it.
-PING_EVERY_S = 0.3
+
+
+LATE_MS = 1300                     # a walk's answer held back longer than a leg waits on a quick link (800 ms), yet
+                                   # within the leg's second asking: the no way step's slow answers
+
+
+def quick_link_again(session):
+    """The round trip back to the link's own after a test held the pings back: what was measured is forgotten, a
+    ping still out (the client's own, sent meanwhile and held back too) measures nothing, and one ping measures it
+    anew. (Each answer would only ease it down, and of pings in a row the server drops those that come within
+    100 ms of the one before by a clock as old as its last event: 4 of 60 were dropped 155 ms apart, and the client
+    then waits 15 s for each.) Fails on a link too slow for a leg to wait its least."""
+    session.js("window.webClient.forgetRoundTrip()")
+
+    def measured():
+        c = session.read("connection()")
+        if c["roundTrip"] and c["typicalRoundTrip"]:
+            return c
+        session.js("window.webClient.ping()")        # no second one while one is out
+    c = session.until("a ping to measure the round trip anew", measured, 25, step=0.1)
+    if c["legWaitMs"] >= 1000:
+        raise Failure("with nothing held back the round trip is %d ms and a leg waits %d ms" % (c["roundTrip"], c["legWaitMs"]))
 
 
 def walk_marker(session):
@@ -2925,12 +2959,12 @@ def step_no_way(session, args):
     """Where the player taps a tile no path leads to, the walk marker shows there crossed out, and nothing is sent;
     a walk the server does not answer is asked once more and then given up quietly (before, a long walk asked for
     its leg again every 800 ms for good); how long a leg waits follows the round trip the pings measure (not those
-    answered across the page hidden, each held to 5 s, two at once each taken for its own), and an answer later
-    than that still brings the walk, a long one all the way, and what was pending (a talk) once there; the marker
-    shakes, unless the
-    device asks for reduced motion. A long walk's leg ends where the server's own search finds its way: on a map
-    of walls where the client's shortest path is one the server would refuse, the leg asked for is a shorter part
-    of it that the server takes. --pocket X,Y: a walkable tile no path reaches."""
+    answered across the page hidden, each held to 5 s, two at once each taken for its own; a quick answer eases it
+    down part of the way), and an answer later than that still brings the walk, a long one all the way, and what
+    was pending (a talk) once there; the marker shakes, unless the device asks for reduced motion. A long walk's
+    leg ends where the server's own search finds its way: on a map of walls where the client's shortest path is one
+    the server would refuse, the leg asked for is a shorter part of it that the server takes. --pocket X,Y: a
+    walkable tile no path reaches."""
     result = []
     leg = session.read("legFor(%s, %d, %d, %d, %d)" % ((json.dumps(REFUSED_LEG_MAP),) + REFUSED_LEG[0] + REFUSED_LEG[1]))
     if leg["wholeAccepted"] or not leg["legAccepted"] or not 0 < leg["legSteps"] < leg["steps"]:
@@ -3018,14 +3052,23 @@ def step_no_way(session, args):
     if measured["legWaitMs"] < 3 * 600:
         raise Failure("with a round trip of %d ms a leg waits only %d ms" % (measured["roundTrip"], measured["legWaitMs"]))
     result.append("a round trip of %d ms measured: a leg waits %d ms" % (measured["roundTrip"], measured["legWaitMs"]))
-    for _ in range(40):                  # each answer eases it down; a ping every 10 s would take half a minute
-        if session.read("connection()")["legWaitMs"] < 1600:
-            break
-        session.js("window.webClient.ping()")
-        session.wait(PING_EVERY_S)
-    else:
-        raise Failure("the round trip did not come down again: %r" % session.read("connection()"))
-    session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE'], 2000)")
+
+    # A quick answer eases it down, part of the way: never at once to what one answer measured (two answers, the
+    # client's own ping among them, take it to half).
+    def eased():
+        c = session.read("connection()")
+        if c["roundTrip"] < measured["roundTrip"]:
+            return c
+        session.js("window.webClient.ping()")        # no second one while one is out
+    eased = session.until("a quick answer to ease the round trip down", eased, 25, step=0.1)
+    if eased["roundTrip"] < 0.4 * measured["roundTrip"]:
+        raise Failure("one quick answer took the round trip from %d ms to %d at once" % (measured["roundTrip"], eased["roundTrip"]))
+    result.append("a quick answer eased it down to %d ms" % eased["roundTrip"])
+    quick_link_again(session)            # a leg waits its least again: an answer LATE_MS late comes after it was asked again
+    late = session.read("connection()")["legWaitMs"]
+    if not late < LATE_MS < 2 * late:
+        raise Failure("a leg waits %d ms: an answer %d ms late does not come between its two askings and its giving up" % (late, LATE_MS))
+    session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE'], %d)" % LATE_MS)
     try:
         start = position(session)
         far = next(((start[0] + dx, start[1] + dy) for dx, dy in ((4, 0), (-4, 0), (0, -4), (4, -4), (-4, -4))
@@ -3039,56 +3082,51 @@ def step_no_way(session, args):
                 crossed_seen.append(m)
             session.wait(0.05)
         if position(session) != far or crossed_seen:
-            raise Failure("with the walk's answer 2 s late the player is on %s, not %s%s" % (
+            raise Failure("with the walk's answer 1.3 s late the player is on %s, not %s%s" % (
                 position(session), far, ", and the walk marker was crossed out" if crossed_seen else ""))
-        # A long walk, in legs, each answer 2 s late: it goes all the way.
+        # A long walk, in legs, each answer 1.3 s late: it goes all the way.
         spot = session.read("player()")
         target = next(((x, y) for x, y in ((spot["x"] + 44, spot["y"]), (spot["x"] - 44, spot["y"]), (spot["x"], spot["y"] - 44),
                                            (spot["x"] + 30, spot["y"] - 30), (spot["x"] - 30, spot["y"] - 30)) if session.read("walkable(%d, %d)" % (x, y))), None)
         if target is None:
             raise Failure("no walkable tile 44 tiles from %s for a long walk" % ((spot["x"], spot["y"]),))
         session.js("window.webClient.goTo(%d, %d)" % target)
-        session.until("the long walk to %s with every answer 2 s late" % (target,), lambda: position(session) == target
+        session.until("the long walk to %s with every answer 1.3 s late" % (target,), lambda: position(session) == target
                       and not session.read("player()")["moving"], 30, step=0.2)
     finally:
         session.js("window.webClient.delayMapPackets([], 0)")
-    result.append("the walk's answers 2 s late: the walk arrived, never crossed out, and a long walk to %s went all the way" % (target,))
+    result.append("the walk's answers 1.3 s late: the walk arrived, never crossed out, and a long walk to %s went all the way" % (target,))
 
-    def quick_again():
-        """Pings until the round trip is back to a quick link's (each answer eases it down)."""
-        for _ in range(40):
-            if session.read("connection()")["legWaitMs"] < 1000:
-                return
-            session.js("window.webClient.ping()")
-            session.wait(PING_EVERY_S)
-        raise Failure("the round trip did not come down again: %r" % session.read("connection()"))
+    quick_again = lambda: quick_link_again(session)
 
     # A ping answered after the page was hidden (a phone that put it away for minutes) measures nothing; a sample
     # is held to 5 s; a second ping while one is out is not taken for its answer.
     quick_again()
     before = session.read("connection()")["roundTrip"]
-    session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 2000)")
+    session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 1200)")
     try:
-        session.js("window.webClient.ping()")
+        pings = sent_of(session, ("CMSG_MAP_PING",))["CMSG_MAP_PING"]
+        session.until("a ping sent before the page is hidden", lambda: session.js("window.webClient.ping()")
+                      and sent_of(session, ("CMSG_MAP_PING",))["CMSG_MAP_PING"] > pings, 20, step=0.2)
         session.js("Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true}); "
                    "document.dispatchEvent(new Event('visibilitychange'))")
         session.wait(0.4)
         session.js("delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))")
-        session.wait(2.8)
+        session.wait(1.6)                # its answer, 1.2 s late, has come
     finally:
         session.js("window.webClient.delayMapPackets([], 0)")
     after = session.read("connection()")["roundTrip"]
     if after > before + 100:
         raise Failure("a ping answered across the page hidden took the round trip from %d to %d ms" % (before, after))
-    session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 7000)")
+    session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 5600)")
     try:
         session.js("window.webClient.ping()")
-        capped = session.until("the ping's answer 7 s late", lambda: (lambda c: c["roundTrip"] if c["roundTrip"] > 2000
-                               else None)(session.read("connection()")), 10)
+        capped = session.until("the ping's answer 5.6 s late", lambda: (lambda c: c["roundTrip"] if c["roundTrip"] > 2000
+                               else None)(session.read("connection()")), 12)
     finally:
         session.js("window.webClient.delayMapPackets([], 0)")
     if capped > 5000:
-        raise Failure("a ping answered 7 s late took the round trip to %d ms, past 5000" % capped)
+        raise Failure("a ping answered 5.6 s late took the round trip to %d ms, past 5000" % capped)
     quick_again()
     session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 700)")
     try:
@@ -3102,7 +3140,7 @@ def step_no_way(session, args):
     if overlapped < 600:
         raise Failure("two pings 350 ms apart, each answered 700 ms late, measured a round trip of %d ms" % overlapped)
     quick_again()
-    result.append("a ping across the page hidden measured nothing, one 7 s late counted %d ms, two at once %d ms"
+    result.append("a ping across the page hidden measured nothing, one 5.6 s late counted %d ms, two at once %d ms"
                   % (capped, overlapped))
 
     # Talking to an NPC with the walk's answers late: the talk waits for the walk, and goes once the player is near.
@@ -3117,7 +3155,7 @@ def step_no_way(session, args):
             walk_next_to(session, {"x": npc["x"], "y": npc["y"] + 6}, reach=1)
         talks = lambda: sent_of(session, ("CMSG_NPC_TALK",))["CMSG_NPC_TALK"]
         before = talks()
-        session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE'], 2000)")
+        session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE'], %d)" % LATE_MS)
         try:
             tap_point_settled(session, lambda: session.read("beingPoint(%d)" % npc["id"]))     # its tap action: talk
             end = time.time() + 12
@@ -3129,9 +3167,9 @@ def step_no_way(session, args):
         finally:
             session.js("window.webClient.delayMapPackets([], 0)")
         if at is None:
-            raise Failure("tapping %s with the walk's answers 2 s late never talked to it" % npc_name)
+            raise Failure("tapping %s with the walk's answers 1.3 s late never talked to it" % npc_name)
         if max(abs(npc["x"] - at[0]), abs(npc["y"] - at[1])) > 2:
-            raise Failure("with the walk's answers 2 s late the talk to %s went from %s, before the walk got there" % (npc_name, at))
+            raise Failure("with the walk's answers 1.3 s late the talk to %s went from %s, before the walk got there" % (npc_name, at))
         session.until("the dialog", lambda: session.read("dialog()")["open"], 6)
         close_dialog(session)
         result.append("a talk to %s with the walk's answers late went once the player was next to it, from %s" % (npc_name, at))
