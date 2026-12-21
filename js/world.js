@@ -247,6 +247,11 @@ const ITEM_TYPE_USE = 0;       // tmwa/src/mmo/clif.t.hpp, ItemType::USE
 const NOT_DROPPABLE = "This item can't be dropped.";
 const DROP_REFUSALS = ["Can't drop items here.", "Can't drop items right now."];
 const DROPS_WAITING_MOST = 8;  // drops asked for kept as waiting for an answer; with more, no refusal tells its item
+// The server drops, without a word, a request for a shop's list (CMSG_NPC_BUY_SELL_REQUEST) that comes within
+// 100 ms of the one before, by a clock that may be as old as its last event (clif_check_packet_flood): the shop
+// opens asking for what it sells, and a press on its other tab right then would do nothing. With the margin
+// trade.js explains.
+const SHOP_LIST_EVERY_MS = 300;
 const EQUIP_ANSWER_MS = 3000;  // how long an equip or unequip waits for the server's answer before another may go
 const EQUIP_SETTLE_MS = 350;   // and after the answer, before another request of the same slot
 // A purchase or a sale is pending until the server's answer (it answers every one, in order:
@@ -664,6 +669,8 @@ export class World {
     // Purchases and sales in flight, oldest first ({shop, mode}): each answer is matched to its own request.
     this.shopAnswerWait = SHOP_ANSWER_MS;   // tests shorten it (setShopWaits)
     this._shopAsked = [];
+    this._shopListAt = null;       // when the last request for a shop's list went (performance.now())
+    this._shopListTimer = null;    // the one held until the server takes another (shopRequest)
     this.attackRange = 1;          // tiles from which the weapon worn reaches (the server reports it)
     // Fighting between players (tmwa/src/map/battle.cpp, battle_check_target; pc.cpp, pc_iskiller). pvpMap: the
     // server said this map is a PvP map (SMSG_PVP_MAP_MODE, sent only on entering one, so every map change starts
@@ -1676,7 +1683,8 @@ export class World {
         // A refusal is said by the open shop's button; one of a shop closed meanwhile, by a notice.
         if (!answer.done && !asked?.mine) this.events.notice(answer.refusal.text);
         // The inventory changed: the shopkeeper is asked for the list again, with what is left to sell.
-        if (answer.done && mode === 'sell' && this.shop && this.shop.mode === 'sell') this.shopRequest('sell');
+        // Not over a list the player asked for meanwhile, which still waits its turn (shopRequest).
+        if (answer.done && mode === 'sell' && this.shop && this.shop.mode === 'sell' && !this._shopListTimer) this.shopRequest('sell');
         this.events.shop({ answer: asked?.mine ? answer : null });
         break;
       }
@@ -2593,11 +2601,22 @@ export class World {
   // --- shop ------------------------------------------------------------------------------------------
   // The server keeps no shop "session" that has to be closed: it is enough to stop asking it for things.
 
-  /** Asks for the list of what the shopkeeper sells ('buy') or of what it buys from my inventory ('sell'). */
+  /** Asks for the list of what the shopkeeper sells ('buy') or of what it buys from my inventory ('sell'). One
+   *  asked for sooner than SHOP_LIST_EVERY_MS after the one before is held until then, and only the last one asked
+   *  for goes; none once the shop is closed. */
   shopRequest(mode) {
     if (!this.shop) return;
+    const shop = this.shop;
     const type = mode === 'sell' ? 1 : 0;
-    this.connection.send('CMSG_NPC_BUY_SELL_REQUEST', { 'block id': this.shop.npc, type });
+    const send = () => {
+      this._shopListTimer = null;
+      if (this.shop !== shop || this.offline) return;
+      this._shopListAt = performance.now();
+      this.connection.send('CMSG_NPC_BUY_SELL_REQUEST', { 'block id': shop.npc, type });
+    };
+    clearTimeout(this._shopListTimer);
+    const wait = (this._shopListAt ?? -Infinity) + SHOP_LIST_EVERY_MS - performance.now();
+    if (wait > 0) this._shopListTimer = setTimeout(send, wait); else send();
   }
 
   /** Buys; nothing while a purchase or a sale is pending. total: what it costs, as the shop said. Returns whether
