@@ -27,7 +27,7 @@ const MAX_PATH_LEG = 40;       // the server accepts paths of up to 48 steps (MA
 const LEG_ANSWER_MS = 800;
 const GIVEN_UP_KEPT_MS = 15000; // an answer this late to a leg given up still brings the walk on
 const PING_SAMPLE_MOST = 5000;  // ms: a round trip counted as no more than this (a stall, not the link)
-const PING_SPACING_MS = 150;    // the least time between two pings
+const PING_SPACING_MS = 300;    // the least time between two pings: over the server's 100 ms with a margin (party.js)
 const PING_LOST_MS = 15000;     // a ping not answered in this long is taken for lost, and another may go
 // After asking the map server to go back to the character selection (CMSG_PLAYER_REBOOT 1), how long to wait for
 // its yes (SMSG_CHAR_SWITCH_RESPONSE) or no (SMSG_MAP_QUIT_RESPONSE: the player acted a moment ago).

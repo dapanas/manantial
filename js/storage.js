@@ -53,7 +53,7 @@ import { t } from './texts.js';
 export const STACK_MAX = 30000;        // of one item in one slot (MAX_AMOUNT in tmwa/src/mmo/consts.hpp)
 const ANSWER_WAIT_MS = 5000;           // how long a store or a retrieve asked waits for the server's answer
 const CLOSE_WAIT_MS = 3000;            // how long the server has to answer the client's close; tests shorten it (setWaits)
-const CLOSE_EVERY_MS = 150;            // the server takes one close every 100 ms (clif_check_packet_flood)
+const CLOSE_EVERY_MS = 300;            // the server takes one close every 100 ms, by a clock as old as its last event (party.js)
 // What the server writes in the chat when an item cannot be stored (storage_storageadd), in English.
 const NOT_STORABLE = "This item can't be stored.";
 

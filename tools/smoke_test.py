@@ -27528,36 +27528,33 @@ STEPS = [
 # grows much longer than the rest gives something away.
 JOBS = {
     "walking": (        # walking, the camera, the keys, the view range
-        "walk by touch", "walk by keyboard", "keys release", "windows", "title bars", "stall",
-        "server's path", "no way", "collision tiles", "smooth camera", "view range from the game file", "camera shake",
+        "walk by touch", "walk by keyboard", "keys release", "windows", "title bars", "stall", "server's path",
+        "no way", "collision tiles", "smooth camera", "view range from the game file", "camera shake",
         "screen changes", "chat recall", "desktop keys",
     ),
     "map": (        # maps, their effects, the zoom, the night and the weather
-        "animated tiles", "map effects", "layer masks", "large minimap", "enlarged minimap",
-        "covered beings", "viewed map", "map memory", "ambient layers", "night", "map lights", "weather",
-        "night and weather in the address", "night cost", "ambient life", "map change",
-        "map loading", "portal prefetch", "kept layers", "kept map races", "pinch", "zoom keys", "zoom setting",
+        "animated tiles", "map effects", "layer masks", "large minimap", "enlarged minimap", "covered beings",
+        "viewed map", "map memory", "ambient layers", "night", "map lights", "weather",
+        "night and weather in the address", "night cost", "ambient life", "map change", "map loading",
+        "portal prefetch", "kept layers", "kept map races", "pinch", "zoom keys", "zoom setting",
     ),
     "hud": (        # the HUD, beings, notices, effects, the theme
-        "server notices", "announcement place", "pick-up refusals", "silent refusals",
-        "status effects", "leaving mid-effect", "damage text", "projectiles", "monster attacks",
-        "monster distance attacks", "monster HP bar", "catalog includes", "administrator name", "name overlap",
-        "hover card", "neutral look", "fonts", "theme on canvas", "theme pictures", "action ring",
-        "thumb button", "action fan", "clean HUD", "screen edges", "pointer mode", "left click", "right click",
-        "key badges", "HUD tips", "right click refused", "Mac Ctrl click", "ring in a corner",
-        "ring while walking", "ring and zoom", "ring at the slide edge", "replacements", "genders in view",
-        "own updates", "layered npc",
+        "server notices", "announcement place", "pick-up refusals", "silent refusals", "status effects",
+        "leaving mid-effect", "damage text", "projectiles", "monster attacks", "monster distance attacks",
+        "monster HP bar", "catalog includes", "administrator name", "name overlap", "hover card",
+        "neutral look", "fonts", "theme on canvas", "theme pictures", "thumb button", "action fan",
+        "clean HUD", "screen edges", "pointer mode", "left click", "right click", "key badges", "HUD tips",
+        "right click refused", "Mac Ctrl click", "ring in a corner", "ring while walking", "ring and zoom",
+        "ring at the slide edge", "replacements", "genders in view", "own updates", "layered npc",
     ),
     "players": (        # everything the second player takes part in
         "second player", "players meet", "chat", "chat tabs", "who is online", "chat commands",
         "name completion", "ignore", "emotes", "item links", "turning", "pvp channel", "trade",
         "trade unasked answer", "trade request swap", "trade broken off", "trade pacing", "trade confirming",
         "trade at death", "storage and a trade request", "pick-up seen", "party", "dead player",
-        "light items", "gender", "spell on a player",
     ),
-    "fighting": (        # fights, skills, the death, the combat items, sound
-        "fighting between players", "death", "skills window", "spells", "skill failures",
-        "keys fight", "fight", "keep fighting", "combat items",
+    "fighting": (        # fights, the combat items, the action ring, sound
+        "fighting between players", "action ring", "keys fight", "fight", "keep fighting", "combat items",
         "combat items placement", "sound unlock", "sound", "sound fallback",
     ),
     "items": (        # shops, the bag, the shortcut bar, the storage
@@ -27565,15 +27562,19 @@ JOBS = {
         "twelve shortcuts", "place choice", "touch dragging", "undroppable items", "storage", "storage fed",
     ),
     "windows": (        # equipment, dialogs, parties fed, the other windows
-        "lively floor items", "hud bars", "windows over cards", "party answers", "party members",
-        "party on the minimap", "character previews", "npc dialog", "keys talk", "text codes",
-        "companion pages", "text codes elsewhere", "npc names", "dialog keys",
-        "equipment window", "equipment differences", "outfits", "settings", "license notice", "install card",
+        "hud bars", "windows over cards", "party answers", "party members", "party on the minimap",
+        "character previews", "npc dialog", "keys talk", "text codes", "companion pages",
+        "text codes elsewhere", "npc names", "dialog keys", "equipment window", "equipment differences",
+        "outfits", "settings", "license notice", "install card",
     ),
     "accounts": (        # accounts, connections, news, servers, the version
         "character creation", "several characters", "new account password", "connection lost",
         "cancelled login", "held connections", "news", "one server", "server list", "game worlds",
         "password change", "new version",
+    ),
+    "character": (        # the player's own: its look, its skills, its death, what it drops and picks up
+        "lively floor items", "death", "light items", "gender", "spell on a player", "skills window", "spells",
+        "skill failures",
     ),
 }
 
