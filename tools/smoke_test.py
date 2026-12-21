@@ -312,6 +312,13 @@ class Session:
     def wait(self, seconds):
         self.cdp.pump(seconds)
 
+    def drop_connection(self):
+        """Closes the map connection underneath, as the network would, and waits for the client to know: for some
+        milliseconds it still says it is connected, and what waits to be back would take that for the comeback."""
+        self.js("(async () => { const w = window.webClient, was = w.connection().comebacks; w.dropConnection(); "
+                "for (let i = 0; i < 400; i++) { const c = w.connection(); if (c.status !== 'connected' || c.comebacks > was) "
+                "return true; await new Promise((done) => setTimeout(done, 5)); } return false; })()")
+
     def until(self, what, condition, timeout=10.0, step=0.1):
         """Polls condition() until it returns something truthy; fails with `what` if it never does."""
         deadline = time.time() + timeout
@@ -785,6 +792,19 @@ def close_dialog(session, limit=10.0):
     raise Failure("the dialog never closed")
 
 
+def unlocked_after_dialog(session):
+    """Waits for the player to be free after a dialog went; the option chosen may have opened a shop, a moment later,
+    which is closed too."""
+    def free():
+        clear_windows(session)
+        return session.read("state()")["canAct"]
+    session.wait(0.3)
+    try:
+        session.until("the player to be free", free, 3)
+    except Failure:
+        pass                                 # the step says it in its own words
+
+
 # --- gender -------------------------------------------------------------------------------------------
 
 GENDERS = (("F", 0, ("female", "unisex")), ("M", 1, ("male", "unisex")), (None, 3, ("other", "hidden", "unisex")))
@@ -1043,7 +1063,7 @@ def step_gender(session, args):
     both_see("F")
     said.append("female on its card of the character selection and back in the game")
     comebacks = connection(session)["comebacks"]
-    session.js("window.webClient.dropConnection()")
+    session.drop_connection()
     session.until("the client to come back after a lost connection",
                   lambda: connection(session)["comebacks"] > comebacks and connection(session)["status"] == "connected", 60)
     both_see("F")
@@ -1052,7 +1072,7 @@ def step_gender(session, args):
     # (fed: the server still has female), and the local player is drawn male without any packet about itself.
     comebacks = connection(session)["comebacks"]
     session.js("window.webClient.feedReconnectionLook({gender: 1})")
-    session.js("window.webClient.dropConnection()")
+    session.drop_connection()
     session.until("the client to come back after a second lost connection",
                   lambda: connection(session)["comebacks"] > comebacks and connection(session)["status"] == "connected", 60)
     try:
@@ -2420,6 +2440,7 @@ def step_keys_talk(session, args):
         # What the server answers: the dialog closed, or its next page with a button.
         session.until("the dialog to go on after Space", lambda: (lambda now: not now["open"] or (
             now["buttons"] and (now["text"], now["buttons"]) != (dialog["text"], dialog["buttons"])))(session.read("dialog()")), 8)
+    unlocked_after_dialog(session)
     if not spaces or session.read("dialog()")["open"]:
         raise Failure("Space pressed %d buttons and the dialog is %s" % (spaces, "open" if session.read("dialog()")["open"] else "closed"))
     if not session.read("state()")["canAct"]:
@@ -3426,7 +3447,7 @@ def lost_and_back(session, what):
     """Drops the connection to the map server and waits for the client to come back by itself: for the comeback
     itself, since the client still says it is connected until it hears of the loss."""
     before = connection(session)["comebacks"]
-    session.js("window.webClient.dropConnection()")
+    session.drop_connection()
     session.until("the client to come back by itself (%s)" % what, lambda: (lambda c: c["comebacks"] > before
                   and c["status"] == "connected")(connection(session)), 75)
     login_made()
@@ -5618,7 +5639,7 @@ def step_death(session, args):
         # as the server has it, alive.
         feed(session, "SMSG_PARTY_LEAVE", {"account id": me["id"], "char name": me["name"], "flag": 0})
         session.js("window.webClient.loseMapPackets([], [])")
-        session.js("window.webClient.dropConnection()")
+        session.drop_connection()
         session.until("the lost connection to take the death card away", lambda: not death_shown(session)
                       and session.read("windows()")["overlay"], 5)
         back_in_game(session, "after a lost connection while dead")
@@ -6907,6 +6928,13 @@ def step_item_links(session, args):
     # byte longer than what it allows would be dropped and reported to the administrators, so it is not sent; one
     # of exactly that many bytes is. With 255, 227 bytes for a map line and 253 for a whisper; with 512, 484 each.
     limits = session.read("chat()")["chatBytes"]
+    # A map line goes to those near with the speaker's name before it, all in 512 bytes: a long name leaves it less.
+    fits_name = lambda name: min(session.read("chat()")["chatMaxLine"] - 26, 486, 494 - len(name.encode())) - 2
+    named = session.js("(() => { const p = window.webClientDebug.world.localPlayer, was = p.name; p.name = 'M'.repeat(23); "
+                       "try { return window.webClient.chat().chatBytes.map; } finally { p.name = was; } })()")
+    if limits["map"] != fits_name(me) or named != fits_name("M" * 23):
+        raise Failure("a map line may have %d bytes, and %d with a name of 23 letters; the server takes %d and %d" % (
+            limits["map"], named, fits_name(me), fits_name("M" * 23)))
     for kind, most, line_for in (("map", limits["map"], lambda t: t),
                                  ("whisper", limits["whisper"], lambda t: "/w %s %s" % (quoted(them), t))):
         head = token() + " "
@@ -7317,7 +7345,7 @@ def step_hud_bars(session, args):
         session.desktop(False)
     # After a reconnection the server tells them again, to a world that knows nothing yet.
     comebacks = connection(session)["comebacks"]
-    session.js("window.webClient.dropConnection()")
+    session.drop_connection()
     session.until("the client to come back after a lost connection",
                   lambda: connection(session)["comebacks"] > comebacks and connection(session)["status"] == "connected", 60)
     back = session.until("MP and its maximum told again after the reconnection",
@@ -7497,7 +7525,7 @@ def step_party(session, args):
         # A lost connection forgets the party; the server tells it again on coming back, sharing included, and
         # the next lines still go to the party, as the player had chosen.
         lines = len(chat_lines(session))
-        session.js("window.webClient.dropConnection()")
+        session.drop_connection()
         session.until("the lost connection to forget the party", lambda: party_of(session)["name"] is None, 5)
         other.until("the other to see the leader offline",
                     lambda: any(not m["online"] for m in party_of(other)["members"]), 8)
@@ -8065,7 +8093,7 @@ def step_party_members(session, args):
         result.append("party window with who is where, kept through an HP told; F11; a member's line, not an ignored one's; a member leaving told")
 
         # The command without a party member to hear, and a lost connection.
-        session.js("window.webClient.dropConnection()")
+        session.drop_connection()
         session.until("the lost connection to forget the party", lambda: party_of(session)["name"] is None
                       and not party_of(session)["list"]["shown"], 5)
         session.until("the lost connection to take the party dots off the minimap", lambda: not party_dots(session), 3)
@@ -9956,7 +9984,7 @@ def step_characters(session, args):
         results.append("created %r from the creation screen and %r from the selection" % (first, second))
         # A lost connection comes back with the character being played, without the selection.
         seen_selection = []
-        other.js("window.webClient.dropConnection()")
+        other.drop_connection()
         other.until("the connection to be lost", lambda: other.read("connection()")["status"] != "connected", 10)
 
         def back():
@@ -10082,6 +10110,7 @@ def step_npc(session, args):
     if not dialog["text"].strip():
         raise Failure("the dialog opened without any text")
     close_dialog(session)
+    unlocked_after_dialog(session)
     if not session.read("state()")["canAct"]:
         raise Failure("the player is still locked after the dialog closed")
     return "talked to %s (%r said: %s…)" % (npc["name"], dialog["speaker"], dialog["text"].strip()[:40])
@@ -15948,7 +15977,7 @@ def step_viewed_map(session, args):
     if not session.read("state()")["canAct"]:
         raise Failure("after viewMap(null) the client cannot act")
     view_map(session, played, (me["x"] + 4, me["y"]))
-    session.js("window.webClient.dropConnection()")
+    session.drop_connection()
     session.until("the connection to be lost", lambda: connection(session)["status"] != "connected", 5, step=0.05)
     back_in_game(session, "the connection lost while a map was viewed")
     if not session.read("state()")["canAct"]:
@@ -16375,6 +16404,7 @@ def step_enlarged_minimap(session, args):
     if abs(edge["x"] - edge["xLeast"]) > 0.01 or abs(edge["y"] - edge["yLeast"]) > 0.01:
         raise Failure("dragged far past the map's corner, the enlarged minimap is at %r, past its edge" % edge)
     session.tap_control("minimapCentre")
+    session.frames(2)
     centred = view_at_rest(session, "centred")
     clamp = lambda v, lo, hi: min(max(v, lo), hi)
     if abs(centred["x"] - clamp(here[0] + 0.5, centred["xLeast"], centred["xMost"])) > 1 or abs(
@@ -20699,7 +20729,7 @@ def step_cancelled_login(session, args):
         enter_with(other, name)
         other.until("the map connection", lambda: other.read("state()")["connected"], 15)
         other.js("window.smokeCorruptLogin = true")
-        other.js("window.webClient.dropConnection()")
+        other.drop_connection()
         other.until("the reconnection's login to go out with its password spoiled",
                     lambda: other.js("window.smokeCorruptedAt !== undefined"), 15, step=0.1)
         other.wait(1.5)                  # refused by now: the client waits before it tries the untested one
@@ -20911,7 +20941,7 @@ def step_held_connections(session, args):
         login_slot(session)
         stand_in.arm(lambda destination: destination == login)
         started = time.time()
-        other.js("window.webClient.dropConnection()")
+        other.drop_connection()
         other.until("the client to notice the lost connection", lambda: connection(other)["status"] != "connected",
                     5, step=0.05)
         attempts = back_in_game(other, "with the reconnection's login connection held")
@@ -21051,7 +21081,7 @@ def step_password_change(session, args):
         result.append("answer lost, change made: %r" % done["text"])
         enter_again()
         comebacks = connection(session)["comebacks"]
-        session.js("window.webClient.dropConnection()")
+        session.drop_connection()
         session.until("the reconnection with the new password", lambda: connection(session)["status"] == "connected"
                       and connection(session)["comebacks"] > comebacks and in_game(session), 75)
         login_made()
@@ -21136,7 +21166,7 @@ def step_password_change(session, args):
             raise Failure("the test could not change the password behind the client's back")
         left_with = "temporary"
         comebacks = connection(session)["comebacks"]
-        session.js("window.webClient.dropConnection()")
+        session.drop_connection()
         previous = session.read("text('password.found.previous')")
         told = []
         def back_and_told():
@@ -21244,7 +21274,7 @@ def step_connection_lost(session, args):
     # until the test lets them through again, so the player has time to try acting while lost.
     session.js("window.smokeWebSocket = window.WebSocket; window.WebSocket = class { constructor() { "
                "setTimeout(() => this.onerror && this.onerror(), 50); } close() {} }")
-    session.js("window.webClient.dropConnection()")
+    session.drop_connection()
     lost = session.until("the notice that the connection was lost",
                          lambda: (lambda c: c if c["status"] != "connected" and c["text"] else None)(connection(session)),
                          3, step=0.1)
@@ -22579,7 +22609,7 @@ def step_server_list(session, args):
         version = listed[live].get("dataVersion")
         if version and any(urllib.parse.parse_qs(urllib.parse.urlsplit(name).query).get("v") != [version] for name in maps):
             raise Failure("the maps were not asked for with the chosen server's data version (%s): %r" % (version, maps[:3]))
-        other.js("window.webClient.dropConnection()")
+        other.drop_connection()
         other.until("the lost connection to be noticed", lambda: connection(other)["status"] != "connected", 5, step=0.1)
         back_in_game(other, "a reconnection on the chosen server")
         count = expect_on_live("the reconnection", count)
@@ -22693,7 +22723,7 @@ def step_game_worlds(session, args):
             raise Failure("the client went to the game world that was not chosen: %r" % sockets(other)[mark:])
 
         # A reconnection: the same game world, no question (the first of the list cannot be reached).
-        other.js("window.webClient.dropConnection()")
+        other.drop_connection()
         other.until("the lost connection to be noticed", lambda: connection(other)["status"] != "connected", 5, step=0.1)
         deadline = time.time() + 75
         while connection(other)["status"] != "connected":
@@ -23168,7 +23198,7 @@ def step_storage_fed(session, args):
     if args.storage_chest:
         start = carried(session)
         storage_move(session, "bag", slime, 1)
-        session.js("window.webClient.dropConnection()")
+        session.drop_connection()
         session.until("the lost connection to close the storage window", lambda: not storage_of(session)["open"]
                       and session.read("windows()")["overlay"], 4)
         back_in_game(session, "after the connection was lost with the storage open")
@@ -24126,7 +24156,7 @@ def step_new_version(session, args):
     network(True)
     try:
         newer = touch_client(folder, newer, args.url)
-        session.js("window.webClient.dropConnection()")
+        session.drop_connection()
         session.js("document.dispatchEvent(new Event('visibilitychange'))")
         lost_with_card("as the page came back")
         three_screens(session, args, card_over_overlay, "new-version-lost")
@@ -24148,7 +24178,7 @@ def step_new_version(session, args):
     # take no tap either ("Try now" tapped then starts no attempt), and then they do.
     network(True)
     try:
-        session.js("window.webClient.dropConnection()")
+        session.drop_connection()
         session.until("the second attempt's wait, with the network down",
                       lambda: (lambda c: c["status"] == "waiting" and c["attempt"] == 2)(connection(session)), 15, step=0.1)
         newer = touch_client(folder, newer, args.url)
@@ -24563,7 +24593,7 @@ def step_news(session, args):
         fake_news(other, {"kind": "text", "text": "News a reconnection must not show.\n"})
         close_settings()
         reads = news_of(other)["reads"]
-        other.js("window.webClient.dropConnection()")
+        other.drop_connection()
         other.until("the lost connection", lambda: connection(other)["status"] != "connected", 6, step=0.05)
         seen = 0
         deadline = time.time() + 75
@@ -25595,7 +25625,7 @@ def step_undroppable_items(session, args):
         refusal("with one drop waiting", [first])
         # A reconnection: what waited will never be answered, and what was learned stays.
         ask(second)
-        session.js("window.webClient.dropConnection()")
+        session.drop_connection()
         back_in_game(session, "the lost connection with a drop waiting")
         session.until("the game after the reconnection", lambda: session.read("state()")["canAct"]
                       and not session.read("windows()")["overlay"], 10)
