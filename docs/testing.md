@@ -179,11 +179,10 @@ something else uses them. `CI_BROWSER` chooses the browser: `docker` (the image 
 a Chromium or Chrome, or `none` for one that already listens on `CI_CDP_PORT`. The server is The Mana World's
 own tmwAthena, not a game's fork.
 
-**The jobs.** The smoke test can run as several jobs side by side, each with a world of its own, on a
-machine that can carry them. The jobs are the table `JOBS` of `test-world/ci.sh`: a name and the groups it runs,
-a step of several jobs' groups running in the first only; `test-world/ci.sh steps` lists what each runs, and
-`tools/validate.py` fails when a step is in no job or a group does not exist. A new group goes into that table,
-in the job that takes least. The script fetches from The Mana World's own git server, which not every hosted
+**The jobs.** A full run can be played as several jobs side by side, each with a world of its own, on a machine
+that can carry them. The jobs are the table `JOBS` of `tools/smoke_test.py` (`--jobs` prints it, `--job NAME` plays
+one, `test-world/ci.sh job NAME` too): each step is in one job, with whatever it needs, and the test refuses to start
+when one is in none or in two. The script fetches from The Mana World's own git server, which not every hosted
 runner reaches: `CI_TMWA_REPO`, `CI_SERVERDATA_REPO`, `CI_CLIENTDATA_REPO` and `CI_MANA_REPO` name other places
 holding the same commits.
 

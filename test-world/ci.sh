@@ -13,7 +13,7 @@
 #   up             assembles the test world and starts its servers, the bridge, its companion service, two file
 #                  servers and the browser
 #   smoke [ARGS]   test-world/smoke.sh against what `up` started; ARGS go on to tools/smoke_test.py
-#   job NAME [ARGS]  the steps of one job of the table below: those of its groups that no job before it runs
+#   job NAME [ARGS]  the steps of one job (JOBS in tools/smoke_test.py)
 #   jobs           the names of the jobs, as a JSON list
 #   steps [NAME]   which steps each job runs (or that one), one job a line; fails if a step is in no job
 #   down           stops everything `up` started
@@ -48,17 +48,6 @@ CLIENTDATA_COMMIT=fe76a0ca87ba41034c4aba4faa3e13650d57c540
 MANA_REPO="${CI_MANA_REPO:-https://git.themanaworld.org/mana/mana.git}"
 BRIDGE_COMMIT=ac69c1fb332266d36efdd0882a1eb7413faf0174      # branch ws-tcp-proxy: tools/ws-tcp-proxy
 BROWSER_IMAGE=chromedp/headless-shell:158.0.8127.18
-
-# The jobs the smoke test is split into, to run side by side, each on a world of its own: a name and the groups
-# of tools/smoke_test.py it runs (--list shows them). A step that belongs to groups of several jobs runs in the
-# first of them only. Every step must be in a job (`steps` checks it, and so does tools/validate.py). They are
-# put together so that the jobs take about as long as each other.
-JOBS=(
-  "world: walking map effects beings theme sound night"
-  "interface: windows notices dialog items storage keys characters skills"
-  "players: players chat trade party attacking"
-  "session: account connection news servers version"
-)
 
 ROOT="${CI_ROOT:-$HOME/.cache/manantial-ci}"
 LOGIN_PORT="${CI_LOGIN_PORT:-6901}" CHAR_PORT="${CI_CHAR_PORT:-6122}" MAP_PORT="${CI_MAP_PORT:-5122}"
@@ -212,36 +201,8 @@ smoke() {
     "$HERE/smoke.sh" --log "$ROOT/log/smoke.log" --screenshots "$ROOT/log/screenshots" "$@"
 }
 
-# The steps of each job, as "name: step|step|...": python reads the jobs from this file's table and the steps
-# from tools/smoke_test.py. Fails when a job names a group that is not one, or a step is left in no job.
-job_steps() {
-  printf '%s\n' "${JOBS[@]}" | python3 -c '
-import sys
-sys.path.insert(0, sys.argv[1])
-import smoke_test
-jobs = [(line.split(":")[0].strip(), line.split(":")[1].split()) for line in sys.stdin if line.strip()]
-unknown = sorted({group for _, groups in jobs for group in groups} - set(smoke_test.GROUPS))
-if unknown:
-    sys.exit("FAIL: test-world/ci.sh: no such group of the smoke test: " + ", ".join(unknown))
-taken = set(smoke_test.ALWAYS)
-for name, groups in jobs:
-    own = [step.name for step in smoke_test.STEPS if step.name not in taken and set(step.groups) & set(groups)]
-    taken.update(own)
-    print("%s: %s" % (name, "|".join(own)))
-left = [step.name for step in smoke_test.STEPS if step.name not in taken]
-if left:
-    sys.exit("FAIL: test-world/ci.sh: steps of the smoke test that no job runs: " + ", ".join(left))
-' "$REPO/tools"
-}
-
-job() {
-  local name="$1" line steps=() only=()
-  shift
-  line="$(job_steps | grep "^$name: ")" || { echo "FAIL: no job called $name (test-world/ci.sh jobs)"; exit 1; }
-  IFS='|' read -r -a steps <<<"${line#*: }"
-  for step in "${steps[@]}"; do only+=(--only "$step"); done
-  smoke "${only[@]}" "$@"
-}
+# The jobs the smoke test is split into (JOBS in tools/smoke_test.py), as "name: step|step|...".
+job_steps() { python3 "$REPO/tools/smoke_test.py" --jobs; }
 
 case "${1:-}" in
   pins)
@@ -253,7 +214,7 @@ case "${1:-}" in
   up) up ;;
   down) down; echo "Stopped." ;;
   smoke) shift; smoke "$@" ;;
-  job) [ "$#" -ge 2 ] || { usage; exit 2; }; shift; job "$@" ;;
+  job) [ "$#" -ge 2 ] || { usage; exit 2; }; shift; smoke --job "$@" ;;
   jobs) job_steps | python3 -c 'import json, sys; print(json.dumps([line.split(":")[0] for line in sys.stdin]))' ;;
   steps) if [ "$#" -ge 2 ]; then job_steps | grep "^$2: "; else job_steps; fi ;;
   run)

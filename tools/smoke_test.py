@@ -26,11 +26,12 @@ Usage:
                 [--teacher NAME [--teacher-texts FILE]] [--outfitter NAME --outfitter-items KEY=ID,...]
                 [--fight [X,Y]] [--portal X,Y [--portal-back X,Y]] [--pocket X,Y]
                 [--second-user USER [--second-character NAME]]
-                [--creation-user USER [--creation-character NAME]] [--screenshots DIR]
+                [--creation-user USER [--creation-character NAME]] [--screenshots DIR | --failures DIR]
                 [--servers-url URL --server NAME --silent-server NAME]
-                [--only STEP]... [--group NAME]... [--skip STEP]... [--quick] [--log FILE]
+                [--only STEP]... [--group NAME]... [--job NAME]... [--skip STEP]... [--quick] [--log FILE]
                 [--login-every SECONDS]
   smoke_test.py --list
+  smoke_test.py --jobs
   The password is read from the SMOKE_PASSWORD environment variable, never from the command line. The
   password change step changes that account's password and changes it back; if it fails in between it tries to
   put it back through the char server and says which password the account was left with.
@@ -57,6 +58,9 @@ Usage:
                       options of a run, it also says which steps that run leaves out)
   --only STEP         run the step with this name; may be repeated
   --group NAME        run the steps of this group; may be repeated, and added to --only
+  --job NAME          run the steps of this job; may be repeated. The jobs are the full run split into parts that
+                      need nothing of each other, to play side by side, each on a world of its own; --jobs
+                      prints them
   --skip STEP         leave this step out; may be repeated
                       With --only or --group the run is those steps, the steps of the group core (page, login
                       and, last, health) and every step one of them needs (the second player's login for a
@@ -266,6 +270,9 @@ class Session:
         self.cdp.call("Emulation.setDeviceMetricsOverride", **PHONE)
         self.cdp.call("Emulation.setTouchEmulationEnabled", enabled=touch, maxTouchPoints=5)
         self.cdp.call("Emulation.setUserAgentOverride", userAgent=user_agent, platform=platform)
+        # The browser keeps the first 250 resources a page loaded and drops the rest without a word: the steps that
+        # read that list would depend on how much the steps before them loaded.
+        self.cdp.call("Page.addScriptToEvaluateOnNewDocument", source="performance.setResourceTimingBufferSize(20000)")
         if init_script:
             self.cdp.call("Page.addScriptToEvaluateOnNewDocument", source=init_script)
         self.cdp.call("Page.navigate", url=url)
@@ -394,6 +401,7 @@ class Session:
     def screenshot(self, path):
         self.cdp.call("Page.bringToFront")       # with two tabs, the one behind would give a stale picture
         data = self.cdp.call("Page.captureScreenshot", format="png")["data"]
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_bytes(base64.b64decode(data))
 
 
@@ -579,6 +587,15 @@ def mouse_hud(session):
     return session.js("typeof window.webClient.pointerMode === 'function'") and session.read("pointerMode()") == "mouse"
 
 
+def thumb_does(session):
+    """What a tap on the thumb button would do. The button looks again at what it would do a few times a second, and a
+    tap at that very moment: this waits for the player to stand still and for both to say the same."""
+    def settled():
+        thumb = session.read("thumb()")
+        return thumb["does"] if thumb["does"] == thumb["now"] and not session.read("player()")["moving"] else None
+    return session.until("the thumb button to settle", settled, 8, step=0.05)
+
+
 def open_me_ring(session):
     """Opens the me ring as a finger does: the thumb button when it offers it, else two taps on the local player.
     In the mouse HUD, as a mouse does: a right click on the local player. Returns the ring."""
@@ -595,7 +612,7 @@ def open_me_ring(session):
     if not session.read("controlPoint('thumb')"):
         hud_free(session)       # a window left open (a failed step's) covers the thumb button on a phone
     session.until("the thumb button", lambda: session.read("controlPoint('thumb')"), 5)
-    if session.read("thumb()")["does"] == "me":
+    if thumb_does(session) == "me":
         session.tap_control("thumb")
         return session.until("the me ring from the thumb button", lambda: (lambda r: r["open"] and r)(ring(session)), 3)
     # The thumb button busy with something else (a floor item, an NPC near): the ring is opened where a finger on the
@@ -649,8 +666,7 @@ def to_quiet_spot(session):
     """Where the thumb button has something else to do (an NPC or a floor item near, as at the login's place when
     a step runs alone), walks to a quiet spot near; forgets any attacker."""
     session.read("forgetAttacker()")
-    session.wait(0.3)       # the button is looked at a few times a second
-    if session.read("thumb()")["does"] == "me":
+    if thumb_does(session) == "me":
         return
     spot = quiet_spot(session)
     if spot:
@@ -2178,7 +2194,7 @@ def step_keys_release(session, args):
         if session.read("connection()")["legWaitMs"] < 1000 and session.read("connection()")["typicalRoundTrip"] < 100:
             break
         session.js("window.webClient.ping()")
-        session.wait(0.2)
+        session.wait(PING_EVERY_S)
     return "; ".join(result)
 
 
@@ -2896,6 +2912,9 @@ REFUSED_LEG_MAP = [
     ".....................................................#......"
 ]
 REFUSED_LEG = ((35, 14), (18, 23))
+# Between two pings of the test: the server drops one that comes within 100 ms of the one before by a clock that is as
+# old as its last event (4 of 60 were dropped at 155 ms, none at 200 ms), and the client then waits 15 s for it.
+PING_EVERY_S = 0.3
 
 
 def walk_marker(session):
@@ -3003,7 +3022,7 @@ def step_no_way(session, args):
         if session.read("connection()")["legWaitMs"] < 1600:
             break
         session.js("window.webClient.ping()")
-        session.wait(0.2)
+        session.wait(PING_EVERY_S)
     else:
         raise Failure("the round trip did not come down again: %r" % session.read("connection()"))
     session.js("window.webClient.delayMapPackets(['SMSG_WALK_RESPONSE'], 2000)")
@@ -3041,7 +3060,7 @@ def step_no_way(session, args):
             if session.read("connection()")["legWaitMs"] < 1000:
                 return
             session.js("window.webClient.ping()")
-            session.wait(0.15)
+            session.wait(PING_EVERY_S)
         raise Failure("the round trip did not come down again: %r" % session.read("connection()"))
 
     # A ping answered after the page was hidden (a phone that put it away for minutes) measures nothing; a sample
@@ -3210,6 +3229,14 @@ def reduced_motion(session, on):
                      features=[{"name": "prefers-reduced-motion", "value": "reduce" if on else ""}])
 
 
+def page_loaded_anew(session):
+    """Whether a page that was loaded again (window.smokeBeforeReload set before) shows its login screen."""
+    try:
+        return session.js("!window.smokeBeforeReload && typeof window.webClient === 'object' && !window.webClient.ready()")
+    except (Failure, SystemExit):      # asked while the old page was going away
+        return False
+
+
 def load_page_again(session):
     """Loads the page again and waits for its login screen. The game entered afterwards has everything around
     announced anew by the server, which a map change fed to the client took away."""
@@ -3218,14 +3245,7 @@ def load_page_again(session):
         raise Failure("JavaScript errors during the session: %s" % "; ".join(errors[:3]))
     session.js("window.smokeBeforeReload = true")      # gone with the page: tells the new one from the old
     session.cdp.call("Page.reload")
-
-    def page_again():
-        try:
-            return session.js("!window.smokeBeforeReload && typeof window.webClient === 'object' "
-                              "&& !window.webClient.ready()")
-        except (Failure, SystemExit):      # asked while the old page was going away
-            return False
-    session.until("the page again", page_again, 15)
+    session.until("the page again", lambda: page_loaded_anew(session), 15)
 
 
 MAP_LOADING_LATENCY_MS = 400       # each request's round trip in the map loading step (a slow link)
@@ -4390,6 +4410,7 @@ def step_zoom_keys(session, args):
         session.wait(0.4)
         if zoom_of(session)["goal"] != automatic:
             raise Failure("+ typed in the chat field zoomed the map")
+        session.read("setChatInput('')")         # left there, it would be in the next step's line
         press(session, "Escape")
         close_chat(session)
         result.append("+ typed in the chat zoomed nothing")
@@ -6734,7 +6755,8 @@ def step_item_links(session, args):
     wanted = [{"target": str(item), "label": typed_name}]
     if heard["links"] != wanted:
         raise Failure("[%s] typed reached the other player as the links %r, not %r" % (typed_name, heard["links"], wanted))
-    own = next(l for l in chat_lines(session) if l["text"] == said)
+    # The server tells each player on a connection of its own: the one who spoke may hear it last.
+    own = session.until("the line in the speaker's chat", lambda: next((l for l in chat_lines(session) if l["text"] == said), None), 6)
     if own["links"] != wanted:
         raise Failure("the line said has the links %r" % own["links"])
     result.append("[%s] went as a link to item %d, [%s] as written" % (typed_name, item, unknown))
@@ -8197,6 +8219,7 @@ def step_trade_at_death(session, args):
         other.until("the offer as the second player sees it", lambda: trade_of(other)["theirs"]["coins"] == coins
                     and trade_of(other)["theirs"]["items"], 5, step=0.1)
         cancels_sent = sent("CMSG_TRADE_CANCEL_REQUEST")
+        session.until("the notice of an earlier trade to go", lambda: text("trade.cancelled") not in session.read("notices()"), 8)
         dies()
         noticed(session, text("trade.cancelledDead", name=them["name"]), "a trade open at the death")
         session.until("the cancel asked of the server", lambda: sent("CMSG_TRADE_CANCEL_REQUEST") == cancels_sent + 1, 3)
@@ -9041,6 +9064,27 @@ def list_characters(url, user, password):
     return delete_characters(url, user, password, only=[])
 
 
+def account_exists(args, user, password, character=None):
+    """Sees that an account exists, making it on the login screen where the world has none yet (a world just
+    installed, or this step run alone), with a character of that name when one is given. In a tab of its own."""
+    if list_characters(args.url, user, password) is not None:
+        return
+    maker = Session(args.cdp_port, args.url)
+    try:
+        step_page(maker, args)
+        login_slot(maker)
+        if character:
+            log_in(maker, user, password, character)
+            in_view(maker)
+        else:
+            submit_login(maker, "createAccount", user, password)
+            maker.until("the new account to be taken", lambda: at_creation(maker) or login_refused(maker), 60)
+            if not at_creation(maker):
+                raise Failure("could not create the account %s: %r" % (user, maker.read("loginStatus()")["text"]))
+    finally:
+        maker.close()
+
+
 def delete_characters_now(url, user, password, only=None):
     with urllib.request.urlopen(urllib.parse.urljoin(url, "config.json"), timeout=5) as answer:
         config = json.load(answer)
@@ -9803,9 +9847,8 @@ def step_characters(session, args):
     user, password = args.creation_user, os.environ["SMOKE_CREATION_PASSWORD"]
     if user in (args.user, args.second_user):
         raise Failure("--creation-user needs an account of its own")
+    account_exists(args, user, password)
     found = list_characters(args.url, user, password)
-    if found is None:
-        raise Skip("the account %s does not exist yet: the character creation step creates it" % user)
     if found:
         raise Failure("the account %s should have no characters and has %r: this step deletes only what it "
                       "creates, so it leaves them alone" % (user, found))
@@ -11032,7 +11075,8 @@ def step_shop_rows(session, args):
         said.append("%d rows with icon, name, price and how many are carried" % len(items))
 
         # The top: the bag count and the coins, as the HUD writes them.
-        top = shop()
+        top = session.until("the shop's coins to stop counting", lambda: (lambda s: s if s.get("coins") == money(me["coins"])
+                            else None)(shop()), 5)
         if top.get("coins") != session.read("controlText('coins')") or top.get("coins") != money(me["coins"]):
             raise Failure("the shop writes the coins %r, the HUD %r, money() %r" % (
                 top.get("coins"), session.read("controlText('coins')"), money(me["coins"])))
@@ -11988,14 +12032,7 @@ def step_shortcuts(session, args):
         raise Failure("JavaScript errors during the session: %s" % "; ".join(errors[:3]))
     session.js("window.smokeBeforeReload = true")      # gone with the page: tells the new one from the old
     session.cdp.call("Page.reload")
-
-    def page_again():
-        try:
-            return session.js("!window.smokeBeforeReload && typeof window.webClient === 'object' "
-                              "&& !window.webClient.ready()")
-        except (Failure, SystemExit):      # asked while the old page was going away
-            return False
-    session.until("the page again", page_again, 15)
+    session.until("the page again", lambda: page_loaded_anew(session), 15)
     login_slot(session)
     log_in(session, args.user, os.environ["SMOKE_PASSWORD"])
     session.until("the shortcut bar as it was before loading the page again", lambda: shortcuts(session) == before, 10)
@@ -13817,6 +13854,7 @@ def step_keep_fighting(session, args):
     packet."""
     clear_windows(session)
     close_chat(session)
+    out_of_real_combat(session)
     to_quiet_spot(session)                   # where the thumb button opens the me ring, which offers the settings
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
     me = session.read("player()")
@@ -15496,6 +15534,7 @@ def step_map_effects(session, args):
         view_map(session, None)
     if session.read("state()")["map"] != played:
         raise Failure("the map played (%s) did not come back" % played)
+    session.frames(2)                # the next frame takes away the effects of the map left
     left = session.read("mapEffects()")
     if any(e["x"] == p["x"] and e["y"] == p["y"] and e["file"] == p["file"] for e in left for p in portals):
         raise Failure("the effects of %s stayed after the map change: %r" % (EFFECTS_MAP, left[:3]))
@@ -16138,7 +16177,8 @@ def step_enlarged_minimap(session, args):
         raise Failure("the enlarged minimap opened at %r, not on the player %s at %.1f px a tile" % (view, here, view["opening"]))
     result.append("opened at %.1f px a tile (whole map %.1f, closest %.1f)" % (view["scale"], view["least"], view["most"]))
 
-    # Signs and names on it.
+    # Signs and names on it, as its first frames draw them.
+    session.frames(2)
     shot = session.read("minimap()")
     landmark_signs = {sg["name"]: sg for sg in shot["signs"] if sg["kind"] == "landmark"}
     if sorted(landmark_signs) != sorted(l["name"] for l in landmarks):
@@ -16503,11 +16543,12 @@ def step_large_minimap(session, args):
                 what, drawing["worstFrameMs"], built["slices"], built["tiles"]))
         # A mask change during the build that the one before started.
         builds = minimap()["builds"]
-        mask(1)
-        session.frames(2, 1.0)
-        if minimap()["ready"]:
-            raise Failure("the build after hiding the roof ended within two frames: nothing to come during it")
-        mask(1 | LARGE_FIELD_BIT)
+        # Both in one go: how many frames a build takes is the machine's (two on a fast one).
+        between = session.js("(() => { const w = window.webClient, mask = (value) => w.receivePacket('SMSG_MAP_MASK', "
+                             "{ mask: value, unused: 0 }); mask(1); const ready = w.mapDrawing().minimap.ready; mask(%d); "
+                             "return ready; })()" % (1 | LARGE_FIELD_BIT))
+        if between:
+            raise Failure("hiding the roof started no build of the minimap image: nothing to come during it")
         minimap_built(session, "two mask changes", builds + 1)
         same("with a mask change during the build of the one before")
         result.append("a mask change during the build of the one before: as built at once")
@@ -19926,14 +19967,15 @@ def ring_keeps_clear(session, what, slack=0):
     if clear["nearest"] < r["reach"] - slack - 0.5:
         raise Failure("%s: a ring button came %.1f px from its target's middle, nearer than its reach %d (%s)" % (
             what, clear["nearest"], r["reach"], r.get("placement")))
-    if clear["covers"]:
+    # A ring kept slid may come RING_KEEP_SLACK nearer (js/main.js): its corner may reach the box that much, too.
+    if clear["covers"] and not slack:
         raise Failure("%s: a ring button covers its target drawn at %r (%s)" % (what, r.get("targetBox"), r.get("placement")))
     return clear["nearest"]
 
 
 def me_ring_by_thumb(session):
     """Opens the me ring from the thumb button, around the local player wherever it walks. Returns the ring."""
-    session.until("the thumb button to offer the me ring", lambda: session.read("thumb()")["does"] == "me", 3)
+    session.until("the thumb button to offer the me ring", lambda: (lambda b: b["does"] == b["now"] == "me")(session.read("thumb()")), 3)
     session.tap_control("thumb")
     return session.until("the me ring", lambda: (lambda r: r["open"] and r["target"]["kind"] == "me" and r)(ring(session)), 3)
 
@@ -22504,6 +22546,7 @@ def step_game_worlds(session, args):
     if not args.second_user:
         raise Skip("no second player given (--second-user)")
     password = os.environ["SMOKE_SECOND_PASSWORD"]
+    account_exists(args, args.second_user, password, args.second_character or args.second_user)
     fed = [{"name": "Smoke closed", "players": 7, "port": 1}, {"name": "Smoke open", "players": 3}]
     other = Session(args.cdp_port, args.url, WATCH_SOCKETS)
 
@@ -22865,7 +22908,9 @@ def step_storage(session, args):
         raise Failure("searching %r lists %r and %r" % (name[1:5].upper(), found["stored"], found["bag"]))
     session.js("window.webClient.setStorageSearch('<b>zz</b>')")
     none = session.until("a search that finds nothing", lambda: (lambda s: not s["stored"] and not s["bag"] and s)(storage_of(session)), 3)
-    if none["emptyTexts"] != [page_text(session, "storage.noMatch")] * 2 or [e for e in none["elements"] if e not in ("button", "canvas", "span")]:
+    # With everything the bag held stored, it says so instead.
+    bag_says = page_text(session, "storage.noMatch" if session.read("inventory()") else "storage.carriedEmpty")
+    if none["emptyTexts"] != [page_text(session, "storage.noMatch"), bag_says] or [e for e in none["elements"] if e not in ("button", "canvas", "span")]:
         raise Failure("a search that finds nothing shows %r, with the elements %r" % (none["emptyTexts"], none["elements"]))
     session.js("window.webClient.setStorageSearch('')")
     session.until("the lists whole again", lambda: len(storage_of(session)["stored"]) == 2, 3)
@@ -23805,6 +23850,8 @@ def step_new_version(session, args):
     if not own or own.get("own") != version:
         raise Failure("the page played says it runs %r, the file server serves %s" % (own, version))
     result = []
+    if args.creation_user and "SMOKE_CREATION_PASSWORD" in os.environ:
+        account_exists(args, args.creation_user, os.environ["SMOKE_CREATION_PASSWORD"])
 
     waiting = Session(args.cdp_port, args.url, FAKE_VERSION)
     try:
@@ -24985,7 +25032,9 @@ def step_weather(session, args):
     layers = lambda: [(l["name"], l["shown"]) for l in session.read("mapDrawing()")["layers"]]
     plain_layers = layers()
     me = position(session)
-    ground = tile_middle(session, me[0] + 1, me[1] + 2)
+    # Ground light enough to see it darken: a tile near may hold something almost black.
+    ground = max((tile_middle(session, me[0] + dx, me[1] + dy) for dx, dy in ((1, 2), (-1, 2), (2, 1), (-2, 1), (2, 2), (-2, 2))),
+                 key=lambda point: brightness(session, point, 40))
     result = []
     try:
         session.js("window.webClient.setWeather(null)")      # from the map's mask again
@@ -25883,6 +25932,7 @@ def step_ambient_life(session, args):
         # Another map: its own entry; an indoor map without one: none.
         if view_map(session, LIFE_MAP, LIFE_AT) != LIFE_MAP:
             raise Failure("the client did not draw %s" % LIFE_MAP)
+        session.frames(2)            # until then the butterflies told are those of the map before
         large = session.until("the butterflies of %s" % LIFE_MAP, lambda: (lambda l: l["shown"] and near(l) and l)(life_of(session)), 3)
         if large["shown"] > large["most"] or large["shown"] != min(large["most"], sum(e["count"] for e in large["entries"])):
             raise Failure("%s shows %d butterflies: %r (the cap is %d)" % (LIFE_MAP, large["shown"], large["entries"], large["most"]))
@@ -26903,6 +26953,8 @@ GROUPS = {
     "servers": "the server list: one server, several, server checks, the pass-through, the game world choice",
     "version": "the client version: versioned addresses, the version check, the login screen reloading itself, the new version card",
     "night": "the night by the game clock, the minimap at night, indoor maps, map lights, light items, the weather by the map's mask, the address's overrides, their settings and their cost",
+    "short": "a player's day in under two minutes, with something of every part of the client: the run for every change, "
+             "with the jobs of what it touches",
     "slow": "steps that take long and that few changes touch (walks timed tile by tile, frame costs and map sweeps, "
             "reconnections, logins of their own and pages loaded again): --quick leaves them out, a full run keeps them",
 }
@@ -26913,10 +26965,10 @@ ALWAYS = ("page", "login", "health")
 STEPS = [
     Step("page", step_page, "core"),
     Step("login", step_login, "core"),
-    Step("walk by touch", step_touch_walk, "walking"),
-    Step("walk by keyboard", step_keyboard_walk, "walking keys"),
+    Step("walk by touch", step_touch_walk, "walking short"),
+    Step("walk by keyboard", step_keyboard_walk, "walking keys short"),
     Step("keys release", step_keys_release, "walking keys slow"),
-    Step("windows", step_windows, "windows"),
+    Step("windows", step_windows, "windows short"),
     Step("sit", step_sit, "walking"),
     Step("title bars", step_title_bars, "windows items storage", wants=("shopkeeper", "storage_chest")),
     Step("particles", step_effect, "effects"),
@@ -26950,7 +27002,7 @@ STEPS = [
     Step("ambient life", step_ambient_life, "map night effects windows"),
     Step("ambient life cost", step_ambient_life_cost, "map slow"),
     Step("fighting between players", step_player_fight, "attacking"),
-    Step("map change", step_map_change, "map", wants=("portal", "portal_back")),
+    Step("map change", step_map_change, "map short", wants=("portal", "portal_back")),
     Step("map loading", step_map_loading, "map"),
     Step("portal prefetch", step_portal_prefetch, "map", wants=("portal",)),
     Step("kept layers", step_kept_layers, "map"),
@@ -26964,8 +27016,8 @@ STEPS = [
     Step("theme on canvas", step_theme_canvas, "theme beings"),
     Step("theme pictures", step_theme_pictures, "theme windows"),
     Step("action ring", step_action_ring, "hud beings items windows"),
-    Step("thumb button", step_thumb_button, "hud beings items"),
-    Step("action fan", step_action_fan, "hud beings"),
+    Step("thumb button", step_thumb_button, "hud beings items short"),
+    Step("action fan", step_action_fan, "hud beings short"),
     Step("clean HUD", step_clean_hud, "hud windows"),
     Step("screen edges", step_screen_edges, "hud windows"),
     Step("pointer mode", step_pointer_mode, "hud mouse keys"),
@@ -26993,14 +27045,14 @@ STEPS = [
     Step("view range from the game file", step_game_view_range, "map slow"),
     Step("camera shake", step_camera_shake, "map effects"),
     Step("death", step_death, "windows chat party items connection"),
-    Step("hud bars", step_hud_bars, "windows party connection"),
+    Step("hud bars", step_hud_bars, "windows party connection short"),
     Step("windows over cards", step_windows_over_cards, "windows party trade"),
     Step("screen changes", step_screen_changes, "windows theme"),
     # The second player's tab draws its frames too, which makes every step played while it is open slower (a third
     # slower on a Raspberry Pi): the steps it takes part in come together, and it closes after the last of them.
     Step("second player", step_second_player, "players", wants=("second_user",)),
-    Step("players meet", step_players_meet, "players", needs=SECOND),
-    Step("chat", step_chat, "chat", needs=SECOND),
+    Step("players meet", step_players_meet, "players short", needs=SECOND),
+    Step("chat", step_chat, "chat short", needs=SECOND),
     Step("whisper", step_whisper, "chat", needs=SECOND),
     Step("chat tabs", step_chat_tabs, "chat", needs=SECOND, wants=("second_user",)),
     Step("who is online", step_who, "chat", needs=SECOND),
@@ -27013,7 +27065,7 @@ STEPS = [
     Step("item links", step_item_links, "chat items dialog", needs=SECOND),
     Step("turning", step_turning, "walking keys players", needs=SECOND),
     Step("pvp channel", step_pvp_channel, "attacking players", needs=SECOND),
-    Step("trade", step_trade, "trade", needs=SECOND),
+    Step("trade", step_trade, "trade short", needs=SECOND),
     Step("trade unasked answer", step_trade_unasked_answer, "trade", needs=SECOND),
     Step("trade request swap", step_trade_request_swap, "trade", needs=SECOND),
     Step("trade broken off", step_trade_broken_off, "trade", needs=SECOND),
@@ -27036,7 +27088,7 @@ STEPS = [
     Step("character previews", step_character_previews, "characters equipment", option="outfitter"),
     Step("new account password", step_new_password, "account"),
     Step("desktop keys", step_desktop_keys, "keys windows"),
-    Step("npc dialog", step_npc, "dialog", option="npc"),
+    Step("npc dialog", step_npc, "dialog short", option="npc"),
     Step("keys talk", step_keys_talk, "dialog keys", option="npc"),
     Step("text codes", step_text_codes, "dialog theme", option="painter"),
     Step("companion pages", step_companion_pages, "dialog windows", option="companion_npc"),
@@ -27046,7 +27098,7 @@ STEPS = [
     Step("prompts and dialog shop", step_prompt, "dialog items", option="prompt_npc"),
     Step("dialog keys", step_dialog_keys, "dialog keys", option="prompt_npc"),
     Step("shop", step_shop, "items", option="shopkeeper"),
-    Step("shop rows", step_shop_rows, "items", option="shopkeeper"),
+    Step("shop rows", step_shop_rows, "items short", option="shopkeeper"),
     Step("shop answer", step_shop_answer, "items sound", option="shopkeeper"),
     Step("shop answer looks", step_shop_answer_looks, "items", option="shopkeeper"),
     Step("shop most", step_shop_most, "items", option="shopkeeper"),
@@ -27066,7 +27118,7 @@ STEPS = [
     Step("skill failures", step_skill_failures, "skills notices"),
     Step("skill damage", step_skill_damage, "skills attacking effects"),
     Step("keys fight", step_keys_fight, "attacking keys", option="summoner"),
-    Step("fight", step_fight, "attacking", option="fight", wants=("summoner",)),
+    Step("fight", step_fight, "attacking short", option="fight", wants=("summoner",)),
     Step("keep fighting", step_keep_fighting, "attacking windows"),
     Step("keep fighting for real", step_keep_fighting_real, "attacking", wants=("summoner",)),
     Step("combat items", step_combat_items, "hud attacking items", wants=("shopkeeper", "summoner")),
@@ -27074,7 +27126,7 @@ STEPS = [
     Step("sound unlock", step_sound_unlock, "sound"),
     Step("sound", step_sound, "sound", wants=("summoner",)),
     Step("sound fallback", step_sound_fallback, "sound"),
-    Step("settings", step_settings, "windows sound"),
+    Step("settings", step_settings, "windows sound short"),
     Step("license notice", step_license, "windows"),
     Step("install card", step_install_card, "account windows"),
     Step("connection lost", step_connection_lost, "connection slow", wants=("shopkeeper",)),
@@ -27092,6 +27144,63 @@ STEPS = [
 ]
 
 
+# The jobs a full run is split into, to play side by side, each on a world and a browser of its own (--job): every
+# step but the core ones is in one job, with whatever it needs. Put together so that each says something of its own
+# when it fails, and so that they take about as long as each other: a new step goes where it belongs, and a job that
+# grows much longer than the rest gives something away.
+JOBS = {
+    "walking": (        # walking, the camera, the zoom, the keys
+        "walk by touch", "walk by keyboard", "keys release", "windows", "sit", "title bars", "stall",
+        "server's path", "no way", "collision tiles", "smooth camera", "pinch", "zoom keys", "zoom setting",
+        "view range from the game file", "camera shake", "screen changes", "where", "chat recall",
+        "desktop keys",
+    ),
+    "map": (        # maps, their effects, the night and the weather
+        "animated tiles", "wide tiles", "map effects", "layer masks", "large minimap", "enlarged minimap",
+        "covered beings", "viewed map", "map memory", "ambient layers", "night", "map lights", "weather",
+        "night and weather in the address", "night cost", "ambient life", "ambient life cost", "map change",
+        "map loading", "portal prefetch", "kept layers", "kept map races",
+    ),
+    "hud": (        # the HUD, beings, notices, effects, the theme
+        "particles", "server notices", "announcement place", "pick-up refusals", "silent refusals",
+        "status effects", "leaving mid-effect", "damage text", "projectiles", "monster attacks",
+        "monster distance attacks", "monster HP bar", "catalog includes", "administrator name", "name overlap",
+        "hover card", "neutral look", "fonts", "theme on canvas", "theme pictures", "action ring",
+        "thumb button", "action fan", "clean HUD", "screen edges", "pointer mode", "left click", "right click",
+        "key badges", "HUD tips", "right click refused", "Mac Ctrl click", "ring in a corner",
+        "ring while walking", "ring and zoom", "ring at the slide edge", "replacements", "genders in view",
+        "own updates", "layered npc",
+    ),
+    "players": (        # everything the second player takes part in
+        "second player", "players meet", "chat", "whisper", "chat tabs", "who is online", "chat commands",
+        "name completion", "ignore", "emotes", "item links", "turning", "pvp channel", "trade",
+        "trade unasked answer", "trade request swap", "trade broken off", "trade pacing", "trade confirming",
+        "trade at death", "storage and a trade request", "pick-up seen", "party", "dead player",
+        "equipment glows", "light items", "gender", "spell on a player",
+    ),
+    "fighting": (        # fights, skills, the death, the combat items, sound
+        "fighting between players", "death", "skills window", "spells", "skill failures", "skill damage",
+        "keys fight", "fight", "keep fighting", "keep fighting for real", "combat items",
+        "combat items placement", "sound unlock", "sound", "sound fallback",
+    ),
+    "items": (        # shops, the bag, the shortcut bar, the storage
+        "shop", "shop rows", "shop answer", "shop answer looks", "shop most", "item facts", "shortcut bar",
+        "twelve shortcuts", "place choice", "touch dragging", "undroppable items", "storage", "storage fed",
+    ),
+    "windows": (        # equipment, dialogs, parties fed, the other windows
+        "lively floor items", "hud bars", "windows over cards", "party answers", "party members",
+        "party on the minimap", "character previews", "npc dialog", "keys talk", "text codes",
+        "companion pages", "text codes elsewhere", "npc names", "prompts and dialog shop", "dialog keys",
+        "equipment window", "equipment differences", "outfits", "settings", "license notice", "install card",
+    ),
+    "accounts": (        # accounts, connections, news, servers, the version
+        "character creation", "several characters", "new account password", "connection lost",
+        "cancelled login", "held connections", "news", "one server", "server list", "game worlds",
+        "password change", "data version", "new version",
+    ),
+}
+
+
 def as_option(name):
     return "--" + name.replace("_", "-")
 
@@ -27107,6 +27216,9 @@ def check_steps():
         assert all(need in names[:at] for need in step.needs), step.name
         assert not (apart and SECOND[0] in step.needs), step.name
         apart = apart or step.apart
+    placed = [name for steps in JOBS.values() for name in steps]
+    assert sorted(placed) == sorted(set(names) - set(ALWAYS)), "in no job, or in two: %s" % sorted(
+        {name for name in placed if placed.count(name) > 1} | (set(names) - set(ALWAYS)) ^ set(placed))
 
 
 class Refused(Exception):
@@ -27335,6 +27447,8 @@ def main():
                         "takes one every 5 s from an address (default %(default)s); 0 where the login server does "
                         "not pace the test's address (inside its lan_subnet, as in the test world)")
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--failures", type=Path, metavar="DIR", help="a picture of the screen for each step that fails, "
+                        "without those --screenshots takes along the way")
     parser.add_argument("--client-folder", type=Path,
                         help="the client folder the page at --url is served from, whose js/main.js the new version "
                         "step gives a new time of change; without it that step says SKIP")
@@ -27343,6 +27457,9 @@ def main():
     parser.add_argument("--group", action="append", default=[], metavar="NAME",
                         help="run the steps of this group, the steps they need and those of the group core; may "
                         "be repeated, and added to --only")
+    parser.add_argument("--job", action="append", default=[], metavar="NAME", choices=list(JOBS),
+                        help="run the steps of this job, as --group; the jobs together are the full run")
+    parser.add_argument("--jobs", action="store_true", help="print the jobs, each as NAME: step|step|..., and end")
     parser.add_argument("--skip", action="append", default=[], metavar="STEP",
                         help="leave this step out; may be repeated")
     parser.add_argument("--quick", action="store_true",
@@ -27359,6 +27476,12 @@ def main():
         TEACHER_TEXTS["tabs"].update(texts.pop("tabs", {}))
         TEACHER_TEXTS.update(texts)
     check_steps()
+    if args.jobs:
+        print("\n".join("%s: %s" % (name, "|".join(steps)) for name, steps in JOBS.items()))
+        return 0
+    if args.job:                 # what this run's options leave out of a job is left out, as in a full run
+        here = {step.name for step in STEPS if not step.option or getattr(args, step.option)}
+        args.only += [name for job in args.job for name in JOBS[job] if name in here]
     if args.list:
         print("\n".join(list_steps(args, given=bool(args.url))))
         return 0
@@ -27406,6 +27529,40 @@ def main():
         del held
 
 
+def start_afresh(args, session):
+    """After a step that failed: the page loaded again, with nothing kept in the browser, and the session back in the
+    game, so that what the step left (a window, a line half typed, fake beings, a setting, a simulated screen, a
+    JavaScript error) fails no other. The second player's too; one that cannot come back leaves the run, and the
+    steps that need it say so. What the server keeps (the place, the bag) stays as the step left it."""
+    for player, user, password in ((session, args.user, "SMOKE_PASSWORD"),
+                                   (args.second_session, args.second_user, "SMOKE_SECOND_PASSWORD")):
+        if not player:
+            continue
+        try:
+            for method, params in (("Emulation.setEmulatedMedia", {"features": []}),
+                                   ("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}),
+                                   ("Emulation.setDeviceMetricsOverride", PHONE),
+                                   ("Network.enable", {}),
+                                   ("Network.setCacheDisabled", {"cacheDisabled": False}),
+                                   ("Network.emulateNetworkConditions", {"offline": False, "latency": 0, "downloadThroughput": -1,
+                                                                         "uploadThroughput": -1})):
+                player.cdp.call(method, **params)
+            if player is session:            # the two tabs share it
+                player.js("localStorage.clear(), sessionStorage.clear(), true")
+            player.js("window.smokeBeforeReload = true")
+            player.cdp.call("Page.reload")
+            player.until("the page again", lambda: page_loaded_anew(player), 15)
+            login_slot(player)
+            log_in(player, user, os.environ[password])
+            in_view(player)
+        except (Exception, SystemExit) as error:
+            say("NOTE  after the failure %s did not come back to the game: %s" % (
+                "the session" if player is session else "the second player", error))
+            if player is not session:
+                player.close()
+                args.second = args.second_session = None
+
+
 def run(args, steps, notes, last_shared):
     """Plays the steps chosen, says how each went and the result; returns the exit status."""
     for note in notes:
@@ -27448,29 +27605,27 @@ def run(args, steps, notes, last_shared):
             except Skip as reason:
                 skipped += 1
                 say("SKIP  %-24s %s  %s" % (name, took(), reason))
-            except (Failure, SystemExit, KeyError, TypeError, OSError) as error:
+            except (Exception, SystemExit) as error:
                 failed += 1
-                if isinstance(error, (KeyError, TypeError, OSError)):
+                if not isinstance(error, (Failure, SystemExit)):
                     # A mistake of the test itself, or an answer it did not get or expect: say where.
                     import traceback
                     here = [f for f in traceback.extract_tb(error.__traceback__) if f.filename == __file__]
                     error = "%s (%s)" % (error, " > ".join("%s:%d" % (f.name, f.lineno) for f in here[-4:]))
                 say("FAIL  %-24s %s  %s" % (name, took(), error))
-                if args.screenshots:
-                    args.screenshots.mkdir(parents=True, exist_ok=True)
+                shots = args.screenshots or args.failures
+                if shots:
                     file = "fail-%s" % name.replace(" ", "-")
-                    session.screenshot(args.screenshots / (file + ".png"))
-                    if args.second_session:
-                        args.second_session.screenshot(args.screenshots / (file + "-second.png"))
+                    try:
+                        session.screenshot(shots / (file + ".png"))
+                        if args.second_session:
+                            args.second_session.screenshot(shots / (file + "-second.png"))
+                    except (Failure, SystemExit, OSError) as trouble:
+                        say("NOTE  no picture of the failure: %s" % trouble)
                 if name in ("page", "login"):
                     break            # nothing else can run without a session in the game
-                for player in (session, args.second):    # a chat or a trade left open would hide the other controls
-                    try:
-                        if player:
-                            close_chat(player)
-                            leave_trade(player)
-                    except (Failure, SystemExit, KeyError, TypeError):
-                        pass
+                if step is not steps[-1]:
+                    start_afresh(args, session)
             if name == last_shared and args.second_session:
                 args.second_session.close()      # the rest is for one player
                 args.second = args.second_session = None

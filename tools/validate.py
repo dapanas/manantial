@@ -29,7 +29,7 @@
      player's address, no cookie or credential), what never is (a path that climbs out of the companion prefix,
      other methods, a body too large), what is handed back (no cookie, always sandboxed) and its bounds; and the
      companion prefixes of the test world's game file and of each --game FILE;
-  9. the jobs test-world/ci.sh splits the smoke test into (to run side by side)
+  9. the jobs the smoke test is split into (JOBS in tools/smoke_test.py, to run side by side)
      name only groups that exist and leave no step out.
 
 Whatever the machine lacks is warned about and skipped: Node for step 1, the server's protocol.py for step 2.
@@ -56,7 +56,7 @@ PROTOCOL = Path(os.environ.get("TMWA_PROTOCOL_PY", "tmwa/tools/protocol.py"))
 
 
 def validate_ci_jobs():
-    """Every step of the smoke test is in a job of test-world/ci.sh, whose groups all exist."""
+    """Every step of the smoke test is in one of its jobs, and test-world/ci.sh tells them."""
     script = CLIENT / "test-world" / "ci.sh"
     if not script.exists() or not shutil.which("bash"):
         print("validate: WARNING: test-world/ci.sh or bash is missing; its jobs were not checked")
