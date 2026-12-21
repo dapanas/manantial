@@ -21786,14 +21786,16 @@ def check_license(session, opener, where, screenshot=None):
     return shown
 
 
-# For step_license: the game file arrives 4 s late, and the first request for CREDITS.md fails as on a bad
+# For step_license: the game file arrives late, when the test lets it (smokeGameFile(), or after 30 s), and the first request for CREDITS.md fails as on a bad
 # network; everything else goes through.
 SLOW_GAME_FILE = """(() => {
   const real = window.fetch;
   let creditsFailed = false;
   window.fetch = function (input, init) {
     const url = String((input && input.url) || input);
-    if (/(^|\\/)game\\.json$/.test(url)) return new Promise((r) => setTimeout(r, 4000)).then(() => real.call(this, input, init));
+    if (/(^|\\/)game\\.json$/.test(url)) {
+      return new Promise((r) => { window.smokeGameFile = r; setTimeout(r, 30000); }).then(() => real.call(this, input, init));
+    }
     if (/(^|\\/)CREDITS\\.md$/.test(url) && !creditsFailed) {
       creditsFailed = true;
       return Promise.reject(new TypeError('failed by the smoke test'));
@@ -21813,6 +21815,11 @@ def check_license_early(args):
         if not other.js("document.body.classList.contains('loading')"):
             raise Failure("the game file was not late: the test could not open the notice before it")
         other.js("document.getElementById('login-license').click()")
+        other.until("the game file asked for", lambda: other.js("typeof window.smokeGameFile === 'function'"), 10)
+        other.frames(3)
+        if other.read("license()")["ready"] or not other.js("document.body.classList.contains('loading')"):
+            raise Failure("the license notice opened early is filled before the game file came: %r" % other.read("license()"))
+        other.js("window.smokeGameFile()")
         # Read each time: the words are in the game's language once its file has arrived.
         words = lambda: other.read("text('license.unavailable', {detail: '@@'})").split("@@")[0].strip()
         shown = other.until("the license notice opened early to be filled", lambda: (lambda shown: shown if (
@@ -21944,7 +21951,8 @@ def install_tab(args, script=None, user_agent=PHONE_USER_AGENT, platform="iPhone
     url = args.url + ("&" if "?" in args.url else "?") + "lang=" + lang
     tab = Session(args.cdp_port, url, script, user_agent=user_agent, platform=platform, touch=touch)
     try:
-        step_page(tab, args)
+        tab.until("the page and its test API", lambda: tab.js("typeof window.webClient === 'object'"), 15)
+        tab.until("the game file to be read", lambda: tab.js("!document.body.classList.contains('loading')"), 15)
         install_card(tab)
     except BaseException:
         tab.close()
@@ -22132,7 +22140,7 @@ def step_install_card(session, args):
     for script, how in ((STANDALONE, "the display mode"), (IOS_STANDALONE, "navigator.standalone")):
         tab = install_tab(args, script)
         try:
-            tab.wait(1)
+            tab.wait(0.3)
             shown = install_card(tab)
             if shown["shown"] or not shown["installed"]:
                 raise Failure("opened as the installed app (%s) the install card is %r" % (how, shown))
@@ -22156,7 +22164,7 @@ def step_install_card(session, args):
                                          (ANDROID_CHROME_USER_AGENT, "Linux armv8l", True, "Chrome without an offer")):
         tab = install_tab(args, FAKE_INSTALL_PROMPT, user_agent=agent, platform=platform, touch=touch)
         try:
-            tab.wait(1.5)
+            tab.wait(0.3)       # the card is drawn with the page, and again only when the browser offers its prompt
             if install_card(tab)["shown"]:
                 raise Failure("on %s, with no way to install, the install card shows: %r" % (what, install_card(tab)))
         finally:
@@ -22208,11 +22216,13 @@ def step_install_card(session, args):
         tab.until("the install prompt out", lambda: install_card(tab)["asking"], 3)
         tab.js("window.smokeBeforeReload = true; sessionStorage.setItem('smokeVersion', %s)" % json.dumps(NEVER_SERVED))
         tab.read("setVersionCheckEvery(300)")
-        tab.wait(2.5)
+        # A page that reloads loses the mark, and the wait fails; the reload would come with the check that finds it.
+        tab.until("a version check to find the other version, the page still there", lambda: tab.js(
+            "window.smokeBeforeReload === true && typeof window.webClient === 'object'")
+            and tab.read("version()")["served"] == NEVER_SERVED, 10)
+        tab.wait(0.8)
         if not tab.js("window.smokeBeforeReload === true"):
             raise Failure("the page reloaded by itself for a new version while the browser's install prompt was out")
-        if tab.read("version()")["served"] != NEVER_SERVED:
-            raise Failure("no version check found the other version: %r" % tab.read("version()"))
         tab.js("sessionStorage.removeItem('smokeVersion')")
     finally:
         tab.close()
