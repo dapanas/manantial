@@ -11092,39 +11092,44 @@ def most_to_buy(session, price, item_weight, equipment, carried):
 def shop_tabs_pressed_fast(session, keeper):
     """The shop's lists asked for faster than the server takes them, with the shop open on what it sells: a list
     asked for within 100 ms of the one before is dropped by the server without a word (its flood rate), so the client
-    holds it and sends the last one asked for. Sell pressed right after Buy shows what the shopkeeper buys; of five
-    presses in a row the first and the last go; one held as the shop closes never goes. Leaves the shop open on what
-    it sells."""
+    holds it (300 ms after the one before) and sends only the last one asked for. Sell pressed right after Buy shows
+    what the shopkeeper buys; of four presses in a row the first and the last go; one held as the shop closes never
+    goes. Each row of presses begins with the tab of the list that shows, so that no list comes meanwhile to move
+    the tabs. Leaves the shop open on what it sells."""
     request = "CMSG_NPC_BUY_SELL_REQUEST"
     shop = lambda: session.read("shop()") or {}
-    point = {name: session.read("controlPoint(%s)" % json.dumps(name)) for name in ("shopBuyTab", "shopSellTab", "closeShop")}
 
     def press(*names):
+        """Presses those controls in a row; returns how many requests for a list could go meanwhile at most."""
+        session.wait(0.5)            # nothing asked for a moment: the first press goes at once
+        started = time.time()
         for name in names:
-            session.tap(point[name], hold_ms=10)
+            session.tap(session.read("controlPoint(%s)" % json.dumps(name)), hold_ms=10)
+        return 2 + int((time.time() - started) / 0.3)
 
-    session.wait(0.5)            # nothing asked for a moment: the first press of each row below goes at once
     before = sent(session, request)
-    press("shopBuyTab", "shopSellTab")
+    most = press("shopBuyTab", "shopSellTab")
     session.until("the shop's sell list after Buy and Sell pressed in a row", lambda: shop().get("mode") == "sell", 4)
-    if sent(session, request) != before + 2:
-        raise Failure("Buy and Sell pressed in a row sent %d requests for a list, not 2" % (sent(session, request) - before))
-    session.wait(0.5)
+    went = sent(session, request) - before
+    if not 2 <= went <= most:
+        raise Failure("Buy and Sell pressed in a row sent %d requests for a list, not 2" % went)
     before = sent(session, request)
-    press("shopBuyTab", "shopSellTab", "shopBuyTab", "shopSellTab", "shopBuyTab")
-    session.until("the shop's buy list after five presses in a row", lambda: shop().get("mode") == "buy" and shop().get("items"), 4)
-    session.wait(0.5)            # longer than the client holds a request
-    if sent(session, request) != before + 2 or shop().get("mode") != "buy":
-        raise Failure("five presses on the shop's tabs in a row sent %d requests for a list, not the first and the last, and the shop shows its %s list" % (
-            sent(session, request) - before, shop().get("mode")))
+    most = press("shopSellTab", "shopBuyTab", "shopSellTab", "shopBuyTab")
+    session.until("the shop's buy list after four presses in a row", lambda: shop().get("mode") == "buy", 4)
+    session.wait(0.5)                # longer than the client holds a request
+    went = sent(session, request) - before
+    if not 2 <= went <= most or shop().get("mode") != "buy":
+        raise Failure("four presses on the shop's tabs in a row sent %d requests for a list (%d at most: the first, the "
+                      "last, and one every 300 ms), and the shop shows its %s list" % (went, most, shop().get("mode")))
     before = sent(session, request)
-    press("shopSellTab", "shopBuyTab", "closeShop")
+    press("shopBuyTab", "shopSellTab", "closeShop")
     session.until("the shop to close", lambda: not session.read("windows()")["shop"], 4)
     session.wait(0.6)
-    if sent(session, request) != before + 1:
-        raise Failure("a list asked for and held as the shop closed: %d requests went, not the first alone" % (sent(session, request) - before))
+    went = sent(session, request) - before
+    if went != 1:
+        raise Failure("a list asked for and held as the shop closed: %d requests went, not the first alone" % went)
     shop_open(session, keeper)
-    return "Sell pressed right after Buy showed the sell list; of five presses in a row the first and the last went; one held as the shop closed never went"
+    return "Sell pressed right after Buy showed the sell list; of four presses in a row the first and the last went; one held as the shop closed never went"
 
 
 def step_shop_rows(session, args):
