@@ -177,7 +177,8 @@ every 2 s, sit or stand and an emote every
 second, @pvp every 5 s, a click on an NPC every 500 ms, a chat line every 300 ms, and its ban for many chat lines
 in a row), the proof that something does not happen (nothing walks, opens or is sent for a while), a time the
 client itself takes (a notice read before it is tapped, the 6 s between two logins, the 10 s for a lost answer)
-and the measures of what a frame costs.
+and the measures of what a frame costs: those that are judged, each read once after the 60 frames the client's
+own measure is the mean of (measured_frames). A cost only printed is not measured.
 
 Exit status: 0 if every step passed, 1 if one failed, 2 if the run did not start (wrong options, steps that
 cannot be chosen so, another run in the way), 130 if it was interrupted. Standard library only (plus cdp.py next
@@ -4028,8 +4029,8 @@ def step_pinch(session, args):
     zooms; lifted, the zoom glides to the nearest step within the limits. No finger of a pinch walks, taps or
     opens anything, also when one lands well before the other or is lifted well after it; over a window a pinch
     does nothing; the page itself never zooms; names and the HUD keep their size; a tap finds its tile at any
-    zoom. Where the device asks for reduced motion the zoom jumps. The cost of a frame at the least, automatic and
-    most zoom, and at a zoom of 1 on a server whose view range allowed it (simulated)."""
+    zoom. Where the device asks for reduced motion the zoom jumps. On a server whose view range allowed it
+    (simulated) a pinch goes out to a zoom of 1."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
@@ -4227,7 +4228,6 @@ def step_pinch(session, args):
                       % (middle["shown"], most, name))
     else:
         result.append("past the most it stopped at %.2f and ended at %d; the HUD kept its size" % (middle["shown"], most))
-    cost_most = frame_cost(session)[0]
 
     # A tap at the most zoom finds its tile.
     target = free_ground_near(session, session.read("player()"), (2, 3))
@@ -4251,9 +4251,7 @@ def step_pinch(session, args):
     if zoom_at_rest(session)["shown"] != least:
         raise Failure("a pinch far past the least ended at %r" % zoom_of(session)["shown"])
     nothing_done(session, before, at, "a pinch past the least")
-    cost_least = frame_cost(session)[0]
     set_zoom_step(session, 0)
-    cost_automatic = frame_cost(session)[0]
 
     # A server whose view range allowed it (simulated): out to a zoom of 1.
     session.js("window.webClient.setViewRange(40)")
@@ -4264,15 +4262,13 @@ def step_pinch(session, args):
         pinch(session, centre, 300, 30)
         if zoom_at_rest(session)["shown"] != wide:
             raise Failure("with a view range of 40 tiles a pinch far in ended at %r, not %r" % (zoom_of(session)["shown"], wide))
-        cost_wide = frame_cost(session)[0]
     finally:
         session.js("window.webClient.setViewRange(null)")
     rest, kept = zoom_at_rest(session), settings(session).get("zoomStep")
     if rest["shown"] != max(least, automatic + kept):
         raise Failure("back to the server's view range, a zoom step of %r shows %r" % (kept, rest["shown"]))
     nothing_done(session, before, at, "the pinches in")
-    result.append("frame %.1f ms at the least zoom (%d), %.1f at the automatic, %.1f at the most; %.1f at a zoom of %d "
-                  "with a view range of 40 (simulated)" % (cost_least, least, cost_automatic, cost_most, cost_wide, wide))
+    result.append("past the least it ended at %d, and at %d with a view range of 40 (simulated)" % (least, wide))
     set_zoom_step(session, 0)
 
     # Over a window: nothing happens to the map, the page does not zoom, and no setting changes. The first finger
@@ -4425,8 +4421,7 @@ def step_zoom_keys(session, args):
     - a step out, each gliding, within the limits; not while typing; Ctrl and + stays the browser's. Ctrl and the
     wheel: a mouse's notch a step, a trackpad's pinch (small turns) following it and settling on the nearest
     step; the page never zooms by it, over the map or over a window, and over a window the map does not either.
-    Safari's gesture events (a trackpad's pinch there), fed. The cost of a frame at the least and the automatic
-    zoom."""
+    Safari's gesture events (a trackpad's pinch there), fed."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
@@ -4473,7 +4468,6 @@ def step_zoom_keys(session, args):
         if not cancels(session, "+", "Equal", shiftKey=True):
             raise Failure("the client leaves + to the browser")
         result.append("the number pad's + and - a step each; Ctrl and + left to the browser")
-        cost_least = frame_cost(session)[0]
 
         # Not while typing.
         set_zoom_step(session, 0)
@@ -4487,7 +4481,6 @@ def step_zoom_keys(session, args):
         press(session, "Escape")
         close_chat(session)
         result.append("+ typed in the chat zoomed nothing")
-        cost_automatic = frame_cost(session)[0]
 
         # Ctrl and the wheel, over the map.
         session.js("window.smokeWheels = []; addEventListener('wheel', (e) => smokeWheels.push("
@@ -4607,7 +4600,6 @@ def step_zoom_keys(session, args):
         keys = session.read("keys()")
         if not any("+" in row["keys"] for row in keys):
             raise Failure("the keys window does not list the zoom keys: %r" % keys)
-        result.append("frame %.1f ms at the least zoom (%d), %.1f at the automatic (%d)" % (cost_least, least, cost_automatic, automatic))
     finally:
         set_zoom_step(session, 0)
         session.desktop(False)
@@ -4818,7 +4810,8 @@ def step_game_view_range(session, args):
                 session.js("window.webClient.resetMapDrawing()")
                 size = session.read("mapDrawing()")
                 rows_down = max(1, int(view["height"] / least / 32))
-                frames, seconds = sweep_map(session, LARGE_MAP, list(range(rows_down // 2, size["height"], rows_down)) + [size["height"] - 1])
+                frames, seconds = sweep_map(session, LARGE_MAP, list(range(rows_down // 2, size["height"], rows_down)) + [size["height"] - 1],
+                                            step=LARGE_SWEEP_STEP)
                 d = session.read("mapDrawing()")
                 d["chunksPainted"] -= size["chunksPainted"]
                 d["chunksFreed"] -= size["chunksFreed"]
@@ -15483,7 +15476,9 @@ def screen_region(session, x, y, size=80):
 def step_animated_tiles(session, args):
     """Animated tiles change frame on their own clock, as the Mana client's Map::update, while the map stays
     drawn in kept chunks that paint again only what animates. On a base map with much water: the water left of
-    the player changes over 2 s, and what a frame costs."""
+    the player changes over 2 s. A tile wider than 32 px in the last column of a chunk shows whole: the next chunk
+    paints the part that reaches into it, as it paints the tops of tall tiles of the rows below. On a base map with
+    such a tile, the kept chunks around it match the tiles painted one by one."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
@@ -15492,15 +15487,8 @@ def step_animated_tiles(session, args):
     try:
         if view_map(session, WATER_MAP, WATER_AT) != WATER_MAP:
             raise Failure("the client did not draw %s" % WATER_MAP)
-        session.wait(1.0)
-        costs = sorted(frame_cost(session, 1.2)[0] for _ in range(3))
-        result.append("a frame on %s took %.2f ms (median of %s)" % (WATER_MAP, costs[1], ", ".join("%.2f" % c for c in costs)))
-        try:
-            drawing = session.read("mapDrawing()")
-        except Failure as error:
-            raise Failure("%s: %s" % ("; ".join(result), error))
-        if not drawing or not drawing.get("animatedTiles"):
-            raise Failure("%s: the client knows no animated tile (%s)" % ("; ".join(result), drawing))
+        drawing = session.until("the animated tiles of %s" % WATER_MAP, lambda: (lambda d: d if d and d.get(
+            "animatedTiles") and d["chunks"] else None)(session.read("mapDrawing()")), 5)
         point = session.read("tilePoint(%d, %d)" % (WATER_AT[0] - 3, WATER_AT[1]))
         seen = set()
         for _ in range(8):
@@ -15518,6 +15506,16 @@ def step_animated_tiles(session, args):
             raise Failure("%s: after animating, the kept chunks differ from the tiles painted one by one in %r "
                           "pixels" % ("; ".join(result), wrong))
         result.append("the chunks match the tiles painted one by one")
+        x, y = WIDE_TILE
+        if view_map(session, WIDE_MAP, (x + 1, y)) != WIDE_MAP:
+            raise Failure("the client did not draw %s" % WIDE_MAP)
+        session.until("%s drawn" % WIDE_MAP, lambda: session.read("mapDrawing()")["chunks"] > 0, 5)
+        session.frames(3)
+        wrong = session.read("chunkMismatch(%d, %d, %d, %d)" % (x - 8, y - 8, x + 8, y + 8))
+        if wrong["lower"] or wrong["upper"]:
+            raise Failure("around the wide tile (%d, %d) of %s the kept chunks differ from the tiles painted one by "
+                          "one in %r pixels" % (x, y, WIDE_MAP, wrong))
+        result.append("on %s the chunks around the wide tile (%d, %d) match the tiles" % (WIDE_MAP, x, y))
     finally:
         view_map(session, None)
     if session.read("state()")["map"] != played:
@@ -15530,32 +15528,6 @@ def step_animated_tiles(session, args):
 WIDE_MAP, WIDE_TILE = "099-7", (95, 32)    # a base map with a 64 px wide tile in the last column of a chunk
 
 
-def step_wide_tiles(session, args):
-    """A tile wider than 32 px in the last column of a chunk shows whole: the next chunk paints the part that
-    reaches into it, as it paints the tops of tall tiles of the rows below. On a base map with such a tile, the
-    kept chunks around it match the tiles painted one by one."""
-    clear_windows(session)
-    close_chat(session)
-    session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
-    played = session.read("state()")["map"]
-    x, y = WIDE_TILE
-    try:
-        if view_map(session, WIDE_MAP, (x + 1, y)) != WIDE_MAP:
-            raise Failure("the client did not draw %s" % WIDE_MAP)
-        session.wait(0.5)
-        wrong = session.read("chunkMismatch(%d, %d, %d, %d)" % (x - 8, y - 8, x + 8, y + 8))
-        if wrong["lower"] or wrong["upper"]:
-            raise Failure("around the wide tile (%d, %d) of %s the kept chunks differ from the tiles painted one by "
-                          "one in %r pixels" % (x, y, WIDE_MAP, wrong))
-    finally:
-        view_map(session, None)
-    if session.read("state()")["map"] != played:
-        raise Failure("the map played (%s) did not come back" % played)
-    if session.read("errors()"):
-        raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
-    return "on %s the chunks around the wide tile (%d, %d) match the tiles painted one by one" % (WIDE_MAP, x, y)
-
-
 EFFECTS_MAP, EFFECTS_AT = "009-4", (103, 24)   # a base map with many fires, two beside a portal, and that spot
 
 
@@ -15563,7 +15535,7 @@ def step_map_effects(session, args):
     """A map's effect objects play at their place and every portal shows the portal marker, as the Mana
     client's Map::initializeParticleEffects (the object's size is the marker's area); those far off screen spawn
     nothing, under the cap of 500 live particles; on a map change they go at once. On a base map with many
-    fires, beside a portal; then what a frame costs there."""
+    fires, beside a portal."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
@@ -15600,9 +15572,7 @@ def step_map_effects(session, args):
         total = session.read("state()")["particles"]
         if total > 500:
             raise Failure("%d particles alive, past the cap of 500" % total)
-        costs = sorted(frame_cost(session, 1.2) for _ in range(3))
-        result.append("%d far ones idle; %d particles alive; a frame took %.2f ms (particles %.2f; median of 3)" % (
-            len([e for e in now if far(e)]), total, costs[1][0], costs[1][1]))
+        result.append("%d far ones idle; %d particles alive" % (len([e for e in now if far(e)]), total))
     finally:
         view_map(session, None)
     if session.read("state()")["map"] != played:
@@ -15867,10 +15837,9 @@ def step_covered_beings(session, args):
             feed(session, "SMSG_MAP_MASK", {"mask": 1, "unused": 0})
         session.until("mask 1 again", lambda: session.read("mapDrawing()")["mask"] == 1, 3)
         result.append("a roof hidden by a mask covers nothing")
-        alone = sorted(session.read("state()")["coveredMs"] for _ in range(3) if session.wait(1.2) is None)[1]
 
         def cost_with(beings):
-            """Puts those players of the crowd under the roof too; the median of three of what a frame then costs."""
+            """Puts those players of the crowd under the roof too; what a frame then costs (the mean of 60 frames)."""
             for being in beings:
                 x, y = COVER_ROOF[(being - crowd[0]) % len(COVER_ROOF)]
                 feed(session, "SMSG_PLAYER_UPDATE_1", {
@@ -15878,8 +15847,9 @@ def step_covered_beings(session, args):
                     "hair style": 1 + being % 3, "hair color": 1 + being % 5, "gm bits": 0})
             covered = lambda: [b for b in session.read("beings()") if b["id"] in crowd and b.get("covered") and b["sprites"] >= 2]
             session.until("the crowd under the roof to be covered", lambda: len(covered()) >= len(beings), 8)
-            return sorted((c["coveredMs"], c["frameMs"], c.get("coveredRows"), len(covered()) + 1) for c in (
-                session.read("state()") for _ in range(3) if session.wait(1.2) is None))[1]
+            measured_frames(session, "with %d players under the roof" % len(covered()))
+            c = session.read("state()")
+            return c["coveredMs"], c["frameMs"], c.get("coveredRows"), len(covered()) + 1
 
         few = cost_with(crowd[:COVER_FEW])
         many = cost_with(crowd[COVER_FEW:])
@@ -15888,9 +15858,9 @@ def step_covered_beings(session, args):
         if few[0] > COVER_MS or many[0] > COVER_MS * COVER_CROWD / COVER_FEW:
             raise Failure("the covered beings of a frame cost %.2f ms with %d of them and %.2f ms with %d (limit %.1f for "
                           "the first)" % (few[0], few[3], many[0], many[3], COVER_MS))
-        result.append("the covered beings cost %.3f ms a frame with the local player alone, %.3f ms with %d players "
-                      "under the roof and %.3f ms with %d, put together in %d rows, of a frame of %.2f ms (medians of 3)" % (
-                          alone, few[0], few[3], many[0], many[3], many[2], many[1]))
+        result.append("the covered beings cost %.3f ms a frame with %d players under the roof and %.3f ms with %d, "
+                      "put together in %d rows, of a frame of %.2f ms (means of 60 frames)" % (
+                          few[0], few[3], many[0], many[3], many[2], many[1]))
         for being in crowd:
             feed(session, "SMSG_BEING_REMOVE", {"block id": being, "type": 0})
         # Behind a wall of the fringe layer: tall tiles of the row below, drawn after the being.
@@ -15981,7 +15951,8 @@ def step_map_memory(session, args):
     """The chunks a map keeps painted (each a 512 x 512 canvas, 1 MiB) stay within a budget fit for a phone: those
     in and near the view stay, and past the budget the least recently drawn of the others are freed. The view
     walks over the whole map played (a copy of it, by viewMap) one tile a frame, many times a walk's speed, along
-    rows a view's height apart: how many chunks it kept and their pixels, the most at once, and the worst frame.
+    rows a view's height apart (zoomed out, five tiles a frame, which stands on every place within a chunk too):
+    how many chunks it kept and their pixels, the most at once, and the worst frame.
     Then back where it began, the chunks painted again match the tiles painted one by one."""
     clear_windows(session)
     close_chat(session)
@@ -15993,7 +15964,7 @@ def step_map_memory(session, args):
     result = []
     try:
         view_map(session, played, (me["x"], me["y"]))
-        session.wait(0.5)
+        session.frames(3)
         session.js("window.webClient.resetMapDrawing()")
         height = session.read("mapDrawing()")["height"]
         frames, seconds = sweep_map(session, played, list(range(down // 2, height, down)) + [height - 1])
@@ -16010,7 +15981,7 @@ def step_map_memory(session, args):
             raise Failure("%s; more than the budget of %d (%d near the view)" % ("; ".join(result), d["chunkBudget"],
                                                                               d["chunksNear"]))
         view_map(session, played, (me["x"], me["y"]))
-        session.wait(0.5)
+        session.frames(3)
         x0, y0 = max(0, me["x"] - 12), max(0, me["y"] - 16)
         wrong = session.read("chunkMismatch(%d, %d, %d, %d)" % (x0, y0, min(d["width"] - 1, me["x"] + 12),
                                                                min(height - 1, me["y"] + 16)))
@@ -16035,11 +16006,11 @@ def step_map_memory(session, args):
                     continue
                 rows_down = max(1, int(view["height"] / z["shown"] / 32))
                 view_map(session, name, (me["x"], me["y"]) if name == played else (5, 5))
-                session.wait(0.5)
+                session.frames(3)
                 session.js("window.webClient.resetMapDrawing()")
                 size = session.read("mapDrawing()")
                 rows = list(range(rows_down // 2, size["height"], rows_down)) + [size["height"] - 1]
-                frames, seconds = sweep_map(session, name, rows)
+                frames, seconds = sweep_map(session, name, rows, step=LARGE_SWEEP_STEP)
                 d = session.read("mapDrawing()")
                 d["chunksPainted"] -= size["chunksPainted"]     # this sweep's: its paints and its places (chunksDistinct)
                 d["chunksFreed"] -= size["chunksFreed"]
@@ -16103,7 +16074,7 @@ def step_map_memory(session, args):
             view_map(session, WATER_MAP, WATER_AT)
             session.wait(0.5)
             freed = session.read("mapDrawing()")["chunksFreed"]
-            sweep_map(session, WATER_MAP, [down // 2, down // 2 + down, down // 2 + 2 * down], step=2)
+            sweep_map(session, WATER_MAP, [down // 2, down // 2 + down, down // 2 + 2 * down], step=LARGE_SWEEP_STEP)
             view_map(session, WATER_MAP, WATER_AT)
             session.wait(1.0)
             again = session.read("mapDrawing()")
@@ -16122,6 +16093,10 @@ def step_map_memory(session, args):
 
 
 LARGE_MAP = "031-3"                  # a base map of 320 x 320 tiles, swept zoomed out by the map memory step
+# Tiles a frame in a sweep zoomed out. Which chunks are in and near the view depends on where the view stands
+# within a chunk (16 tiles): a move that shares no factor with 16 puts it on every one of those places along a row,
+# as a tile a frame does, in a fifth of the frames.
+LARGE_SWEEP_STEP = 5
 MASK_MAP, MASK_AT, MASK_TILE, MASK_BIT = "029-2", (31, 22), (31, 27), 4   # a base map's carpet shown by mask 4
 
 
@@ -16697,7 +16672,7 @@ def step_ambient_layers(session, args):
     """Ambient layers, as the Mana client's AmbientLayer: images over or under the map, repeated across the
     screen, that slide on their own (scrollX, scrollY) and with the camera (parallax), each shown while its mask
     shares a bit with the map's. On a base map with clouds: they slide; on one whose overlays a script shows by
-    mask, one shows with its mask and what a frame costs without overlays, with one and with three."""
+    mask, one shows with its mask."""
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
@@ -16730,18 +16705,17 @@ def step_ambient_layers(session, args):
             raise Failure("%s shows an overlay with mask 1: %r" % (SIGNS_MAP, ambient()))
         middle = session.read("tilePoint(%d, %d)" % (SIGNS_AT[0] + 2, SIGNS_AT[1] + 4))
         plain = screen_region(session, middle["x"], middle["y"], 120)
-        costs = {}
-        for value, label in ((1, "none"), (1 | 2, "one"), (1 | 2 | 4 | 8, "three")):
-            mask(value)
-            session.until("mask %d" % value, lambda: session.read("mapDrawing()")["mask"] == value, 3)
-            session.wait(0.5)
-            costs[label] = sorted(frame_cost(session, 1.2)[0] for _ in range(3))[1]
-            if label == "one":
-                shown = [l["image"].split("/")[-1] for l in ambient() if l["shown"]]
-                if shown != ["doomsday.png"] or screen_region(session, middle["x"], middle["y"], 120) == plain:
-                    raise Failure("mask %d showed %r and the screen %s" % (value, shown, "did not change"))
-        result.append("%s: mask 3 showed its first overlay; a frame took %.2f ms without overlays, %.2f with one "
-                      "and %.2f with three (medians of 3)" % (SIGNS_MAP, costs["none"], costs["one"], costs["three"]))
+        mask(1 | 2)
+        session.until("mask 3", lambda: session.read("mapDrawing()")["mask"] == 1 | 2, 3)
+        # Its picture is read when the mask first shows it: on screen a moment later.
+        shown = session.until("the overlay of mask 3 loaded", lambda: (lambda found: found if found and all(
+            l["loaded"] for l in found) else None)([l for l in ambient() if l["shown"]]), 5)
+        if [l["image"].split("/")[-1] for l in shown] != ["doomsday.png"]:
+            raise Failure("mask 3 showed %r" % (shown,))
+        session.until("the overlay of mask 3 on screen", lambda: screen_region(session, middle["x"], middle["y"], 120) != plain, 3)
+        mask(1 | 2 | 4 | 8)
+        session.until("three overlays shown with mask 15", lambda: len([l for l in ambient() if l["shown"]]) == 3, 3)
+        result.append("%s: mask 3 showed its first overlay, mask 15 three" % SIGNS_MAP)
     finally:
         view_map(session, None)
     if session.read("state()")["map"] != played:
@@ -25269,10 +25243,17 @@ def step_sky_address(session, args):
     return "; ".join(result)
 
 
+def measured_frames(session, what):
+    """Waits until every frame the client's measures are the mean of (its last 60) was drawn from now on: the one
+    window a judged cost is read after."""
+    since = session.read("state()")["frames"]
+    session.until("60 frames drawn %s" % what, lambda: session.read("state()")["frames"] >= since + 60, 30)
+
+
 def step_night_cost(session, args):
-    """What the night, its lights and the weather cost a frame on a phone: the lamp field by day and clear, at
-    night with its lights, and at night with heavy rain and fog; the page's own work per frame (ms, medians of
-    three), and the night's and the weather's part."""
+    """What the night, its lights and the weather cost a frame on a phone, where they are all there: at night with
+    heavy rain and fog, on the map played and on the lamp field with its lights; the night's and the weather's part
+    of the page's own work per frame (ms, the mean of 60 frames), against their budget."""
     clear_windows(session)
     close_chat(session)
     n, w = night_of(session), weather_of(session)
@@ -25283,32 +25264,31 @@ def step_night_cost(session, args):
     costs = {}
     heavy = 1 | bits["heavyRain"] | bits["fog"]
 
-    def measure(label, time_of_day, value):
-        set_clock(session, time_of_day)
-        mask(value)
-        # The weather eases in over 2.5 s: measured once it is all there (the same weather as before is at once).
-        session.until("the weather of mask %d eased in" % value, lambda: (lambda w: w["wanted"] and all(
+    def measure(label):
+        set_clock(session, "19:00")
+        mask(heavy)
+        # The weather eases in: measured once it is all there.
+        session.until("the weather of mask %d eased in" % heavy, lambda: (lambda w: w["wanted"] and all(
             abs(w[kind] - w["wanted"][kind]) < 1e-6 for kind in ("rain", "fog")))(weather_of(session)), 6)
-        runs = []
-        for _ in range(3):
-            frame = frame_cost(session, 1.2)[0]
-            runs.append((frame, night_of(session)["ms"], weather_of(session)["ms"], len(night_of(session)["lit"])))
-        costs[label] = sorted(runs)[1]
+        measured_frames(session, "at night with heavy rain and fog on %s" % label)
+        night, weather = night_of(session), weather_of(session)
+        if not night["amount"] or weather["rain"] < 1 or weather["fog"] < 1:
+            raise Failure("nothing to measure on %s: the night %r, the weather %r" % (label, night, weather))
+        costs[label] = (session.read("state()")["frameMs"], night["ms"], weather["ms"], len(night["lit"]))
 
     try:
         session.js("window.webClient.setWeather(null)")
-        played = session.read("state()")["map"]
-        for label, time_of_day, value in (("day", "12:00", 1), ("night", "19:00", 1), ("night and heavy rain", "19:00", 1 | bits["heavyRain"]),
-                                          ("night, heavy rain and fog", "19:00", heavy), ("day, heavy rain and fog", "12:00", heavy)):
-            measure("%s: %s" % (played, label), time_of_day, value)
-        mask(1)
+        session.js("window.webClient.setWeatherEase(%d)" % QUICK_WEATHER_MS)
+        measure(session.read("state()")["map"])
         if view_map(session, LIGHTS_MAP, LIGHTS_AT) != LIGHTS_MAP:
             raise Failure("the client did not draw %s" % LIGHTS_MAP)
-        for label, time_of_day, value in (("day", "12:00", 1), ("night", "19:00", 1), ("night, heavy rain and fog", "19:00", heavy)):
-            measure("%s: %s" % (LIGHTS_MAP, label), time_of_day, value)
+        measure(LIGHTS_MAP)
+        if not costs[LIGHTS_MAP][3]:
+            raise Failure("no map light was lit on %s while measuring" % LIGHTS_MAP)
     finally:
         mask(1)
         session.js("window.webClient.setWeather('none')")
+        session.js("window.webClient.setWeatherEase(null)")
         set_clock(session, "12:00")
         view_map(session, None)
     report = "; ".join("%s %.2f ms (night %.2f with %d lights, weather %.2f)" % (label, c[0], c[1], c[3], c[2])
@@ -25316,7 +25296,7 @@ def step_night_cost(session, args):
     added = max(c[1] + c[2] for c in costs.values())
     if added > NIGHT_BUDGET_MS:
         raise Failure("the night and the weather take %.2f ms a frame, over the budget of %.1f: %s" % (added, NIGHT_BUDGET_MS, report))
-    return "a phone's screen: " + report
+    return "a phone's screen, at night with heavy rain and fog: " + report
 
 
 NIGHT_BUDGET_MS = 6.0              # what the night with its lights and heavy rain with fog may take of a phone's frame
@@ -25981,7 +25961,9 @@ def step_ambient_life(session, args):
     """The ambient life a game file lets loose (ambientLife): the butterflies of the map played, as many as the
     game file says (never more than the client's cap), near the view and moving; a map with an entry of its own
     has its own, an indoor map without one none; none in the rain nor at night; its setting turns it off, and
-    so does reduced motion until the person chooses; it is drawn into the map, so nothing of it takes a tap."""
+    so does reduced motion until the person chooses; it is drawn into the map, so nothing of it takes a tap. What
+    it costs a frame on a phone, on a large map with as many butterflies as the cap lets (ms of the page's own
+    work, the mean of 60 frames), stays under its budget."""
     clear_windows(session)
     close_chat(session)
     if session.js("typeof window.webClient.ambientLife !== 'function'"):
@@ -26030,6 +26012,13 @@ def step_ambient_life(session, args):
         large = session.until("the butterflies of %s" % LIFE_MAP, lambda: (lambda l: l["shown"] and near(l) and l)(life_of(session)), 3)
         if large["shown"] > large["most"] or large["shown"] != min(large["most"], sum(e["count"] for e in large["entries"])):
             raise Failure("%s shows %d butterflies: %r (the cap is %d)" % (LIFE_MAP, large["shown"], large["entries"], large["most"]))
+        measured_frames(session, "with the butterflies of %s" % LIFE_MAP)
+        cost = life_of(session)
+        if not cost["shown"]:
+            raise Failure("no butterflies were drawn on %s while measuring: %r" % (LIFE_MAP, cost))
+        if cost["ms"] > LIFE_BUDGET_MS:
+            raise Failure("the ambient life takes %.3f ms a frame with %d butterflies on %s, over its budget of %.1f" % (
+                cost["ms"], cost["shown"], LIFE_MAP, LIFE_BUDGET_MS))
         # The view jumps on the same map: every butterfly strayed, and each comes back at an edge of the view.
         if view_map(session, LIFE_MAP, (LIFE_AT[0] + 200, LIFE_AT[1] + 200)) != LIFE_MAP:
             raise Failure("the client did not draw %s again" % LIFE_MAP)
@@ -26048,7 +26037,8 @@ def step_ambient_life(session, args):
         view_map(session, None)
         if inside["shown"] or inside["entries"]:
             raise Failure("the indoor test room has ambient life: %r" % inside)
-        said.append("%s has its own %d (the cap: %d), the indoor room none" % (LIFE_MAP, large["shown"], large["most"]))
+        said.append("%s has its own %d (the cap: %d), %.3f ms of a frame; the indoor room none" % (
+            LIFE_MAP, large["shown"], large["most"], cost["ms"]))
         session.until("the butterflies of the map played again", lambda: life_of(session)["shown"] == wanted, 3)
         # None in the rain nor at night.
         session.js("window.webClient.setWeather('rain')")
@@ -26084,45 +26074,6 @@ def step_ambient_life(session, args):
     if session.read("errors()"):
         raise Failure("JavaScript errors: %s" % "; ".join(session.read("errors()")[:3]))
     return "; ".join(said)
-
-
-def step_ambient_life_cost(session, args):
-    """What the ambient life costs a frame on a phone, on a large map: the page's own work per frame (ms) and the
-    frames drawn per second, without and with its butterflies (medians of five turns of each, taken in turn), and
-    the ambient life's own part, which must stay under its budget."""
-    clear_windows(session)
-    close_chat(session)
-    if session.js("typeof window.webClient.ambientLife !== 'function'"):
-        raise Failure("the test API has no ambientLife(): the butterflies a game file lets loose over a map")
-    if not life_of(session)["configured"]:
-        raise Skip("the game file lets no ambient life loose")
-    runs = {True: [], False: []}
-    try:
-        if view_map(session, LIFE_MAP, LIFE_AT) != LIFE_MAP:
-            raise Failure("the client did not draw %s" % LIFE_MAP)
-        session.wait(1.0)
-        for _ in range(5):
-            for held in (True, False):
-                hold_lively(session, held)
-                session.wait(0.4)
-                frames, began = session.read("state()")["frames"], time.time()
-                work = frame_cost(session, 1.5)[0]
-                life = life_of(session)
-                rate = (session.read("state()")["frames"] - frames) / (time.time() - began)
-                runs[held].append((work, rate, life["ms"], life["shown"]))
-    finally:
-        view_map(session, None)
-        hold_lively(session, True)
-    median = lambda values: sorted(values)[len(values) // 2]
-    without, with_life = ([median([r[i] for r in runs[held]]) for i in range(4)] for held in (True, False))
-    report = ("%s on a phone's screen: without %.2f ms a frame at %.1f frames a second; with %d butterflies %.2f ms at "
-              "%.1f, the ambient life's own part %.3f ms" % (LIFE_MAP, without[0], without[1], with_life[3], with_life[0],
-                                                           with_life[1], with_life[2]))
-    if not with_life[3]:
-        raise Failure("no butterflies were drawn while measuring: %s" % report)
-    if with_life[2] > LIFE_BUDGET_MS:
-        raise Failure("the ambient life takes %.3f ms a frame, over its budget of %.1f: %s" % (with_life[2], LIFE_BUDGET_MS, report))
-    return report
 
 
 COMBAT_MS = 5000                    # how long after the last blow given or taken combat lasts (js/world.js)
@@ -27049,6 +27000,8 @@ GROUPS = {
     "night": "the night by the game clock, the minimap at night, indoor maps, map lights, light items, the weather by the map's mask, the address's overrides, their settings and their cost",
     "short": "a player's day in under two minutes, with something of every part of the client: the run for every change, "
              "with the jobs of what it touches",
+    "cost": "steps that judge what something costs (the milliseconds of a frame, the memory held): they say something "
+            "only on the slow machine a game is measured on",
     "slow": "steps that take long and that few changes touch (walks timed tile by tile, frame costs and map sweeps, "
             "reconnections, logins of their own and pages loaded again): --quick leaves them out, a full run keeps them",
 }
@@ -27078,12 +27031,11 @@ STEPS = [
     Step("monster distance attacks", step_monster_distance_attacks, "effects attacking"),
     Step("monster HP bar", step_monster_hp_bar, "attacking beings"),
     Step("animated tiles", step_animated_tiles, "map"),
-    Step("wide tiles", step_wide_tiles, "map"),
     Step("map effects", step_map_effects, "map effects"),
     Step("layer masks", step_layer_masks, "map"),
-    Step("large minimap", step_large_minimap, "map"),
+    Step("large minimap", step_large_minimap, "map cost"),
     Step("enlarged minimap", step_enlarged_minimap, "map windows"),
-    Step("covered beings", step_covered_beings, "map beings"),
+    Step("covered beings", step_covered_beings, "map beings cost"),
     Step("viewed map", step_viewed_map, "map connection"),
     Step("map memory", step_map_memory, "map slow"),
     Step("ambient layers", step_ambient_layers, "map"),
@@ -27091,10 +27043,9 @@ STEPS = [
     Step("map lights", step_map_lights, "night map"),
     Step("weather", step_weather, "night map"),
     Step("night and weather in the address", step_sky_address, "night"),
-    Step("night cost", step_night_cost, "night map slow"),
+    Step("night cost", step_night_cost, "night map cost"),
     Step("lively floor items", step_lively_items, "items effects windows", wants=("shopkeeper",)),
-    Step("ambient life", step_ambient_life, "map night effects windows"),
-    Step("ambient life cost", step_ambient_life_cost, "map slow"),
+    Step("ambient life", step_ambient_life, "map night effects windows cost"),
     Step("fighting between players", step_player_fight, "attacking"),
     Step("map change", step_map_change, "map short", wants=("portal", "portal_back")),
     Step("map loading", step_map_loading, "map"),
@@ -27243,17 +27194,16 @@ STEPS = [
 # when it fails, and so that they take about as long as each other: a new step goes where it belongs, and a job that
 # grows much longer than the rest gives something away.
 JOBS = {
-    "walking": (        # walking, the camera, the zoom, the keys
+    "walking": (        # walking, the camera, the keys, the view range
         "walk by touch", "walk by keyboard", "keys release", "windows", "sit", "title bars", "stall",
-        "server's path", "no way", "collision tiles", "smooth camera", "pinch", "zoom keys", "zoom setting",
-        "view range from the game file", "camera shake", "screen changes", "where", "chat recall",
-        "desktop keys",
+        "server's path", "no way", "collision tiles", "smooth camera", "view range from the game file", "camera shake",
+        "screen changes", "where", "chat recall", "desktop keys",
     ),
-    "map": (        # maps, their effects, the night and the weather
-        "animated tiles", "wide tiles", "map effects", "layer masks", "large minimap", "enlarged minimap",
+    "map": (        # maps, their effects, the zoom, the night and the weather
+        "animated tiles", "map effects", "layer masks", "large minimap", "enlarged minimap",
         "covered beings", "viewed map", "map memory", "ambient layers", "night", "map lights", "weather",
-        "night and weather in the address", "night cost", "ambient life", "ambient life cost", "map change",
-        "map loading", "portal prefetch", "kept layers", "kept map races",
+        "night and weather in the address", "night cost", "ambient life", "map change",
+        "map loading", "portal prefetch", "kept layers", "kept map races", "pinch", "zoom keys", "zoom setting",
     ),
     "hud": (        # the HUD, beings, notices, effects, the theme
         "particles", "server notices", "announcement place", "pick-up refusals", "silent refusals",
