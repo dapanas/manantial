@@ -8743,18 +8743,19 @@ def step_trade(session, args):
         raise Failure("the first player has %d coins, fewer than the test gives" % before["mine"][1])
     results = []
 
-    # 1. Declined: asked through the player menu, declined from the request.
-    seen = session.until("the other player in sight", lambda: being(session, them), 6)
-    tap_being(session, seen["id"], lambda: session.read("windows()")["playerMenu"], "the player menu")
+    # 1. Declined: asked through the player menu, declined from the request. The second player asks this one: the
+    # first asks the next, and the server takes a request every 2 s from a player.
+    seen = other.until("the first player in sight", lambda: being(other, me), 6)
+    tap_being(other, seen["id"], lambda: other.read("windows()")["playerMenu"], "the player menu")
     if args.screenshots:
-        session.screenshot(args.screenshots / "phone-player-menu.png")
-    pace(session)
-    session.tap_control("playerMenuTrade")
-    session.until("the request to be waiting", lambda: trade_state(session) == "requested", 6, step=0.1)
-    other.until("the request to show", lambda: trade_state(other) == "asked", 6, step=0.1)
-    other.tap_control("tradeDecline")
+        other.screenshot(args.screenshots / "phone-player-menu.png")
+    pace(other)
+    other.tap_control("playerMenuTrade")
+    other.until("the request to be waiting", lambda: trade_state(other) == "requested", 6, step=0.1)
+    session.until("the request to show", lambda: trade_state(session) == "asked", 6, step=0.1)
+    session.tap_control("tradeDecline")
     wait_both(session, other, "the request to end", lambda s: trade_of(s) is None)
-    session.until("a notice that the request was declined", lambda: any(them in n for n in session.read("notices()")), 3)
+    other.until("a notice that the request was declined", lambda: any(me in n for n in other.read("notices()")), 3)
     results.append("a request declined")
 
     # 2. A full trade, asked with /trade: one item and coins from the first player to the second.
@@ -9050,36 +9051,38 @@ def step_trade_confirming(session, args):
     what the other changed in the second before counts as changed. Enter pressed as the window opens (a chat
     line just sent) does not confirm."""
     other = second_player(args)
-    request_by_command(session, other)
-    other.until("the request to show", lambda: trade_state(other) == "asked", 6, step=0.1)
-    confirms = sent(session, "CMSG_TRADE_ADD_COMPLETE")
-    other.tap_control("tradeAccept")
-    session.until("the window", lambda: session.read("windows()")["trade"], 5, step=0.02)
-    press(session, "Enter")
-    session.wait(0.8)
-    if sent(session, "CMSG_TRADE_ADD_COMPLETE") != confirms or trade_of(session)["mine"]["confirmed"]:
+    # Asked by whichever asked least lately: the server takes a request every 2 s from a player.
+    first, second = sorted((session, other), key=lambda player: getattr(player, "last_request", 0))
+    request_by_command(first, second)
+    second.until("the request to show", lambda: trade_state(second) == "asked", 6, step=0.1)
+    confirms = sent(first, "CMSG_TRADE_ADD_COMPLETE")
+    second.tap_control("tradeAccept")
+    first.until("the window", lambda: first.read("windows()")["trade"], 5, step=0.02)
+    press(first, "Enter")
+    first.wait(0.8)
+    if sent(first, "CMSG_TRADE_ADD_COMPLETE") != confirms or trade_of(first)["mine"]["confirmed"]:
         raise Failure("Enter pressed as the window opened confirmed the offer")
-    offer_coins(session, 3)
-    other.until("the window on the other side", lambda: trade_state(other) == "open", 5, step=0.1)
-    other.until("the first coins", lambda: trade_of(other)["theirs"]["coins"] == 3, 5, step=0.1)
+    offer_coins(first, 3)
+    second.until("the window on the other side", lambda: trade_state(second) == "open", 5, step=0.1)
+    second.until("the first coins", lambda: trade_of(second)["theirs"]["coins"] == 3, 5, step=0.1)
     # The first changes its coins; a moment later the second confirms: that change counts as late for it.
-    offer_coins(session, 2)
-    other.wait(0.3)
-    other.tap_control("tradeConfirm")
-    other.until("the confirmation", lambda: trade_of(other)["mine"]["confirmed"], 5, step=0.1)
-    other.until("the changed coins", lambda: trade_of(other)["theirs"]["coins"] == 2, 5, step=0.1)
-    if not trade_of(other)["changedAfterConfirm"]:
+    offer_coins(first, 2)
+    second.wait(0.3)
+    second.tap_control("tradeConfirm")
+    second.until("the confirmation", lambda: trade_of(second)["mine"]["confirmed"], 5, step=0.1)
+    second.until("the changed coins", lambda: trade_of(second)["theirs"]["coins"] == 2, 5, step=0.1)
+    if not trade_of(second)["changedAfterConfirm"]:
         raise Failure("the other's coins, changed just before the confirmation, are not marked as changed")
     # The first confirms and at once types other coins: they are not offered.
-    session.js("""(() => { document.getElementById('trade-confirm').click();
+    first.js("""(() => { document.getElementById('trade-confirm').click();
         window.webClient.setTradeCoins(9); document.getElementById('trade-coins-set').click(); })()""")
-    session.until("the confirmation", lambda: trade_of(session)["mine"]["confirmed"], 5, step=0.1)
-    other.wait(0.5)
-    if trade_of(session)["mine"]["coins"] != 2 or trade_of(other)["theirs"]["coins"] != 2:
+    first.until("the confirmation", lambda: trade_of(first)["mine"]["confirmed"], 5, step=0.1)
+    second.wait(0.5)
+    if trade_of(first)["mine"]["coins"] != 2 or trade_of(second)["theirs"]["coins"] != 2:
         raise Failure("coins typed after the tap on Confirm show as offered: %r here, %r there"
-                      % (trade_of(session)["mine"]["coins"], trade_of(other)["theirs"]["coins"]))
-    session.tap_control("tradeCancel")
-    wait_both(session, other, "the trade to end", lambda s: trade_of(s) is None, 6)
+                      % (trade_of(first)["mine"]["coins"], trade_of(second)["theirs"]["coins"]))
+    first.tap_control("tradeCancel")
+    wait_both(first, second, "the trade to end", lambda s: trade_of(s) is None, 6)
     return "Enter as the window opened did nothing; coins typed after Confirm were not offered; the other's change just before it was marked"
 
 
@@ -14567,6 +14570,11 @@ def step_status_effects(session, args):
     mine = lambda effect: status_of(session.read("player()"), effect)
     result = []
     weight = me["weight"]
+
+    def said_once(before):
+        """The notices that came since `before`: waits for the first, and a moment more for one too many."""
+        session.until("a notice", lambda: new_notices(session, before, 0), 3, step=0.05)
+        return new_notices(session, before, 0.4)
     try:
         # Poison: the server sends the effect and the option flag; either is enough, both make one effect.
         before = session.read("notices()")
@@ -14635,7 +14643,7 @@ def step_status_effects(session, args):
         before = session.read("notices()")
         feed_weight(session, SP_WEIGHT, half)              # the server sends the weight, then the effect
         set_status(session, me["id"], SC_WEIGHT50, True)
-        said = new_notices(session, before)
+        said = said_once(before)
         if said != ["Heavy test"]:
             raise Failure("overweight with a message in the data said %r, not only the data's message" % said)
         session.read("setStatusEffectData(%d, %s)" % (SC_WEIGHT50, json.dumps({"startMessage": None})))
@@ -14645,7 +14653,7 @@ def step_status_effects(session, args):
         before = session.read("notices()")
         feed_weight(session, SP_WEIGHT, half)
         set_status(session, me["id"], SC_WEIGHT50, True)
-        said = new_notices(session, before)
+        said = said_once(before)
         own = session.read("text('notice.overweight')")
         if said != [own]:
             raise Failure("overweight without a message in the data said %r, not once the client's %r" % (said, own))
@@ -14661,7 +14669,7 @@ def step_status_effects(session, args):
         feed_weight(session, SP_WEIGHT, half + 1)
         set_status(session, me["id"], SC_WEIGHT90, False)
         set_status(session, me["id"], SC_WEIGHT50, True)
-        said = new_notices(session, before)
+        said = new_notices(session, before, 0.4)      # a notice shows as its packet is taken
         session.read("setStatusEffectData(%d, %s)" % (SC_WEIGHT50, json.dumps({"startMessage": None})))
         if "Heavy again test" in said:
             raise Failure("coming down from nine tenths to over half said the overweight message again: %r" % said)
@@ -20172,7 +20180,7 @@ def step_ring_at_the_slide_edge(session, args):
         for step in range(4):
             here, there = ((edge, row), (edge + 1, row)) if step % 2 == 0 else ((edge + 1, row), (edge, row))
             feed(session, "SMSG_PLAYER_MOVE", dict(look, **{"block id": FAKE_PLAYER, "pos2": pos2(here[0], here[1], there[0], there[1])}))
-            for _ in range(10):
+            for _ in range(6):               # the tile's walk (150 ms) and the target standing on the next
                 session.wait(0.05)
                 if not ring(session)["open"]:
                     raise Failure("the ring closed while its target walked")
@@ -20226,7 +20234,7 @@ def step_ring_and_zoom(session, args):
 
     def opened_monster_ring():
         opened = open_ring_on(session, "monster", FAKE_MONSTER, lambda: session.read("beingPoint(%d)" % FAKE_MONSTER))
-        session.wait(0.2)
+        ring_settled(session)              # measured once its buttons have grown to their size
         return opened
 
     try:
@@ -20260,7 +20268,7 @@ def step_ring_and_zoom(session, args):
         for step in (most, least):
             at_zoom(step)
             me_ring_by_thumb(session)
-            session.wait(0.2)
+            ring_settled(session)
             me_holes[step] = ring_hole(session, ring(session)["targetPoint"])
             close_ring(session)
         # As near as its buttons allow at either zoom: one layout may differ from the other by a step of its search.
