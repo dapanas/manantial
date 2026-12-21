@@ -11636,8 +11636,8 @@ window.webClient = {
     return dayNight.forced;
   },
   /** The weather: the game file's bits, the map's mask, the weather wanted now ({rain, fog}, 0 to 1) and what
-   *  forces it, the rain and fog drawn now (eased), the drops falling, how long the fog has drifted (ms), the
-   *  setting and its mean cost per frame (ms). */
+   *  forces it, the rain and fog drawn now (eased), the drops falling, how long the fog has drifted (ms), how long
+   *  it takes to come and go (easeMs), the setting and its mean cost per frame (ms). */
   weather: () => ({ configured: !!weatherConfig, bits: weatherConfig ? { ...weatherConfig.bits } : null,
     mask: world ? world.map.mask : null, wanted: world ? wantedWeather(world.map) : { rain: 0, fog: 0 },
     ...weather.state(), forced: weatherForced, forcedBy: weatherForcedBy, setting: settings.get('weather'),
@@ -11650,6 +11650,9 @@ window.webClient = {
     keepHeldSky(dayNight.forcedBy === 'test' ? dayNight.forced : null, forced ? String(words) : null);
     return weatherForced;
   },
+  /** How long the weather takes to come and go fully, in ms, for a test that only needs it there (null: the
+   *  client's own 2.5 s again); weather() tells it as easeMs. */
+  setWeatherEase: (ms) => weather.setEase(ms),
   /** Holds a clear day for this tab (the game clock at noon, no weather), unless the address forces either. */
   holdClearDay: () => {
     if (dayNight.forcedBy !== 'address') [dayNight.forced, dayNight.forcedBy] = [12 * 60, 'test'];
@@ -12842,6 +12845,10 @@ window.webClient = {
     earlierSessions, roundTrip: world.roundTrip, typicalRoundTrip: world.typicalRoundTrip(), legWaitMs: world.legWaitMs() }),
   /** Sends a ping to the map server now (its answer measures the round trip). */
   ping: () => { world._ping(); return true; },
+  /** Forgets the round trips the pings measured, as on a connection just made: a ping out measures nothing, and
+   *  the answer to the next one measures the link anew (a round trip only eases down, answer by answer, and the
+   *  server drops pings sent in a row). */
+  forgetRoundTrip: () => { world.forgetRoundTrip(); return true; },
   /** Holds the map server's packets of those names back for `ms` before the client reads them (a slow link for
    *  them alone); `delayMapPackets([], 0)` ends it. */
   delayMapPackets: (names = [], ms = 0) => { world.connection.delayed = { names, ms }; return true; },

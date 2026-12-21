@@ -70,13 +70,14 @@ const RAIN_AREA_PER_DROP = 2600;   // pixels of the art per drop at full rain
 const RAIN_MOST = 360;            // at most, on the widest screens
 const SPLASH_MOST = 48;
 const SPLASH_MS = 200;
-const EASE_PER_MS = 1 / 2500;      // how fast the weather comes and goes: from nothing to full in 2.5 s
+const EASE_MS = 2500;              // how long the weather takes to come and go: from nothing to full
 const FOG_SIZE = 96;               // the fog's noise, a square that repeats
 
 export class Weather {
   constructor() {
     this.rain = 0;                 // the rain and fog drawn now, eased towards the wanted ones
     this.fog = 0;
+    this.easeMs = EASE_MS;         // the test API sets another (setEase)
     this.drops = { x: new Float32Array(RAIN_MOST), y: new Float32Array(RAIN_MOST), speed: new Float32Array(RAIN_MOST),
       length: new Float32Array(RAIN_MOST), land: new Float32Array(RAIN_MOST) };
     this.count = 0;                // drops falling
@@ -94,7 +95,7 @@ export class Weather {
   /** Moves the weather on by `ms` towards `wanted` ({rain, fog}), in a view of width x height pixels of the art.
    *  moving: whether the rain falls and the fog drifts (not under reduced motion). */
   update(ms, wanted, width, height, moving) {
-    const step = ms * EASE_PER_MS;
+    const step = ms / this.easeMs;
     const ease = (now, goal) => (now < goal ? Math.min(goal, now + step) : Math.max(goal, now - step));
     this.rain = ease(this.rain, wanted.rain);
     this.fog = ease(this.fog, wanted.fog);
@@ -261,6 +262,12 @@ export class Weather {
   }
 
   state() {
-    return { rain: this.rain, fog: this.fog, drops: this.count, drift: this.drift };
+    return { rain: this.rain, fog: this.fog, drops: this.count, drift: this.drift, easeMs: this.easeMs };
+  }
+
+  /** For the test API: how long the weather takes to come and go, in ms (null: the client's own). */
+  setEase(ms) {
+    this.easeMs = ms == null ? EASE_MS : Math.max(1, Number(ms) || EASE_MS);
+    return this.easeMs;
   }
 }

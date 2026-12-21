@@ -787,6 +787,13 @@ export class World {
   /** The page was hidden or shown again: a ping out meanwhile measures nothing. */
   visibilityChanged() { this._shownEpoch++; }
 
+  /** For the test API: the round trips measured are forgotten, and a ping out measures nothing. */
+  forgetRoundTrip() {
+    this.roundTrip = 0;
+    this._samples = [];
+    this._shownEpoch++;
+  }
+
   /** ms a leg waits for the server's answer (LEG_ANSWER_MS). */
   legWaitMs() {
     return Math.max(LEG_ANSWER_MS, this.roundTrip ? 3 * this.roundTrip + this.localPlayer.speed * 1.4 : 0);
