@@ -7719,12 +7719,13 @@ def step_party_answers(session, args):
         add_fake_player(session, x, y, guest)
         session.until("the fake player in view", lambda: being(session, guest), 3)
 
-        # A creation the server never answers; one it refuses for want of a skill.
-        party_waits(session, {"create": 700})
+        # A creation the server never answers; one it refuses for want of a skill. The client's own pace between
+        # two creations is shortened but for one gap below: the server hears none of them.
+        quick = {"pace": 300}
+        party_waits(session, dict(quick, create=700))
         invite_by_menu(session, guest)
         noticed(session, text("party.createNoAnswer"), "a creation without an answer", 6)
-        party_waits(session)
-        session.wait(INVITE_EVERY)
+        party_waits(session, quick)
         creates = sent("CMSG_PARTY_CREATE")
         invite_by_menu(session, guest)
         session.until("the party creation to be asked", lambda: sent("CMSG_PARTY_CREATE") == creates + 1, 6)
@@ -7740,28 +7741,31 @@ def step_party_answers(session, args):
         if party_of(session)["starting"] or party_of(session)["name"]:
             raise Failure("after a creation refused for want of a skill the client is left with %r" % party_of(session))
 
-        # A name the server does not take: tried again with others, 2 s apart, then the player is asked for one.
-        session.wait(INVITE_EVERY)
+        # A name the server does not take: tried again with others, 2 s apart (the second try at the client's
+        # own pace, the others at the shortened one), then the player is asked for one.
         creates, invites = sent("CMSG_PARTY_CREATE"), sent("CMSG_PARTY_INVITE")
         invite_by_menu(session, guest)
-        names, times = [], []
+        names = []
         for attempt in range(1, 6):
             starting = session.until("the party creation to be asked (attempt %d)" % attempt,
-                                     lambda: sent("CMSG_PARTY_CREATE") == creates + attempt and party_of(session)["starting"], 6, step=0.05)
-            times.append(time.time())
+                                     lambda: sent("CMSG_PARTY_CREATE") == creates + attempt and party_of(session)["starting"], 8, step=0.05)
             if starting["attempt"] != attempt or starting["invite"] != guest or len(starting["name"].encode()) > 23:
                 raise Failure("the party creation under way is %r" % starting)
             names.append(starting["name"])
+            party_waits(session, None if attempt == 1 else quick)
             feed(session, "SMSG_PARTY_CREATE", {"flag": 1})
+        times = session.read("packetTimes('CMSG_PARTY_CREATE')")[-5:]
         gaps = [later - earlier for earlier, later in zip(times, times[1:])]
-        if min(gaps) < 1.9:
-            raise Failure("party creations went out %.1f s apart: the server drops one within 2 s of another" % min(gaps))
+        if len(gaps) != 4 or gaps[0] < 2000:
+            raise Failure("party creations went out %r ms apart at the client's own pace: the server drops one within 2 s of another" % gaps[:1])
+        if min(gaps) < 250:
+            raise Failure("party creations went out %r ms apart with 300 ms told between them" % gaps)
         if len(set(names)) != 5 or names[0] != me["name"] \
                 or not all(re.fullmatch(re.escape(me["name"]) + r" \d{4}", name) for name in names[1:]):
             raise Failure("the names tried were %r" % names)
         session.until("the player to be asked for a name", lambda: party_of(session)["naming"]
                       and session.read("controlPoint('noticeButton')"), 6)
-        session.wait(1.0)
+        session.wait(0.7)
         if sent("CMSG_PARTY_CREATE") != creates + 5 or sent("CMSG_PARTY_INVITE") != invites or party_of(session)["name"]:
             raise Failure("after five refusals the client went on asking, or invited without a party")
         session.tap_control("noticeButton")
@@ -7774,7 +7778,6 @@ def step_party_answers(session, args):
         noticed(session, text("party.nameInvalid"), "a name the server would not take")
         if sent("CMSG_PARTY_CREATE") != creates + 5:
             raise Failure("a name the server cannot take was sent to it")
-        session.wait(INVITE_EVERY)
         session.js("window.webClient.setPartyName('Chosen name')")
         session.tap_control("partyStart")
         session.until("the creation under the name typed", lambda: sent("CMSG_PARTY_CREATE") == creates + 6
