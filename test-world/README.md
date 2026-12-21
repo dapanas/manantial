@@ -150,7 +150,7 @@ test-world/smoke.sh --quick            # all but the group slow: about 30 minute
 SMOKE_SERVERS_URL=http://127.0.0.1:8094/ test-world/smoke.sh   # with the page that lists two servers too
 test-world/smoke.sh --list             # the steps, their groups and what each needs; starts nothing
 test-world/smoke.sh --group chat       # the steps of a group, and those they need
-test-world/smoke.sh --only whisper     # one step, and those it needs
+test-world/smoke.sh --only "chat tabs" # one step, and those it needs
 test-world/smoke.sh --log FILE         # also written to a file
 ```
 
