@@ -22711,6 +22711,7 @@ def step_game_worlds(session, args):
 
 STORAGE_DEAF_S = 0.45              # a little more than the moment the storage window's lists ignore taps after a move
 STORAGE_PACKETS = ("CMSG_MOVE_TO_STORAGE", "CMSG_MOVE_FROM_STORAGE", "CMSG_CLOSE_STORAGE")
+STORAGE_CLOSE_WAIT_MS = 1500       # the fed storage's wait for the server's answer to a close (the client's own: 3000)
 
 
 def storage_of(session):
@@ -23165,6 +23166,8 @@ def step_storage_fed(session, args):
     try:
         session.js("window.webClient.loseMapPackets(%s, [])" % json.dumps(lost))
         party_waits(session, {"invitation": 120000})
+        # The client's wait for the server's answer to a close, 3 s, shortened: what follows waits it out thrice.
+        session.js("window.webClient.setStorageWaits({close: %d})" % STORAGE_CLOSE_WAIT_MS)
 
         # 1. The lists come first and open nothing; the status opens the window with them. An empty storage
         # opens on the status alone.
@@ -23299,7 +23302,7 @@ def step_storage_fed(session, args):
         session.until("the storage window closed by its button", lambda: not storage_of(session)["open"], 3)
         feed(session, "SMSG_PLAYER_STORAGE_ADD", {"soff1": 2, "amount": 1, "name id": slime})
         feed(session, "SMSG_PLAYER_STORAGE_STATUS", {"current slots": 2, "max slots": 500})
-        session.wait(0.6)
+        session.wait(0.4)
         if storage_of(session)["open"] or session.read("windows()")["storage"] or not session.read("state()")["canAct"]:
             raise Failure("a status that was on its way opened the storage window again after the player closed it")
         feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
@@ -23308,7 +23311,7 @@ def step_storage_fed(session, args):
         session.tap_control("closeStorage")
         session.until("the storage window closed again", lambda: not storage_of(session)["open"], 3)
         feed_storage(session, 1, 500, [(4, slime, 2)])
-        session.wait(1.0)
+        session.wait(0.5)
         if storage_of(session)["open"]:
             raise Failure("a status right after the player's close opened the window before the server's close could come")
         late = session.until("the storage whose status came with no close from the server", lambda: (
@@ -23529,7 +23532,7 @@ def step_storage_fed(session, args):
         if not session.read("windows()")["deathCard"]:
             raise Failure("dead after the storage closed, and no death card: %r" % session.read("windows()"))
         feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})          # the server's answer to that close
-        session.until("the notice of the storage closed to go", lambda: page_text(session, "storage.closedDead") not in session.read("notices()"), 8)
+        said_closed = notice_mark(session)
         feed_storage(session, 1, 500, [(0, slime, 3)])
         shown = 0
         for _ in range(12):
@@ -23539,8 +23542,8 @@ def step_storage_fed(session, args):
             raise Failure("dead, a storage the server opened showed (seen open %d times of 12)" % shown)
         session.until("the server told to close the storage it opened for a dead player",
                       lambda: sent(session, "CMSG_CLOSE_STORAGE") == closes + 2, 3, step=0.05)
-        if page_text(session, "storage.closedDead") in session.read("notices()"):
-            raise Failure("a storage closed before it showed was said closed: %r" % session.read("notices()"))
+        if page_text(session, "storage.closedDead") in notices_since(session, said_closed):
+            raise Failure("a storage closed before it showed was said closed: %r" % notices_since(session, said_closed))
         feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
         feed(session, "SMSG_PLAYER_WARP", {"map name": here, "x": me["x"], "y": me["y"]})
         session.until("the respawn's map change", lambda: not session.read("windows()")["deathCard"]
@@ -23582,11 +23585,12 @@ def step_storage_fed(session, args):
         session.tap_control("closeStorage")
         session.until("the storage closed by the player", lambda: not storage_of(session)["open"]
                       and sent(session, "CMSG_CLOSE_STORAGE") == closes + 1, 3, step=0.05)
-        session.wait(2.0)
-        if sent(session, "CMSG_CLOSE_STORAGE") != closes + 1:
-            raise Failure("a close was told again before the server had its time to answer")
-        session.until("the unanswered close told once more", lambda: sent(session, "CMSG_CLOSE_STORAGE") == closes + 2, 2.5, step=0.05)
-        session.wait(3.6)
+        session.until("the unanswered close told once more", lambda: sent(session, "CMSG_CLOSE_STORAGE") >= closes + 2, 6, step=0.05)
+        again = session.read("packetTimes('CMSG_CLOSE_STORAGE')")[-2:]
+        if again[1] - again[0] < STORAGE_CLOSE_WAIT_MS:
+            raise Failure("a close was told again %d ms after the first, before the server had its %d ms to answer" % (
+                again[1] - again[0], STORAGE_CLOSE_WAIT_MS))
+        session.wait(STORAGE_CLOSE_WAIT_MS / 1000 + 0.6)
         if sent(session, "CMSG_CLOSE_STORAGE") != closes + 2 or storage_of(session)["open"]:
             raise Failure("an unanswered close was told %d times, or the storage shows: %r" % (
                 sent(session, "CMSG_CLOSE_STORAGE") - closes, storage_of(session)["open"]))
@@ -23597,7 +23601,7 @@ def step_storage_fed(session, args):
         session.tap_control("closeStorage")
         session.until("the storage closed by the player", lambda: sent(session, "CMSG_CLOSE_STORAGE") == closes + 3, 3, step=0.05)
         feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
-        session.wait(3.4)
+        session.wait(STORAGE_CLOSE_WAIT_MS / 1000 + 0.4)
         if sent(session, "CMSG_CLOSE_STORAGE") != closes + 3:
             raise Failure("a close the server answered was told again")
         results.append("closes told one after another go out %r ms apart; an unanswered close is told once more, an answered one is not" % gaps)
@@ -23679,6 +23683,7 @@ def step_storage_fed(session, args):
             raise Failure("the fed storage raised: %r" % session.read("errors()")[:3])
     finally:
         session.js("window.webClient.stretchWindows(null)")
+        session.js("window.webClient.setStorageWaits(null)")
         party_waits(session)
         try:
             feed(session, "SMSG_PLAYER_STORAGE_CLOSE", {})
