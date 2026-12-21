@@ -79,7 +79,10 @@ leaves between two logins of a password change), and the rest the page's own wor
 (map sweeps, frames, layouts). The page draws its frames all the time, and a second tab drawing too makes every
 step a third slower or more on a Pi: the steps the second player takes part in come together, so that its tab closes
 before the steps of one player. A step that waits a fixed moment for something the test API can tell waits on
-that instead (a ring's buttons taking taps: `ring().deaf`).
+that instead (a ring's buttons taking taps: `ring().deaf`). A wait of the client's own whose length proves nothing
+(the 10 s for a lost answer to a password change, the 6 s between two logins where the login server has no pace, the
+5 s of combat, the 12 s a connection has to open) is read as the client has it (`waits()`) and then played shorter
+(`setWaits()`, in `docs/test-api.md`); the client's own values come back when the step ends.
 
 ### Running a part of it
 
