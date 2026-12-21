@@ -3050,7 +3050,7 @@ def step_no_way(session, args):
     # than that still bring the walk, with no crossed-out marker, and a long walk goes all the way.
     session.js("window.webClient.delayMapPackets(['SMSG_SERVER_PING'], 900)")
     try:
-        session.js("window.webClient.ping()")
+        ping_sent(session)
         measured = session.until("the round trip measured", lambda: (lambda c: c if c["roundTrip"] and c["roundTrip"] > 600
                                  else None)(session.read("connection()")), 4)
     finally:
@@ -14121,12 +14121,13 @@ def step_keep_fighting(session, args):
         attack_first()
         hits(FAKE_SECOND_MONSTER)
         struck = time.time()
+        around = any(b["type"] == "npc" for b in session.read("beings()"))
         session.js(fed_map_change(session.read("state()")["map"], me["x"], me["y"]))
         changed_map.append(True)
         session.until("the map change to take the fake monsters away", lambda: not being_by_id(FAKE_MONSTER), 5)
-        # Entered again once the server tells the beings around anew (they come after the map is loaded).
+        # Entered again once the server tells the beings around anew (they come after the map is loaded), if any.
         session.until("the map entered again", lambda: session.read("state()")["canAct"]
-                      and any(b["type"] == "npc" for b in session.read("beings()")), 15)
+                      and (not around or any(b["type"] == "npc" for b in session.read("beings()"))), 15)
         session.wait(0.5)
         monsters_around()
         attack_first()
@@ -16727,6 +16728,9 @@ def step_layer_masks(session, args):
             raise Failure("the client did not draw %s" % MASK_MAP)
         session.wait(1.0)
         point = session.read("tilePoint(%d, %d)" % MASK_TILE)
+        # The monsters of the map played wander over the one viewed too.
+        clear = lambda: not any(max(abs(b["x"] - MASK_TILE[0]), abs(b["y"] - MASK_TILE[1])) <= 4 for b in session.read("beings()"))
+        session.until("no monster over the carpet", clear, 30, step=0.3)
         plain = screen_region(session, point["x"], point["y"])
         drawing = session.read("mapDrawing()")
         if drawing.get("mask") != 1:
@@ -16745,8 +16749,9 @@ def step_layer_masks(session, args):
                           % (1 | MASK_BIT, wrong))
         mask(1)
         session.until("mask 1 again", lambda: session.read("mapDrawing()")["mask"] == 1, 3)
-        session.wait(0.5)
-        if screen_region(session, point["x"], point["y"]) != plain:
+        try:
+            session.until("the carpet to go", lambda: screen_region(session, point["x"], point["y"]) == plain, 10)
+        except Failure:
             raise Failure("with mask 1 again the carpet did not go")
         result.append("on %s mask %d showed the carpet (layers shown: %s) and mask 1 took it away" % (
             MASK_MAP, 1 | MASK_BIT, ", ".join(shown)))
@@ -16842,6 +16847,7 @@ def step_player_fight(session, args):
     clear_windows(session)
     close_chat(session)
     session.until("the player to stop", lambda: not session.read("player()")["moving"], 6)
+    to_open_ground(session)
     me = session.read("player()")
     x, y = free_tiles(session, me, 1, apart=1)[0]
     rival = lambda: next((b for b in session.read("beings()") if b["id"] == FAKE_PLAYER), {})
@@ -16872,6 +16878,7 @@ def step_player_fight(session, args):
         # that walk ended, with the fake player beside the local player again.
         session.until("the player to stop", lambda: not session.read("player()")["moving"], 8)
         if position(session) != (me["x"], me["y"]):
+            to_open_ground(session)
             me = session.read("player()")
             x, y = free_tiles(session, me, 1, apart=1)[0]
             add_fake_player(session, x, y, "Rival test")
@@ -16902,6 +16909,7 @@ def step_player_fight(session, args):
             raise Failure("on a PvP map X attacked the player whose menu was opened, not picked with Q")
         session.until("the player to stop", lambda: not session.read("player()")["moving"], 8)
         if position(session) != (me["x"], me["y"]):
+            to_open_ground(session)
             me = session.read("player()")
             x, y = free_tiles(session, me, 1, apart=1)[0]
             add_fake_player(session, x, y, "Rival test")
@@ -18232,6 +18240,7 @@ def step_action_ring(session, args):
         session.cdp.call("Network.setCacheDisabled", cacheDisabled=False)
     hud_free(session)
     into_the_open(session)
+    to_open_ground(session)
     me = session.read("player()")
     spots = [free_ground_near(session, me, (d,)) for d in (2, 3)]
     if not all(spots):
@@ -18628,6 +18637,18 @@ def quiet_spot(session, reach=4):
                     continue
                 return x, y
     return None
+
+
+def to_open_ground(session, reach=6):
+    """Walks to the nearest ground with no NPC within `reach` tiles, nor a monster or an item near, where what a step
+    puts beside the player is under no one else's tap."""
+    session.until("the player to stop", lambda: not session.read("player()")["moving"], 8)
+    spot = quiet_spot(session, reach) or quiet_spot(session)
+    if not spot or spot == position(session):
+        return
+    session.read("goTo(%d, %d)" % spot)
+    session.until("the player on open ground", lambda: position(session) == spot and not session.read("player()")["moving"], 20)
+    camera_at_rest(session)
 
 
 TALL_HATS = (627, 4033, 1214)       # the base data's Top Hat, Chef Hat and Bunny Ears: tall over the head
