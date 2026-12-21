@@ -10906,8 +10906,10 @@ def step_shop(session, args):
     said.append("a click on a computer kept the focus on the button while it waited and after")
 
     # An answer held back: the purchase stays pending, the button says so and asks nothing more, until it gives
-    # up. The late answer then belongs to that purchase: a second one asked meanwhile stays pending.
+    # up (in 2 s here, not the client's own 5). The late answer then belongs to that purchase: a second one asked
+    # meanwhile stays pending.
     hold_answers("SMSG_NPC_BUY_RESPONSE")
+    session.js("window.webClient.setShopWaits({answer: 2000})")
     try:
         buys = sent(session, "CMSG_NPC_BUY_REQUEST")
         session.tap_control("shopConfirm:0")
@@ -10938,6 +10940,7 @@ def step_shop(session, args):
         session.until("the button back after the second answer", lambda: not confirm().get("disabled"), 3)
     finally:
         session.js("window.webClient.loseMapPackets()")
+        session.js("window.webClient.setShopWaits(null)")
     said.append("with the answer held back, the button said %r, disabled and busy, took a tap and Enter without "
                 "sending, came back %.1f s later, and the late answer did not release the next purchase" % (buying, waited))
 
@@ -11338,7 +11341,8 @@ def step_shop_answer_looks(session, args):
                 feed(session, "SMSG_PLAYER_INVENTORY_REMOVE", {"ioff2": 98, "amount": 1})
                 session.js("window.webClient.loseMapPackets()")
                 feed(session, "SMSG_NPC_BUY_RESPONSE", {"fail": 1})
-                session.until("the button plain again", lambda: not answer().get("kind") and not (shop().get("confirm") or {}).get("busy"), 6)
+                # The refusal it now shows goes with the change of tab below.
+                session.until("the purchase answered", lambda: not (shop().get("confirm") or {}).get("busy"), 6)
             said.append("%s given while a purchase of %s waited: its notice" % (other["name"], item["name"]))
         # A sale: a coin from the button onto the coins.
         session.tap_control("shopSellTab")
@@ -11347,6 +11351,7 @@ def step_shop_answer_looks(session, args):
         if mine is None:
             raise Failure("the sell list does not offer to buy back %s" % item["name"])
         shop_select(session, mine, "sell")
+        session.until("the button on", lambda: not (shop().get("confirm") or {}).get("disabled"), 4, step=0.03)
         session.tap_control("shopConfirm:0")
         shop_pieces(session, "coin", timeout=3.0)
         ends = [p for p in session.read("shopLayer(1)") if p["piece"] == "coin"]
@@ -11444,7 +11449,9 @@ def step_shop_answer(session, args):
                     "a tone, the amount back to 1 and the button plain by itself" % (bought, floated["text"]))
 
         # Refusals of a purchase, each with its reason (the server's own answer held back, another given).
-        def refused_purchase(code, reason_key, values=None, prepare=None, restore=None):
+        def refused_purchase(code, reason_key, values=None, prepare=None, restore=None, wait_out=False):
+            # The refusal before this one may still show: the button takes a press all the same, which ends it.
+            session.until("the button on", lambda: not confirm().get("disabled"), 4, step=0.03)
             mark = last_effect()
             at = now_ms()
             # The request never reaches the server: nothing is bought, and its answer is the one given here.
@@ -11452,6 +11459,8 @@ def step_shop_answer(session, args):
             try:
                 session.tap_control("shopConfirm:0")
                 session.until("the purchase pending", lambda: confirm().get("busy"), 2, step=0.03)
+                if answer().get("kind") or any((shop().get("announced") or {}).values()):
+                    raise Failure("a press on the button left the answer before it there: %r, %r" % (answer(), shop().get("announced")))
                 session.js("window.webClient.loseMapPackets()")
                 if prepare:
                     prepare()
@@ -11468,17 +11477,17 @@ def step_shop_answer(session, args):
                 raise Failure("the refusal %d is not in the danger color: %r" % (code, got))
             if (shop().get("announced") or {}).get("assertive") != wanted:
                 raise Failure("a screen reader is not told at once why %d was refused: %r" % (code, shop().get("announced")))
-            session.wait(0.5)
-            shakes = [e for e in effects_since(mark) if e["kind"] == "shake"]
-            if not shakes:
-                raise Failure("the refusal %d did not shake the button" % code)
+            shakes = session.until("the button to shake for the refusal %d" % code,
+                                   lambda: [e for e in effects_since(mark) if e["kind"] == "shake"], 3, step=0.05)
             if shakes[0].get("text") != wanted:
                 raise Failure("the button shook for the refusal %d while it said %r, not why" % (code, shakes[0].get("text")))
             if "tone:refused" not in tones_since(at):
                 raise Failure("the refusal %d played no tone" % code)
-            session.until("the button plain after the refusal %d" % code, lambda: not answer().get("kind"), 5)
-            if any((shop().get("announced") or {}).values()):
-                raise Failure("the screen reader's regions still hold the refusal %d once it went: %r" % (code, shop().get("announced")))
+            if wait_out:
+                # Once: left alone, the refusal goes by itself (the others end at the next press).
+                session.until("the button plain after the refusal %d" % code, lambda: not answer().get("kind"), 8)
+                if any((shop().get("announced") or {}).values()):
+                    raise Failure("the screen reader's regions still hold the refusal %d once it went: %r" % (code, shop().get("announced")))
             return got["text"]
 
         reasons = []
@@ -11494,7 +11503,7 @@ def step_shop_answer(session, args):
                 feed(session, "SMSG_PLAYER_STAT_UPDATE_1", {"sp type": 20, "value": coins_then.pop("value")})
 
         reasons.append(refused_purchase(1, "shop.short", {"total": page_text(session, "coin", {"n": offer["price"]})},
-                                        no_coins, coins_back))
+                                        no_coins, coins_back, wait_out=True))
         reasons.append(refused_purchase(2, "shop.refused.weight"))
         reasons.append(refused_purchase(3, "shop.refused.unavailable"))     # the bag has room: not the bag's fault
         reasons.append(refused_purchase(4, "shop.refused.trading"))
@@ -11504,6 +11513,7 @@ def step_shop_answer(session, args):
         # With reduced motion: the answer, no flight.
         reduced_motion(session, True)
         try:
+            session.until("the button on", lambda: not confirm().get("disabled"), 4, step=0.03)
             mark = last_effect()
             session.tap_control("shopConfirm:0")
             session.until("the shop answer with reduced motion", lambda: answer().get("kind") == "done", 6, step=0.03)
@@ -11540,8 +11550,8 @@ def step_shop_answer(session, args):
         said.append("sold 1: %r, a coin flew to the coins, %s floated, a tone" % (sold["text"], floated["text"]))
 
         # Refusals of a sale.
-        def refused_sale(code, reason_key):
-            session.until("the button plain", lambda: not answer().get("kind") and not confirm().get("disabled"), 4)
+        def refused_sale(code, reason_key, wait_out=False):
+            session.until("the button on", lambda: not confirm().get("disabled"), 4, step=0.03)
             offers = session.until("the sell list", lambda: shop().get("items"), 6)
             mine = next(i for i, o in enumerate(offers) if o["item"] == item)
             shop_select(session, mine, "sell")
@@ -11556,10 +11566,11 @@ def step_shop_answer(session, args):
                 session.js("window.webClient.loseMapPackets()")
             if got.get("text") != page_text(session, reason_key):
                 raise Failure("a sale refused with %d says %r, not %r" % (code, got.get("text"), page_text(session, reason_key)))
-            session.until("the button plain after the sale's refusal %d" % code, lambda: not answer().get("kind"), 5)
+            if wait_out:
+                session.until("the button plain after the sale's refusal %d" % code, lambda: not answer().get("kind"), 8)
             return got["text"]
 
-        said.append("sales refused: %s" % "; ".join(refused_sale(code, key) for code, key in
+        said.append("sales refused: %s" % "; ".join(refused_sale(code, key, code == 1) for code, key in
                                                      ((1, "shop.refused.sell"), (2, "shop.refused.trading"), (3, "shop.refused.unsellable"))))
 
         # What the step bought goes back.
@@ -11646,6 +11657,8 @@ def step_shop_most(session, args):
             session.js("window.webClient.loseMapPackets()")
         if got["text"] != page_text(session, reason):
             raise Failure("the code %d says %r, not %r" % (code, got["text"], page_text(session, reason)))
+        # Another row chosen ends the refusal: what the button says next is of the row then chosen, not that answer.
+        shop_select(session, next(i for i in index.values() if i != shop().get("selected")))
         session.until("the button plain after the refusal %d" % code, lambda: not answer().get("kind"), 5)
 
     said = []
