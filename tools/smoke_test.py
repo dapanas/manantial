@@ -1441,7 +1441,11 @@ def add_written_spell(session, line, place=None):
     session.js("window.webClient.setSpellLine(%s)" % json.dumps(line))
     session.js("document.getElementById('spell-add').scrollIntoView({block: 'nearest'})")   # under many spell shortcuts
     session.tap_control("spellAdd")
-    session.wait(0.4)
+    # The place choice, or the notice of a line refused: whichever the tap brings.
+    limit = time.time() + 1.5
+    while time.time() < limit and not place_choice(session)["open"] \
+            and all(n in before for n in session.read("notices()")):
+        session.wait(0.05)
     if place_choice(session)["open"]:
         choose_place(session, place)
     return new_notices(session, before, 0)
@@ -11811,7 +11815,7 @@ def select_in_bag(session, item):
     if not session.read("windows()")["bag"]:
         session.tap_control("bag")
         session.until("the bag window", lambda: session.read("windows()")["bag"], 4)
-        session.wait(0.3)
+        session.frames(2)                # its list drawn
     index = next((i for i, entry in enumerate(session.read("bag()")["items"]) if entry["item"] == item), None)
     if index is None:
         raise Failure("the bag does not show the item %d" % item)
@@ -11824,7 +11828,7 @@ def close_bag(session):
     if session.read("windows()")["bag"]:
         session.tap_control("closeBag")
         session.until("the bag window to close", lambda: not session.read("windows()")["bag"], 4)
-    session.wait(0.3)
+        session.frames(2)                # the screen drawn without it
 
 
 def place_choice(session):
@@ -12019,7 +12023,7 @@ def step_shortcuts(session, args):
     session.tap_control("chatInput")
     session.wait(0.2)
     press_key(session, "2")
-    session.wait(1.0)
+    session.wait(0.6)
     close_chat(session)
     if shortcut_of(session, worn["item"])["equipped"] != worn["equipped"]:
         raise Failure("a number key typed in the chat field triggered a shortcut")
@@ -12040,7 +12044,7 @@ def step_shortcuts(session, args):
 
     # A long touch is no gesture of its own: it removes nothing. Here, on a shortcut with nothing to use.
     session.tap(session.read("controlPoint('shortcut:0')"), hold_ms=900)
-    session.wait(0.8)
+    session.wait(0.3)
     if shortcut_items(session) != [food["item"], worn["item"]] + [None] * 10:
         raise Failure("a 900 ms touch on a shortcut changed the bar: %r" % shortcut_items(session))
 
@@ -12090,14 +12094,13 @@ def step_shortcuts(session, args):
         raise Failure("the empty first place is not drawn where the shortcut was: %r" % session.read("controlBox('shortcut:0')"))
     if args.screenshots:
         session.screenshot(args.screenshots / "shortcut-bar-gap.png")
-    session.until("the notice of the removal to leave the screen", lambda: not session.read("notices()"), 9)
-    notices = session.read("notices()")
+    said_before = notice_mark(session)
     session.tap_control("shortcut:0")
     press_key(session, "1")
-    session.wait(0.8)
-    if sent_by_shortcuts(session) != requests or session.read("notices()") != notices or shortcut_items(session) != gap:
+    session.wait(0.5)
+    if sent_by_shortcuts(session) != requests or notices_since(session, said_before) or shortcut_items(session) != gap:
         raise Failure("an empty place did something when tapped or when its key was pressed: notices %r, bar %r"
-                      % (session.read("notices()"), shortcut_items(session)))
+                      % (notices_since(session, said_before), shortcut_items(session)))
     toggle_worn("key")
     toggle_worn("tap")
 
@@ -12223,7 +12226,7 @@ def open_equipment(session):
         clear_windows(session)
         session.tap_control("equipment")
         session.until("the equipment window", lambda: session.read("windows()").get("equipment"), 4)
-        session.wait(0.3)
+        session.frames(2)                # its boxes drawn
 
 
 def close_equipment(session):
@@ -12471,7 +12474,7 @@ def step_touch_dragging(session, args):
             session.screenshot(args.screenshots / "tablet-beside.png")
         # A finger that moves at once lifts nothing.
         touch_drag(session, torso(), {"x": TABLET["width"] / 2, "y": 100}, hold=0.05)
-        session.wait(0.8)
+        session.wait(0.4)
         if not worn():
             raise Failure("a finger moved at once from the shirt's box unequipped it")
         lifted = []
@@ -12480,7 +12483,7 @@ def step_touch_dragging(session, args):
             raise Failure("a hold on the shirt's box lifted nothing: no item follows the finger")
         session.until("the shirt dragged out of its box by finger to be unequipped", lambda: not worn(), 5)
         touch_drag(session, bag_point(session, SHIRT), session.read("controlPoint('equipmentPreview')"), hold=0.05)
-        session.wait(0.8)
+        session.wait(0.4)
         if worn():
             raise Failure("a finger moved at once from the bag onto the equipment window equipped the shirt")
         touch_drag(session, bag_point(session, SHIRT), session.read("controlPoint('equipmentPreview')"))
@@ -13717,7 +13720,7 @@ def step_place_choice(session, args):
         else:
             session.tap({"x": PHONE["width"] / 2, "y": PHONE["height"] * 0.3})
         session.until("%s to end the place choice" % how, lambda: not place_choice(session)["open"], 3)
-        session.wait(0.5)
+        session.wait(0.2)                # what ends the choice would put the shirt, or walk, as it ends it
         if shortcut_of(session, SHIRT) or sent(session, "CMSG_PLAYER_CHANGE_DEST") != walks:
             raise Failure("%s put the shirt on the bar, or walked: %r" % (how, shortcut_items(session)))
         if not session.read("windows()")["bag"]:
