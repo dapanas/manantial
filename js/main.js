@@ -9637,6 +9637,9 @@ const ANNOUNCEMENT_MAX_MS = 12000;
 const ANNOUNCEMENT_MS_PER_LETTER = 60;  // beyond the first 40 letters
 const ANNOUNCEMENTS_SHOWN = 3;          // at most on screen at once; a new one pushes out the oldest
 const ANNOUNCEMENT_GAP = 6;             // CSS pixels between them and what they stand on, or the local player
+// How long they stay, in ms. Tests shorten it (setAnnouncementTimes).
+const ANNOUNCEMENT_TIMES = { base: ANNOUNCEMENT_MS, most: ANNOUNCEMENT_MAX_MS, perLetter: ANNOUNCEMENT_MS_PER_LETTER };
+let announcementTimes = { ...ANNOUNCEMENT_TIMES };
 const ANNOUNCEMENT_LEAST_WIDTH = 200;   // narrower than this beside the local player, they make way instead
 
 function announcedBy(line) { return line.speaker ? t('announcement.from', { name: line.speaker }) : t('announcement.title'); }
@@ -9654,8 +9657,8 @@ function showAnnouncement(line) {
   text.textContent = line.text;
   div.append(label, ' ', text);
   box.append(div);
-  const ms = Math.min(ANNOUNCEMENT_MAX_MS,
-    ANNOUNCEMENT_MS + Math.max(0, Array.from(line.text).length - 40) * ANNOUNCEMENT_MS_PER_LETTER);
+  const ms = Math.min(announcementTimes.most,
+    announcementTimes.base + Math.max(0, Array.from(line.text).length - 40) * announcementTimes.perLetter);
   div.style.animationDuration = `${ms}ms`;
   setTimeout(() => div.remove(), ms);
   placeAnnouncements();
@@ -12788,6 +12791,9 @@ window.webClient = {
   /** Shortens the client's wait for the server's answer to a close of the storage ({close: ms}, js/storage.js),
    *  until the session ends; with null, its own again. */
   setStorageWaits: (waits) => world.storage.setWaits(waits),
+  /** Shortens the client's own wait before the button to agree to a trade can be pressed, in ms ({agree}), until
+   *  the session ends; with null, its own again. */
+  setTradeWaits: (waits) => world.trade.setWaits(waits),
   /** Writes in the party window's name field. */
   setPartyName: (text) => { $('party-name-input').value = String(text); },
   /** The storage window. open; used and max: the slots used and the slots there are, as the server told, and
@@ -12947,6 +12953,10 @@ window.webClient = {
   }),
   /** How many times the announcements' place was worked out since the page loaded. */
   announcementPlacements: () => announcementPlacements,
+  /** Shortens how long the announcements that come from now on stay on screen, in ms by name (base: one of 40
+   *  letters or fewer; perLetter: more for each letter beyond; most: the longest), until the page is loaded again;
+   *  with null, the client's own again. */
+  setAnnouncementTimes: (times) => { announcementTimes = { ...ANNOUNCEMENT_TIMES, ...(times || {}) }; },
   /** How the map is drawn: the real pixels of the drawing (width, height), the screen density it was made
    *  for, and the zoom. */
   view: () => ({ width: canvas.width, height: canvas.height, density: window.devicePixelRatio || 1, zoom }),
@@ -13156,7 +13166,8 @@ window.webClient = {
   forgetSetting: (name) => { settings.forget(name); closeRing(); updateButtons(); placeKeyBadges(); drawSettings(); },
   /** The action ring or fan: whether it is open, as a ring around its target or a fan beside the thumb button
    *  (mode), its target ({kind, id}), its buttons in the order of ringButton:N ({does, label, icon: the address
-   *  of the game's picture, or null for the client's}) and whether they open with their animation (animated). */
+   *  of the game's picture, or null for the client's}), whether they open with their animation (animated) and
+   *  whether that animation is over (settled: their boxes are then where they stay). */
   ring: () => {
     const buttons = actionRing.open ? actionRing.buttons : [];
     const first = buttons[0];
@@ -13165,6 +13176,7 @@ window.webClient = {
       buttons: buttons.map((b) => ({ does: b.dataset.does, label: b.querySelector('.ring-label').textContent,
         icon: b.querySelector('img')?.src ?? null })),
       animated: !!first && getComputedStyle(first).animationName !== 'none',
+      settled: buttons.every((b) => b.getAnimations().every((a) => a.playState !== 'running' && a.playState !== 'pending')),
       centre: actionRing.open ? actionRing.placedAt : null,
       targetPoint: actionRing.open ? actionRing.anchor || ringCentre(actionRing.target) : null,
       readyAtOpen: actionRing.open ? actionRing.readyAtOpen : null, opening: first ? testOpening(first) : null,

@@ -70,6 +70,7 @@ export class Trade {
     this.world = world;
     this.enabled = enabled;
     this.current = null;
+    this.agreeDelay = AGREE_DELAY_MS;
     this.taint = null;             // {partner, items: [{slot, item, amount}], coins} the server may still hold
     this._cleanIncoming = null;    // {name, timer}: a request answered with a cancel to clear the taint
     this._timer = null;
@@ -282,11 +283,15 @@ export class Trade {
     this._changed();
   }
 
+  /** For tests: another wait before the button to agree than the client's own ({agree: ms}); with nothing, its
+   *  own again. */
+  setWaits(waits) { this.agreeDelay = (waits || {}).agree ?? AGREE_DELAY_MS; }
+
   /** Whether the button to agree can be pressed now. */
   canAgree() {
     const c = this.current;
     return !!c && c.state === 'open' && c.mine.confirmed && c.theirs.confirmed && !c.agreed
-      && performance.now() - c.bothConfirmedAt >= AGREE_DELAY_MS;
+      && performance.now() - c.bothConfirmedAt >= this.agreeDelay;
   }
 
   agree() {
@@ -467,7 +472,7 @@ export class Trade {
         if (c.mine.confirmed && c.theirs.confirmed) {
           c.bothConfirmedAt = performance.now();
           // The button to agree comes on by itself once the wait is over.
-          setTimeout(() => { if (this.current === c) this._changed(); }, AGREE_DELAY_MS + 20);
+          setTimeout(() => { if (this.current === c) this._changed(); }, this.agreeDelay + 20);
         }
         this._changed();
         return true;
