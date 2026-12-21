@@ -4049,11 +4049,43 @@ def step_pinch(session, args):
     if not session.js("!document.dispatchEvent(new Event('gesturestart', { cancelable: true, bubbles: true }))"):
         raise Failure("the page leaves Safari's gesture events to the browser, which zooms the page on a pinch")
 
-    me = session.read("player()")
-    at = (me["x"], me["y"])
-    ground = free_ground_near(session, me)
+    # Where the player stands the widest pinch's first finger, which guides the character when it lands alone for
+    # long, must point at open ground: over an NPC or a wall it would guide nowhere. Else the player goes elsewhere.
+    def pinch_ground():
+        me = session.read("player()")
+        ground = free_ground_near(session, me)
+        if not ground:
+            return None
+        camera_at_rest(session)
+        centre = middle_at(session, ground)
+        cam, view, z = camera(session), session.read("view()"), zoom_of(session)["shown"]
+        tx = int((cam["x"] + (centre["x"] - 150) * view["density"] / z) // 32)
+        if (tx, ground[1]) == (me["x"], me["y"]) or not session.read("walkable(%d, %d)" % (tx, ground[1])):
+            return None
+        if any(abs(b["x"] - tx) <= 2 and -2 <= b["y"] - ground[1] <= 4 for b in session.read("beings()") if not b["dead"]):
+            return None
+        return ground
+
+    ground = pinch_ground()
+    if not ground:
+        here = position(session)
+        for dx, dy in ((6, 0), (-6, 0), (0, 6), (0, -6), (6, 6), (-6, -6), (6, -6), (-6, 6), (12, 0), (-12, 0), (0, 12), (0, -12)):
+            spot = (here[0] + dx, here[1] + dy)
+            if not session.read("walkable(%d, %d)" % spot):
+                continue
+            session.js("window.webClient.goTo(%d, %d)" % spot)
+            try:
+                session.until("the player on %s, to pinch there" % (spot,), lambda: position(session) == spot
+                              and not session.read("player()")["moving"], 12)
+            except Failure:
+                continue                 # no way there
+            ground = pinch_ground()
+            if ground:
+                break
     if not ground:
         raise Skip("no free ground near the player to pinch over")
+    me = session.read("player()")
+    at = (me["x"], me["y"])
     centre = middle_at(session, ground)
     before = sent_of(session, ACTION_PACKETS)
     names = name_heights(session)
@@ -4085,7 +4117,10 @@ def step_pinch(session, args):
 
     # A first finger down long enough to guide the character (400 ms), then the second: the walk it asked for
     # stops where its step ends, far from where the finger pointed.
+    walks_before = sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",))["CMSG_PLAYER_CHANGE_DEST"]
     pinch(session, centre, 300, 300, apart_ms=400)
+    if sent_of(session, ("CMSG_PLAYER_CHANGE_DEST",))["CMSG_PLAYER_CHANGE_DEST"] == walks_before:
+        raise Failure("a finger down alone for 400 ms on open ground guided the character nowhere: no walk for the pinch to stop")
     session.until("the player to stop after a pinch begun by a finger that guided", lambda: not session.read("player()")["moving"], 4)
     now = position(session)
     # The finger pointed some five tiles away; the walk under way when the pinch began (the server's step may be
@@ -4112,10 +4147,7 @@ def step_pinch(session, args):
     finally:
         session.js("window.webClient.loseMapPackets()")
     session.wait(1.5)                    # a walk not stopped would be well on its way by now
-    session.js("window.webClient.dropConnection()")
-    back_in_game(session, "the lost connection after a pinch over a slow connection")
-    session.until("the game after the reconnection", lambda: session.read("state()")["canAct"]
-                  and not session.read("windows()")["overlay"], 10)
+    lost_and_back(session, "the lost connection after a pinch over a slow connection")
     session.until("the player to stand still", lambda: not session.read("player()")["moving"], 6)
     now = position(session)
     if walks < 2 or max(abs(now[0] - at[0]), abs(now[1] - at[1])) > 1:
