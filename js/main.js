@@ -13196,14 +13196,15 @@ window.webClient = {
     }
     thumbNextTime = 0;
   },
-  /** The thumb button: what it does now (does: stand, attack, talk, ring, pickUp or me), its label, the address of
-   *  the game's picture it shows (icon: or 'face' for the local player's face, 'client' for the client's own),
+  /** The thumb button: what it shows it does (does: stand, attack, talk, ring, pickUp or me), what a tap would do at
+   *  this moment (now: the button looks again every THUMB_EVERY_MS), its label, the address of the game's picture
+   *  it shows (icon: or 'face' for the local player's face, 'client' for the client's own),
    *  its side and how many there are on the page (count). face: of the face drawn, the rows of the local player it
    *  shows (from, to: map pixels from the feet, negative upwards), the highest row it paints standing without
    *  its hat (bare) and with it (top), and the hat it was dressed with (0: none). */
   thumb: () => {
     const picture = $('thumb-icon').firstElementChild;
-    return { does: thumbChoiceNow.does, label: $('thumb-label').textContent, side: settings.get('thumbSide'),
+    return { does: thumbChoiceNow.does, now: world ? thumbChoice(world, touchTarget()).does : null, label: $('thumb-label').textContent, side: settings.get('thumbSide'),
       icon: !picture ? null : picture.tagName === 'IMG' ? picture.src : picture.tagName === 'CANVAS' ? 'face' : 'client',
       faceFacing: picture && picture.tagName === 'CANVAS' && faceBeing ? faceBeing.dir : null,
       face: picture && picture.tagName === 'CANVAS' && faceShown ? { ...faceShown } : null,
