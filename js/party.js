@@ -71,9 +71,12 @@ const WAITS = {
   name: 2000,                          // how long the server has to name who invites from out of sight
   quiet: 5000,                         // after a decline, that account's invitations are declined unseen: the first while
   share: 3000,                         // a change of the sharing without an answer is forgotten after this
+  pace: 2100,                          // between two creations, and between two invitations: the server's flood limit
 };
-// The server's flood limits (clif_parse_func_table rates), with the margin trade.js explains.
-const PACE_MS = { CMSG_PARTY_CREATE: 2100, CMSG_PARTY_INVITE: 2100, CMSG_PARTY_MESSAGE: 350 };
+// The server's flood limits (clif_parse_func_table rates), with the margin trade.js explains; a creation and an
+// invitation keep WAITS.pace.
+const PACE_MS = { CMSG_PARTY_MESSAGE: 350 };
+const PACED = ['CMSG_PARTY_CREATE', 'CMSG_PARTY_INVITE'];
 const DEFAULT_PACE_MS = 150;
 // SMSG_PARTY_INVITE_RESPONSE.
 const JOINED = 2;
@@ -114,7 +117,7 @@ export class Party {
     this._askedTimer = null;
     this._asking = null;       // {id, party, timer}: an invitation whose player's name the server was asked
     this._quiet = new Map();   // account id -> {until, step}: its invitations are declined unseen until then
-    this._nextSend = {};       // packet name -> performance.now() before which none goes out
+    this._lastSend = {};       // packet name -> performance.now() at which the last one went, or is due to go
     this._timers = new Set();  // packets waiting for their turn
   }
 
@@ -135,8 +138,9 @@ export class Party {
    *  how long it waits, in ms. */
   _send(name, values = {}, tail = null) {
     const now = performance.now();
-    const at = Math.max(now, this._nextSend[name] ?? 0);
-    this._nextSend[name] = at + (PACE_MS[name] ?? DEFAULT_PACE_MS);
+    const pace = PACED.includes(name) ? this.waits.pace : PACE_MS[name] ?? DEFAULT_PACE_MS;
+    const at = Math.max(now, (this._lastSend[name] ?? -Infinity) + pace);
+    this._lastSend[name] = at;
     const go = () => { if (!this.world.offline) this.world.connection.send(name, values, tail); };
     if (at <= now) { go(); return 0; }
     const timer = setTimeout(() => { this._timers.delete(timer); go(); }, at - now);
@@ -389,7 +393,7 @@ export class Party {
   drop() {
     for (const timer of this._timers) clearTimeout(timer);
     this._timers.clear();
-    this._nextSend = {};
+    this._lastSend = {};
     clearTimeout(this.invitation && this.invitation.timer);
     clearTimeout(this.starting && this.starting.timer);
     clearTimeout(this._asking && this._asking.timer);

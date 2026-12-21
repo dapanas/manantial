@@ -662,6 +662,7 @@ export class World {
     // purchase or a sale waits (see SHOP_ANSWER_MS), answered: whether the server has answered it}
     this.shop = null;
     // Purchases and sales in flight, oldest first ({shop, mode}): each answer is matched to its own request.
+    this.shopAnswerWait = SHOP_ANSWER_MS;   // tests shorten it (setShopWaits)
     this._shopAsked = [];
     this.attackRange = 1;          // tiles from which the weapon worn reaches (the server reports it)
     // Fighting between players (tmwa/src/map/battle.cpp, battle_check_target; pc.cpp, pc_iskiller). pvpMap: the
@@ -2674,11 +2675,15 @@ export class World {
     }, ms);
   }
 
+  /** For tests: another wait for the server's answer to a purchase or a sale than the client's own ({answer:
+   *  ms}); with nothing, its own again. */
+  setShopWaits(waits) { this.shopAnswerWait = waits?.answer ?? SHOP_ANSWER_MS; }
+
   /** A purchase or a sale went ({mode, item, slot, amount, total}): it is in flight until its answer, and pending
-   *  until then or SHOP_ANSWER_MS. */
+   *  until then or SHOP_ANSWER_MS (shopAnswerWait). */
   _shopAsk(request) {
     this._shopAsked.push({ ...request, shop: this.shop });
-    this._shopWait(request.mode, false, SHOP_ANSWER_MS);
+    this._shopWait(request.mode, false, this.shopAnswerWait);
   }
 
   /** The server answered the oldest purchase (or sale) in flight. If that was the last one the open shop asked

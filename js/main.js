@@ -7965,6 +7965,7 @@ const DROP_ARC_HEIGHT = 10;      // map pixels the item rises at the top of its 
 const SPARKLE_MS = 460;
 const SHORT_FLIGHT_MS = 300;     // another player's pick-up: the icon's flight to that player
 const CARRIED_COUNT_STAYS_MS = 1500; // how long the HUD's carried count stays after the last icon landed on it
+let carriedCountStays = CARRIED_COUNT_STAYS_MS;   // tests shorten it (setCarriedCountStays)
 const CARRIED_COUNT_GAP = 6;         // CSS px between the coins and the carried count, and between it and what floats
 const CARRIED_COUNT_FOOT = 10;       // CSS px between it and the notices under it: a notice rises 8 as it goes (style.css)
 
@@ -8138,7 +8139,7 @@ function hideCarriedCountLater() {
     chip.classList.remove('shown');
     $('game-screen').classList.remove('carried-count-shown');
     carriedCountTimer = setTimeout(() => { chip.hidden = true; }, 200);
-  }, CARRIED_COUNT_STAYS_MS);
+  }, carriedCountStays);
 }
 
 function hideCarriedCount() {
@@ -11942,6 +11943,9 @@ window.webClient = {
   /** The HUD's carried count: whether it shows, what it says (text: the item's name, where it has room, and
    *  "×N"), the item it is of and how many of it it says (amount), whether it shows the item's icon and its name
    *  (named), and its box (CSS px), or null. */
+  /** Shortens how long the HUD's carried count stays after the last icon landed on it (ms), until the page is
+   *  loaded again; with null, the client's own time again. */
+  setCarriedCountStays: (ms) => { carriedCountStays = ms ?? CARRIED_COUNT_STAYS_MS; },
   carriedCount: () => {
     const chip = $('carried-count');
     const shown = testVisible(chip) && chip.classList.contains('shown');
@@ -12776,8 +12780,14 @@ window.webClient = {
    *  one never does. */
   sendPacket: (name, values = {}, tail = null) => world.connection.send(name, values, tail),
   /** Shortens the client's own waits for a party, in ms by name (invitation, create, leave, name, quiet,
-   *  share: js/party.js), until the session ends; with null, its own again. */
+   *  share, pace: js/party.js), until the session ends; with null, its own again. */
   setPartyWaits: (waits) => world.party.setWaits(waits),
+  /** Shortens how long a purchase or a sale waits for the server's answer before the shop gives it up
+   *  ({answer: ms}, js/world.js), until the session ends; with null, the client's own again. */
+  setShopWaits: (waits) => world.setShopWaits(waits),
+  /** Shortens the client's wait for the server's answer to a close of the storage ({close: ms}, js/storage.js),
+   *  until the session ends; with null, its own again. */
+  setStorageWaits: (waits) => world.storage.setWaits(waits),
   /** Writes in the party window's name field. */
   setPartyName: (text) => { $('party-name-input').value = String(text); },
   /** The storage window. open; used and max: the slots used and the slots there are, as the server told, and

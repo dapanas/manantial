@@ -52,7 +52,7 @@ import { t } from './texts.js';
 
 export const STACK_MAX = 30000;        // of one item in one slot (MAX_AMOUNT in tmwa/src/mmo/consts.hpp)
 const ANSWER_WAIT_MS = 5000;           // how long a store or a retrieve asked waits for the server's answer
-const CLOSE_WAIT_MS = 3000;            // how long the server has to answer the client's close
+const CLOSE_WAIT_MS = 3000;            // how long the server has to answer the client's close; tests shorten it (setWaits)
 const CLOSE_EVERY_MS = 150;            // the server takes one close every 100 ms (clif_check_packet_flood)
 // What the server writes in the chat when an item cannot be stored (storage_storageadd), in English.
 const NOT_STORABLE = "This item can't be stored.";
@@ -72,6 +72,7 @@ export class Storage {
     // isEquipment, at}.
     this._asked = [];
     this._closing = null;          // {timer, status, talked}: the client closed and the server has not answered yet
+    this.closeWait = CLOSE_WAIT_MS;
     this._lastClose = -Infinity;   // when the last CMSG_CLOSE_STORAGE went out, or is due to go out
   }
 
@@ -287,6 +288,10 @@ export class Storage {
     return true;
   }
 
+  /** For tests: another wait for the server's answer to a close than the client's own ({close: ms}); with
+   *  nothing, its own again. A close already told keeps the wait it began with. */
+  setWaits(waits) { this.closeWait = waits?.close ?? CLOSE_WAIT_MS; }
+
   /** Sends a close no sooner than CLOSE_EVERY_MS after the one before it, whether that one went out already or
    *  still waits its turn: two that go out together lose the second to the server's flood limit. */
   _sendClose() {
@@ -318,7 +323,7 @@ export class Storage {
         this._held = { items: null, equipment: null };
         if (!closing.talked && !this.world.offline) this._sendClose();
       }
-    }, CLOSE_WAIT_MS);
+    }, this.closeWait);
     this._closing = closing;
   }
 
