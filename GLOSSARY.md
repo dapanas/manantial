@@ -1525,6 +1525,11 @@ only on a wide screen with room for the bag beside the equipment window (a table
 at once still scrolls; a phone has none: taps do all of it.
 _Avoid_: drag and drop, DnD, moving
 
+**Flick**:
+A quick drag whose finger is lifted while still moving. On the map or the enlarged minimap it does what the drag did
+and nothing goes on by itself: the browser's own **fling** (the scroll that goes on after a flick) is kept off there.
+_Avoid_: swipe, throw, momentum
+
 **Hold**:
 A finger kept still for a moment before it moves or lifts. On an item of the bag or an equipment box (a third of a
 second), on a screen with room for dragging, it lifts the item to be dragged. On a being or floor item of the map

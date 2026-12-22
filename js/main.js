@@ -4586,9 +4586,10 @@ const HOLD_ON_MAP_MS = 500;      // a finger kept still this long on a being or 
 const HOLD_SLOP_MAP_PX = 14;     // farther than this the finger moved: it guides, or taps where it lifts
 let finger = null;               // {id, x0, y0, x, y, t0, guiding, next, last, thing, held}
 
-/** Keeps the browser from taking a quick drag over `element` for a fling. Chromium starts one when a finger is
- *  lifted while moving, even under `touch-action: none` with nothing to scroll, and the next tap, on any control, only
- *  stops it: for a second or more a button gets its touch and no click. A drag whose moves are the page's has none. */
+/** Keeps the browser from taking a flick over `element` for a fling. Over an element with `touch-action: none`,
+ *  Chromium starts one even with nothing to scroll, and the next tap, on any control, only stops it: for a second or
+ *  more a button gets its touch and no click. A drag whose moves are the page's has none. The buttons, the cards and
+ *  the windows (`touch-action: manipulation` or none given) were tried and lose no tap. */
 function keepFlingsOff(element) {
   element.addEventListener('touchmove', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
 }

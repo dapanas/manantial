@@ -16287,14 +16287,19 @@ def view_at_rest(session, what):
 def flick(session, start, end, moves=5):
     """A finger that lands on `start` and is lifted at `end` while still moving, as a quick drag ends. The touches are
     sent without waiting for the page to answer each: it answers once a frame, and a finger 40 ms without moving
-    counts as stopped for the browser, which then ends the drag as a slow one."""
+    counts as stopped for the browser, which then ends the drag as a slow one. Each touch carries its own time, so
+    that a loaded machine does not make a slow drag of it."""
     point = lambda n: touch_points({1: (start["x"] + (end["x"] - start["x"]) * n / moves,
                                         start["y"] + (end["y"] - start["y"]) * n / moves)})
-    session.cdp.send("Input.dispatchTouchEvent", type="touchStart", touchPoints=point(0))
+    began = time.time()
+    session.cdp.send("Input.dispatchTouchEvent", type="touchStart", touchPoints=point(0), timestamp=began)
     for n in range(1, moves + 1):
         time.sleep(0.012)
-        session.cdp.send("Input.dispatchTouchEvent", type="touchMove", touchPoints=point(n))
-    session.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        session.cdp.send("Input.dispatchTouchEvent", type="touchMove", touchPoints=point(n), timestamp=began + 0.012 * n)
+    session.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[], timestamp=began + 0.012 * moves + 0.004)
+    refused = [e["error"] for e in session.cdp.events if "error" in e]
+    if refused:
+        raise Failure("the browser refused a touch of the flick: %s" % refused[0])
 
 
 def step_tap_after_flick(session, args):
@@ -16329,6 +16334,7 @@ def step_tap_after_flick(session, args):
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     flick(session, {"x": x - 90, "y": y - 90}, {"x": x + 90, "y": y + 90})
     first_tap("closeMinimap", "the enlarged minimap to close after a flick over it", lambda: not open_now())
+    session.until("the player to stand still again", lambda: not session.read("player()")["moving"], 8)
     if lost:
         raise Failure("the first tap was lost: " + "; ".join(lost))
     return "after a flick over the map and over the enlarged minimap, the first tap on a button pressed it"
