@@ -94,12 +94,16 @@ class CDP:
         self.session = None
         self.events = []
 
-    def call(self, method, **params):
+    def send(self, method, **params):
+        """Sends a call without waiting for its answer, which is left among the events."""
         self.n += 1
         message = {"id": self.n, "method": method, "params": params}
         if self.session:
             message["sessionId"] = self.session
         self.ws.send(json.dumps(message))
+
+    def call(self, method, **params):
+        self.send(method, **params)
         deadline = time.time() + 60
         while time.time() < deadline:
             raw = self.ws.receive(deadline - time.time())

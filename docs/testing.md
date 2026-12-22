@@ -112,7 +112,7 @@ test-world/smoke.sh --group map --log /tmp/map.log
 | Group | What it covers | Run it after changing |
 |---|---|---|
 | `core` | The page, the login and the last look at the session (always run) | |
-| `walking` | Walking by touch and by key, sitting, turning, a stall while walking, the server's path, no way, collision tiles, the smooth camera, a pinch | The path, the walk, the camera, touches on the map |
+| `walking` | Walking by touch and by key, sitting, turning, a stall while walking, the server's path, no way, collision tiles, the smooth camera, a pinch, the first tap after a flick | The path, the walk, the camera, touches on the map |
 | `keys` | Everything played with the keys of a computer | The keyboard: a key's action, the keys window, what is left to the browser |
 | `windows` | Bag, status, quests, settings, title bars that stay while a window scrolls, the enlarged minimap, license notice, install card, hover card, changes of the screen, the death card, the HUD's bars | A window, the HUD's layout, the style sheet, the canvas's size, the cards over the map |
 | `notices` | Notices of refusals, announcements and where they show, the message of the day | Notices, announcements, a text of a refusal |

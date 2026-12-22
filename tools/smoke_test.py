@@ -16284,6 +16284,56 @@ def view_at_rest(session, what):
                          else None)(large_view(session)), 3, step=0.03)
 
 
+def flick(session, start, end, moves=5):
+    """A finger that lands on `start` and is lifted at `end` while still moving, as a quick drag ends. The touches are
+    sent without waiting for the page to answer each: it answers once a frame, and a finger 40 ms without moving
+    counts as stopped for the browser, which then ends the drag as a slow one."""
+    point = lambda n: touch_points({1: (start["x"] + (end["x"] - start["x"]) * n / moves,
+                                        start["y"] + (end["y"] - start["y"]) * n / moves)})
+    session.cdp.send("Input.dispatchTouchEvent", type="touchStart", touchPoints=point(0))
+    for n in range(1, moves + 1):
+        time.sleep(0.012)
+        session.cdp.send("Input.dispatchTouchEvent", type="touchMove", touchPoints=point(n))
+    session.cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+
+
+def step_tap_after_flick(session, args):
+    """The first tap after a quick drag does what it says, over the map played and over the enlarged minimap. The
+    browser takes a finger lifted while moving for a fling, even where nothing scrolls, and spends the next tap,
+    wherever it lands, on stopping it: for a second or more a button got its touch and no click."""
+    clear_windows(session)
+    close_chat(session)
+    session.until("the player to stand still", lambda: not session.read("player()")["moving"], 8)
+    camera_at_rest(session)
+    lost = []
+    open_now = lambda: session.read("minimap()")["large"]
+
+    def first_tap(control, what, done):
+        """Taps the control; a tap lost is written down, and given again once a fling would be over."""
+        session.tap_control(control)
+        try:
+            session.until(what, done, 1, step=0.05)
+        except Failure:
+            lost.append(what)
+            session.wait(2.5)
+            session.tap_control(control)
+            session.until(what + ", at the second tap", done, 3)
+
+    # Over the map played; lifted over free ground, so that it talks to nobody.
+    end = session.read("tilePoint(%d, %d)" % free_tiles(session, session.read("player()"), 1, apart=2)[0])
+    side = 120 if end["x"] < session.js("innerWidth") / 2 else -120
+    flick(session, {"x": end["x"] + side, "y": end["y"]}, end)
+    first_tap("minimap", "the enlarged minimap to open after a flick over the map", open_now)
+    # Over the enlarged minimap.
+    box = session.read("controlBox('minimapMap')")
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    flick(session, {"x": x - 90, "y": y - 90}, {"x": x + 90, "y": y + 90})
+    first_tap("closeMinimap", "the enlarged minimap to close after a flick over it", lambda: not open_now())
+    if lost:
+        raise Failure("the first tap was lost: " + "; ".join(lost))
+    return "after a flick over the map and over the enlarged minimap, the first tap on a button pressed it"
+
+
 def step_enlarged_minimap(session, args):
     """The enlarged minimap: a window over the map that opens on the local player at a size that can be read (the
     whole map where it fits), with its own zoom (+ and −, a pinch, the wheel, + and − keys; gliding, at once with
@@ -27401,6 +27451,7 @@ STEPS = [
     Step("layer masks", step_layer_masks, "map"),
     Step("large minimap", step_large_minimap, "map cost"),
     Step("enlarged minimap", step_enlarged_minimap, "map windows"),
+    Step("tap after a flick", step_tap_after_flick, "map walking"),
     Step("covered beings", step_covered_beings, "map beings cost"),
     Step("viewed map", step_viewed_map, "map connection"),
     Step("map memory", step_map_memory, "map slow"),
@@ -27559,7 +27610,8 @@ JOBS = {
         "screen changes", "chat recall", "desktop keys",
     ),
     "map": (        # maps, their effects, the zoom, the night and the weather
-        "animated tiles", "map effects", "layer masks", "large minimap", "enlarged minimap", "covered beings",
+        "animated tiles", "map effects", "layer masks", "large minimap", "enlarged minimap", "tap after a flick",
+        "covered beings",
         "viewed map", "map memory", "ambient layers", "night", "map lights", "weather",
         "night and weather in the address", "night cost", "ambient life", "map change", "map loading",
         "portal prefetch", "kept layers", "kept map races", "pinch", "zoom keys", "zoom setting",
